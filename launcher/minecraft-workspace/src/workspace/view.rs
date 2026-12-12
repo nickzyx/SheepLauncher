@@ -362,22 +362,35 @@ fn fullscreen_window_controls() -> impl IntoElement {
 
 impl Workspace {
     fn tab_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> impl IntoElement {
+        let can_cycle = self.tabs.iter().nth(1).is_some();
+        let action = |id, label: &'static str, icon, shortcut| {
+            let button = icon_button(
+                id,
+                label,
+                inherited_glyph(icon).size(px(14.)),
+                IconLocation::TabBar,
+                cx,
+            );
+            if !can_cycle && matches!(shortcut, GameShortcut::PreviousTab | GameShortcut::NextTab) {
+                return button.cursor_default().opacity(0.45);
+            }
+            workspace_action(
+                button,
+                move |this, window, cx| this.handle_shortcut(shortcut, window, cx),
+                cx,
+            )
+        };
         let new_tab_slot =
             div()
-                .size(ICON_BUTTON_SIZE)
+                .size(TAB_BUTTON_SIZE)
                 .flex_none()
                 .ml_1()
                 .when(self.tab_drag.is_none(), |slot| {
-                    slot.child(workspace_action(
-                        icon_button(
-                            "new-tab",
-                            "New Tab",
-                            inherited_glyph("new-tab").size(px(14.)),
-                            IconLocation::TabBar,
-                            cx,
-                        ),
-                        |this, window, cx| this.handle_shortcut(GameShortcut::NewTab, window, cx),
-                        cx,
+                    slot.child(action(
+                        "new-tab",
+                        "New Tab",
+                        "new-tab",
+                        GameShortcut::NewTab,
                     ))
                 });
         div()
@@ -393,6 +406,23 @@ impl Workspace {
             .when(show_window_controls, |bar| {
                 bar.child(fullscreen_window_controls())
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(action(
+                        "previous-tab",
+                        "Previous Tab",
+                        "chevron-left",
+                        GameShortcut::PreviousTab,
+                    ))
+                    .child(action(
+                        "next-tab",
+                        "Next Tab",
+                        "chevron-right",
+                        GameShortcut::NextTab,
+                    )),
+            )
             .child(
                 div()
                     .flex()
@@ -458,28 +488,11 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .flex_none()
-                    .gap_2()
-                    .child(workspace_action(
-                        icon_button(
-                            "pane-layout",
-                            "Pane Layout",
-                            inherited_glyph("pane-layout").size(px(14.)),
-                            IconLocation::TabBar,
-                            cx,
-                        ),
-                        |this, window, cx| this.show_pane_menu(window, cx),
-                        cx,
-                    ))
-                    .child(workspace_action(
-                        icon_button(
-                            "open-command-palette",
-                            "Open Command Palette",
-                            inherited_glyph("command-palette").size(px(14.)),
-                            IconLocation::TabBar,
-                            cx,
-                        ),
-                        |this, window, cx| this.handle_shortcut(GameShortcut::Palette, window, cx),
-                        cx,
+                    .child(action(
+                        "open-command-palette",
+                        "Open Command Palette",
+                        "command-palette",
+                        GameShortcut::Palette,
                     ))
                     .child(self.account_manager_button(cx))
                     .child(self.sidebar_toggle(cx)),
@@ -590,7 +603,7 @@ impl Workspace {
             )
             .child(label);
         let tab = if self.tab_drag.is_some() {
-            tab.child(div().size(ICON_BUTTON_SIZE).flex_none())
+            tab.child(div().size(TAB_BUTTON_SIZE).flex_none())
         } else {
             tab.child(workspace_action(
                 icon_button(
@@ -1841,7 +1854,6 @@ fn tab_pill(active: bool) -> Div {
         .items_center()
         .gap_1()
         .pl(TAB_PADDING)
-        .pr_1()
         .rounded(px(number("tabs.borderRadius")))
         .border_1()
         .border_color(gpui::transparent_black())
@@ -1857,7 +1869,8 @@ fn tab_pill(active: bool) -> Div {
         .text_size(px(number("typography.tabSize")))
 }
 
-pub(super) const ICON_BUTTON_SIZE: Pixels = px(24.);
+const TAB_BUTTON_SIZE: Pixels = px(tab_motion::PILL_HEIGHT);
+pub(super) const PANE_BUTTON_SIZE: Pixels = px(24.);
 
 #[derive(Clone, Copy)]
 pub(super) enum IconLocation {
@@ -1893,7 +1906,10 @@ pub(super) fn icon_button(
         .aria_label(label.clone())
         .cursor_pointer()
         .flex_none()
-        .size(ICON_BUTTON_SIZE)
+        .size(match location {
+            IconLocation::TabBar | IconLocation::SelectedTab => TAB_BUTTON_SIZE,
+            IconLocation::Pane => PANE_BUTTON_SIZE,
+        })
         .rounded_full()
         .text_color(color("window.mutedText"))
         .hover(|style| {

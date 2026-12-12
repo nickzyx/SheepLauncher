@@ -8,7 +8,7 @@ use crate::{
 use super::super::{
     Tab, Workspace,
     theme::{color, number},
-    view::{ICON_BUTTON_SIZE, IconLocation, icon_button, workspace_action},
+    view::{IconLocation, PANE_BUTTON_SIZE, icon_button, workspace_action},
 };
 
 pub(super) const HEADER_HEIGHT: f32 = 34.;
@@ -86,7 +86,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .w(ICON_BUTTON_SIZE * controls.len() as f32)
+                    .w(PANE_BUTTON_SIZE * controls.len() as f32)
                     .min_w_0()
                     .flex_shrink_1()
                     .overflow_hidden()

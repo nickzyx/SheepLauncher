@@ -46,7 +46,8 @@ registry! {
     "pane-zoom" => "zoom" in "pane-controls", ["zoom-pane"];
     "pane-restore" => "restore" in "pane-controls", ["restore-pane"];
     "pane-close" => "close" in "pane-controls", ["close-tab"];
-    "sidebar-toggle" => "panel-right";
+    "sidebar-left" => "sidebar-left" in "pane-controls", ["pane-layout"];
+    "sidebar-toggle" => "sidebar-right" in "pane-controls";
     "search" => "search";
     "chevron-left" => "chevron-left";
     "chevron-right" => "chevron-right";

@@ -318,50 +318,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn show_pane_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() || self.palette.is_some() {
-            return;
-        }
-        let split = self.tabs.has_split();
-        let entries = [
-            ("Split Right", PaneAction::Split(PaneDirection::Right), true),
-            ("Split Down", PaneAction::Split(PaneDirection::Down), true),
-            ("Split Left", PaneAction::Split(PaneDirection::Left), true),
-            ("Split Up", PaneAction::Split(PaneDirection::Up), true),
-            ("Balance Splits", PaneAction::Balance, split),
-            (
-                if self.tabs.is_zoomed() {
-                    "Restore Pane Layout"
-                } else {
-                    "Zoom Pane"
-                },
-                PaneAction::Zoom,
-                split,
-            ),
-            ("Move Pane to New Tab", PaneAction::MoveToNewTab, split),
-            ("Close Pane", PaneAction::Close, true),
-        ];
-        let items: Vec<_> = entries
-            .iter()
-            .map(|(text, _, enabled)| (*text, *enabled))
-            .collect();
-        if let Some(reply) = macos::show_context_menu(window, window.mouse_position(), &items) {
-            let tab = self.tabs.selected().clone();
-            cx.spawn_in(window, async move |workspace, cx| {
-                if let Ok(index) = reply.recv().await
-                    && let Some((_, action, true)) = entries.get(index)
-                {
-                    let _ = workspace.update_in(cx, |this, w, cx| {
-                        if this.tabs.selected() == &tab {
-                            this.pane_action(*action, w, cx);
-                        }
-                    });
-                }
-            })
-            .detach();
-        }
-    }
-
     pub(super) fn workspace_panes(&self, cx: &mut Context<Self>) -> Div {
         self.library_scrolls
             .borrow_mut()
