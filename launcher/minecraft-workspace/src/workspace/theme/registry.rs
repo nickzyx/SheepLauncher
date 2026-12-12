@@ -231,7 +231,7 @@ pub(crate) const FIELDS: &[Field] = &[
         OnHighlight(0x241123, 0xffffff),
         "",
     ),
-    number("sidebar.borderRadius", "Corner radius", 14., 0., 28.),
+    number("sidebar.borderRadius", "Corner radius", 10., 0., 28.),
     number("sidebar.rowRadius", "Row radius", 6., 0., 14.),
     color(
         "commandPalette.background",
