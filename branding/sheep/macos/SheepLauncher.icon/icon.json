@@ -6,7 +6,6 @@
   "groups": [
     {
       "layers": [
-        { "name": "Wool", "image-name": "Wool.svg", "glass": false },
         { "name": "Sheep", "image-name": "Sheep.svg", "glass": true }
       ],
       "shadow": { "kind": "neutral", "opacity": 0.08 },
