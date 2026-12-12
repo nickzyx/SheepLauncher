@@ -384,10 +384,8 @@ impl GamePreview {
         if self.modified != Some(modified) {
             let mut bytes = Vec::new();
             file.take(1024 * 1024).read_to_end(&mut bytes).ok()?;
-            if !bytes.starts_with(&[0xff, 0xd8]) || !bytes.ends_with(&[0xff, 0xd9]) {
-                return None;
-            }
-            let image = Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes));
+            let format = thumbnail_format(&bytes)?;
+            let image = Arc::new(Image::from_bytes(format, bytes));
             if self
                 .image
                 .as_ref()
@@ -398,6 +396,35 @@ impl GamePreview {
             self.modified = Some(modified);
         }
         Some(())
+    }
+}
+
+fn thumbnail_format(bytes: &[u8]) -> Option<ImageFormat> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.ends_with(b"IEND\xae\x42\x60\x82") {
+        Some(ImageFormat::Png)
+    } else if bytes.starts_with(&[0xff, 0xd8]) && bytes.ends_with(&[0xff, 0xd9]) {
+        Some(ImageFormat::Jpeg)
+    } else {
+        None
+    }
+}
+
+#[test]
+fn preview_accepts_complete_transparent_and_opaque_frames() {
+    for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+        let mut frame = std::io::Cursor::new(Vec::new());
+        let pixels = match format {
+            image::ImageFormat::Png => image::DynamicImage::new_rgba8(2, 2),
+            _ => image::DynamicImage::new_rgb8(2, 2),
+        };
+        pixels.write_to(&mut frame, format).unwrap();
+        let bytes = frame.into_inner();
+        assert!(matches!(
+            (format, thumbnail_format(&bytes)),
+            (image::ImageFormat::Png, Some(ImageFormat::Png))
+                | (image::ImageFormat::Jpeg, Some(ImageFormat::Jpeg))
+        ));
+        assert!(thumbnail_format(&bytes[..bytes.len() - 1]).is_none());
     }
 }
 

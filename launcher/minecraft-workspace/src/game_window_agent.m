@@ -70,6 +70,12 @@ static BOOL gameArea(const char *path, CGWindowID overview, double topInset,
     return NO;
 }
 
+static NSWindowCollectionBehavior windowedPaneBehavior(NSWindowCollectionBehavior behavior) {
+    behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenAuxiliary |
+                  NSWindowCollectionBehaviorFullScreenAllowsTiling);
+    return behavior | NSWindowCollectionBehaviorFullScreenNone | NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+}
+
 static NSWindowCollectionBehavior fullScreenPaneBehavior(NSWindowCollectionBehavior behavior) {
     behavior &= ~(NSWindowCollectionBehaviorFullScreenNone | NSWindowCollectionBehaviorFullScreenPrimary |
         NSWindowCollectionBehaviorFullScreenAllowsTiling | NSWindowCollectionBehaviorCanJoinAllSpaces);
@@ -129,6 +135,7 @@ static void concealStartupWindow(NSWindow *window) {
 - (instancetype)initMWWithContentRect:(NSRect)rect styleMask:(NSWindowStyleMask)style
                                backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(NSScreen *)screen;
 - (void)mw_makeKeyAndOrderFront:(id)sender;
+- (void)mw_toggleFullScreen:(id)sender;
 - (void)mw_setStyleMask:(NSWindowStyleMask)style;
 - (NSRect)mw_constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen;
 @end
@@ -165,6 +172,17 @@ static void concealStartupWindow(NSWindow *window) {
     } else {
         [self mw_makeKeyAndOrderFront:sender];
     }
+}
+
+- (void)mw_toggleFullScreen:(id)sender {
+    // Only the launcher owns a fullscreen Space. A renderer can request one
+    // while the game is still hidden and waiting for its first drawable.
+    if (!(self.styleMask & NSWindowStyleMaskFullScreen) &&
+        (objc_getAssociatedObject(self, &managedPaneStyleKey) ||
+         (suppressStartupWindow && objc_getAssociatedObject(self, &savedAlphaKey)))) {
+        return;
+    }
+    [self mw_toggleFullScreen:sender];
 }
 
 - (void)mw_setStyleMask:(NSWindowStyleMask)style {
@@ -789,12 +807,12 @@ static void publishThumbnail(NSString *path, NSData *data) {
     free(temporaryPath);
 }
 
-static void encodeThumbnail(NSString *path, CGImageRef image) {
+static void encodeThumbnail(NSString *path, CGImageRef image, BOOL preserveAlpha) {
     NSMutableData *data = [NSMutableData data];
     CGImageDestinationRef destination = CGImageDestinationCreateWithData(
-        (__bridge CFMutableDataRef)data, CFSTR("public.jpeg"), 1, NULL);
+        (__bridge CFMutableDataRef)data, preserveAlpha ? CFSTR("public.png") : CFSTR("public.jpeg"), 1, NULL);
     if (destination) {
-        NSDictionary *properties = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @0.85};
+        NSDictionary *properties = preserveAlpha ? nil : @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @0.85};
         CGImageDestinationAddImage(destination, image, (__bridge CFDictionaryRef)properties);
         if (CGImageDestinationFinalize(destination)) {
             publishThumbnail(path, data);
@@ -817,12 +835,15 @@ static void captureOwnWindow(CGWindowID windowID, NSString *path) API_AVAILABLE(
             config.height = MAX(1, lround(size.height * scale));
             config.showsCursor = NO;
             config.ignoreShadowsSingleWindow = YES;
+            // AppKit clips the window corners. Preserve that mask through to
+            // GPUI instead of flattening the transparent pixels against white.
+            config.shouldBeOpaque = NO;
             SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
             [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *err) {
                 CGImageRef frame = image && !err ? CGImageRetain(image) : NULL;
                 dispatch_async(liveSampleQueue(), ^{
                     if (frame && atomic_load(&previewWindowID) == windowID) {
-                        encodeThumbnail(path, frame);
+                        encodeThumbnail(path, frame, YES);
                     }
                     if (frame) CGImageRelease(frame);
                     atomic_store(&thumbnailWriting, false);
@@ -867,7 +888,7 @@ static void writeThumbnail(NSString *path, uint8_t *pixels, size_t width, size_t
     if (!image) {
         return;
     }
-    encodeThumbnail(path, image);
+    encodeThumbnail(path, image, NO);
     CGImageRelease(image);
 }
 
@@ -1072,6 +1093,11 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
         BOOL fullScreen;
         if (!gameArea(geometryPath.fileSystemRepresentation, overview, topInset,
                       &frame, &level, &fullScreen, NULL) || !fullScreen) {
+            // Set this before AppKit orders the window, not after the renderer
+            // settles. Otherwise the second game is briefly eligible for tiling.
+            NSWindowCollectionBehavior behavior = windowedPaneBehavior(window.collectionBehavior);
+            if (window.collectionBehavior != behavior) window.collectionBehavior = behavior;
+            objc_setAssociatedObject(window, &originalBehaviorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             return;
         }
         NSWindowCollectionBehavior current = window.collectionBehavior;
@@ -1097,6 +1123,9 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
     method_exchangeImplementations(
         class_getInstanceMethod(NSWindow.class, @selector(makeKeyAndOrderFront:)),
         class_getInstanceMethod(NSWindow.class, @selector(mw_makeKeyAndOrderFront:)));
+    method_exchangeImplementations(
+        class_getInstanceMethod(NSWindow.class, @selector(toggleFullScreen:)),
+        class_getInstanceMethod(NSWindow.class, @selector(mw_toggleFullScreen:)));
     method_exchangeImplementations(
         class_getInstanceMethod(NSWindow.class, @selector(setStyleMask:)),
         class_getInstanceMethod(NSWindow.class, @selector(mw_setStyleMask:)));
@@ -1255,8 +1284,7 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                 game.animationBehavior = NSWindowAnimationBehaviorNone;
                 NSNumber *originalBehavior = objc_getAssociatedObject(game, &originalBehaviorKey);
                 NSWindowCollectionBehavior original = originalBehavior ? originalBehavior.unsignedIntegerValue : game.collectionBehavior;
-                windowedBehavior = (original & ~(NSWindowCollectionBehaviorFullScreenPrimary |
-                    NSWindowCollectionBehaviorFullScreenAuxiliary)) | NSWindowCollectionBehaviorFullScreenNone;
+                windowedBehavior = windowedPaneBehavior(original);
                 inFullScreenSpace = originalBehavior != nil;
                 game.collectionBehavior = inFullScreenSpace ? fullScreenPaneBehavior(windowedBehavior) : windowedBehavior;
                 game.titleVisibility = NSWindowTitleHidden;
