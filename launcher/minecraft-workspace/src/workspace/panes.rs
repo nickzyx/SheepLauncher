@@ -7,7 +7,7 @@ use gpui::{
 
 use super::{
     Session, TAB_BAR_HEIGHT, Tab, Workspace,
-    tabs::{Axis, Direction, Divider, PaneRect},
+    tabs::{Axis, Direction, Divider, PaneLayout, PaneRect, Tabs},
     theme::color,
     view::{INSTANCE_PANEL_INSET, INSTANCE_PANEL_TOP_INSET, instance_panel},
 };
@@ -22,10 +22,104 @@ use header::HEADER_HEIGHT;
 const BORDER: f32 = 1.;
 
 #[derive(Clone, Copy)]
+struct ResizeTarget {
+    rect: PaneRect,
+    cursor: CursorStyle,
+    primary: Divider,
+    secondary: Option<Divider>,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct PaneDrag {
-    divider: Divider,
+    target: ResizeTarget,
     start: gpui::Point<gpui::Pixels>,
-    snap: Option<f32>,
+    snapped: [bool; 2],
+}
+
+impl PaneDrag {
+    fn resize(&mut self, tabs: &mut Tabs, [w, h]: [f32; 2], event: &MouseMoveEvent) -> bool {
+        // Both axes use their original grab point, even when one snaps or hits a limit.
+        let delta = event.position - self.start;
+        let mut resized = false;
+        for (i, divider) in [Some(self.target.primary), self.target.secondary]
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let rect = divider.rect;
+            let ratio = divider.ratio_at(
+                rect.x + rect.width / 2. + f32::from(delta.x) / w,
+                rect.y + rect.height / 2. + f32::from(delta.y) / h,
+            );
+            self.snapped[i] =
+                !event.modifiers.alt && divider.snap_ratio(ratio, [w, h], self.snapped[i]);
+            let ratio = if self.snapped[i] {
+                Divider::SNAP_RATIO
+            } else {
+                ratio
+            };
+            resized |= tabs.resize(divider.id, ratio);
+        }
+        resized
+    }
+}
+
+fn resize_targets(layout: &PaneLayout<'_>, [w, h]: [f32; 2]) -> Vec<ResizeTarget> {
+    let mut targets: Vec<_> = layout
+        .dividers
+        .iter()
+        .map(|&divider| ResizeTarget {
+            rect: divider.resize_zone(w, h),
+            cursor: divider.cursor(),
+            primary: divider,
+            secondary: None,
+        })
+        .collect();
+    if targets.len() < 2 {
+        return targets;
+    }
+
+    // Paint corners above the straight gutters. Each pane owns its quadrant
+    // of the junction, so a four-way split grabs the correct pair of edges.
+    for (_, pane) in &layout.panes {
+        let columns = pane.adjacent_dividers(Axis::Horizontal, &layout.dividers);
+        let rows = pane.adjacent_dividers(Axis::Vertical, &layout.dividers);
+        for (x, column) in columns.into_iter().enumerate() {
+            let Some(column) = column else { continue };
+            for (y, row) in rows.into_iter().enumerate() {
+                let Some(row) = row else { continue };
+                let (left, width) = corner_span(column.rect.x, column.rect.width, w, x == 0);
+                let (top, height) = corner_span(row.rect.y, row.rect.height, h, y == 0);
+                targets.push(ResizeTarget {
+                    rect: PaneRect {
+                        x: left,
+                        y: top,
+                        width,
+                        height,
+                    },
+                    cursor: if x == y {
+                        CursorStyle::ResizeUpLeftDownRight
+                    } else {
+                        CursorStyle::ResizeUpRightDownLeft
+                    },
+                    primary: column,
+                    secondary: Some(row),
+                });
+            }
+        }
+    }
+    targets
+}
+
+fn corner_span(start: f32, gutter: f32, extent: f32, leading: bool) -> (f32, f32) {
+    // Reach five points into the rounded corner and include the gutter center.
+    let inset = 5. / extent;
+    let center = start + gutter / 2.;
+    if leading {
+        (center, gutter / 2. + inset)
+    } else {
+        (start - inset, gutter / 2. + inset + 1. / extent)
+    }
 }
 
 pub(super) fn layout_size([width, height]: [f32; 2]) -> [f32; 2] {
@@ -273,6 +367,7 @@ impl Workspace {
         let [w, h] = self.content_size();
         let layout = self.tabs.layout(w, h);
         let split = layout.panes.len() > 1;
+        let targets = resize_targets(&layout, [w, h]);
         let resizing = self.dragging_divider.is_some();
         let mut area = div()
             .relative()
@@ -319,30 +414,15 @@ impl Workspace {
                     .child(body),
             );
         }
-        for divider in layout.dividers {
-            let id = divider.id;
-            let cursor = divider.cursor();
-            let snapped = self
-                .dragging_divider
-                .is_some_and(|drag| drag.divider.id == id && drag.snap.is_some());
+        for (id, target) in targets.into_iter().enumerate() {
+            let cursor = target.cursor;
             area = area.child(
-                position(div(), divider.resize_zone(w, h))
+                position(div(), target.rect)
                     .id(("pane-gutter", id))
                     .aria_label("Resize panes")
-                    // The two edge pixels belong to the resize target, not to pane hover.
                     .occlude()
                     .cursor(cursor)
                     .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-                    .when(snapped, |zone| {
-                        let guide = div().rounded_full().bg(color("panes.activeBorder"));
-                        zone.flex()
-                            .items_center()
-                            .justify_center()
-                            .child(match divider.axis {
-                                Axis::Horizontal => guide.w(px(2.)).h_full(),
-                                Axis::Vertical => guide.h(px(2.)).w_full(),
-                            })
-                    })
                     .on_mouse_move(move |event, _, cx| {
                         if event.pressed_button.is_none() && !cx.has_active_drag() {
                             macos::pane_resize_cursor(Some(cursor));
@@ -360,9 +440,9 @@ impl Workspace {
                                 this.tabs.balance();
                             } else {
                                 this.dragging_divider = Some(PaneDrag {
-                                    divider,
+                                    target,
                                     start: event.position,
-                                    snap: None,
+                                    snapped: [false; 2],
                                 });
                                 this.hovered_game = None;
                                 macos::pane_resize_cursor(Some(cursor));
@@ -403,7 +483,7 @@ impl Workspace {
             |_, _, _| (),
             move |_, (), window, _| {
                 if let Some(drag) = drag {
-                    window.set_window_cursor_style(drag.divider.cursor());
+                    window.set_window_cursor_style(drag.target.cursor);
                 }
                 let owner = view.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
@@ -436,43 +516,17 @@ impl Workspace {
     }
 
     fn drag_pane_divider(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(PaneDrag {
-            divider,
-            start,
-            snap,
-        }) = self.dragging_divider
-        else {
-            return;
-        };
         if event.pressed_button != Some(MouseButton::Left) {
             self.end_pane_drag(cx);
             return;
         }
-        macos::pane_resize_cursor(Some(divider.cursor()));
-        let [width, height] = self.content_size();
-        // Always measure from the grab point so snapping never moves the origin.
-        let delta = event.position - start;
-        let rect = divider.rect;
-        let ratio = divider.ratio_at(
-            rect.x + rect.width / 2. + f32::from(delta.x) / width,
-            rect.y + rect.height / 2. + f32::from(delta.y) / height,
-        );
-        let next = if event.modifiers.alt {
-            None
-        } else {
-            self.tabs
-                .layout(width, height)
-                .snap_ratio(divider, ratio, [width, height], snap)
-        };
-        if let Some(drag) = self.dragging_divider.as_mut() {
-            drag.snap = next;
-        }
-        let resized = self.tabs.resize(divider.id, next.unwrap_or(ratio));
-        if resized {
-            self.publish_launcher_focus();
-        }
-        if resized || next != snap {
-            cx.notify();
+        let size = self.content_size();
+        if let Some(drag) = &mut self.dragging_divider {
+            macos::pane_resize_cursor(Some(drag.target.cursor));
+            if drag.resize(&mut self.tabs, size, event) {
+                self.publish_launcher_focus();
+                cx.notify();
+            }
         }
     }
 
@@ -535,7 +589,74 @@ fn position(pane: Div, rect: PaneRect) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::Tabs;
+
+    fn target_at(tabs: &Tabs, x: f32, y: f32) -> ResizeTarget {
+        resize_targets(&tabs.layout(1024., 768.), [1024., 768.])
+            .into_iter()
+            .rev()
+            .find(|target| {
+                let r = target.rect;
+                (r.x..r.x + r.width).contains(&(x / 1024.))
+                    && (r.y..r.y + r.height).contains(&(y / 768.))
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn corner_cursors_follow_each_pane_at_a_four_way_junction() {
+        let mut tabs = Tabs::new();
+        let left = tabs.selected().clone();
+        tabs.split(Direction::Right);
+        tabs.split(Direction::Down);
+        tabs.select(left);
+        tabs.split(Direction::Down);
+        let nw = target_at(&tabs, 506., 378.);
+        let ne = target_at(&tabs, 518., 378.);
+        let sw = target_at(&tabs, 506., 390.);
+        let se = target_at(&tabs, 518., 390.);
+        assert_eq!(nw.cursor, CursorStyle::ResizeUpLeftDownRight);
+        assert_eq!(se.cursor, nw.cursor);
+        assert_eq!(ne.cursor, CursorStyle::ResizeUpRightDownLeft);
+        assert_eq!(sw.cursor, ne.cursor);
+        assert_ne!(nw.secondary.unwrap().id, ne.secondary.unwrap().id);
+        assert_eq!(nw.secondary.unwrap().id, sw.secondary.unwrap().id);
+        assert_eq!(
+            target_at(&tabs, 512., 320.).cursor,
+            CursorStyle::ResizeColumn
+        );
+        assert_eq!(target_at(&tabs, 564., 384.).cursor, CursorStyle::ResizeRow);
+    }
+
+    #[test]
+    fn corner_drag_snaps_each_axis_independently() {
+        let mut tabs = Tabs::new();
+        tabs.split(Direction::Down);
+        tabs.split(Direction::Right);
+        let mut drag = PaneDrag {
+            target: target_at(&tabs, 512., 384.),
+            start: gpui::point(px(512.), px(384.)),
+            snapped: [false; 2],
+        };
+        let mut event = MouseMoveEvent {
+            position: gpui::point(px(612.), px(444.)),
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        };
+        let centers = |tabs: &Tabs| {
+            let layout = tabs.layout(1024., 768.);
+            let row = layout.dividers[0].rect;
+            let column = layout.dividers[1].rect;
+            [(column.x * 1024. + 4.).round(), (row.y * 768. + 4.).round()]
+        };
+        assert!(drag.resize(&mut tabs, [1024., 768.], &event));
+        assert_eq!(centers(&tabs), [612., 444.]);
+        event.position = gpui::point(px(518.), px(424.));
+        assert!(drag.resize(&mut tabs, [1024., 768.], &event));
+        assert_eq!(centers(&tabs), [512., 424.]);
+        event.modifiers.alt = true;
+        assert!(drag.resize(&mut tabs, [1024., 768.], &event));
+        assert_eq!(centers(&tabs), [518., 424.]);
+    }
 
     #[test]
     fn resize_cursors_cover_the_gap_and_both_borders_only() {

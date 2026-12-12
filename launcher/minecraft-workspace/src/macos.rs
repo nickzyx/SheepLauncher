@@ -17,6 +17,16 @@ use gpui::{App, Image, ImageFormat, ImageSource, Pixels, Point, RenderImage, Win
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tempfile::TempDir;
 
+// Keep in sync with MWPaneResizeCursor in macos.m.
+#[repr(u8)]
+enum PaneResizeCursor {
+    None = 0,
+    Column = 1,
+    Row = 2,
+    UpLeftDownRight = 3,
+    UpRightDownLeft = 4,
+}
+
 unsafe extern "C" {
     fn mw_bind_overview_window(view: *mut c_void);
     fn mw_copy_screenshots(paths: *const *const libc::c_char, count: usize, image: bool) -> bool;
@@ -35,7 +45,7 @@ unsafe extern "C" {
     fn mw_prepare_window_drag();
     fn mw_selection_changed(behind_palette: bool);
     fn mw_game_pane_is_visible(pid: libc::pid_t) -> bool;
-    fn mw_pane_resize_cursor(columns: bool, active: bool);
+    fn mw_pane_resize_cursor(cursor: PaneResizeCursor);
     fn mw_hovered_game_pane() -> libc::pid_t;
     fn mw_observe_pane_focus(callback: &Block<dyn Fn(libc::pid_t)>) -> *mut c_void;
     fn mw_stop_observing_pane_focus(observer: *mut c_void);
@@ -180,13 +190,17 @@ pub fn frontmost_pid() -> u32 {
 }
 
 pub fn pane_resize_cursor(cursor: Option<gpui::CursorStyle>) {
+    use gpui::CursorStyle;
+
+    let cursor = match cursor {
+        Some(CursorStyle::ResizeColumn) => PaneResizeCursor::Column,
+        Some(CursorStyle::ResizeRow) => PaneResizeCursor::Row,
+        Some(CursorStyle::ResizeUpLeftDownRight) => PaneResizeCursor::UpLeftDownRight,
+        Some(CursorStyle::ResizeUpRightDownLeft) => PaneResizeCursor::UpRightDownLeft,
+        _ => PaneResizeCursor::None,
+    };
     // Called from the workspace on the AppKit main thread.
-    unsafe {
-        mw_pane_resize_cursor(
-            cursor == Some(gpui::CursorStyle::ResizeColumn),
-            cursor.is_some(),
-        )
-    }
+    unsafe { mw_pane_resize_cursor(cursor) }
 }
 
 pub fn hovered_game_pane() -> Option<u32> {

@@ -557,14 +557,59 @@ static NSRect livePaneBounds(NSView *content, NSRect rect) {
     return mw_pane_rect(area, rect, content.isFlipped);
 }
 
+// Keep in sync with PaneResizeCursor in macos.rs.
+typedef enum : uint8_t {
+    MWPaneResizeCursorNone = 0,
+    MWPaneResizeCursorColumn = 1,
+    MWPaneResizeCursorRow = 2,
+    MWPaneResizeCursorUpLeftDownRight = 3,
+    MWPaneResizeCursorUpRightDownLeft = 4,
+} MWPaneResizeCursor;
+
+@interface NSCursor (MWLegacyFrameResize)
++ (NSCursor *)_windowResizeNorthWestSouthEastCursor;
++ (NSCursor *)_windowResizeNorthEastSouthWestCursor;
+@end
+
+static NSCursor *nativePaneResizeCursor(MWPaneResizeCursor cursor) {
+    switch (cursor) {
+        case MWPaneResizeCursorColumn:
+            if (@available(macOS 15.0, *)) return NSCursor.columnResizeCursor;
+            return NSCursor.resizeLeftRightCursor;
+        case MWPaneResizeCursorRow:
+            if (@available(macOS 15.0, *)) return NSCursor.rowResizeCursor;
+            return NSCursor.resizeUpDownCursor;
+        case MWPaneResizeCursorUpLeftDownRight:
+        case MWPaneResizeCursorUpRightDownLeft: {
+            BOOL upLeftDownRight = cursor == MWPaneResizeCursorUpLeftDownRight;
+            if (@available(macOS 15.0, *)) {
+                NSCursorFrameResizePosition corner = upLeftDownRight
+                    ? NSCursorFrameResizePositionTopLeft : NSCursorFrameResizePositionTopRight;
+                return [NSCursor frameResizeCursorFromPosition:corner
+                                                 inDirections:NSCursorFrameResizeDirectionsAll];
+            }
+            // Older AppKit versions expose the diagonal cursors GPUI uses.
+            if (upLeftDownRight && [NSCursor respondsToSelector:@selector(_windowResizeNorthWestSouthEastCursor)]) {
+                return [NSCursor _windowResizeNorthWestSouthEastCursor];
+            }
+            if (!upLeftDownRight && [NSCursor respondsToSelector:@selector(_windowResizeNorthEastSouthWestCursor)]) {
+                return [NSCursor _windowResizeNorthEastSouthWestCursor];
+            }
+            return NSCursor.crosshairCursor;
+        }
+        case MWPaneResizeCursorNone:
+            return nil;
+    }
+}
+
 // GPUI installs a cursor rect for the entire view after mouse callbacks. While a
-// gutter owns the pointer, keep AppKit from replacing the resize cursor with it.
-void mw_pane_resize_cursor(bool columns, bool active) {
+// pane resize owns the pointer, keep AppKit from replacing the resize cursor with it.
+void mw_pane_resize_cursor(MWPaneResizeCursor cursor) {
     static NSCursor *resizeCursor;
     static BOOL suspendedRects;
     static BOOL pending;
     NSWindow *window = boundOverview;
-    if (!active || !window || window.attachedSheet) {
+    if (cursor == MWPaneResizeCursorNone || !window || window.attachedSheet) {
         if (!resizeCursor) return;
         if (NSCursor.currentCursor == resizeCursor) [NSCursor.arrowCursor set];
         resizeCursor = nil;
@@ -580,11 +625,7 @@ void mw_pane_resize_cursor(bool columns, bool active) {
         [window disableCursorRects];
         suspendedRects = YES;
     }
-    if (@available(macOS 15.0, *)) {
-        resizeCursor = columns ? NSCursor.columnResizeCursor : NSCursor.rowResizeCursor;
-    } else {
-        resizeCursor = columns ? NSCursor.resizeLeftRightCursor : NSCursor.resizeUpDownCursor;
-    }
+    resizeCursor = nativePaneResizeCursor(cursor);
     // currentCursor is the app's last request, even when another window changed
     // the displayed cursor. Reapply after AppKit finishes dispatching this event.
     [resizeCursor set];

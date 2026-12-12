@@ -3,7 +3,6 @@ use std::path::PathBuf;
 const GUTTER_WIDTH: f32 = 8.0;
 const MIN_PANE_EXTENT: f32 = 96.0;
 const KEYBOARD_RESIZE_STEP: f32 = 0.05;
-const SNAP_RATIOS: [f32; 5] = [0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 0.75];
 const SNAP_ENTER_DISTANCE: f32 = 8.0;
 const SNAP_EXIT_DISTANCE: f32 = 14.0;
 
@@ -90,6 +89,30 @@ impl PaneRect {
         let (other_start, other_extent) = other.crossing_span(axis);
         start.max(other_start) < (start + extent).min(other_start + other_extent)
     }
+
+    pub(super) fn adjacent_dividers(
+        self,
+        axis: Axis,
+        dividers: &[Divider],
+    ) -> [Option<Divider>; 2] {
+        let (start, extent) = self.span(axis);
+        let edges = dividers
+            .iter()
+            .copied()
+            .filter(|divider| divider.axis == axis && self.overlaps_across(divider.rect, axis));
+        let mut backward = None;
+        let mut forward = None;
+        for divider in edges {
+            let (divider_start, gutter) = divider.rect.span(axis);
+            if (divider_start + gutter - start).abs() <= f32::EPSILON {
+                backward = Some(divider);
+            }
+            if (start + extent - divider_start).abs() <= f32::EPSILON {
+                forward = Some(divider);
+            }
+        }
+        [backward, forward]
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -103,21 +126,13 @@ pub(super) struct Divider {
 }
 
 impl Divider {
+    pub(super) const SNAP_RATIO: f32 = 0.5;
+
     pub(super) fn ratio_at(self, x: f32, y: f32) -> f32 {
         let pointer = match self.axis {
             Axis::Horizontal => x,
             Axis::Vertical => y,
         };
-        self.ratio_at_position(pointer)
-    }
-
-    fn usable_extent(self) -> f32 {
-        let (_, extent) = self.parent.span(self.axis);
-        let (_, gutter) = self.rect.span(self.axis);
-        extent - gutter
-    }
-
-    fn ratio_at_position(self, pointer: f32) -> f32 {
         let (start, _) = self.parent.span(self.axis);
         let (_, gutter) = self.rect.span(self.axis);
         let usable_extent = self.usable_extent();
@@ -126,6 +141,37 @@ impl Divider {
         } else {
             self.ratio
         }
+    }
+
+    pub(super) fn snap_ratio(
+        self,
+        raw_ratio: f32,
+        [width, height]: [f32; 2],
+        was_snapped: bool,
+    ) -> bool {
+        let Some((min_ratio, max_ratio)) = self.resize_bounds else {
+            return false;
+        };
+        let viewport_extent = match self.axis {
+            Axis::Horizontal => width,
+            Axis::Vertical => height,
+        };
+        let usable_pixels = self.usable_extent() * viewport_extent;
+        let snap_distance = if was_snapped {
+            SNAP_EXIT_DISTANCE
+        } else {
+            SNAP_ENTER_DISTANCE
+        };
+        (min_ratio..=max_ratio).contains(&Self::SNAP_RATIO)
+            && usable_pixels.is_finite()
+            && usable_pixels > 0.0
+            && (raw_ratio - Self::SNAP_RATIO).abs() * usable_pixels <= snap_distance
+    }
+
+    fn usable_extent(self) -> f32 {
+        let (_, extent) = self.parent.span(self.axis);
+        let (_, gutter) = self.rect.span(self.axis);
+        extent - gutter
     }
 }
 
@@ -140,54 +186,6 @@ impl<'a> PaneLayout<'a> {
         self.panes
             .iter()
             .find_map(|(tab, rect)| (*tab == selected).then_some(*rect))
-    }
-
-    pub(super) fn snap_ratio(
-        &self,
-        divider: Divider,
-        raw_ratio: f32,
-        [width, height]: [f32; 2],
-        previous_snap: Option<f32>,
-    ) -> Option<f32> {
-        let (min_ratio, max_ratio) = divider.resize_bounds?;
-        let viewport_extent = match divider.axis {
-            Axis::Horizontal => width,
-            Axis::Vertical => height,
-        };
-        let usable_pixels = divider.usable_extent() * viewport_extent;
-        if !usable_pixels.is_finite() || usable_pixels <= 0.0 {
-            return None;
-        }
-
-        let reachable = |ratio: f32| (min_ratio..=max_ratio).contains(&ratio);
-        let distance = |ratio: f32| (raw_ratio - ratio).abs() * usable_pixels;
-        if let Some(ratio) =
-            previous_snap.filter(|&ratio| reachable(ratio) && distance(ratio) <= SNAP_EXIT_DISTANCE)
-        {
-            return Some(ratio);
-        }
-
-        let aligned_ratios = self
-            .dividers
-            .iter()
-            .filter(|other| {
-                // An overlapping parallel divider inside this parent moves with the drag.
-                other.id != divider.id
-                    && other.axis == divider.axis
-                    && !divider.rect.overlaps_across(other.rect, divider.axis)
-            })
-            .map(|other| {
-                let (start, gutter) = other.rect.span(divider.axis);
-                divider.ratio_at_position(start + gutter / 2.0)
-            });
-        SNAP_RATIOS
-            .into_iter()
-            .chain(aligned_ratios)
-            .filter(|&ratio| reachable(ratio))
-            .map(|ratio| (ratio, distance(ratio)))
-            .filter(|&(_, distance)| distance <= SNAP_ENTER_DISTANCE)
-            .min_by(|(_, distance), (_, other_distance)| distance.total_cmp(other_distance))
-            .map(|(ratio, _)| ratio)
     }
 
     fn neighbor(&self, selected: &Tab, direction: Direction, wrap: bool) -> Option<&'a Tab> {
@@ -750,23 +748,7 @@ impl Tabs {
         let Some(rect) = layout.rect(self.selected()) else {
             return false;
         };
-        let axis = direction.axis();
-        let (start, extent) = rect.span(axis);
-        let mut edges = layout
-            .dividers
-            .into_iter()
-            .filter(|divider| divider.axis == axis && rect.overlaps_across(divider.rect, axis));
-        let mut backward = None;
-        let mut forward = None;
-        for divider in &mut edges {
-            let (divider_start, gutter) = divider.rect.span(axis);
-            if (divider_start + gutter - start).abs() <= f32::EPSILON {
-                backward = Some(divider);
-            }
-            if (start + extent - divider_start).abs() <= f32::EPSILON {
-                forward = Some(divider);
-            }
-        }
+        let [backward, forward] = rect.adjacent_dividers(direction.axis(), &layout.dividers);
         let divider = if direction.forward() {
             forward.or(backward)
         } else {
@@ -971,7 +953,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_divider_snaps_to_local_fractions_with_pixel_based_hysteresis() {
+    fn nested_divider_snaps_to_its_midpoint_with_pixel_based_hysteresis() {
         let mut tabs = Tabs::new();
         tabs.split(Direction::Down);
         tabs.split(Direction::Down);
@@ -980,26 +962,19 @@ mod tests {
         let divider = layout.dividers[1];
         let pixel = 1.0 / (divider.usable_extent() * viewport[1]);
 
-        for target in SNAP_RATIOS {
-            assert_eq!(
-                layout.snap_ratio(divider, target + 7.0 * pixel, viewport, None),
-                Some(target),
-            );
-        }
+        assert!(divider.snap_ratio(0.5 + 7.0 * pixel, viewport, false));
         let raw_ratio = 0.5 + 10.0 * pixel;
-        assert_eq!(layout.snap_ratio(divider, raw_ratio, viewport, None), None);
-        assert_eq!(
-            layout.snap_ratio(divider, raw_ratio, viewport, Some(0.5)),
-            Some(0.5),
-        );
-        assert_eq!(
-            layout.snap_ratio(divider, 0.5 + 15.0 * pixel, viewport, Some(0.5)),
-            None,
-        );
+        assert!(!divider.snap_ratio(raw_ratio, viewport, false));
+        assert!(divider.snap_ratio(raw_ratio, viewport, true));
+        assert!(!divider.snap_ratio(0.5 + 15.0 * pixel, viewport, true));
+
+        for ratio in [0.25, 1.0 / 3.0, 2.0 / 3.0, 0.75] {
+            assert!(!divider.snap_ratio(ratio, viewport, false));
+        }
     }
 
     #[test]
-    fn nested_divider_aligns_with_a_parallel_gutter_in_another_row() {
+    fn nested_divider_passes_a_parallel_gutter_in_another_row_without_snapping() {
         let mut tabs = Tabs::new();
         let top = tabs.selected().clone();
         tabs.split(Direction::Down);
@@ -1010,44 +985,29 @@ mod tests {
         tabs.resize(3, 0.72);
         let viewport = [1200.0, 900.0];
         let layout = tabs.layout(viewport[0], viewport[1]);
-        let [_, top, bottom, nested] = layout.dividers[..] else {
+        let [_, top, _, nested] = layout.dividers[..] else {
             panic!("expected four dividers");
         };
         let top_center = top.rect.x + top.rect.width / 2.0;
-        let raw_ratio = nested.ratio_at(top_center + 6.0 / viewport[0], 0.0);
-        let snapped = layout
-            .snap_ratio(nested, raw_ratio, viewport, None)
-            .unwrap();
-
-        assert!(tabs.resize(nested.id, snapped));
-        let layout = tabs.layout(viewport[0], viewport[1]);
-        let nested = layout.dividers[3];
-        let nested_center = nested.rect.x + nested.rect.width / 2.0;
-        assert_close(nested_center, top_center);
-        let outside_parent = nested.ratio_at(bottom.rect.x + bottom.rect.width / 2.0, 0.0);
-        assert_eq!(
-            layout.snap_ratio(nested, outside_parent, viewport, None),
-            None
-        );
-
-        assert!(tabs.resize(nested.id, 0.38));
-        let layout = tabs.layout(viewport[0], viewport[1]);
-        let nested = layout.dividers[3];
-        let moving_center = nested.rect.x + nested.rect.width / 2.0;
-        let raw_ratio = bottom.ratio_at(moving_center, 0.0);
-        assert_eq!(layout.snap_ratio(bottom, raw_ratio, viewport, None), None);
+        let raw_ratio = nested.ratio_at(top_center, 0.0);
+        assert!(!nested.snap_ratio(raw_ratio, viewport, false));
     }
 
     #[test]
-    fn snap_targets_respect_minimum_pane_sizes() {
+    fn midpoint_snap_respects_minimum_pane_sizes() {
         let mut tabs = Tabs::new();
         tabs.split(Direction::Right);
+        tabs.split(Direction::Right);
+        let viewport = [480.0, 600.0];
+        let layout = tabs.layout(viewport[0], viewport[1]);
+        let divider = layout.dividers[0];
+        assert!(divider.snap_ratio(0.5, viewport, false));
+
         let viewport = [360.0, 600.0];
         let layout = tabs.layout(viewport[0], viewport[1]);
         let divider = layout.dividers[0];
-
-        assert_eq!(layout.snap_ratio(divider, 0.25, viewport, Some(0.25)), None);
-        assert_eq!(layout.snap_ratio(divider, 0.5, viewport, None), Some(0.5));
+        assert!(!divider.snap_ratio(0.5, viewport, false));
+        assert!(!divider.snap_ratio(0.5, viewport, true));
     }
 
     #[test]
