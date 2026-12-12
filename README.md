@@ -2,7 +2,7 @@
 
 SheepLauncher is a Minecraft Java Edition launcher for macOS. You can run two instances side by side in one window, move between them with keyboard shortcuts, and keep other instances open in tabs. Each game runs in its own JVM.
 
-**Development status** — Game launches currently use Minecraft demo mode. Microsoft sign-in is still in development. The account window previews bundled skins.
+Choose **Accounts → Manage Accounts → Add Account** to sign in with Microsoft. Scan the QR code or open the link and enter the displayed code. Use the Accounts menu to switch profiles or choose Minecraft Demo. Skin and cape previews are local and leave your online appearance unchanged.
 
 SheepLauncher is an independent fork of [Prism Launcher](https://prismlauncher.org/). The Prism Launcher project is unaffiliated with SheepLauncher and does not endorse it.
 
@@ -24,6 +24,8 @@ You can group and copy instances, set memory limits, edit notes, open saved worl
 ## Build and run on macOS
 
 Install a current Rust toolchain with Cargo, Xcode with the Metal toolchain, and Homebrew. Run these commands from the repository root.
+
+For Microsoft sign-in, set `LAUNCHER_MSA_CLIENT_ID` to your own public application ID before configuring CMake. Optionally set `SHEEP_MSA_APP_NAME` to the name users will see on the Microsoft sign-in page. No client secret is needed. Builds without a client ID support demo mode.
 
 ```sh
 git submodule update --init libraries/libnbtplusplus

@@ -1341,6 +1341,7 @@ endif()
 if(SHEEP_BACKEND)
     add_executable(sheep-backend
         sheep/main.cpp
+        sheep/Accounts.cpp sheep/Accounts.h
         sheep/Library.cpp sheep/Library.h
         sheep/InstanceContent.cpp sheep/InstanceContent.h
         sheep/InstanceDownloads.cpp sheep/InstanceDownloads.h
@@ -1350,6 +1351,10 @@ if(SHEEP_BACKEND)
         sheep/RuntimeCatalog.cpp sheep/RuntimeCatalog.h
     )
     target_link_libraries(sheep-backend PRIVATE Launcher_logic)
+    # Tell users which public client they should see on Microsoft's consent screen.
+    if("$ENV{SHEEP_MSA_APP_NAME}" MATCHES "^[A-Za-z0-9 ._-]+$")
+        target_compile_definitions(sheep-backend PRIVATE SHEEP_MSA_APP_NAME="$ENV{SHEEP_MSA_APP_NAME}")
+    endif()
     add_dependencies(sheep-backend NewLaunchLegacy JavaCheck)
 endif()
 

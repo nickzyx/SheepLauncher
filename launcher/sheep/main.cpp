@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "Application.h"
+#include "Accounts.h"
 #include "InstanceList.h"
 #include "LaunchSession.h"
 #include "Library.h"
@@ -29,6 +30,8 @@ constexpr int maxRequest = 1024 * 1024;
 // in a private, randomly named directory created by that frontend.
 class Server final : public QObject {
    public:
+    explicit Server(const QDir& data) : accounts(data.filePath("accounts.json")) {}
+
     bool listen(const QString& path)
     {
         listener.setSocketOptions(QLocalServer::UserAccessOption);
@@ -39,6 +42,7 @@ class Server final : public QObject {
             connect(peer, &QLocalSocket::readyRead, this, &Server::readRequests);
             connect(peer, &QLocalSocket::disconnected, this, [this] {
                 closing = true;
+                accounts.disconnectFrontend();
                 for (auto* session : sessions.values())
                     session->frontendDisconnected();
                 quitIfIdle();
@@ -114,6 +118,36 @@ class Server final : public QObject {
             result.insert("version", protocolVersion);
         } else if (!ready) {
             return error(id, -32001, "Send hello first");
+        } else if (method == "accounts.list" || method == "accounts.login" || method == "accounts.cancel" || method == "accounts.select" ||
+                   method == "accounts.remove" || method == "accounts.refresh" || method == "accounts.cape") {
+            if (!accounts.loadError().isEmpty())
+                return error(id, -32005, accounts.loadError());
+            if (method == "accounts.cape") {
+                const auto accountId = params.value("accountId").toString();
+                const auto capeId = params.value("capeId").toString();
+                if (accountId.isEmpty() || accountId.size() > 32 || capeId.isEmpty() || capeId.size() > 64)
+                    return error(id, -32602, "Specify an account ID and cape ID");
+                return accounts.cape(accountId, capeId, reply);
+            } else if (method == "accounts.login" || method == "accounts.cancel") {
+                const auto value = params.value("loginId");
+                const auto key = value.toString();
+                if (!value.isString() || key.trimmed().isEmpty() || key.size() > 128)
+                    return error(id, -32602, "Specify a nonempty login ID of at most 128 characters");
+                const auto failure = method == "accounts.login" ? accounts.login(key) : accounts.cancel(key);
+                if (!failure.isEmpty())
+                    return error(id, -32005, failure);
+            } else if (method == "accounts.select" || method == "accounts.remove" || method == "accounts.refresh") {
+                const auto value = params.value("accountId");
+                if (!value.isString() || (method != "accounts.select" && value.toString().isEmpty()))
+                    return error(id, -32602, "Specify an account ID");
+                const auto key = value.toString();
+                if (method == "accounts.refresh")
+                    return accounts.refresh(key, reply);
+                const auto failure = method == "accounts.select" ? accounts.select(key) : accounts.remove(key);
+                if (!failure.isEmpty())
+                    return error(id, -32005, failure);
+            }
+            result = accounts.snapshot();
         } else if (method == "instances.list") {
             result.insert("instances", library.instances());
             result.insert("groups", library.groups());
@@ -154,6 +188,8 @@ class Server final : public QObject {
                 return library.copy(instanceId, params, reply);
             return reply({}, library.edit(instanceId, params, method));
         } else if (method == "launch.start") {
+            if (!accounts.loadError().isEmpty())
+                return error(id, -32005, accounts.loadError());
             auto key = params.value("launchId").toString();
             auto instanceId = params.value("instanceId").toString();
             auto* instance = APPLICATION->instances()->getInstanceById(instanceId);
@@ -207,6 +243,7 @@ class Server final : public QObject {
     }
 
     QLocalServer listener;
+    Sheep::Accounts accounts;
     Sheep::Library library;
     QLocalSocket* peer = nullptr;
     QHash<QString, Sheep::LaunchSession*> sessions;
@@ -260,7 +297,7 @@ int main(int argc, char** argv)
     Application app(appArgc, appArgs, Application::Mode::Backend);
     if (app.status() != Application::Initialized)
         return 1;
-    Server server;
+    Server server(data);
     if (!server.listen(socket.absoluteFilePath()))
         return 1;
     return app.exec();

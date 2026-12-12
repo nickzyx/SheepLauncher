@@ -34,6 +34,9 @@
  */
 
 #pragma once
+#include <memory>
+
+#include <QPointer>
 #include <tools/BaseProfiler.h>
 
 #include "minecraft/MinecraftInstance.h"
@@ -70,6 +73,8 @@ class LaunchController : public Task {
 
     void setAccountToUse(MinecraftAccountPtr accountToUse) { m_accountToUse = std::move(accountToUse); }
 
+    void setHeadlessAccount(MinecraftAccountPtr account);
+
     QString id() const { return m_instance->id(); }
 
     void setLaunchOptions(MinecraftLaunchOptions options) { m_options = std::move(options); }
@@ -81,6 +86,9 @@ class LaunchController : public Task {
 
    private:
     void login();
+    void loginHeadless();
+    void completeHeadlessLogin(bool authenticated);
+    bool headlessAccountMatches() const;
     void launchInstance();
     void decideAccount();
     LaunchDecision decideLaunchMode();
@@ -101,10 +109,12 @@ class LaunchController : public Task {
     LaunchMode m_actualLaunchMode = LaunchMode::Normal;
     BaseProfilerFactory* m_profiler = nullptr;
     QString m_offlineName;
-    MinecraftInstance* m_instance = nullptr;
+    QPointer<MinecraftInstance> m_instance;
     QWidget* m_parentWidget = nullptr;
     InstanceWindow* m_console = nullptr;
     MinecraftAccountPtr m_accountToUse = nullptr;
+    QString m_headlessAccountId;
+    std::unique_ptr<UseLock> m_headlessAccountUse;
     AuthSessionPtr m_session = nullptr;
     LaunchTask* m_launcher = nullptr;
     MinecraftTarget::Ptr m_targetToJoin = nullptr;

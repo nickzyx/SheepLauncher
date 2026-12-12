@@ -1,5 +1,6 @@
 use std::{
     future::Future,
+    os::unix::fs::OpenOptionsExt,
     pin::pin,
     process::Child,
     task::{Context, Poll, Wake, Waker},
@@ -38,15 +39,15 @@ fn complete<F: Future>(future: F) -> F::Output {
 
 struct Companion {
     child: Child,
-    log: PathBuf,
+    log: Option<PathBuf>,
 }
 
 impl Companion {
-    fn connect(&mut self, socket: &Path) -> Backend {
+    fn connect(&mut self, socket: &Path) -> (Backend, Receiver<Event>) {
         let deadline = Instant::now() + TIMEOUT;
         loop {
             match UnixStream::connect(socket) {
-                Ok(stream) => return Backend::connect(stream).unwrap().0,
+                Ok(stream) => return Backend::connect(stream).unwrap(),
                 Err(error) => {
                     assert!(
                         self.child.try_wait().unwrap().is_none(),
@@ -85,7 +86,8 @@ impl Drop for Companion {
             let _ = self.child.wait();
         }
         if thread::panicking()
-            && let Ok(output) = fs::read_to_string(&self.log)
+            && let Some(path) = &self.log
+            && let Ok(output) = fs::read_to_string(path)
         {
             eprintln!("Qt backend output:\n{output}");
         }
@@ -172,15 +174,23 @@ fn rust_rpc_client_manages_a_local_library_and_shuts_down() {
             .stderr(Stdio::from(fs::File::create(&log).unwrap()))
             .spawn()
             .unwrap(),
-        log,
+        log: Some(log),
     };
-    let backend = companion.connect(&socket);
+    let backend = companion.connect(&socket).0;
     assert_eq!(
         request(&backend, "hello", json!({"version": 1})),
         json!({"version": 1})
     );
     let lock = data.join(".sheep.lock");
     assert!(lock.is_file());
+    let empty = complete(backend.accounts("accounts.list", json!({}))).unwrap();
+    assert!(empty.accounts.is_empty() && empty.active_id.is_empty() && empty.login.is_none());
+    if !empty.configured {
+        assert!(
+            complete(backend.accounts("accounts.login", json!({"loginId": "disabled"}))).is_err()
+        );
+    }
+    assert!(!data.join("accounts.json").exists());
 
     let library = complete(backend.instances()).unwrap();
     assert!(library.groups.is_empty());
@@ -286,6 +296,243 @@ fn rust_rpc_client_manages_a_local_library_and_shuts_down() {
     companion.verify_stopped();
     assert!(!lock.exists());
     assert!(!data.join("accounts.json").exists());
+}
+
+fn account_backend(executable: &Path, root: &Path) -> (Companion, Backend, Receiver<Event>) {
+    let socket = root.join("rpc");
+    let mut companion = Companion {
+        child: Command::new(executable)
+            .arg("--socket")
+            .arg(&socket)
+            .arg("--data")
+            .arg(root.join("data"))
+            .env("HOME", root.join("home"))
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+        log: None,
+    };
+    let (backend, events) = companion.connect(&socket);
+    assert_eq!(
+        request(&backend, "hello", json!({"version": 1})),
+        json!({"version": 1})
+    );
+    (companion, backend, events)
+}
+
+#[test]
+fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
+    let Some(executable) = env::var_os("SHEEP_TEST_BACKEND") else {
+        eprintln!("Set SHEEP_TEST_BACKEND to run the cross-process account test");
+        return;
+    };
+    let executable = PathBuf::from(executable).canonicalize().unwrap();
+    let fixture = tempfile::Builder::new()
+        .prefix("sheep-accounts-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let data = root.join("data");
+    for path in [root.join("home"), data.clone()] {
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    }
+
+    let source = data.join("instances/Seed");
+    fs::create_dir_all(source.join(".minecraft")).unwrap();
+    fs::write(
+        source.join("instance.cfg"),
+        "InstanceType=OneSix\nname=Seed\n",
+    )
+    .unwrap();
+    fs::write(
+        source.join("mmc-pack.json"),
+        json!({"formatVersion": 1, "components": [
+            {"uid": "net.minecraft", "version": "1.21.1", "important": true}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        data.join("sheeplauncher.cfg"),
+        "MSAClientIDOverride=00000000-0000-4000-8000-000000000001\n\
+         MetaURLOverride=http://127.0.0.1:1\n",
+    )
+    .unwrap();
+
+    const OWNER: &str = "1111111111114111811111111111111a";
+    const GUEST: &str = "2222222222224222822222222222222b";
+    let profile = |id: &str, name: &str, owned: bool, active: bool| {
+        json!({
+            "type": "MSA",
+            "active": active,
+            // Deliberately mismatch the configured client ID and omit every token.
+            "msa-client-id": "00000000-0000-4000-8000-000000000002",
+            "profile": {
+                "id": id.to_uppercase(),
+                "name": name,
+                "skin": {"id": "", "url": "", "variant": "classic"},
+                "capes": []
+            },
+            "entitlement": {"ownsMinecraft": owned, "canPlayMinecraft": owned}
+        })
+    };
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut owner_row = profile(OWNER, "FixtureOwner", true, true);
+    let mut cape_png = io::Cursor::new(Vec::new());
+    image::RgbaImage::new(64, 32)
+        .write_to(&mut cape_png, image::ImageFormat::Png)
+        .unwrap();
+    owner_row["profile"]["capes"] = json!([{
+        "id": "test", "alias": "Test Cape", "url": "", "data": STANDARD.encode(cape_png.get_ref())
+    }]);
+    owner_row["profile"]["cape"] = json!("test");
+    let store = data.join("accounts.json");
+    let mut account_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&store)
+        .unwrap();
+    serde_json::to_writer(
+        &mut account_file,
+        &json!({"formatVersion": 3, "accounts": [
+            owner_row,
+            profile(GUEST, "FixtureGuest", false, false)
+        ]}),
+    )
+    .unwrap();
+    drop(account_file);
+
+    let (mut companion, backend, _) = account_backend(&executable, &root);
+    let listed = complete(backend.accounts("accounts.list", json!({}))).unwrap();
+    for (method, params) in [
+        ("accounts.login", json!({"loginId": ""})),
+        ("accounts.cancel", json!({"loginId": "unknown"})),
+        ("accounts.select", json!({"accountId": "unknown"})),
+        ("accounts.remove", json!({"accountId": ""})),
+    ] {
+        assert!(complete(backend.accounts(method, params)).is_err());
+    }
+    assert!(listed.configured);
+    assert!(listed.login.is_none());
+    assert_eq!(listed.accounts.len(), 2);
+    let owner = listed.active().unwrap();
+    assert_eq!(owner.id, OWNER);
+    assert_eq!(owner.name, "FixtureOwner");
+    assert!(owner.owns_minecraft);
+    assert_eq!(
+        complete(backend.cape(OWNER, "test")).unwrap(),
+        cape_png.into_inner()
+    );
+    assert!(complete(backend.cape(GUEST, "test")).is_err());
+    let guest = listed
+        .accounts
+        .iter()
+        .find(|account| account.id == GUEST)
+        .unwrap();
+    assert_eq!(guest.name, "FixtureGuest");
+    assert!(!guest.owns_minecraft);
+    // Inspect the wire shape once because the typed client ignores unknown keys.
+    let public = request(&backend, "accounts.list", json!({}));
+    assert!(
+        public["accounts"]
+            == json!([
+                {"id": OWNER, "name": "FixtureOwner", "ownsMinecraft": true, "capes": [{"id":"test","name":"Test Cape","active":true}], "status": "Expired", "skinVariant": "CLASSIC"},
+                {"id": GUEST, "name": "FixtureGuest", "ownsMinecraft": false, "capes": [], "status": "Expired", "skinVariant": "CLASSIC"}
+            ]),
+        "account RPC returned an unexpected profile snapshot"
+    );
+    let selected =
+        complete(backend.accounts("accounts.select", json!({"accountId": GUEST}))).unwrap();
+    assert_eq!(selected.active().unwrap().id, GUEST);
+    backend.disconnect();
+    companion.verify_stopped();
+
+    let (mut companion, backend, events) = account_backend(&executable, &root);
+    let saved = complete(backend.accounts("accounts.list", json!({}))).unwrap();
+    assert_eq!(saved.active().unwrap().id, GUEST);
+    assert!(complete(backend.accounts("accounts.refresh", json!({"accountId": GUEST}))).is_err());
+    complete(backend.accounts("accounts.select", json!({"accountId": OWNER}))).unwrap();
+    for (id, expected_error) in [
+        (json!(GUEST), "active Minecraft account has changed"),
+        (json!(""), "active Minecraft account has changed"),
+        (json!(42), "accountId must be a string"),
+    ] {
+        let rejected = complete(backend.request(
+            "launch.start",
+            json!({"instanceId": "Seed", "launchId": "rejected", "accountId": id}),
+        ));
+        assert!(matches!(rejected, Err(ref error) if error.contains(expected_error)));
+    }
+    let overridden = complete(backend.request(
+        "launch.start",
+        json!({"instanceId": "Seed", "launchId": "overridden", "accountId": OWNER, "username": "Demo"}),
+    ));
+    assert!(
+        matches!(overridden, Err(ref error) if error.contains("supplies the Minecraft username"))
+    );
+
+    let started = request(
+        &backend,
+        "launch.start",
+        json!({"instanceId": "Seed", "launchId": "invalid-session", "accountId": OWNER}),
+    );
+    assert_eq!(started, json!({"launchId": "invalid-session"}));
+    let Ok(Event::Launch(event)) = complete(events.recv()) else {
+        panic!("Expected progress for the account refresh");
+    };
+    assert_eq!(event.id, "invalid-session");
+    assert!(matches!(
+        event.state, LaunchState::Progress { message, .. } if message == "Refreshing the Microsoft account"
+    ));
+    let Ok(Event::Launch(event)) = complete(events.recv()) else {
+        panic!("Expected the authenticated launch to fail");
+    };
+    assert_eq!(event.id, "invalid-session");
+    assert!(matches!(
+        event.state,
+        LaunchState::Exited { exit_code: Some(-1), error: Some(error) } if error.contains("signed in again")
+    ));
+    assert!(events.try_recv().is_err());
+
+    let removed =
+        complete(backend.accounts("accounts.remove", json!({"accountId": OWNER}))).unwrap();
+    assert!(removed.active().is_none());
+    assert_eq!(removed.accounts.len(), 1);
+    assert_eq!(removed.accounts[0].id, GUEST);
+    backend.disconnect();
+    companion.verify_stopped();
+
+    let (mut companion, backend, _) = account_backend(&executable, &root);
+    let saved = complete(backend.accounts("accounts.list", json!({}))).unwrap();
+    assert!(saved.active_id.is_empty());
+    assert_eq!(saved.accounts.len(), 1);
+    assert_eq!(saved.accounts[0].id, GUEST);
+    assert_eq!(
+        fs::metadata(&store).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    backend.disconnect();
+    companion.verify_stopped();
+
+    // A damaged store must never be overwritten or mistaken for a demo selection.
+    fs::write(&store, b"broken").unwrap();
+    let (mut companion, backend, _) = account_backend(&executable, &root);
+    assert!(complete(backend.accounts("accounts.list", json!({}))).is_err());
+    assert!(
+        complete(backend.request(
+            "launch.start",
+            json!({"instanceId":"Seed","launchId":"broken-store"})
+        ))
+        .is_err()
+    );
+    backend.disconnect();
+    companion.verify_stopped();
+    assert_eq!(fs::read(&store).unwrap(), b"broken");
 }
 
 // Exercise the editor against a real companion, without network requests or game launches.

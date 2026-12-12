@@ -219,11 +219,19 @@ impl Backend {
     }
 
     pub fn cancel(&self, id: &str) {
+        self.send_cancel("launch.cancel", json!({ "launchId": id }));
+    }
+
+    pub fn cancel_login(&self, id: &str) {
+        self.send_cancel("accounts.cancel", json!({ "loginId": id }));
+    }
+
+    fn send_cancel(&self, method: &str, params: Value) {
         let _ = self.outgoing.try_send(json!({
             "jsonrpc": "2.0",
             "id": self.next_id.fetch_add(1, Ordering::Relaxed),
-            "method": "launch.cancel",
-            "params": { "launchId": id },
+            "method": method,
+            "params": params,
         }));
     }
 
@@ -267,6 +275,33 @@ impl Backend {
     pub async fn java(&self) -> Result<JavaRuntimes, String> {
         serde_json::from_value(self.request("java.list", json!({})).await?)
             .map_err(|error| format!("Couldn’t read Java runtimes from Sheep: {error}"))
+    }
+
+    pub async fn accounts(&self, method: &str, params: Value) -> Result<Accounts, String> {
+        let accounts: Accounts = serde_json::from_value(self.request(method, params).await?)
+            .map_err(|_| "Couldn’t read account information from Sheep.".to_owned())?;
+        if !accounts.active_id.is_empty() && accounts.active().is_none() {
+            return Err("The selected Minecraft account is unavailable.".into());
+        }
+        Ok(accounts)
+    }
+
+    pub async fn cape(&self, account_id: &str, cape_id: &str) -> Result<Vec<u8>, String> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let reply = self
+            .request(
+                "accounts.cape",
+                json!({
+                    "accountId": account_id, "capeId": cape_id
+                }),
+            )
+            .await?;
+        reply["png"]
+            .as_str()
+            .filter(|value| value.len() <= 350_000)
+            .and_then(|value| STANDARD.decode(value).ok())
+            .filter(|png| png.len() <= 256 * 1024 && png.starts_with(b"\x89PNG\r\n\x1a\n"))
+            .ok_or_else(|| "Couldn’t read this cape from Sheep.".to_owned())
     }
 
     pub async fn instances(&self) -> Result<Library, String> {
@@ -323,6 +358,104 @@ fn read_messages(
             let _ = events.try_send(Event::Launch(launch));
         }
     }
+}
+
+// Only public profile information and the short-lived user prompt cross the socket.
+// Avoid Debug on login snapshots so device codes stay out of diagnostics.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Accounts {
+    pub configured: bool,
+    pub provider: Option<String>,
+    pub accounts: Vec<Account>,
+    pub active_id: String,
+    pub login: Option<Login>,
+}
+
+impl Accounts {
+    pub fn active(&self) -> Option<&Account> {
+        self.accounts
+            .iter()
+            .find(|a| !a.id.is_empty() && a.id == self.active_id)
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub name: String,
+    pub owns_minecraft: bool,
+    pub status: Option<String>,
+    pub skin: Option<String>,
+    pub skin_variant: Option<String>,
+    #[serde(default)]
+    pub capes: Vec<Cape>,
+    #[serde(skip)]
+    face_cache: Arc<std::sync::OnceLock<Option<Arc<gpui::RenderImage>>>>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Cape {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+}
+
+impl Account {
+    pub fn reuse_face(&mut self, previous: &Self) {
+        if self.skin == previous.skin {
+            self.face_cache = previous.face_cache.clone();
+        }
+    }
+
+    pub fn skin_png(&self) -> Option<Vec<u8>> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use image::ImageDecoder;
+        let encoded = self.skin.as_deref().filter(|s| s.len() <= 350_000)?;
+        let data = STANDARD.decode(encoded).ok()?;
+        let decoder = image::codecs::png::PngDecoder::new(io::Cursor::new(&data)).ok()?;
+        let (64, 32 | 64) = decoder.dimensions() else {
+            return None;
+        };
+        Some(data)
+    }
+
+    pub fn face(&self) -> Option<Arc<gpui::RenderImage>> {
+        self.face_cache
+            .get_or_init(|| {
+                use image::{Frame, Pixel, Rgba, RgbaImage, imageops};
+                let skin =
+                    image::load_from_memory_with_format(&self.skin_png()?, image::ImageFormat::Png)
+                        .ok()?
+                        .into_rgba8();
+                let &corner = skin.get_pixel(0, 0);
+                let face = RgbaImage::from_fn(8, 8, |x, y| {
+                    let mut pixel = Rgba([0, 0, 0, 255]);
+                    for &layer in [skin.get_pixel(8 + x, 8 + y), skin.get_pixel(40 + x, 8 + y)] {
+                        if corner[3] != 255 || layer != corner {
+                            pixel.blend(&layer);
+                        }
+                    }
+                    pixel.0.swap(0, 2); // GPUI expects BGRA.
+                    pixel
+                });
+                let face = imageops::resize(&face, 32, 32, imageops::FilterType::Nearest);
+                Some(Arc::new(gpui::RenderImage::new([Frame::new(face)])))
+            })
+            .clone()
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Login {
+    pub id: String,
+    pub state: String,
+    pub status: String,
+    pub url: Option<String>,
+    pub user_code: Option<String>,
+    pub expires_in: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

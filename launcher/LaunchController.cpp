@@ -52,6 +52,7 @@
 #include <QInputDialog>
 #include <QList>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <utility>
 
 #include "BuildConfig.h"
@@ -60,7 +61,22 @@
 #include "tasks/Task.h"
 #include "ui/dialogs/ChooseOfflineNameDialog.h"
 
+namespace {
+bool hasCurrentMinecraftToken(const Token& token)
+{
+    static const QRegularExpression tokenPattern(QStringLiteral("\\A[!-~]+\\z"));
+    return token.validity == Validity::Certain && token.notAfter > QDateTime::currentDateTimeUtc() && token.token != "0" &&
+           token.token != "-" && tokenPattern.match(token.token).hasMatch();
+}
+}
+
 LaunchController::LaunchController() = default;
+
+void LaunchController::setHeadlessAccount(MinecraftAccountPtr account)
+{
+    m_headlessAccountId = account ? account->profileId().toLower() : QString();
+    m_accountToUse = std::move(account);
+}
 
 void LaunchController::executeTask()
 {
@@ -76,14 +92,7 @@ void LaunchController::executeTask()
             emitFailed(argsError);
             return;
         }
-        if (m_wantedLaunchMode != LaunchMode::Demo) {
-            emitFailed(tr("This launch session requires Minecraft demo mode."));
-            return;
-        }
-        m_actualLaunchMode = LaunchMode::Demo;
-        m_session = std::make_shared<AuthSession>();
-        m_session->MakeDemo(m_offlineName, MinecraftAccount::uuidFromUsername(m_offlineName).toString(QUuid::Id128));
-        launchInstance();
+        loginHeadless();
         return;
     }
 
@@ -93,6 +102,115 @@ void LaunchController::executeTask()
     }
 
     login();
+}
+
+bool LaunchController::headlessAccountMatches() const
+{
+    const auto* accounts = APPLICATION->accounts();
+    const auto current = accounts ? accounts->defaultAccount() : nullptr;
+    return current == m_accountToUse && (!current || current->profileId().toLower() == m_headlessAccountId);
+}
+
+void LaunchController::loginHeadless()
+{
+    if (!headlessAccountMatches()) {
+        emitFailed(tr("The active Minecraft account has changed. Choose the account again and retry."));
+        return;
+    }
+    if (!m_accountToUse) {
+        m_actualLaunchMode = LaunchMode::Demo;
+        m_session = std::make_shared<AuthSession>();
+        m_session->MakeDemo(m_offlineName, MinecraftAccount::uuidFromUsername(m_offlineName).toString(QUuid::Id128));
+        launchInstance();
+        return;
+    }
+
+    auto refresh = m_accountToUse->currentTask();
+    if (!refresh) {
+        const auto state = m_accountToUse->accountState();
+        if (state == AccountState::Online && !m_accountToUse->shouldRefresh() &&
+            hasCurrentMinecraftToken(m_accountToUse->accountData()->yggdrasilToken)) {
+            completeHeadlessLogin(true);
+            return;
+        }
+        if (state == AccountState::Disabled || state == AccountState::Expired || state == AccountState::Gone) {
+            completeHeadlessLogin(false);
+            return;
+        }
+        if (m_accountToUse->isInUse()) {
+            emitFailed(tr("Close the games using this Microsoft account before refreshing its Minecraft session."));
+            return;
+        }
+        refresh = m_accountToUse->refresh();
+    }
+
+    setStatus(tr("Refreshing the Microsoft account"));
+    connect(APPLICATION->accounts(), &AccountList::defaultAccountChanged, this, [this] {
+        if (isRunning() && !m_launcher && !headlessAccountMatches()) {
+            emitFailed(tr("The active Minecraft account has changed. Choose the account again and retry."));
+        }
+    });
+    // The account owns the shared refresh. Canceling this launch leaves it running for other launches.
+    connect(refresh.get(), &Task::finished, this, [this, task = refresh.get()] {
+        if (isRunning()) {
+            completeHeadlessLogin(task->wasSuccessful());
+        }
+    });
+    if (refresh->getState() == State::Inactive) {
+        refresh->start();
+    }
+}
+
+void LaunchController::completeHeadlessLogin(bool authenticated)
+{
+    if (!headlessAccountMatches()) {
+        emitFailed(tr("The active Minecraft account has changed. Choose the account again and retry."));
+        return;
+    }
+    if (!m_instance || !m_instance->canLaunch()) {
+        emitFailed(tr("The requested Minecraft instance is unavailable or already running."));
+        return;
+    }
+    const auto state = m_accountToUse->accountState();
+    if (!authenticated || state != AccountState::Online) {
+        switch (state) {
+            case AccountState::Disabled:
+            case AccountState::Expired:
+            case AccountState::Gone:
+                emitFailed(tr("The Microsoft account needs to be signed in again before launching Minecraft."));
+                break;
+            case AccountState::Offline:
+                emitFailed(tr("Couldn't reach the account servers. Check your connection and try again."));
+                break;
+            default:
+                emitFailed(tr("Couldn't verify the Microsoft account. Try again or sign in again."));
+                break;
+        }
+        return;
+    }
+
+    const auto* data = m_accountToUse->accountData();
+    if (!m_accountToUse->ownsMinecraft() || data->minecraftEntitlement.validity != Validity::Certain) {
+        emitFailed(tr("The active Microsoft account does not own Minecraft: Java Edition."));
+        return;
+    }
+    static const QRegularExpression profileNamePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
+    if (data->minecraftProfile.validity != Validity::Certain || !profileNamePattern.match(data->minecraftProfile.name).hasMatch()) {
+        emitFailed(tr("The Microsoft account is missing a valid Minecraft Java profile."));
+        return;
+    }
+    if (!hasCurrentMinecraftToken(data->yggdrasilToken)) {
+        emitFailed(tr("The Microsoft account returned an invalid Minecraft session. Sign in again and retry."));
+        return;
+    }
+
+    m_actualLaunchMode = LaunchMode::Normal;
+    m_session = std::make_shared<AuthSession>();
+    m_session->launchMode = m_actualLaunchMode;
+    m_accountToUse->fillSession(m_session);
+    m_headlessAccountUse = std::make_unique<UseLock>(m_accountToUse.get());
+    connect(this, &Task::finished, this, [this] { m_headlessAccountUse.reset(); });
+    launchInstance();
 }
 
 void LaunchController::decideAccount()
@@ -494,7 +612,11 @@ void LaunchController::onSucceeded()
 
 void LaunchController::onFailed(QString reason)
 {
-    if (!m_options.headless && m_instance->settings()->get("ShowConsoleOnError").toBool()) {
+    if (m_options.headless) {
+        emitFailed(m_launcher->censorPrivateInfo(reason));
+        return;
+    }
+    if (m_instance->settings()->get("ShowConsoleOnError").toBool()) {
         APPLICATION->showInstanceWindow(m_instance, "console");
     }
     emitFailed(std::move(reason));
@@ -515,6 +637,9 @@ void LaunchController::onProgressRequested(Task* task) const
 bool LaunchController::abort()
 {
     if (!m_launcher) {
+        if (m_options.headless && isRunning()) {
+            emitAborted();
+        }
         return true;
     }
     if (m_options.headless) {

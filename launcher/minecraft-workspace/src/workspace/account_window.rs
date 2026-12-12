@@ -1,11 +1,15 @@
+mod chrome;
+mod login;
 mod preview;
+mod session;
 mod skins;
 mod stage;
+mod view;
 mod wardrobe;
 
 use gpui::{
-    Bounds, Context, FocusHandle, Render, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    div, point, prelude::*, px, size,
+    Bounds, Context, FocusHandle, Render, TitlebarOptions, WeakEntity, Window, WindowBounds,
+    WindowOptions, div, point, prelude::*, px, size,
 };
 
 use super::{Workspace, theme};
@@ -27,6 +31,7 @@ impl Workspace {
             return;
         }
         self.opening_accounts = true;
+        let owner = cx.weak_entity();
         let bounds = Bounds::centered(None, size(px(1060.), px(665.)), cx);
         let pending = cx.open_window(
             WindowOptions {
@@ -41,9 +46,9 @@ impl Workspace {
                 app_owns_titlebar_drag: true,
                 ..Default::default()
             },
-            |window, app| {
+            move |window, app| {
                 macos::configure_settings_window(window);
-                app.new(|cx| AccountsWindow::new(window, cx))
+                app.new(|cx| AccountsWindow::new(owner, window, cx))
             },
         );
         cx.spawn(async move |workspace, cx| {
@@ -63,20 +68,92 @@ impl Workspace {
 pub(super) struct AccountsWindow {
     background: Option<gpui::WindowBackgroundAppearance>,
     focus: FocusHandle,
+    page: Page,
+    back: Vec<Page>,
+    forward: Vec<Page>,
+    session: session::Session,
     wardrobe: wardrobe::Wardrobe,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum Page {
+    SignIn,
+    Demo,
+    Profile(String),
+}
+
 impl AccountsWindow {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(owner: WeakEntity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         cx.activate(true);
         window.activate_window();
-        cx.on_release(|this, cx| this.wardrobe.release(cx)).detach();
-        Self {
+        let workspace = owner.upgrade();
+        let backend = workspace
+            .as_ref()
+            .and_then(|workspace| workspace.read(cx).sheep_backend().cloned());
+        let mut this = Self {
             background: None,
             focus,
+            page: Page::SignIn,
+            back: Vec::new(),
+            forward: Vec::new(),
+            session: session::Session::new(owner),
             wardrobe: wardrobe::Wardrobe::new(),
+        };
+        if let Some(workspace) = workspace {
+            cx.observe(&workspace, |this, workspace, cx| {
+                this.set_backend(workspace.read(cx).sheep_backend().cloned(), cx);
+            })
+            .detach();
+        }
+        cx.on_release(|this, cx| {
+            this.close_session(cx);
+            this.wardrobe.release(cx);
+        })
+        .detach();
+        this.set_backend(backend, cx);
+        this
+    }
+
+    fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.back.push(self.page.clone());
+            self.forward.clear();
+            self.show_page(page, cx);
+        }
+    }
+
+    fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page != Page::SignIn {
+            self.cancel_sign_in(cx);
+        }
+        self.session.notice = None;
+        if let Some(index) = self
+            .session
+            .profiles()
+            .iter()
+            .position(|account| matches!(&page, Page::Profile(id) if *id == account.id))
+        {
+            self.session.scroll.scroll_to_item(index);
+        }
+        self.page = page;
+        cx.notify();
+    }
+
+    fn navigate_history(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.session.can_navigate() {
+            return;
+        }
+        let (from, to) = if forward {
+            (&mut self.forward, &mut self.back)
+        } else {
+            (&mut self.back, &mut self.forward)
+        };
+        if let Some(page) = from.pop() {
+            to.push(self.page.clone());
+            self.show_page(page, cx);
+            window.focus(&self.focus, cx);
         }
     }
 }
@@ -86,6 +163,7 @@ impl Render for AccountsWindow {
         theme::sync_background(window, &mut self.background);
         div()
             .size_full()
+            .flex()
             .track_focus(&self.focus)
             .key_context("AuxiliaryWindow")
             .bg(theme::color("window.settingsBackground"))
@@ -94,6 +172,17 @@ impl Render for AccountsWindow {
             .when_some(theme::font_family(), |root, font| root.font_family(font))
             .on_action(cx.listener(|_, _: &super::CloseTab, w, _| w.remove_window()))
             .on_action(cx.listener(|_, _: &CloseAuxiliaryWindow, w, _| w.remove_window()))
-            .child(self.demo_appearance(window, cx))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.platform {
+                    match event.keystroke.key.as_str() {
+                        "[" => this.navigate_history(false, window, cx),
+                        "]" => this.navigate_history(true, window, cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }
+            }))
+            .child(self.account_sidebar(cx))
+            .child(self.account_content(window, cx))
     }
 }

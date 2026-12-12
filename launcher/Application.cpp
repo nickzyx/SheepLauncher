@@ -228,6 +228,13 @@ namespace {
 /** This is used so that we can output to the log file in addition to the CLI. */
 void appDebugOutput(QtMsgType type, const QMessageLogContext& context, const QString& msg)
 {
+    // Never write OAuth payloads into the backend log, even under QT_LOGGING_RULES.
+    if (APPLICATION->isHeadless()) {
+        const auto category = QByteArrayView(context.category);
+        if (category == "launcher.auth.credentials" || category.startsWith("qt.networkauth") ||
+            category.startsWith("qt.network.") || (category.startsWith("launcher.task.net") && msg.contains("Response from server:")))
+            return;
+    }
     static std::mutex s_loggerMutex;
     const std::lock_guard<std::mutex> lock(s_loggerMutex);  // synchronized, QFile logFile is not thread-safe
 

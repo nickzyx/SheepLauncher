@@ -12,9 +12,11 @@
 #include <limits>
 #include <utility>
 
+#include "Application.h"
 #include "LaunchController.h"
 #include "launch/LaunchTask.h"
 #include "minecraft/MinecraftInstance.h"
+#include "minecraft/auth/AccountList.h"
 
 namespace Sheep {
 
@@ -31,10 +33,32 @@ QString LaunchSession::start()
         return tr("The requested Minecraft instance is unavailable or already running.");
     }
 
-    QString username = m_options.value("username").toString("SheepDemo");
-    static const QRegularExpression usernamePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
-    if ((m_options.contains("username") && !m_options.value("username").isString()) || !usernamePattern.match(username).hasMatch()) {
-        return tr("The demo username must contain one to sixteen letters, digits, or underscores.");
+    const auto* accounts = APPLICATION->accounts();
+    const auto account = accounts ? accounts->defaultAccount() : nullptr;
+    const auto activeId = account ? account->profileId().toLower() : QString();
+    const auto requestedId = m_options.value("accountId");
+    if (!requestedId.isUndefined() && !requestedId.isString()) {
+        return tr("accountId must be a string.");
+    }
+    if (!requestedId.isUndefined() && requestedId.toString() != activeId) {
+        return tr("The active Minecraft account has changed. Choose the account again and retry.");
+    }
+
+    QString demoUsername;
+    if (account) {
+        static const QRegularExpression profileIdPattern(QStringLiteral("\\A[0-9a-f]{32}\\z"));
+        if (account->accountType() != AccountType::MSA || !profileIdPattern.match(activeId).hasMatch() || activeId == QString(32, '0')) {
+            return tr("The active account has no valid Microsoft Minecraft profile. Sign in again and retry.");
+        }
+        if (m_options.contains("username")) {
+            return tr("The active Microsoft account supplies the Minecraft username.");
+        }
+    } else {
+        demoUsername = m_options.value("username").toString("SheepDemo");
+        static const QRegularExpression usernamePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
+        if ((m_options.contains("username") && !m_options.value("username").isString()) || !usernamePattern.match(demoUsername).hasMatch()) {
+            return tr("The demo username must contain one to sixteen letters, digits, or underscores.");
+        }
     }
 
     MinecraftLaunchOptions options;
@@ -121,11 +145,14 @@ QString LaunchSession::start()
     m_controller = new LaunchController;
     m_controller->setParent(this);
     m_controller->setInstance(m_instance);
-    m_controller->setLaunchMode(LaunchMode::Demo);
-    m_controller->setOfflineName(username);
+    m_controller->setHeadlessAccount(account);
+    m_controller->setOfflineName(demoUsername);
     m_controller->setLaunchOptions(std::move(options));
     m_controller->setTargetToJoin(std::move(quickPlay));
     connect(m_controller, &LaunchController::launchTaskCreated, this, &LaunchSession::observeLaunch);
+    connect(m_controller, &Task::status, this, [this](const QString& status) {
+        emit launchEvent({{"type", "progress"}, {"message", status}, {"current", 0}, {"total", -1}});
+    });
     connect(m_controller, &Task::finished, this, [this] {
         finish(m_controller->failReason());
     });
@@ -196,8 +223,8 @@ void LaunchSession::observeLaunch(LaunchTask* launch)
     connect(launch, &LaunchTask::processStarted, this, [this](qint64 pid) {
         emit launchEvent({{"type", "started"}, {"pid", pid}});
     });
-    connect(launch, &LaunchTask::logMessage, this, [this](const QString& line, MessageLevel level) {
-        emit launchEvent({{"type", "log"}, {"message", line}, {"level", level.toString()}});
+    connect(launch, &LaunchTask::logMessage, this, [this, launch](const QString& line, MessageLevel level) {
+        emit launchEvent({{"type", "log"}, {"message", launch->censorPrivateInfo(line)}, {"level", level.toString()}});
     });
     emit launchEvent({{"type", "progress"}, {"message", tr("Preparing Minecraft")}, {"current", 0}, {"total", -1}});
 }
@@ -205,13 +232,19 @@ void LaunchSession::observeLaunch(LaunchTask* launch)
 void LaunchSession::observeStep(Task* step)
 {
     const auto report = [this, step] {
+        if (!m_launch || m_finished) {
+            return;
+        }
         auto status = step->getStatus();
         const auto details = step->getDetails();
         if (!details.isEmpty()) {
             status += status.isEmpty() ? details : QStringLiteral("\n") + details;
         }
         if (!status.isEmpty()) {
-            emit launchEvent({{"type", "progress"}, {"message", status}, {"current", step->getProgress()}, {"total", step->getTotalProgress()}});
+            emit launchEvent({{"type", "progress"},
+                              {"message", m_launch->censorPrivateInfo(status)},
+                              {"current", step->getProgress()},
+                              {"total", step->getTotalProgress()}});
         }
     };
     connect(step, &Task::status, this, report);
@@ -225,8 +258,8 @@ void LaunchSession::requestConfirmation(const QString& title, const QString& mes
     m_promptReply = std::move(reply);
     emit launchEvent({{"type", "prompt"},
                 {"promptId", m_promptId},
-                {"title", title},
-                {"message", message},
+                {"title", m_launch->censorPrivateInfo(title)},
+                {"message", m_launch->censorPrivateInfo(message)},
                 {"choices", QJsonArray{"continue", "cancel"}}});
 }
 

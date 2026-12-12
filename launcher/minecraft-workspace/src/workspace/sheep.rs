@@ -20,6 +20,9 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Connection {
     backend: Option<Arc<Backend>>,
+    profiles: Vec<backend::Account>,
+    active_id: String,
+    account_error: Option<String>,
     connecting: bool,
     agent: Option<tempfile::TempDir>,
     next_launch: u64,
@@ -106,12 +109,19 @@ impl Workspace {
                 }
             };
             let backend = Arc::new(backend);
+            // Resolve the persisted profile before discovery can start a launch.
+            let accounts = backend.accounts("accounts.list", json!({})).await;
             if workspace
                 .update(cx, |workspace, cx| {
                     crate::macos::set_backend_pid(Some(pid));
                     workspace.sheep.connecting = false;
                     workspace.sheep.backend = Some(backend.clone());
+                    match accounts {
+                        Ok(accounts) => workspace.set_accounts(accounts, cx),
+                        Err(error) => workspace.sheep.account_error = Some(error),
+                    }
                     workspace.discover_sheep(cx);
+                    cx.notify();
                 })
                 .is_err()
             {
@@ -135,6 +145,40 @@ impl Workspace {
 
     pub(super) fn sheep_backend(&self) -> Option<&Arc<Backend>> {
         self.sheep.backend.as_ref()
+    }
+
+    pub(super) fn set_accounts(&mut self, mut accounts: backend::Accounts, cx: &mut Context<Self>) {
+        // Preserve avatar textures across device-code polls. Keep temporary codes in
+        // the sign-in window only, even when it closes while approval is in flight.
+        for profile in &mut accounts.accounts {
+            if let Some(old) = self.sheep.profiles.iter().find(|p| p.id == profile.id) {
+                profile.reuse_face(old);
+            }
+        }
+        self.sheep.account_error = None;
+        self.sheep.active_id = accounts.active_id;
+        self.sheep.profiles = accounts.accounts;
+        cx.notify();
+    }
+
+    pub(super) fn profiles(&self) -> &[backend::Account] {
+        &self.sheep.profiles
+    }
+
+    pub(super) fn active_account(&self) -> Option<&backend::Account> {
+        self.profiles()
+            .iter()
+            .find(|p| p.id == self.sheep.active_id)
+    }
+
+    pub(super) fn account_label(&self) -> String {
+        if self.sheep.account_error.is_some() {
+            "Accounts unavailable · Open Accounts for details".into()
+        } else if let Some(account) = self.active_account() {
+            format!("Prism backend · {}", account.name)
+        } else {
+            "Prism backend · Minecraft demo mode".into()
+        }
     }
 
     pub(super) fn discover_sheep(&mut self, cx: &mut Context<Self>) {
@@ -419,6 +463,10 @@ impl Workspace {
             self.finish_start(key, Err("The Sheep backend is unavailable.".into()), cx);
             return;
         };
+        if let Some(error) = state.account_error.clone() {
+            self.finish_start(key, Err(error), cx);
+            return;
+        }
         let agent = match state.window_agent() {
             Ok(agent) => agent,
             Err(error) => {
@@ -432,6 +480,7 @@ impl Workspace {
             .unwrap_or_default();
         launch::console::set_limits(key, &console_defaults);
         let mut parameters = backend::launch_parameters(launch_id, instance, tab, &agent);
+        parameters["accountId"] = json!(self.active_account().map_or("", |a| a.id.as_str()));
         if let Some(target) = target {
             let (kind, value) = match target {
                 super::QuickPlay::World(name) => ("world", name),
@@ -464,6 +513,9 @@ impl Workspace {
                 crate::macos::set_backend_pid(None);
                 let state = &mut self.sheep;
                 state.backend = None;
+                state.profiles.clear();
+                state.active_id.clear();
+                state.account_error = None;
                 state.discovery += 1;
                 self.instances.clear();
                 self.groups.clear();

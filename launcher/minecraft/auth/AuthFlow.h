@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <QImage>
 #include <QList>
 #include <QObject>
@@ -42,5 +44,7 @@ class AuthFlow : public Task {
     AccountTaskState m_taskState = AccountTaskState::STATE_CREATED;
     QList<AuthStep::Ptr> m_steps;
     AuthStep::Ptr m_currentStep;
+    std::optional<AccountData> m_stagedRefresh;
     AccountData* m_data = nullptr;
+    AccountData* m_account = nullptr;
 };

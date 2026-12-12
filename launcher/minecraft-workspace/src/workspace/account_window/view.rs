@@ -1,0 +1,543 @@
+use gpui::{
+    ClickEvent, Context, Div, ElementId, FontWeight, MouseButton, PromptLevel, Role, SharedString,
+    Stateful, Window, div, img, prelude::*, px,
+};
+
+use super::{
+    AccountsWindow, Page,
+    chrome::{self, Symbol, tool},
+    session::Notice,
+};
+use crate::{
+    backend::Account,
+    icons::{glyph, icon},
+    macos,
+    workspace::{
+        editor::{button, history_buttons},
+        preferences::translate,
+        scrollbar::with_scrollbar,
+        theme::{self, color},
+    },
+};
+
+impl AccountsWindow {
+    pub(super) fn account_sidebar(&self, cx: &Context<Self>) -> Div {
+        let hover_fill = color("controls.rowHover").opacity(0.62);
+        let list = div()
+            .id("account-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(5.))
+            .overflow_y_scroll()
+            .track_scroll(&self.session.scroll)
+            .px(px(6.))
+            .children(self.session.profiles().iter().map(|profile| {
+                let status = profile_status(profile);
+                self.sidebar_row(
+                    Page::Profile(profile.id.clone()),
+                    profile.name.clone().into(),
+                    status,
+                    avatar(profile),
+                    profile.id == self.session.active_id(),
+                    cx,
+                )
+            }))
+            .child(self.sidebar_row(
+                Page::Demo,
+                translate("Demo Mode"),
+                "No account",
+                icon("minecraft").size(px(36.)).flex_none(),
+                self.session.accounts.is_some() && self.session.active_id().is_empty(),
+                cx,
+            ));
+        let add_label = translate("Add Account");
+        let add_enabled = self.session.can_sign_in();
+        theme::settings_sidebar()
+            .child(
+                div()
+                    .h(px(45.))
+                    .flex_none()
+                    .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
+            )
+            .child(with_scrollbar(
+                "accounts-scroll",
+                &self.session.scroll,
+                list,
+            ))
+            .child(
+                div()
+                    .mx(px(10.))
+                    .pb(px(22.))
+                    .pt(px(4.))
+                    .flex_none()
+                    .border_t_1()
+                    .border_color(color("window.border"))
+                    .child(
+                        div()
+                            .id("add-account")
+                            .role(Role::Button)
+                            .aria_label(add_label.clone())
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .h(px(36.))
+                            .px(px(11.))
+                            .rounded(px(7.))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .when(add_enabled, |add| {
+                                let view = cx.weak_entity();
+                                add.focusable()
+                                    .tab_stop(true)
+                                    .cursor_pointer()
+                                    .hover(move |add| add.bg(hover_fill))
+                                    .focus_visible(|add| add.border_color(color("window.accent")))
+                                    .on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx)))
+                                    .on_a11y_action(
+                                        gpui::AccessibleAction::Click,
+                                        move |_, _, cx| {
+                                            let _ =
+                                                view.update(cx, |this, cx| this.start_sign_in(cx));
+                                        },
+                                    )
+                            })
+                            .when(!add_enabled, |add| add.opacity(0.48))
+                            .child(
+                                glyph("add-account", color("controls.text").into()).size(px(14.)),
+                            )
+                            .child(add_label),
+                    ),
+            )
+    }
+
+    fn sidebar_row(
+        &self,
+        page: Page,
+        name: SharedString,
+        status: &str,
+        avatar: Div,
+        is_default: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let id = match &page {
+            Page::Profile(id) => (ElementId::from("account"), id.clone()).into(),
+            _ => ElementId::from("demo-account"),
+        };
+        let selected = self.page == page;
+        let description = if is_default {
+            format!("{}, {}", translate(status), translate("Default Account")).into()
+        } else {
+            translate(status)
+        };
+        let color_key = match status {
+            "Signed In" => "controls.signedIn",
+            "Expired" | "Sign In Required" => "window.warning",
+            _ => "window.mutedText",
+        };
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(name.clone())
+            .aria_description(description)
+            .tooltip(chrome::hint(name.clone()))
+            .aria_selected(selected)
+            .flex()
+            .flex_none()
+            .h(px(58.))
+            .items_center()
+            .gap(px(10.))
+            .pl(px(13.))
+            .pr(px(9.))
+            .rounded(px(9.))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(selected, |row| {
+                row.bg(
+                    theme::override_color("sidebar.selection").unwrap_or_else(|| {
+                        color("sidebar.background")
+                            .blend(color("controls.selectedRow").opacity(0.79))
+                    }),
+                )
+            })
+            .when(self.session.can_navigate(), |row| {
+                let view = cx.weak_entity();
+                let click_page = page.clone();
+                row.focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .when(!selected, |row| {
+                        row.hover(|row| row.bg(color("controls.rowHover").opacity(0.62)))
+                    })
+                    .focus_visible(|row| row.border_color(color("window.accent")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.session.can_navigate() {
+                            this.open_page(click_page.clone(), cx);
+                        }
+                    }))
+                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            if this.session.can_navigate() {
+                                this.open_page(page.clone(), cx);
+                            }
+                        });
+                    })
+            })
+            .child(avatar)
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(if name.chars().count() > 11 { 13. } else { 16. }))
+                            .line_height(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .size(px(9.))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .bg(color(color_key)),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_color(color("window.mutedText"))
+                                    .text_size(px(12.))
+                                    .line_height(px(15.))
+                                    .child(translate(status)),
+                            ),
+                    ),
+            )
+            .when(is_default, |row| {
+                row.child(
+                    glyph("check", color("window.accent").into())
+                        .size(px(17.))
+                        .flex_none(),
+                )
+            })
+    }
+
+    pub(super) fn account_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let selected = self.selected_profile().cloned();
+        let main = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .flex_1()
+            .ml(px(16.))
+            .mr(px(13.))
+            .pb(px(19.))
+            .child(self.header(cx))
+            .gap_3();
+        if self.session.sign_in.is_some() || self.page == Page::SignIn {
+            main.child(self.login_page(cx))
+        } else if let Some(profile) = selected {
+            main.when(
+                matches!(profile.status.as_deref(), Some("Expired" | "Sign In Required")),
+                |main| {
+                    let enabled = self.session.can_sign_in();
+                    main.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .pb_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_color(color("window.mutedText"))
+                                    .text_size(px(12.))
+                                    .child(translate(
+                                        "Your session expired. Refresh the account or sign in again.",
+                                    )),
+                            )
+                            .child(button("reauthenticate", "Sign In", enabled).when(enabled, |b| {
+                                b.on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx)))
+                            })),
+                    )
+                },
+            )
+            .child(self.appearance(Some(&profile), window, cx))
+        } else if self.page == Page::Demo {
+            main.child(self.appearance(None, window, cx))
+        } else {
+            main.child(self.login_page(cx))
+        }
+    }
+
+    fn selected_profile(&self) -> Option<&Account> {
+        let Page::Profile(id) = &self.page else {
+            return None;
+        };
+        self.session
+            .profiles()
+            .iter()
+            .find(|account| account.id == *id)
+    }
+
+    fn header(&self, cx: &Context<Self>) -> Div {
+        let notice: Option<(SharedString, bool)> = self
+            .session
+            .operation
+            .map(|op| (translate(op), false))
+            .or_else(|| match self.session.notice.as_ref() {
+                Some(Notice::Status(message)) => Some((translate(message), false)),
+                Some(Notice::Error(error)) => Some((error.clone().into(), true)),
+                None if self.session.backend.is_none() => {
+                    Some((translate("Account service unavailable."), true))
+                }
+                None => None,
+            });
+        let selected_id = self.selected_profile().map(|account| account.id.clone());
+        let has_options =
+            selected_id.is_some() || (self.page == Page::Demo && self.session.accounts.is_some());
+        let can_navigate = self.session.can_navigate();
+        let enabled = !self.session.busy && self.session.sign_in.is_none();
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .h(px(42.))
+            .flex_none()
+            .child(history_buttons(
+                can_navigate && !self.back.is_empty(),
+                can_navigate && !self.forward.is_empty(),
+                cx,
+                Self::navigate_history,
+            ))
+            .child(
+                div()
+                    .id("accounts-heading")
+                    .flex_none()
+                    .role(Role::Heading)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(15.))
+                    .child(translate("Accounts")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
+                    .when_some(notice, |area, (text, error)| {
+                        area.child(
+                            div()
+                                .id("accounts-status")
+                                .role(Role::Status)
+                                .aria_label(text.clone())
+                                .min_w_0()
+                                .truncate()
+                                .text_color(color(if error {
+                                    "window.danger"
+                                } else {
+                                    "window.accent"
+                                }))
+                                .text_size(px(12.))
+                                .tooltip(chrome::hint(text.clone()))
+                                .child(text),
+                        )
+                    }),
+            )
+            .when_some(selected_id, |row, id| {
+                row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            tool(
+                                "refresh-account",
+                                "Refresh Account",
+                                Symbol::Refresh,
+                                true,
+                                enabled,
+                            )
+                            .when(enabled, |b| {
+                                b.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.refresh_account(&id, cx);
+                                }))
+                            }),
+                        )
+                        .child(div().w(px(1.)).h(px(18.)).bg(color("window.border"))),
+                )
+            })
+            .when(has_options, |row| {
+                row.child(
+                    tool(
+                        "account-options",
+                        "Account Options",
+                        Symbol::More,
+                        false,
+                        enabled,
+                    )
+                    .when(enabled, |b| b.on_click(cx.listener(Self::account_options))),
+                )
+            })
+    }
+
+    fn account_options(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, profile_name, can_play) = match self.selected_profile() {
+            Some(profile) => (
+                profile.id.clone(),
+                Some(profile.name.clone()),
+                profile.owns_minecraft,
+            ),
+            None if self.page == Page::Demo => (String::new(), None, true),
+            None => return,
+        };
+        let checked = id == self.session.active_id();
+        let can_set_default = can_play && !checked;
+        let default = translate("Set Default");
+        let sign_out = translate("Sign Out…");
+        let mut items = vec![(default.as_ref(), can_set_default)];
+        if profile_name.is_some() {
+            items.extend([("", false), (sign_out.as_ref(), true)]);
+        }
+        let Some(menu) = macos::show_checked_context_menu(
+            window,
+            event.position(),
+            &items,
+            checked.then_some(0),
+        ) else {
+            return;
+        };
+        let page = self.page.clone();
+        cx.spawn_in(window, async move |view, cx| {
+            let Ok(choice) = menu.recv().await else {
+                return;
+            };
+            let _ = cx.update(|window, app| {
+                view.update(app, |this, cx| {
+                    if this.page != page || this.session.busy {
+                        return;
+                    }
+                    match choice {
+                        0 if can_set_default => this.select_account(&id, cx),
+                        2 if profile_name.is_some() => {
+                            if let Some(name) = profile_name {
+                                this.confirm_sign_out(id, &name, window, cx);
+                            }
+                        }
+                        _ => {}
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_sign_out(
+        &self,
+        id: String,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prompt = window.prompt(
+            PromptLevel::Warning,
+            &translate("Sign out of {name}?").replace("{name}", name),
+            Some(&translate(
+                "This removes the saved sign-in from this launcher.",
+            )),
+            &[translate("Cancel").as_ref(), translate("Sign Out").as_ref()],
+            cx,
+        );
+        cx.spawn(async move |view, cx| {
+            if prompt.await == Ok(1) {
+                let _ = view.update(cx, |this, cx| {
+                    if this.page == Page::Profile(id.clone()) {
+                        this.remove_account(&id, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+fn avatar(profile: &Account) -> Div {
+    profile
+        .face()
+        .map_or_else(
+            || icon("noaccount"),
+            |face| div().overflow_hidden().child(img(face).size_full()),
+        )
+        .size(px(36.))
+        .flex_none()
+        .rounded(px(4.))
+}
+
+fn profile_status(profile: &Account) -> &str {
+    match profile.status.as_deref() {
+        None | Some("Signed In") if !profile.owns_minecraft => "No Java Edition license",
+        Some(status) => status,
+        None => "Signed In",
+    }
+}
+
+pub(super) fn account_button(
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+    accent: bool,
+) -> gpui::Stateful<Div> {
+    let label = translate(label);
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .h(px(32.))
+        .px_3()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(color("window.border"))
+        .bg(color(if accent {
+            "window.accent"
+        } else {
+            "controls.button"
+        }))
+        .when(accent, |button| {
+            button.text_color(color("window.settingsBackground"))
+        })
+        .font_weight(FontWeight::MEDIUM)
+        .when(enabled, |button| {
+            button
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .hover(move |button| {
+                    button.bg(color(if accent {
+                        "window.accentText"
+                    } else {
+                        "controls.buttonHover"
+                    }))
+                })
+                .focus_visible(|button| button.border_color(color("controls.text")))
+        })
+        .when(!enabled, |button| button.opacity(0.45))
+        .child(label)
+}

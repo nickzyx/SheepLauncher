@@ -50,7 +50,7 @@ fn main() {
         "could not compile the Minecraft window agent"
     );
 
-    for framework in ["AppKit", "Carbon", "QuartzCore"] {
+    for framework in ["AppKit", "Carbon", "QuartzCore", "CoreImage"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

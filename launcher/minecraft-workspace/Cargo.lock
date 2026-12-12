@@ -2633,6 +2633,7 @@ name = "minecraft-workspace"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "base64",
  "block2 0.6.2",
  "cc",
  "gpui",

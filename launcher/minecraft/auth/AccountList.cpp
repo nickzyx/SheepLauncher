@@ -497,7 +497,7 @@ bool AccountList::loadV3(QJsonObject& root)
     return true;
 }
 
-bool AccountList::saveList()
+bool AccountList::saveList(bool replaceDirectory)
 {
     if (m_listFilePath.isEmpty()) {
         qCritical() << "Can't save Mojang account list. No file path given and no default set.";
@@ -511,6 +511,8 @@ bool AccountList::saveList()
     // make sure the file wasn't overwritten with a folder before (fixes a bug)
     QFileInfo finfo(m_listFilePath);
     if (finfo.isDir()) {
+        if (!replaceDirectory)
+            return false;
         QDir badDir(m_listFilePath);
         badDir.removeRecursively();
     }
@@ -552,8 +554,12 @@ bool AccountList::saveList()
     }
 
     // Write the JSON to the file.
-    file.write(doc.toJson());
-    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser | QFile::WriteUser);
+    const auto contents = doc.toJson();
+    if (file.write(contents) != contents.size() ||
+        !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser | QFile::WriteUser)) {
+        file.cancelWriting();
+        return false;
+    }
     if (file.commit()) {
         qDebug() << "Saved account list to" << m_listFilePath;
         return true;

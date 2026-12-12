@@ -46,7 +46,11 @@
 MSADeviceCodeStep::MSADeviceCodeStep(AccountData* data) : AuthStep(data)
 {
     m_clientId = APPLICATION->getMSAClientID();
-    connect(&m_expiration_timer, &QTimer::timeout, this, &MSADeviceCodeStep::abort);
+    connect(&m_expiration_timer, &QTimer::timeout, this, [this] {
+        abort();
+        if (APPLICATION->isHeadless())
+            emit finished(AccountTaskState::STATE_FAILED_HARD, tr("Microsoft sign-in code expired."));
+    });
     connect(&m_pool_timer, &QTimer::timeout, this, &MSADeviceCodeStep::authenticateUser);
 }
 
@@ -113,20 +117,23 @@ DeviceAuthorizationResponse parseDeviceAuthorizationResponse(const QByteArray& d
 
 void MSADeviceCodeStep::deviceAuthorizationFinished(QByteArray* response)
 {
+    if (m_is_aborted)
+        return;
     if (!m_request->wasSuccessful() || m_request->error() != QNetworkReply::NoError) {
-        qWarning() << "Device authorization failed:" << m_request->error() << m_request->errorString();
+        qWarning() << "Device authorization failed:" << m_request->error();
         emit finished(AccountTaskState::STATE_FAILED_HARD, tr("Device authorization failed: %1").arg(m_request->errorString()));
         return;
     }
 
     auto rsp = parseDeviceAuthorizationResponse(*response);
     if (!rsp.error.isEmpty() || !rsp.error_description.isEmpty()) {
-        qWarning() << "Device authorization failed:" << rsp.error;
+        qWarning() << "Microsoft rejected the device authorization request";
         emit finished(AccountTaskState::STATE_FAILED_HARD,
                       tr("Device authorization failed: %1").arg(rsp.error_description.isEmpty() ? rsp.error : rsp.error_description));
         return;
     }
-    if (rsp.device_code.isEmpty() || rsp.user_code.isEmpty() || rsp.verification_uri.isEmpty() || rsp.expires_in == 0) {
+    if (rsp.device_code.isEmpty() || rsp.user_code.isEmpty() || rsp.verification_uri.isEmpty() || rsp.expires_in <= 0 ||
+        rsp.expires_in > 3600 || rsp.interval < 0 || rsp.interval > 3600) {
         qWarning() << "Device authorization failed: required fields missing";
         emit finished(AccountTaskState::STATE_FAILED_HARD, tr("Device authorization failed: required fields missing"));
         return;
@@ -136,7 +143,7 @@ void MSADeviceCodeStep::deviceAuthorizationFinished(QByteArray* response)
     }
     m_device_code = rsp.device_code;
     emit authorizeWithBrowser(rsp.verification_uri, rsp.user_code, rsp.expires_in);
-    m_expiration_timer.setTimerType(Qt::VeryCoarseTimer);
+    m_expiration_timer.setTimerType(APPLICATION->isHeadless() ? Qt::PreciseTimer : Qt::VeryCoarseTimer);
     m_expiration_timer.setInterval(rsp.expires_in * 1000);
     m_expiration_timer.setSingleShot(true);
     m_expiration_timer.start();
@@ -147,12 +154,13 @@ void MSADeviceCodeStep::deviceAuthorizationFinished(QByteArray* response)
 
 void MSADeviceCodeStep::abort()
 {
+    m_is_aborted = true;
     m_expiration_timer.stop();
     m_pool_timer.stop();
-    if (m_request) {
+    if (m_task && m_task->isRunning())
+        m_task->abort();
+    else if (m_request && m_request->isRunning())
         m_request->abort();
-    }
-    m_is_aborted = true;
 }
 
 void MSADeviceCodeStep::startPoolTimer()
@@ -161,7 +169,8 @@ void MSADeviceCodeStep::startPoolTimer()
         return;
     }
     if (m_expiration_timer.remainingTime() < interval * 1000) {
-        perform();
+        if (!APPLICATION->isHeadless())
+            perform();
         return;
     }
 
@@ -223,6 +232,8 @@ AuthenticationResponse parseAuthenticationResponse(const QByteArray& data)
 
 void MSADeviceCodeStep::authenticationFinished(QByteArray* response)
 {
+    if (m_is_aborted)
+        return;
     if (m_request->error() == QNetworkReply::TimeoutError) {
         // rfc8628#section-3.5
         // "On encountering a connection timeout, clients MUST unilaterally
@@ -251,7 +262,7 @@ void MSADeviceCodeStep::authenticationFinished(QByteArray* response)
         return;
     }
     if (!rsp.error.isEmpty() || !rsp.error_description.isEmpty()) {
-        qWarning() << "Device Access failed:" << rsp.error;
+        qWarning() << "Microsoft rejected the device sign-in attempt";
         emit finished(AccountTaskState::STATE_FAILED_HARD,
                       tr("Device Access failed: %1").arg(rsp.error_description.isEmpty() ? rsp.error : rsp.error_description));
         return;

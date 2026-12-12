@@ -86,7 +86,7 @@ class CustomOAuthOobReplyHandler : public QOAuthOobReplyHandler {
    protected:
     void networkReplyFinished(QNetworkReply* reply) override
     {
-        if (reply->error() != QNetworkReply::NoError) {
+        if (!APPLICATION->isHeadless() && reply->error() != QNetworkReply::NoError) {
             qWarning() << "OAuth2 request failed:" << reply->readAll();
         }
 
@@ -103,7 +103,7 @@ class LoggingOAuthHttpServerReplyHandler final : public QOAuthHttpServerReplyHan
    protected:
     void networkReplyFinished(QNetworkReply* reply) override
     {
-        if (reply->error() != QNetworkReply::NoError) {
+        if (!APPLICATION->isHeadless() && reply->error() != QNetworkReply::NoError) {
             qWarning() << "OAuth2 request failed:" << reply->readAll();
         }
 
@@ -166,7 +166,8 @@ MSAStep::MSAStep(AccountData* data, bool silent) : AuthStep(data), m_silent(sile
     });
     connect(&m_oauth2, &QOAuth2AuthorizationCodeFlow::error, this,
             [this](const QString& error, const QString& errorDescription, const QUrl& uri) {
-                qWarning() << "Failed to login because" << error << errorDescription;
+                if (!APPLICATION->isHeadless())
+                    qWarning() << "Failed to login because" << error << errorDescription;
                 emit finished(AccountTaskState::STATE_FAILED_HARD, errorDescription);
             });
 

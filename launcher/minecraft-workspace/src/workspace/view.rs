@@ -825,7 +825,7 @@ impl Workspace {
                 div()
                     .text_sm()
                     .text_color(color("window.mutedText"))
-                    .child("Prism backend · Minecraft demo mode"),
+                    .child(self.account_label()),
             )
             .when_some(self.global_play_time.as_ref(), |library, duration| {
                 library.child(

@@ -51,7 +51,12 @@ void EntitlementsStep::onRequestDone(QByteArray* response)
 
     // TODO: check presence of same entitlementsRequestId?
     // TODO: validate JWTs?
-    Parsers::parseMinecraftEntitlements(*response, m_data->minecraftEntitlement);
+    const bool parsed = Parsers::parseMinecraftEntitlements(*response, m_data->minecraftEntitlement);
+    if (APPLICATION->isHeadless() && (!m_request->wasSuccessful() || m_request->error() != QNetworkReply::NoError || !parsed)) {
+        m_data->minecraftEntitlement = {};
+        emit finished(AccountTaskState::STATE_FAILED_SOFT, tr("Could not verify Minecraft ownership."));
+        return;
+    }
 
     emit finished(AccountTaskState::STATE_WORKING, tr("Got entitlements"));
 }

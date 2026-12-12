@@ -8,6 +8,7 @@ const HEIGHT: u32 = 192;
 const SCALE: f32 = 5.5;
 const ELEVATION: f32 = 0.15;
 const ORBIT_SCALE: f32 = 5.05;
+pub(super) const MAX_SKIN_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Orbit {
@@ -17,6 +18,7 @@ pub(super) struct Orbit {
 
 impl Orbit {
     pub(super) const FRONT: Self = Self::at_yaw(-0.42);
+    pub(super) const BACK: Self = Self::at_yaw(std::f32::consts::PI);
 
     const fn at_yaw(yaw: f32) -> Self {
         Self {
@@ -80,6 +82,7 @@ impl Quality {
 pub(super) fn inspector(
     skin: &[u8],
     slim: bool,
+    cape: Option<&[u8]>,
     orbit: Orbit,
     dragging: bool,
 ) -> Option<Arc<RenderImage>> {
@@ -93,6 +96,7 @@ pub(super) fn inspector(
     render_at(
         skin,
         slim,
+        cape,
         Orbit {
             yaw: snap(orbit.yaw),
             pitch: snap(orbit.pitch),
@@ -101,24 +105,41 @@ pub(super) fn inspector(
     )
 }
 
-pub(super) fn render(skin: &[u8], slim: bool, yaw: f32) -> Option<Arc<RenderImage>> {
+pub(super) fn render(
+    skin: &[u8],
+    slim: bool,
+    cape: Option<&[u8]>,
+    yaw: f32,
+) -> Option<Arc<RenderImage>> {
     render_at(
         skin,
         slim,
+        cape,
         Orbit::at_yaw(yaw.rem_euclid(TAU)),
         Quality::Thumbnail,
     )
 }
 
-fn render_at(skin: &[u8], slim: bool, orbit: Orbit, quality: Quality) -> Option<Arc<RenderImage>> {
-    if !orbit.yaw.is_finite() || !orbit.pitch.is_finite() || skin.len() > 256 * 1024 {
+fn render_at(
+    skin: &[u8],
+    slim: bool,
+    cape: Option<&[u8]>,
+    orbit: Orbit,
+    quality: Quality,
+) -> Option<Arc<RenderImage>> {
+    if !orbit.yaw.is_finite()
+        || !orbit.pitch.is_finite()
+        || skin.len() > MAX_SKIN_BYTES
+        || cape.is_some_and(|data| data.len() > MAX_SKIN_BYTES)
+    {
         return None;
     }
     if matches!(quality, Quality::Still) {
         // The caller already retains this frame. Keep large, one-off final renders out of the
         // per-thread thumbnail cache because different background jobs can run on different workers.
         let skin = decode_skin(skin)?;
-        return Some(render_image(&skin, slim, orbit, quality));
+        let cape = cape.and_then(decode_cape);
+        return Some(render_image(&skin, slim, cape.as_ref(), orbit, quality));
     }
 
     // Keep separate slots for fixed thumbnails and interactive frames.
@@ -126,27 +147,31 @@ fn render_at(skin: &[u8], slim: bool, orbit: Orbit, quality: Quality) -> Option<
         static CACHE: RefCell<VecDeque<CachedPreview>> = const { RefCell::new(VecDeque::new()) };
     }
     CACHE.with_borrow_mut(|cache| {
-        let index = cache
-            .iter()
-            .position(|entry| entry.skin_bytes == skin && entry.slim == slim);
+        let index = cache.iter().position(|entry| {
+            entry.skin_bytes == skin && entry.cape_bytes.as_deref() == cape && entry.slim == slim
+        });
         let mut entry = match index {
             Some(index) => cache.remove(index)?,
             None => CachedPreview {
                 skin_bytes: skin.to_vec(),
+                cape_bytes: cape.map(<[u8]>::to_vec),
                 slim,
                 skin: decode_skin(skin)?,
+                cape: cape.and_then(decode_cape),
                 frames: Default::default(),
             },
         };
         let slot = match quality {
-            Quality::Thumbnail => 0,
-            Quality::Drag => 1,
+            Quality::Thumbnail if orbit.yaw == 0. => 0,
+            Quality::Thumbnail if orbit.yaw == std::f32::consts::PI => 1,
+            Quality::Thumbnail => 2,
+            Quality::Drag => 3,
             Quality::Still => unreachable!(),
         };
         let image = match &entry.frames[slot] {
             Some((angle, image)) if *angle == orbit => image.clone(),
             _ => {
-                let image = render_image(&entry.skin, slim, orbit, quality);
+                let image = render_image(&entry.skin, slim, entry.cape.as_ref(), orbit, quality);
                 entry.frames[slot] = Some((orbit, image.clone()));
                 image
             }
@@ -159,13 +184,21 @@ fn render_at(skin: &[u8], slim: bool, orbit: Orbit, quality: Quality) -> Option<
 
 struct CachedPreview {
     skin_bytes: Vec<u8>,
+    cape_bytes: Option<Vec<u8>>,
     slim: bool,
     skin: RgbaImage,
-    frames: [Option<(Orbit, Arc<RenderImage>)>; 2],
+    cape: Option<RgbaImage>,
+    frames: [Option<(Orbit, Arc<RenderImage>)>; 4],
 }
 
-fn render_image(skin: &RgbaImage, slim: bool, orbit: Orbit, quality: Quality) -> Arc<RenderImage> {
-    let mut pixels = draw_at(skin, slim, orbit, quality);
+fn render_image(
+    skin: &RgbaImage,
+    slim: bool,
+    cape: Option<&RgbaImage>,
+    orbit: Orbit,
+    quality: Quality,
+) -> Arc<RenderImage> {
+    let mut pixels = draw_at(skin, slim, cape, orbit, quality);
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2); // GPUI expects BGRA.
     }
@@ -173,12 +206,45 @@ fn render_image(skin: &RgbaImage, slim: bool, orbit: Orbit, quality: Quality) ->
 }
 
 fn decode_skin(png: &[u8]) -> Option<RgbaImage> {
+    decode(png, |w, h| w == 64 && matches!(h, 32 | 64))
+}
+
+pub(super) fn valid_skin(png: &[u8]) -> bool {
+    png.len() <= MAX_SKIN_BYTES && decode_skin(png).is_some()
+}
+
+pub(super) fn valid_cape(png: &[u8]) -> bool {
+    png.len() <= MAX_SKIN_BYTES && decode_cape(png).is_some()
+}
+
+fn decode_cape(png: &[u8]) -> Option<RgbaImage> {
+    decode(png, |w, h| {
+        w <= 256 && h <= 256 && cape_scale(w, h).is_some()
+    })
+}
+
+fn decode(png: &[u8], valid_size: impl FnOnce(u32, u32) -> bool) -> Option<RgbaImage> {
     let decoder = PngDecoder::new(Cursor::new(png)).ok()?;
     let (width, height) = decoder.dimensions();
-    if width != 64 || !matches!(height, 32 | 64) {
+    if !valid_size(width, height) {
         return None;
     }
     Some(DynamicImage::from_decoder(decoder).ok()?.into_rgba8())
+}
+
+fn cape_scale(width: u32, height: u32) -> Option<u32> {
+    // Exact padded and cropped atlases retain their full resolution. Keep support for capes
+    // that include additional padding beyond the usual bounds.
+    let scale = if width == 2 * height && height.is_multiple_of(32) {
+        height / 32
+    } else if height.is_multiple_of(17) && width >= 22 * (height / 17) {
+        height / 17
+    } else if width >= 44 && height >= 34 {
+        2
+    } else {
+        1
+    };
+    (width >= 22 * scale && height >= 17 * scale).then_some(scale)
 }
 
 #[derive(Clone, Copy)]
@@ -225,6 +291,16 @@ impl Face {
             Self::Bottom => [0.0, 1.0, 0.0],
         }
     }
+
+    fn opposite(self) -> Self {
+        match self {
+            Self::Right => Self::Left,
+            Self::Left => Self::Right,
+            Self::Front => Self::Back,
+            Self::Back => Self::Front,
+            face => face,
+        }
+    }
 }
 
 struct Cuboid {
@@ -258,6 +334,7 @@ impl Cuboid {
         &self,
         image: &RgbaImage,
         camera: &Camera,
+        cape: Option<u32>,
         overlay_key: Option<Rgba<u8>>,
         raster: &mut Raster,
     ) {
@@ -266,6 +343,22 @@ impl Cuboid {
         let [l, r] = [x - self.inflation, x + width as f32 + self.inflation];
         let [t, b] = [y - self.inflation, y + height as f32 + self.inflation];
         let [rear, front] = [z - self.inflation, z + depth as f32 + self.inflation];
+        let is_cape = cape.is_some();
+        let texture_scale = cape.unwrap_or(1);
+        let opaque = !is_cape && self.inflation == 0.0;
+        let (tilt_sin, tilt_cos) = if is_cape {
+            0.14_f32.sin_cos()
+        } else {
+            (0., 1.)
+        };
+        let tilt =
+            |[x, y, z]: [f32; 3]| [x, y * tilt_cos + z * tilt_sin, z * tilt_cos - y * tilt_sin];
+        // Pivot the cape at its shoulder attachment, leaving the hem behind the torso.
+        let pose = |[x, py, pz]: [f32; 3]| {
+            let [x, dy, dz] = tilt([x, py - y, pz - front]);
+            [x, y + dy, front + dz]
+        };
+
         // Each face is described by the world positions of its UV origin, right and lower corners.
         for (face, origin, right, lower) in [
             (Face::Right, [l, t, rear], [l, t, front], [l, b, rear]),
@@ -275,18 +368,27 @@ impl Cuboid {
             (Face::Top, [l, t, rear], [r, t, rear], [l, t, front]),
             (Face::Bottom, [l, b, front], [r, b, front], [l, b, rear]),
         ] {
-            let [nx, ny, nz] = camera.rotate(face.normal());
+            let [nx, ny, nz] = camera.rotate(tilt(face.normal()));
             if nz <= 0.0001 {
                 continue;
             }
-            let texture_face = if self.mirrored { face.mirrored() } else { face };
-            let texture = texture_face.texture(self.texture, self.size);
-            let face_rotated = [origin, right, lower].map(|point| camera.project(point));
+            let texture_face = if is_cape {
+                face.opposite()
+            } else if self.mirrored {
+                face.mirrored()
+            } else {
+                face
+            };
+            let texture = texture_face
+                .texture(self.texture, self.size)
+                .map(|value| value * texture_scale);
+            let face_rotated = [origin, right, lower].map(|point| camera.project(pose(point)));
             let material = Material {
                 texture,
                 image,
-                flip_x: self.mirrored,
-                opaque: self.inflation == 0.0,
+                flip_x: self.mirrored || (is_cape && matches!(face, Face::Top | Face::Bottom)),
+                flip_y: is_cape && matches!(face, Face::Top | Face::Bottom),
+                opaque,
                 background: overlay_key,
                 light: camera.light([nx, ny, nz]),
             };
@@ -346,6 +448,7 @@ struct Material<'a> {
     texture: [u32; 4],
     image: &'a RgbaImage,
     flip_x: bool,
+    flip_y: bool,
     opaque: bool,
     background: Option<Rgba<u8>>,
     light: f32,
@@ -408,9 +511,10 @@ impl Raster {
                 let index = start + x as usize;
                 if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) && depth > self.depth[index] {
                     let column = if material.flip_x { 1.0 - u } else { u };
+                    let row = if material.flip_y { 1.0 - v } else { v };
                     let mut pixel = *material.image.get_pixel(
                         tex_x + ((column * width as f32) as u32).min(width - 1),
-                        tex_y + ((v * height as f32) as u32).min(height - 1),
+                        tex_y + ((row * height as f32) as u32).min(height - 1),
                     );
                     if material.opaque {
                         pixel[3] = 255;
@@ -483,7 +587,13 @@ impl Raster {
     }
 }
 
-fn draw_at(skin: &RgbaImage, slim: bool, orbit: Orbit, quality: Quality) -> RgbaImage {
+fn draw_at(
+    skin: &RgbaImage,
+    slim: bool,
+    cape: Option<&RgbaImage>,
+    orbit: Orbit,
+    quality: Quality,
+) -> RgbaImage {
     let modern = skin.height() == 64;
     let arm = if slim { 3 } else { 4 };
     let head = Cuboid::new([-4.0, 0.0, -4.0], [8, 8, 8], [0, 0]);
@@ -502,12 +612,23 @@ fn draw_at(skin: &RgbaImage, slim: bool, orbit: Orbit, quality: Quality) -> Rgba
     let camera = Camera::new(orbit, quality.scale());
     let mut raster = Raster::new(quality.density());
     for part in [&head, &torso, &right_arm, &left_arm, &right_leg, &left_leg] {
-        part.paint(skin, &camera, None, &mut raster);
+        part.paint(skin, &camera, None, None, &mut raster);
+    }
+    if let Some(cape) = cape
+        && let Some(scale) = cape_scale(cape.width(), cape.height())
+    {
+        Cuboid::new([-5.0, 8.0, -3.35], [10, 16, 1], [0, 0]).paint(
+            cape,
+            &camera,
+            Some(scale),
+            None,
+            &mut raster,
+        );
     }
     let legacy_key =
         (!modern && skin.pixels().all(|pixel| pixel[3] == 255)).then(|| *skin.get_pixel(0, 0));
     head.layer([32, 0], 0.5)
-        .paint(skin, &camera, legacy_key, &mut raster);
+        .paint(skin, &camera, None, legacy_key, &mut raster);
     if modern {
         for layer in [
             torso.layer([16, 32], 0.25),
@@ -516,7 +637,7 @@ fn draw_at(skin: &RgbaImage, slim: bool, orbit: Orbit, quality: Quality) -> Rgba
             right_leg.layer([0, 32], 0.27),
             left_leg.layer([0, 48], 0.265),
         ] {
-            layer.paint(skin, &camera, None, &mut raster);
+            layer.paint(skin, &camera, None, None, &mut raster);
         }
     }
     raster.finish(quality.samples())

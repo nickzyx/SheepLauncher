@@ -98,7 +98,7 @@ class AccountList : public QAbstractListModel {
 
     bool loadList();
     bool loadV3(QJsonObject& root);
-    bool saveList();
+    bool saveList(bool replaceDirectory = true);
 
     MinecraftAccountPtr defaultAccount() const;
     void setDefaultAccount(MinecraftAccountPtr profileId);
