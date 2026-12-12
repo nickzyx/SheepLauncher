@@ -55,6 +55,8 @@ struct Session {
     id: String,
     key: PathBuf,
     name: String,
+    // A later account switch must not change the player shown for this JVM.
+    player_face: Option<std::sync::Arc<gpui::RenderImage>>,
     game: Option<RunningGame>,
     backend_id: String,
     progress: Option<String>,
@@ -760,13 +762,14 @@ impl Workspace {
     }
 
     fn launch(&mut self, id: &str, viewport: Size<Pixels>, cx: &mut Context<Self>) {
-        self.launch_target(id, None, viewport, cx);
+        self.launch_target(id, None, None, viewport, cx);
     }
 
     fn launch_target(
         &mut self,
         id: &str,
         target: Option<QuickPlay>,
+        source_pane: Option<u64>,
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) {
@@ -786,7 +789,7 @@ impl Workspace {
         let key = instance.path.clone();
         let game_tab = Tab::Game(key.clone());
         if let Some(session) = self.sessions.iter_mut().find(|session| session.key == key) {
-            if let Some(library) = self.tabs.open_game(game_tab)
+            if let Some(library) = self.tabs.open_game(game_tab, source_pane)
                 && session.game.is_none()
             {
                 session.replaced_tab = Some(library);
@@ -832,11 +835,12 @@ impl Workspace {
         let console = ConsoleBehavior::load(&launcher, instance);
         let backend_id = self.sheep.next_launch();
         self.launcher_error = None;
-        let replaced_tab = self.tabs.open_game(game_tab.clone());
+        let replaced_tab = self.tabs.open_game(game_tab, source_pane);
         self.sessions.push(Session {
             id: id.clone(),
             key: key.clone(),
             name,
+            player_face: self.active_account().and_then(|account| account.face()),
             game: None,
             backend_id: backend_id.clone(),
             progress: None,

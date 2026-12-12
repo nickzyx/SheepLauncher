@@ -546,8 +546,10 @@ impl Workspace {
 
 pub(super) fn game_size(rect: PaneRect, [w, h]: [f32; 2]) -> [f32; 2] {
     [
-        (w * rect.width - 2. * BORDER).max(1.),
-        (h * rect.height - 2. * BORDER - HEADER_HEIGHT).max(1.),
+        (w * rect.width - 2. * BORDER).round().max(1.),
+        (h * rect.height - 2. * BORDER - HEADER_HEIGHT)
+            .round()
+            .max(1.),
     ]
 }
 
@@ -680,6 +682,28 @@ mod tests {
         assert_eq!(horizontal.height * h, 10.);
         assert_eq!(horizontal.x, rows.rect.x);
         assert_eq!(horizontal.width, rows.rect.width);
+    }
+
+    #[test]
+    fn game_frames_leave_a_full_border_after_fractional_splits() {
+        let mut tabs = Tabs::new();
+        tabs.split(Direction::Down);
+        tabs.split(Direction::Right);
+        let full = [1278., 853.];
+        let [w, h] = layout_size(full);
+        assert!(tabs.resize(0, 0.731));
+        assert!(tabs.resize(1, 0.368));
+        for (_, rect) in tabs.layout(w, h).panes {
+            let [x, y, width, height] = native_pane_rect(rect, [w, h], full);
+            let right = INSTANCE_PANEL_INSET + (rect.x + rect.width) * w;
+            let bottom = INSTANCE_PANEL_TOP_INSET + (rect.y + rect.height) * h;
+            assert!((right - (x + width) * full[0] - BORDER).abs() < 0.001);
+            assert!((bottom - (y + height) * full[1] - BORDER).abs() < 0.001);
+            assert_eq!(
+                game_size(rect, [w, h]),
+                [(width * full[0]).round(), (height * full[1]).round()]
+            );
+        }
     }
 
     #[test]

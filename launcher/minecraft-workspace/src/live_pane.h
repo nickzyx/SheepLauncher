@@ -68,9 +68,14 @@ static inline MWTabSelection mw_read_tab_selection(const char *path,
 }
 
 static inline CGRect mw_pane_rect(CGRect area, CGRect pane, bool flipped) {
-    double x = area.origin.x + pane.origin.x * area.size.width;
-    double y = area.origin.y + (flipped ? pane.origin.y : 1 - CGRectGetMaxY(pane)) * area.size.height;
-    return CGRectMake(x, y, pane.size.width * area.size.width, pane.size.height * area.size.height);
+    // Undo the normalized f32 round trip before AppKit sizes the game. Even a
+    // tiny excess can expand its window over the right or bottom pane border.
+    double left = round(CGRectGetMinX(pane) * area.size.width);
+    double right = round(CGRectGetMaxX(pane) * area.size.width);
+    double top = round(CGRectGetMinY(pane) * area.size.height);
+    double bottom = round(CGRectGetMaxY(pane) * area.size.height);
+    double y = flipped ? CGRectGetMinY(area) + top : CGRectGetMaxY(area) - bottom;
+    return CGRectMake(CGRectGetMinX(area) + left, y, fmax(1, right - left), fmax(1, bottom - top));
 }
 
 // The phase follows the original geometry fields and is scoped to one

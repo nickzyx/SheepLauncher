@@ -338,8 +338,15 @@ impl Pane {
                     || first_min / (first_min + second_min),
                     |(min, max)| ratio.clamp(min, max),
                 );
-                let first_extent = usable_extent * ratio;
-                let divider_start = start + first_extent;
+                // Align the shared edge with the whole-point native game window.
+                // Keep the drag ratio continuous so repeated resizes don't drift.
+                let edge = start + usable_extent * ratio;
+                let divider_start = if resize_bounds.is_some() {
+                    (edge * viewport_extent).round() / viewport_extent
+                } else {
+                    edge
+                };
+                let first_extent = divider_start - start;
                 layout.dividers.push(Divider {
                     id: *id,
                     axis: *axis,
@@ -784,7 +791,7 @@ impl Tabs {
         self.entries[self.selected].root.balance()
     }
 
-    pub(super) fn open_game(&mut self, game: Tab) -> Option<Tab> {
+    pub(super) fn open_game(&mut self, game: Tab, source_pane: Option<u64>) -> Option<Tab> {
         let current = self.selected().clone();
         let replace_split_library = self.has_split() && matches!(current, Tab::Library(_));
         if let Some(index) = self.index(&game) {
@@ -793,7 +800,9 @@ impl Tabs {
                 return None;
             }
             self.remove(&game);
-        } else if !replace_split_library {
+        } else if !replace_split_library
+            && !matches!(current, Tab::Library(id) if source_pane == Some(id))
+        {
             let first = self.oldest_entry_library();
             if !matches!(current, Tab::Library(_)) || first == Some(&current) {
                 self.add_entry(game);
@@ -899,6 +908,39 @@ mod tests {
             (actual - expected).abs() < 0.0001,
             "expected {expected}, got {actual}"
         );
+    }
+
+    #[test]
+    fn activating_an_instance_reuses_the_original_library_tab() {
+        let mut tabs = Tabs::new();
+        let library = tabs.selected().clone();
+        let Tab::Library(source) = library else {
+            unreachable!()
+        };
+        let original = tabs.tab_id(&library);
+        let game = Tab::Game("1.8.9".into());
+        let replaced = tabs.open_game(game.clone(), Some(source));
+        assert_eq!(tabs.iter().count(), 1);
+        assert_eq!(tabs.selected(), &game);
+        assert_eq!(tabs.tab_id(&game), original);
+        tabs.launch_failed(&game, replaced);
+        assert_eq!(tabs.selected(), &library);
+        assert_eq!(tabs.tab_id(&library), original);
+    }
+
+    #[test]
+    fn activating_a_running_game_focuses_its_existing_tab() {
+        let mut tabs = Tabs::new();
+        let Tab::Library(source) = *tabs.selected() else {
+            unreachable!()
+        };
+        let game = Tab::Game("1.8.9".into());
+        tabs.open_game(game.clone(), None);
+        assert_eq!(tabs.iter().count(), 2);
+        tabs.select(Tab::Library(source));
+        assert_eq!(tabs.open_game(game.clone(), Some(source)), None);
+        assert_eq!(tabs.iter().count(), 2);
+        assert_eq!(tabs.selected(), &game);
     }
 
     #[test]

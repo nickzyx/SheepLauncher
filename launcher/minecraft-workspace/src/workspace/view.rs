@@ -639,22 +639,45 @@ impl Workspace {
         .child(tab)
     }
 
+    fn instance_artwork(&self, instance: &Instance) -> gpui::Img {
+        match self
+            .session_for(&instance.id)
+            .and_then(|s| s.player_face.clone())
+        {
+            Some(face) => img(face).rounded(px(3.)),
+            None => library_icon(self.launcher.as_ref(), &instance.icon_key),
+        }
+    }
+
     pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
         match pane {
             Tab::Library(_) => inherited_glyph("instances").size(size),
             Tab::Game(path) => {
-                let key = self
+                let artwork = self
                     .instances
                     .iter()
                     .find(|i| &i.path == path)
-                    .map_or("grass", |i| &i.icon_key);
-                div().size(size).flex_none().child(
-                    library_icon(self.launcher.as_ref(), key)
-                        .size_full()
-                        .rounded(px(3.)),
-                )
+                    .map(|instance| self.instance_artwork(instance))
+                    .unwrap_or_else(|| library_icon(self.launcher.as_ref(), "grass"));
+                div()
+                    .size(size)
+                    .flex_none()
+                    .child(artwork.size_full().rounded(px(3.)))
             }
         }
+    }
+
+    fn automatic_tab_artwork(&self, instance: &Instance, scale: f32) -> ImageSource {
+        if let Some(face) = self
+            .session_for(&instance.id)
+            .and_then(|s| s.player_face.clone())
+        {
+            return ImageSource::Render(face);
+        }
+        self.tab_icons
+            .automatic(instance)
+            .map(|card| card.image(theme::light_mode(), scale))
+            .unwrap_or_else(|| library_icon_source(self.launcher.as_ref(), &instance.icon_key))
     }
 
     fn tab_artwork(&self, pane: &Tab) -> ImageSource {
@@ -665,13 +688,13 @@ impl Workspace {
                 let Some(instance) = self.instances.iter().find(|i| &i.path == path) else {
                     return icons.cards["grass"].image(theme::light_mode(), icons.scale);
                 };
-                let selected = self
+                let Some(card) = self
                     .settings
                     .tab_icons
                     .get(&instance.id)
-                    .and_then(|id| icons.cards.get(id));
-                let Some(card) = selected.or_else(|| icons.automatic(instance)) else {
-                    return library_icon_source(self.launcher.as_ref(), &instance.icon_key);
+                    .and_then(|id| icons.cards.get(id))
+                else {
+                    return self.automatic_tab_artwork(instance, icons.scale);
                 };
                 card
             }
@@ -971,7 +994,7 @@ impl Workspace {
             })
             .text_center()
             .child(
-                library_icon(self.launcher.as_ref(), &instance.icon_key)
+                self.instance_artwork(instance)
                     .size(pane_units(48.))
                     .flex_none(),
             )
@@ -1069,7 +1092,7 @@ impl Workspace {
 
     fn activate_instance(&mut self, pane: u64, id: &str, window: &Window, cx: &mut Context<Self>) {
         if self.select_library_instance(pane, id, cx) {
-            self.launch(id, window.viewport_size(), cx);
+            self.launch_target(id, None, Some(pane), window.viewport_size(), cx);
         }
     }
 
@@ -1167,8 +1190,7 @@ impl Workspace {
             .tab_icons
             .get(&instance.id)
             .filter(|id| icons.cards.contains_key(*id));
-        let automatic = icons.automatic(instance);
-        let choices = std::iter::once((None, "Automatic", automatic)).chain(
+        let choices = std::iter::once((None, "Automatic", None)).chain(
             icons
                 .cards
                 .iter()
@@ -1180,9 +1202,10 @@ impl Workspace {
             if current && scroll.bounds().size.width == px(0.) {
                 scroll.scroll_to_item(index);
             }
+            let scale = icons.scale * 2.;
             let source = card
-                .map(|card| card.image(theme::light_mode(), self.tab_icons.scale * 2.))
-                .unwrap_or_else(|| library_icon_source(self.launcher.as_ref(), &instance.icon_key));
+                .map(|card| card.image(theme::light_mode(), scale))
+                .unwrap_or_else(|| self.automatic_tab_artwork(instance, scale));
             let button = div()
                 .id(("tab-icon", index))
                 .role(Role::Button)
@@ -1831,9 +1854,11 @@ impl TabLabel {
             .flex_none()
             .children(self.icons.iter().enumerate().map(|(index, icon)| {
                 let depth = (front - index) as f32;
-                // Studio bakes the complete card, including the transparent padding.
-                // Match the Composer default of square cards at a 6 pt offset.
+                // Only raw player faces need rounding. Studio cards are already finished.
                 img(icon.clone())
+                    .when(matches!(icon, ImageSource::Render(_)), |face| {
+                        face.rounded(px(3.))
+                    })
                     .absolute()
                     .top(px(2.))
                     .left(STEP * depth)

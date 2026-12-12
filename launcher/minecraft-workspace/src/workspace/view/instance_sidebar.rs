@@ -208,7 +208,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(library_icon(self.launcher.as_ref(), &instance.icon_key).size(px(42.))),
+                .child(self.instance_artwork(instance).size(px(42.))),
             cx,
         );
         let mut body = instance_panel_content()

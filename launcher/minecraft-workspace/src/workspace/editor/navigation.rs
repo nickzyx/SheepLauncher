@@ -96,7 +96,7 @@ impl Editor {
         cx.defer(move |cx| {
             let _ = home.update(cx, |workspace, window, cx| {
                 window.activate_window();
-                workspace.launch_target(&id, target, window.viewport_size(), cx);
+                workspace.launch_target(&id, target, None, window.viewport_size(), cx);
             });
         });
     }
