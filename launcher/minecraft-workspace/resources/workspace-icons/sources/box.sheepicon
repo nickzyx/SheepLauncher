@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "box",
+  "name": "Minecraft Version",
+  "author": "Lucide Icons and Contributors",
+  "license": "ISC AND MIT",
+  "matches": {},
+  "light": {
+    "card": "#15883F",
+    "ink": "#FFFFFF"
+  },
+  "dark": {
+    "card": "#219B4B",
+    "ink": "#FFFFFF"
+  },
+  "glyph": "<!-- @license lucide-static v1.90.0 - ISC -->\n<svg\n  class=\"lucide lucide-box\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.35\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z\" />\n  <path d=\"m3.3 7 8.7 5 8.7-5\" />\n  <path d=\"M12 22V12\" />\n</svg>\n"
+}

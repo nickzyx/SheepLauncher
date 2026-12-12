@@ -122,7 +122,7 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
                         "Icon theme",
                         "workspace",
                         &[
-                            ("workspace", "Workspace"),
+                            ("workspace", "Sheep Launcher"),
                             ("multimc", "MultiMC · Legacy"),
                             ("pe_colored", "MultiMC · Simple (Colored)"),
                             ("pe_blue", "MultiMC · Simple (Blue)"),
@@ -133,6 +133,7 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
                             ("iOS", "MultiMC · iOS"),
                         ],
                     ),
+                    Field::Custom("icon-theme-preview"),
                     Field::Custom("icon-theme-tools"),
                 ],
             },

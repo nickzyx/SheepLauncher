@@ -510,6 +510,7 @@ impl Preferences {
             Field::ThemeGallery(light) => return self.theme_gallery(light, cx),
             Field::Appearance => return self.appearance_card(cx),
             Field::ThemeTools => return self.theme_tools(cx),
+            Field::Custom("icon-theme-preview") => return Self::icon_theme_preview(),
             Field::Custom("icon-theme-tools") => return self.icon_theme_tools(cx),
             Field::Custom("console-preview") => return self.console_preview(cx),
             Field::Custom("sheep-java") => return self.sheep_java_control(cx).into_any_element(),

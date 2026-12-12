@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "app-window",
+  "name": "Game Windows",
+  "author": "Lucide Icons and Contributors",
+  "license": "ISC AND MIT",
+  "matches": {},
+  "light": {
+    "card": "#2767E8",
+    "ink": "#FFFFFF"
+  },
+  "dark": {
+    "card": "#3A7AF4",
+    "ink": "#FFFFFF"
+  },
+  "glyph": "<!-- @license lucide-static v1.90.0 - ISC -->\n<svg\n  class=\"lucide lucide-app-window\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\" />\n  <path d=\"M14 4v4\" />\n  <path d=\"M18 4v4\" />\n  <path d=\"M2 8h20\" />\n</svg>\n"
+}

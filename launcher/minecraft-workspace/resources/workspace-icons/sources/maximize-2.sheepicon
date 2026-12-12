@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "maximize-2",
+  "name": "Zoom Pane",
+  "author": "Lucide Icons and Contributors",
+  "license": "ISC AND MIT",
+  "matches": {},
+  "light": {
+    "card": "#4D4CE0",
+    "ink": "#FFFFFF"
+  },
+  "dark": {
+    "card": "#6664EC",
+    "ink": "#FFFFFF"
+  },
+  "glyph": "<!-- @license lucide-static v1.90.0 - ISC -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <path d=\"M15 3h6v6M21 3l-7 7M9 21H3v-6m0 6 7-7\" />\n</svg>\n"
+}

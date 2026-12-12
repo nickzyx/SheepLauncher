@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "plus",
+  "name": "New Tab",
+  "author": "Lucide Icons and Contributors",
+  "license": "ISC AND MIT",
+  "matches": {},
+  "light": {
+    "card": "#2767E8",
+    "ink": "#FFFFFF"
+  },
+  "dark": {
+    "card": "#3A7AF4",
+    "ink": "#FFFFFF"
+  },
+  "glyph": "<!-- @license lucide-static v1.90.0 - ISC -->\n<svg\n  class=\"lucide lucide-plus\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"3.1\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M5 12h14\" />\n  <path d=\"M12 5v14\" />\n</svg>\n"
+}

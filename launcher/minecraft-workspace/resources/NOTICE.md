@@ -2,9 +2,11 @@
 
 The [Marshmallow](tab-icons/launcher) and [Noir](tab-icons/noir) tab icons are rendered from the [Sheep Launcher brand artwork](../../../branding/sheep/artwork). The remaining tab artwork in [tab-icons](tab-icons) is copyright 2026 SheepIcons contributors and distributed under the [MIT License](tab-icons/LICENSE). Sheep Icon Studio generates both appearances at three pixel densities from editable projects in the SheepIcons catalogue.
 
-# Workspace icons
+# Sheep Launcher icons
 
-The [Workspace theme](workspace-icons) contains editable Sheep Icon Studio projects with Lucide glyphs and adjusted stroke widths. GPUI paints their SVGs and gradients at the displayed size. See the [Lucide and Feather license notices](../src/icons/lucide/LICENSE).
+The [Sheep Launcher theme](workspace-icons) contains editable Sheep Icon Studio projects with Lucide glyphs and adjusted stroke widths. GPUI paints their SVGs and gradients at the displayed size. See the [Lucide and Feather license notices](../src/icons/lucide/LICENSE).
+
+The Java card uses the Java logo paths from [MultiMC Simple (Colored)](pe_colored/scalable/java.svg) by pexner, rendered in one color on the Sheep Launcher gradient.
 
 The legacy application icon packs were copied from MultiMC. Its default pack is labeled Legacy here. The four Simple sets (Colored, Blue, Dark and Light) and OS X and iOS themes are by pexner. The MultiMC Flat set by Michael uses Material Design Icons. The original theme IDs are preserved.
 

@@ -500,6 +500,32 @@ impl Preferences {
             .into_any_element()
     }
 
+    pub(in crate::workspace::preferences) fn icon_theme_preview() -> AnyElement {
+        // Use the sidebar resolver so custom themes and inherited icons preview as installed.
+        let samples = [
+            "manage",
+            "java",
+            "language",
+            "settings",
+            "mods",
+            "worlds",
+            "screenshots",
+            "folder",
+        ];
+        shell::setting_row()
+            .flex_wrap()
+            .py_1()
+            .child(translate("Preview"))
+            .child(
+                div().flex().flex_wrap().gap_2().children(
+                    samples
+                        .into_iter()
+                        .map(|key| crate::icons::settings_icon(key).size(px(30.))),
+                ),
+            )
+            .into_any_element()
+    }
+
     pub(in crate::workspace::preferences) fn icon_theme_tools(
         &self,
         cx: &Context<Self>,

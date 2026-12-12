@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "memory",
+  "name": "Memory",
+  "author": "Lucide Icons and Contributors",
+  "license": "ISC AND MIT",
+  "matches": {},
+  "light": {
+    "card": "#D53E4B",
+    "ink": "#FFFFFF"
+  },
+  "dark": {
+    "card": "#ED5761",
+    "ink": "#FFFFFF"
+  },
+  "glyph": "<!-- @license lucide-static v1.90.0 - ISC -->\n<svg\n  class=\"lucide lucide-server\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\" ry=\"2\" />\n  <rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\" ry=\"2\" />\n  <line x1=\"6\" x2=\"6.01\" y1=\"6\" y2=\"6\" />\n  <line x1=\"6\" x2=\"6.01\" y1=\"18\" y2=\"18\" />\n</svg>\n"
+}
