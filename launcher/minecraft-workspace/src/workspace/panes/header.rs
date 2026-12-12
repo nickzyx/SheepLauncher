@@ -1,6 +1,6 @@
-use gpui::{
-    Context, Div, MouseButton, Render, Role, SharedString, Stateful, Window, div, prelude::*, px,
-};
+use std::{cell::Cell, rc::Rc};
+
+use gpui::{Context, Div, MouseButton, Role, SharedString, Stateful, div, prelude::*, px};
 
 use crate::{
     icons::inherited_glyph,
@@ -9,8 +9,8 @@ use crate::{
 
 use super::super::{
     Tab, Workspace,
-    theme::{color, number, shadows},
-    view::workspace_action,
+    theme::{color, number},
+    view::{control_tooltip, workspace_action},
 };
 
 pub(super) const HEADER_HEIGHT: f32 = 34.;
@@ -79,6 +79,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
+                    this.dismiss_control_tooltip();
                     if !this.game_overlay_open() && this.tabs.selected() != &pane {
                         this.select_tab(pane.clone(), cx);
                     }
@@ -113,7 +114,12 @@ fn pane_control(
     enabled: bool,
     cx: &Context<Workspace>,
 ) -> Stateful<Div> {
+    let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
     let button = div()
+        .on_children_prepainted({
+            let bounds = bounds.clone();
+            move |children, _, _| bounds.set(children[0])
+        })
         .id(action.shortcut_name())
         .role(Role::Button)
         .aria_label(label)
@@ -142,10 +148,11 @@ fn pane_control(
             })
             .active(|style| style.bg(color("window.selection")))
             .focus_visible(|style| style.border_1().border_color(color("window.accent")))
-            .tooltip(move |_, cx| cx.new(|_| PaneControlHint(label)).into())
+            .tooltip(control_tooltip(label, bounds, HEADER_HEIGHT, cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
         move |this, window, cx| {
             cx.stop_propagation();
+            this.dismiss_control_tooltip();
             if this.game_overlay_open()
                 || this.tabs.tab_id(&pane) != this.tabs.tab_id(this.tabs.selected())
             {
@@ -158,22 +165,4 @@ fn pane_control(
         },
         cx,
     )
-}
-
-struct PaneControlHint(&'static str);
-
-impl Render for PaneControlHint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded(px(6.))
-            .when(shadows(), |hint| hint.shadow_md())
-            .border_1()
-            .border_color(color("window.border"))
-            .bg(color("window.surface"))
-            .text_size(px(11.))
-            .text_color(color("controls.text"))
-            .child(self.0)
-    }
 }

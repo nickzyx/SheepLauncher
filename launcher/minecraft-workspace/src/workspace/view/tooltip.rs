@@ -22,7 +22,7 @@ pub(in crate::workspace) struct Tooltip {
 }
 
 enum Content {
-    Tab(&'static str, Bounds<Pixels>),
+    Control(&'static str, Bounds<Pixels>),
     Instance(InstanceTooltip, Point<Pixels>),
 }
 
@@ -31,13 +31,21 @@ pub(super) fn tab_tooltip(
     bounds: Rc<Cell<Bounds<Pixels>>>,
     cx: &Context<Workspace>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
+    control_tooltip(label, bounds, PILL_HEIGHT, cx)
+}
+
+pub(in crate::workspace) fn control_tooltip(
+    label: &'static str,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    row_height: f32,
+    cx: &Context<Workspace>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
     let owner = cx.weak_entity();
     move |_, cx| {
-        // Keep the button's horizontal center, but anchor both tooltips to the tab edge.
         let mut anchor = bounds.get();
-        anchor.origin.y = anchor.center().y - px(PILL_HEIGHT / 2.);
-        anchor.size.height = px(PILL_HEIGHT);
-        show(&owner, Content::Tab(label, anchor), cx)
+        anchor.origin.y = anchor.center().y - px(row_height / 2.);
+        anchor.size.height = px(row_height);
+        show(&owner, Content::Control(label, anchor), cx)
     }
 }
 
@@ -92,10 +100,16 @@ fn show(owner: &WeakEntity<Workspace>, content: Content, cx: &mut App) -> AnyVie
 }
 
 impl Workspace {
-    pub(in crate::workspace) fn tab_tooltip_open(&self) -> bool {
+    pub(in crate::workspace) fn control_tooltip_open(&self) -> bool {
         self.tooltip
             .as_ref()
-            .is_some_and(|tooltip| matches!(tooltip.content, Content::Tab(..)))
+            .is_some_and(|tooltip| matches!(tooltip.content, Content::Control(..)))
+    }
+
+    pub(in crate::workspace) fn dismiss_control_tooltip(&mut self) {
+        if self.control_tooltip_open() {
+            self.set_tooltip(None);
+        }
     }
 
     fn set_tooltip(&mut self, tooltip: Option<Tooltip>) {
@@ -134,7 +148,7 @@ impl Workspace {
         let t = remaining.as_secs_f32() / FADE.as_secs_f32();
         let opacity = t * t * (3. - 2. * t);
         let (anchor, bubble) = match &tooltip.content {
-            Content::Tab(label, bounds) => (
+            Content::Control(label, bounds) => (
                 anchored()
                     .attach(*bounds, Anchor::BottomCenter)
                     .anchor(Anchor::TopCenter)

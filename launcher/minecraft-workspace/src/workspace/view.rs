@@ -4,9 +4,11 @@ mod groups;
 mod instance_sidebar;
 mod tab_motion;
 mod tab_preview;
+mod tab_stack;
+use tab_stack::TabLabel;
 mod tooltip;
 pub(super) use tab_preview::DraggedTabPill;
-pub(super) use tooltip::Tooltip;
+pub(super) use tooltip::{Tooltip, control_tooltip};
 use tooltip::{instance_tooltip, tab_tooltip};
 
 use std::{cell::Cell, rc::Rc};
@@ -572,7 +574,7 @@ impl Workspace {
                     pill
                 },
             )
-            .child(label.render());
+            .child(label);
         let tab = if self.tab_drag.is_some() {
             tab.child(div().size(TAB_CLOSE_SIZE).flex_none())
         } else {
@@ -703,18 +705,19 @@ impl Workspace {
     }
 
     fn tab_label(&self, pane: &Tab) -> TabLabel {
-        let icons = self
+        let behind = self
             .tabs
             .tab_members(pane)
             .into_iter()
             .filter(|member| *member != pane)
             .take(2)
-            .chain(std::iter::once(pane))
             .map(|member| self.tab_artwork(member))
             .collect();
         TabLabel {
             title: self.display_tab_title(pane).into(),
-            icons,
+            pane: pane.clone(),
+            front: self.tab_artwork(pane),
+            behind,
         }
     }
 
@@ -1229,7 +1232,7 @@ impl Workspace {
                 } else {
                     gpui::transparent_black().into()
                 })
-                .child(img(source).size(px(super::tab_icons::SIDE as f32 * 2.)))
+                .child(tab_stack::card(source, 2.))
                 .child(
                     div()
                         .w_full()
@@ -1834,52 +1837,6 @@ fn tab_pill(active: bool) -> Div {
             "tabs.inactiveText"
         }))
         .text_size(px(number("typography.tabSize")))
-}
-
-#[derive(Clone)]
-struct TabLabel {
-    title: SharedString,
-    icons: Vec<ImageSource>,
-}
-
-impl TabLabel {
-    fn render(&self) -> Div {
-        const STEP: Pixels = px(6.);
-        const SIDE: Pixels = px(super::tab_icons::SIDE as f32);
-        let front = self.icons.len() - 1;
-        let stack = div()
-            .relative()
-            .w(SIDE + STEP * front as f32)
-            .h(px(22.))
-            .flex_none()
-            .children(self.icons.iter().enumerate().map(|(index, icon)| {
-                let depth = (front - index) as f32;
-                // Only raw player faces need rounding. Studio cards are already finished.
-                img(icon.clone())
-                    .when(matches!(icon, ImageSource::Render(_)), |face| {
-                        face.rounded(px(3.))
-                    })
-                    .absolute()
-                    .top(px(2.))
-                    .left(STEP * depth)
-                    .size(SIDE)
-                    .with_fallback(|| img("instances/grass").size_full().into_any_element())
-            }));
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(6.))
-            .child(stack)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(self.title.clone()),
-            )
-    }
 }
 
 const TAB_CLOSE_SIZE: Pixels = px(22.);

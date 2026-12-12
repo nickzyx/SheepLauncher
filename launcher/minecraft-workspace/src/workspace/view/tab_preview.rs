@@ -134,7 +134,7 @@ impl Render for DraggedTabPill {
         let pill = tab_pill(true)
             .when_some(theme::font_family(), |pill, font| pill.font_family(font))
             .flex_none()
-            .child(self.label.render());
+            .child(self.label.clone());
 
         // Use the same threshold state as the strip even when several mouse
         // events arrive between rendered frames.
