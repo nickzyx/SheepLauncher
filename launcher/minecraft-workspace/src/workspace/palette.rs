@@ -1138,7 +1138,7 @@ impl Workspace {
                     .mx(px(4.))
                     .mt(px(5.))
                     .pb(px(4.))
-                    .max_h((window.viewport_size().height - px(151.)).max(px(48.)))
+                    .max_h((window.viewport_size().height - px(151.)).clamp(px(48.), px(308.)))
                     .overflow_y_scroll()
                     .track_scroll(&search.scroll)
                     .children(rows)
