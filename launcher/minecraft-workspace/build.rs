@@ -23,6 +23,26 @@ fn bundle_tab_icons() {
     .unwrap();
 }
 
+// Workspace icons use the editable Studio projects so the Lucide paths stay
+// vector all the way to the window. No Studio install is required to build.
+fn bundle_workspace_icons() {
+    let root = PathBuf::from("resources/workspace-icons/sources");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let mut sources = Vec::new();
+    for entry in fs::read_dir(root).expect("Workspace icon catalogue") {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "sheepicon") {
+            sources.push(fs::read_to_string(path).expect("Workspace icon project"));
+        }
+    }
+    sources.sort();
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("workspace-icons.json"),
+        format!("[{}]", sources.join(",")),
+    )
+    .unwrap();
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=src/macos.m");
     println!("cargo:rerun-if-changed=src/game_window_agent.m");
@@ -34,6 +54,7 @@ fn main() {
     }
 
     bundle_tab_icons();
+    bundle_workspace_icons();
     cc::Build::new()
         .file("src/macos.m")
         .flag("-fobjc-arc")

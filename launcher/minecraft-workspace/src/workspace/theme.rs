@@ -241,7 +241,7 @@ fn current<T>(f: impl FnOnce(&Resolved) -> T) -> T {
     })
 }
 
-pub(super) fn light_mode() -> bool {
+pub(crate) fn light_mode() -> bool {
     current(|theme| theme.light)
 }
 

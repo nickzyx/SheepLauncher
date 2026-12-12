@@ -391,7 +391,7 @@ impl Workspace {
 fn sidebar_icon(action: InstanceAction) -> Option<AnyElement> {
     let key = match action {
         Edit => "instances",
-        Memory => "instances",
+        Memory => "memory",
         Notes => "notes",
         Content => "mods",
         Worlds => "worlds",

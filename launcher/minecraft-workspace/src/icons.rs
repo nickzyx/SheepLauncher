@@ -4,9 +4,8 @@ use gpui::{
 };
 use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, path::PathBuf};
 
+mod cards;
 mod registry;
-mod settings;
-pub use settings::settings_icon;
 
 pub struct LauncherIcons;
 
@@ -147,12 +146,25 @@ fn themed_or(key: &'static str, fallback: impl Fn() -> AnyElement + 'static) -> 
     }
 }
 
+// Keep inline controls tintable. Only the icon theme's content artwork uses
+// the Studio cards, after trying any installed theme overrides.
+fn workspace_glyph(key: &'static str, tint: Option<Hsla>) -> AnyElement {
+    if let Some(card) = cards::lookup(key) {
+        return card.into_any_element();
+    }
+    monochrome(key, tint).into_any_element()
+}
+
+pub(crate) fn settings_icon(key: &'static str) -> Div {
+    inherited_glyph(key).size(px(20.))
+}
+
 pub(crate) fn glyph(key: &'static str, color: Hsla) -> Div {
-    themed_or(key, move || monochrome(key, Some(color)).into_any_element())
+    themed_or(key, move || workspace_glyph(key, Some(color)))
 }
 
 pub(crate) fn inherited_glyph(key: &'static str) -> Div {
-    themed_or(key, move || monochrome(key, None).into_any_element())
+    themed_or(key, move || workspace_glyph(key, None))
 }
 
 macro_rules! icons {

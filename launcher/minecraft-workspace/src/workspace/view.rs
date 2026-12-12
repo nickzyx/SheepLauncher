@@ -603,18 +603,14 @@ impl Workspace {
             )
             .child(label);
         let tab = if self.tab_drag.is_some() {
-            tab.child(div().size(TAB_BUTTON_SIZE).flex_none())
+            tab.child(div().size(PANE_BUTTON_SIZE).flex_none())
         } else {
             tab.child(workspace_action(
                 icon_button(
                     "close-tab",
                     "Close Tab",
                     inherited_glyph("close-tab").size(px(14.)),
-                    if active {
-                        IconLocation::SelectedTab
-                    } else {
-                        IconLocation::TabBar
-                    },
+                    IconLocation::CloseTab,
                     cx,
                 )
                 .opacity(0.)
@@ -1854,6 +1850,7 @@ fn tab_pill(active: bool) -> Div {
         .items_center()
         .gap_1()
         .pl(TAB_PADDING)
+        .pr((TAB_BUTTON_SIZE - PANE_BUTTON_SIZE) / 2.)
         .rounded(px(number("tabs.borderRadius")))
         .border_1()
         .border_color(gpui::transparent_black())
@@ -1875,7 +1872,7 @@ pub(super) const PANE_BUTTON_SIZE: Pixels = px(24.);
 #[derive(Clone, Copy)]
 pub(super) enum IconLocation {
     TabBar,
-    SelectedTab,
+    CloseTab,
     Pane,
 }
 
@@ -1889,15 +1886,6 @@ pub(super) fn icon_button(
     let label = label.into();
     let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
     let anchor = bounds.clone();
-    let highlight = |key| {
-        let mut fill = gpui::Hsla::from(color(key));
-        if matches!(location, IconLocation::SelectedTab) {
-            // Match the change in lightness against the pill instead of the strip.
-            let delta = fill.l - gpui::Hsla::from(theme::launcher_color()).l;
-            fill.l = (gpui::Hsla::from(color("tabs.activeBackground")).l + delta).clamp(0., 1.);
-        }
-        fill
-    };
     div()
         .on_children_prepainted(move |children, _, _| anchor.set(children[0]))
         .id(id)
@@ -1907,17 +1895,17 @@ pub(super) fn icon_button(
         .cursor_pointer()
         .flex_none()
         .size(match location {
-            IconLocation::TabBar | IconLocation::SelectedTab => TAB_BUTTON_SIZE,
-            IconLocation::Pane => PANE_BUTTON_SIZE,
+            IconLocation::TabBar => TAB_BUTTON_SIZE,
+            IconLocation::CloseTab | IconLocation::Pane => PANE_BUTTON_SIZE,
         })
         .rounded_full()
         .text_color(color("window.mutedText"))
         .hover(|style| {
             style
-                .bg(highlight("tabs.hoverBackground"))
+                .bg(color("tabs.hoverBackground"))
                 .text_color(color("tabs.activeText"))
         })
-        .active(|style| style.bg(highlight("window.selection")))
+        .active(|style| style.bg(color("window.selection")))
         .focus_visible(|style| style.border_1().border_color(color("window.accent")))
         .tooltip(control_tooltip(label, bounds, location, cx))
         .on_mouse_down(

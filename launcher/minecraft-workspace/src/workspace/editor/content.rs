@@ -27,7 +27,7 @@ impl Section {
         match self {
             Mods => ("Mods", "mods"),
             CoreMods => ("Core Mods", "core-mods"),
-            NilMods => ("Nil Mods", "mods"),
+            NilMods => ("Nil Mods", "nil-mods"),
             ResourcePacks => ("Resource Packs", "resource-packs"),
             TexturePacks => ("Texture Packs", "texture-packs"),
             ShaderPacks => ("Shader Packs", "shader-packs"),

@@ -1,8 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "launcher",
-  "name": "SheepLauncher",
-  "author": "SheepIcons contributors",
-  "license": "MIT",
-  "matches": {}
+  "name": "Marshmallow",
+  "author": "Sheep Launcher",
+  "license": "NOASSERTION",
+  "matches": {
+  }
 }

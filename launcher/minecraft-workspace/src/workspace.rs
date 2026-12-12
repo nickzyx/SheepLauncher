@@ -12,6 +12,7 @@ mod tab_icons;
 pub use preferences::OpenLauncherSettings;
 mod tabs;
 mod theme;
+pub(crate) use theme::light_mode;
 mod version_list;
 
 enum QuickPlay {

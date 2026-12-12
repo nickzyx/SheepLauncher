@@ -1,6 +1,7 @@
 // A role is the filename a workspace theme can override. Aliases are searched
 // within the same theme before moving on to its parents.
 pub(super) struct Spec {
+    pub name: &'static str,
     pub aliases: &'static [&'static str],
     pub path: &'static str,
     pub svg: &'static [u8],
@@ -12,6 +13,7 @@ macro_rules! artwork {
     };
     ($name:literal, $aliases:expr, $directory:literal) => {
         Spec {
+            name: $name,
             aliases: $aliases,
             path: concat!($directory, "/", $name, ".svg"),
             svg: include_bytes!(concat!($directory, "/", $name, ".svg")),
@@ -67,6 +69,8 @@ registry! {
     "manage" => "boxes", ["launcher", "instances", "instance-settings"];
     "version" => "box", ["minecraft"];
     "minecraft" => "box", ["version"];
+    "memory" => "server", ["instances", "instance-settings", "manage", "launcher"];
+    "nil-mods" => "package", ["mods", "loader-mods", "loadermods"];
     "mods" => "package", ["loader-mods", "loadermods"];
     "loader-mods" => "package", ["loadermods", "mods"];
     "core-mods" => "package-open", ["coremods"];
