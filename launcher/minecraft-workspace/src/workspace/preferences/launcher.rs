@@ -79,11 +79,11 @@ pub(super) static LAUNCHER_PAGE: PageSpec = PageSpec {
 
 pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
     PageSpec {
-        label: THEMES_PAGE,
+        label: APPEARANCE_PAGE,
         icon: "appearance",
         sections: &[
             Group {
-                label: "Appearance",
+                label: "",
                 fields: &[Field::Appearance],
             },
             Group {
@@ -114,20 +114,11 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
                     Field::Text("AccentColor", "Custom accent color", DEFAULT_ACCENT_COLOR),
                 ],
             },
+            Group {
+                label: "Icon Themes",
+                fields: &[Field::IconThemes],
+            },
         ],
-    },
-    PageSpec {
-        label: ICONS_PAGE,
-        icon: "resource-packs",
-        sections: &[Group {
-            label: "Icons",
-            fields: &[Field::Choice(
-                "IconTheme",
-                "Icon theme",
-                "workspace",
-                ICON_PACKS,
-            )],
-        }],
     },
     PageSpec {
         label: "Language",
@@ -142,7 +133,6 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
 #[path = "icon_themes.rs"]
 mod icon_themes;
 pub(super) use icon_themes::IconGallery;
-pub(super) const ICONS_PAGE: &str = "Icon Themes";
 const ICON_PACKS: &[(&str, &str)] = &[
     ("workspace", "Sheep Launcher"),
     ("multimc", "MultiMC · Legacy"),
@@ -155,7 +145,7 @@ const ICON_PACKS: &[(&str, &str)] = &[
     ("iOS", "MultiMC · iOS"),
 ];
 
-pub(super) const THEMES_PAGE: &str = "Themes";
+pub(super) const APPEARANCE_PAGE: &str = "Appearance";
 pub(super) const DEFAULT_THEME: &str = "dark";
 const DEFAULT_ACCENT_COLOR: &str = "#d74db4";
 

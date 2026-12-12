@@ -50,6 +50,7 @@ enum Field {
     Appearance,
     ThemeGallery(bool),
     ThemeTools,
+    IconThemes,
 }
 
 impl Field {
@@ -59,6 +60,7 @@ impl Field {
             Self::Text(key, _, value)
             | Self::Number(key, _, value)
             | Self::Choice(key, _, value, _) => Some((key, value)),
+            Self::IconThemes => Some(("IconTheme", "workspace")),
             _ => None,
         }
     }
@@ -72,6 +74,7 @@ impl Field {
             | Self::Action(_, label)
             | Self::Custom(label) => label,
             Self::Appearance => "Color scheme, interface style, glass, tint with theme",
+            Self::IconThemes => "Icons, icon themes",
             Self::ThemeTools => "Import, edit and manage themes",
             Self::ThemeGallery(_) => "Color theme, use extended theme palette",
         }
@@ -215,10 +218,7 @@ impl Workspace {
                     }
                     cx.observe_window_activation(window, |prefs, window, cx| {
                         if window.is_window_active()
-                            && matches!(
-                                prefs.page.label,
-                                launcher::THEMES_PAGE | launcher::ICONS_PAGE
-                            )
+                            && prefs.page.label == launcher::APPEARANCE_PAGE
                         {
                             prefs.invalidate_theme_gallery();
                             cx.notify();
@@ -443,10 +443,7 @@ impl Preferences {
             self.forward.clear();
         }
         self.page = page;
-        if matches!(
-            self.page.label,
-            launcher::THEMES_PAGE | launcher::ICONS_PAGE
-        ) {
+        if self.page.label == launcher::APPEARANCE_PAGE {
             self.invalidate_theme_gallery();
         }
         if self.page.label == runtime::JAVA_PAGE.label && self.java_runtimes.is_none() {
@@ -468,10 +465,7 @@ impl Preferences {
         if let Some(page) = from.pop() {
             to.push(self.page);
             self.page = page;
-            if matches!(
-                self.page.label,
-                launcher::THEMES_PAGE | launcher::ICONS_PAGE
-            ) {
+            if self.page.label == launcher::APPEARANCE_PAGE {
                 self.invalidate_theme_gallery();
             }
             self.scroll = editor::SectionScroll::default();
@@ -490,7 +484,7 @@ impl Preferences {
         let mut count = 0;
         for page in pages() {
             let page_match = matches(page.label)
-                || (page.label == launcher::THEMES_PAGE && matches("Appearance"));
+                || (page.label == launcher::APPEARANCE_PAGE && matches("Themes"));
             let matching_section = if page_match {
                 None
             } else {
@@ -519,13 +513,14 @@ impl Preferences {
         shell::sidebar(self.search.clone(), &self.navigation, navigation)
     }
 
-    fn control(&self, field: Field, cx: &Context<Self>) -> AnyElement {
+    fn control(&mut self, field: Field, window: &Window, cx: &Context<Self>) -> AnyElement {
         let label = field.label();
         let control = match field {
             Field::Custom("language-selector") => return self.language_selector(cx),
             Field::ThemeGallery(light) => return self.theme_gallery(light, cx),
             Field::Appearance => return self.appearance_card(cx),
             Field::ThemeTools => return self.theme_tools(cx),
+            Field::IconThemes => return self.icon_themes(window, cx).into_any_element(),
             Field::Custom("console-preview") => return self.console_preview(cx),
             Field::Custom("sheep-java") => return self.sheep_java_control(cx).into_any_element(),
             Field::Custom(_) => return div().into_any_element(),
@@ -590,49 +585,48 @@ impl Preferences {
 impl Render for Preferences {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::sync_background(window, &mut self.background);
-        if self.page.label == launcher::THEMES_PAGE {
+        if self.page.label == launcher::APPEARANCE_PAGE {
             self.load_theme_gallery();
         }
-        let body = if self.page.label == launcher::ICONS_PAGE {
-            self.icon_themes(window.viewport_size().width < px(870.), cx)
-        } else {
-            let sections = self.page.sections;
-            let body = editor::section_scroll("launcher-preference-sections", &self.scroll)
-                .when(self.page.label == launcher::THEMES_PAGE, |page| {
-                    page.restrict_scroll_to_axis()
-                })
-                .children(sections.iter().enumerate().map(|(i, group)| {
-                    let section = div()
-                        .id(("preference-group", i))
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .when(
-                            !group.label.is_empty()
-                                && !matches!(group.fields, [Field::ThemeGallery(_)]),
-                            |section| section.child(editor::section_title(translate(group.label))),
-                        );
-                    if let [
-                        field @ (Field::ThemeGallery(_) | Field::Appearance | Field::ThemeTools),
-                    ] = group.fields
-                    {
-                        return section.child(self.control(*field, cx));
-                    }
-                    section.child(shell::card().children(group.fields.iter().enumerate().map(
-                        |(idx, &field)| {
-                            shell::card_row(idx > 0)
-                                .id(("preference-control", idx))
-                                .child(self.control(field, cx))
-                        },
-                    )))
-                }));
-            super::scrollbar::with_scrollbar(
-                "launcher-preferences-scrollbar",
-                &self.scroll.handle,
-                body,
-            )
-        };
+        let sections = self.page.sections;
+        let body = editor::section_scroll("launcher-preference-sections", &self.scroll)
+            .when(self.page.label == launcher::APPEARANCE_PAGE, |page| {
+                page.restrict_scroll_to_axis()
+            })
+            .children(sections.iter().enumerate().map(|(i, group)| {
+                let section = div()
+                    .id(("preference-group", i))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .when(
+                        !group.label.is_empty()
+                            && !matches!(group.fields, [Field::ThemeGallery(_)]),
+                        |section| section.child(editor::section_title(translate(group.label))),
+                    );
+                if let [
+                    field @ (Field::ThemeGallery(_)
+                    | Field::Appearance
+                    | Field::ThemeTools
+                    | Field::IconThemes),
+                ] = group.fields
+                {
+                    return section.child(self.control(*field, window, cx));
+                }
+                section.child(shell::card().children(group.fields.iter().enumerate().map(
+                    |(idx, &field)| {
+                        shell::card_row(idx > 0)
+                            .id(("preference-control", idx))
+                            .child(self.control(field, window, cx))
+                    },
+                )))
+            }));
+        let body = super::scrollbar::with_scrollbar(
+            "launcher-preferences-scrollbar",
+            &self.scroll.handle,
+            body,
+        );
         shell::shortcuts(
             shell::root(&self.focus),
             cx,
@@ -641,17 +635,11 @@ impl Render for Preferences {
         )
         .on_action(cx.listener(|this, _: &super::CloseTab, w, cx| this.close(w, cx)))
         .on_action(cx.listener(|this, _: &CloseAuxiliaryWindow, w, cx| this.close(w, cx)))
-        .when(
-            matches!(
-                self.page.label,
-                launcher::THEMES_PAGE | launcher::ICONS_PAGE
-            ),
-            |view| {
-                view.on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                    this.drop_theme(paths.paths(), cx)
-                }))
-            },
-        )
+        .when(self.page.label == launcher::APPEARANCE_PAGE, |view| {
+            view.on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                this.drop_theme(paths.paths(), cx)
+            }))
+        })
         .child(self.sidebar(cx))
         .child(
             div()

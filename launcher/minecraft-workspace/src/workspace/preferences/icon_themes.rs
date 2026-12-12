@@ -98,7 +98,7 @@ const GROUPS: &[(&str, &[Sample])] = &[
         &[
             ("manage", "Launcher"),
             ("java", "Java"),
-            ("appearance", "Themes"),
+            ("appearance", "Appearance"),
             ("language", "Language"),
             ("accounts", "Accounts"),
             ("settings", "Settings"),
@@ -142,9 +142,11 @@ const GROUPS: &[(&str, &[Sample])] = &[
 impl Preferences {
     pub(in crate::workspace::preferences) fn icon_themes(
         &mut self,
-        compact: bool,
+        window: &gpui::Window,
         cx: &Context<Self>,
     ) -> Div {
+        let viewport = window.viewport_size();
+        let compact = viewport.width < px(880.);
         self.icon_gallery
             .load(&self.launcher.data.join(Kind::Icons.directory()));
         let gallery = &self.icon_gallery;
@@ -192,14 +194,12 @@ impl Preferences {
                         ),
                     ),
             );
+        // Leave room for the settings header, section heading and scroll margins.
         div()
-            .flex_1()
-            .min_h_0()
+            .flex_none()
+            .h((viewport.height - px(108.)).clamp(px(300.), px(550.)))
             .flex()
             .gap_1()
-            .px_4()
-            .pt_3()
-            .pb_4()
             .child(left)
             .child(
                 div()
@@ -407,15 +407,16 @@ impl Preferences {
             .track_scroll(&gallery.grid)
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .p_3()
+            .gap_2()
+            .px_3()
+            .py_2()
             .text_color(theme::mode_color(light, "window.text"))
             .children(GROUPS.iter().map(|&(group, items)| {
                 div()
                     .flex_none()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap_1()
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -423,18 +424,16 @@ impl Preferences {
                     )
                     .child(
                         div()
-                            .flex()
-                            .flex_wrap()
+                            .grid()
+                            .grid_cols(if compact { 3 } else { 6 })
                             .gap_y_2()
                             .children(items.iter().map(|&(key, label)| {
                                 div()
-                                    .flex_none()
-                                    .min_w(px(63.))
-                                    .w(gpui::relative(1.0 / 6.0))
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .items_center()
-                                    .gap_1()
+                                    .gap(px(3.))
                                     .child(
                                         icons::preview_icon(&pack.layers, key, light).size(px(48.)),
                                     )

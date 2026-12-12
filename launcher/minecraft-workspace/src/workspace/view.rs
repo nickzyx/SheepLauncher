@@ -680,7 +680,7 @@ impl Workspace {
 
     pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
         match pane {
-            Tab::Library(_) => inherited_glyph("instances").size(size),
+            Tab::Library(_) => inherited_glyph("manage").size(size),
             Tab::Game(path) => {
                 let artwork = self
                     .instances

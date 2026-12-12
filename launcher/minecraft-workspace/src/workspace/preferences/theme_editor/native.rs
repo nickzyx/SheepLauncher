@@ -643,7 +643,7 @@ fn sidebar(style: &theme::Resolved) -> Div {
                 .p_1()
                 .child(sample_label("Settings").text_color(color("sidebar.mutedText")))
                 .child(
-                    sample_label("Themes")
+                    sample_label("Appearance")
                         .rounded(row_radius)
                         .bg(color("sidebar.selection")),
                 )
