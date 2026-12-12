@@ -192,7 +192,7 @@ impl Workspace {
 
     pub(super) fn game_overlay_open(&self) -> bool {
         self.palette.is_some()
-            || self.control_tooltip_open()
+            || self.pane_tooltip_open()
             || self.tab_overlay_open()
             || self.tab_close_pending
             || self.sheep.prompt_open

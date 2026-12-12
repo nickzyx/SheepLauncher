@@ -22,7 +22,8 @@ pub(in crate::workspace) struct Tooltip {
 }
 
 enum Content {
-    Control(&'static str, Bounds<Pixels>),
+    TabBar(&'static str, Bounds<Pixels>),
+    Pane(&'static str, Bounds<Pixels>),
     Instance(InstanceTooltip, Point<Pixels>),
 }
 
@@ -31,10 +32,23 @@ pub(super) fn tab_tooltip(
     bounds: Rc<Cell<Bounds<Pixels>>>,
     cx: &Context<Workspace>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
-    control_tooltip(label, bounds, PILL_HEIGHT, cx)
+    let owner = cx.weak_entity();
+    move |_, cx| {
+        show(
+            &owner,
+            Content::TabBar(label, row_bounds(bounds.get(), PILL_HEIGHT)),
+            cx,
+        )
+    }
 }
 
-pub(in crate::workspace) fn control_tooltip(
+fn row_bounds(mut anchor: Bounds<Pixels>, height: f32) -> Bounds<Pixels> {
+    anchor.origin.y = anchor.center().y - px(height / 2.);
+    anchor.size.height = px(height);
+    anchor
+}
+
+pub(in crate::workspace) fn pane_tooltip(
     label: &'static str,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     row_height: f32,
@@ -42,10 +56,11 @@ pub(in crate::workspace) fn control_tooltip(
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
     let owner = cx.weak_entity();
     move |_, cx| {
-        let mut anchor = bounds.get();
-        anchor.origin.y = anchor.center().y - px(row_height / 2.);
-        anchor.size.height = px(row_height);
-        show(&owner, Content::Control(label, anchor), cx)
+        show(
+            &owner,
+            Content::Pane(label, row_bounds(bounds.get(), row_height)),
+            cx,
+        )
     }
 }
 
@@ -88,7 +103,7 @@ fn show(owner: &WeakEntity<Workspace>, content: Content, cx: &mut App) -> AnyVie
             closing: None,
             _lifetime: cx.observe_release(&lifetime, |workspace, _, cx| {
                 if let Some(tooltip) = &mut workspace.tooltip {
-                    tooltip.closing = Some(Instant::now());
+                    tooltip.closing.get_or_insert_with(Instant::now);
                     cx.notify();
                 }
             }),
@@ -100,14 +115,20 @@ fn show(owner: &WeakEntity<Workspace>, content: Content, cx: &mut App) -> AnyVie
 }
 
 impl Workspace {
-    pub(in crate::workspace) fn control_tooltip_open(&self) -> bool {
+    pub(in crate::workspace) fn pane_tooltip_open(&self) -> bool {
+        // Tab-bar hints fit over the header. Only pane hints need to lower
+        // native game windows and make the launcher background transparent.
         self.tooltip
             .as_ref()
-            .is_some_and(|tooltip| matches!(tooltip.content, Content::Control(..)))
+            .is_some_and(|tooltip| matches!(tooltip.content, Content::Pane(..)))
     }
 
     pub(in crate::workspace) fn dismiss_control_tooltip(&mut self) {
-        if self.control_tooltip_open() {
+        if self
+            .tooltip
+            .as_ref()
+            .is_some_and(|t| matches!(t.content, Content::TabBar(..) | Content::Pane(..)))
+        {
             self.set_tooltip(None);
         }
     }
@@ -125,8 +146,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Deferred> {
-        let tooltip = self.tooltip.as_ref()?;
+        let tooltip = self.tooltip.as_mut()?;
         let now = Instant::now();
+        // The previous frame can retain GPUI's empty tooltip view until
+        // another repaint. Start fading on pointer exit even on an idle tab.
+        if let Content::TabBar(_, bounds) = &tooltip.content
+            && !bounds.contains(&window.mouse_position())
+        {
+            tooltip.closing.get_or_insert(now);
+        }
         let elapsed = tooltip
             .closing
             .unwrap_or(now)
@@ -148,7 +176,7 @@ impl Workspace {
         let t = remaining.as_secs_f32() / FADE.as_secs_f32();
         let opacity = t * t * (3. - 2. * t);
         let (anchor, bubble) = match &tooltip.content {
-            Content::Control(label, bounds) => (
+            Content::TabBar(label, bounds) | Content::Pane(label, bounds) => (
                 anchored()
                     .attach(*bounds, Anchor::BottomCenter)
                     .anchor(Anchor::TopCenter)

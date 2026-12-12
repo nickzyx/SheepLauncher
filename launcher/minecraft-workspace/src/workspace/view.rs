@@ -8,7 +8,7 @@ mod tab_stack;
 use tab_stack::TabLabel;
 mod tooltip;
 pub(super) use tab_preview::DraggedTabPill;
-pub(super) use tooltip::{Tooltip, control_tooltip};
+pub(super) use tooltip::{Tooltip, pane_tooltip};
 use tooltip::{instance_tooltip, tab_tooltip};
 
 use std::{cell::Cell, rc::Rc};

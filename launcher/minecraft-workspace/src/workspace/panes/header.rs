@@ -10,7 +10,7 @@ use crate::{
 use super::super::{
     Tab, Workspace,
     theme::{color, number},
-    view::{control_tooltip, workspace_action},
+    view::{pane_tooltip, workspace_action},
 };
 
 pub(super) const HEADER_HEIGHT: f32 = 34.;
@@ -148,7 +148,7 @@ fn pane_control(
             })
             .active(|style| style.bg(color("window.selection")))
             .focus_visible(|style| style.border_1().border_color(color("window.accent")))
-            .tooltip(control_tooltip(label, bounds, HEADER_HEIGHT, cx))
+            .tooltip(pane_tooltip(label, bounds, HEADER_HEIGHT, cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
         move |this, window, cx| {
             cx.stop_propagation();
