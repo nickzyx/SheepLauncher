@@ -16,11 +16,12 @@ class RuntimeCatalog : public QObject {
     using QObject::QObject;
     using Reply = std::function<void(QJsonObject result, QString error)>;
 
-    void versions(Reply reply);
+    void versions(Reply reply, bool refresh = false);
     void javaList(Reply reply);
     void selectJava(const QString& path, Reply reply);
 
    private:
+    QJsonObject m_lastVersions;
     Task::Ptr m_versionTask;
     QList<Reply> m_versionReplies;
     quint64 m_javaSelection = 0;

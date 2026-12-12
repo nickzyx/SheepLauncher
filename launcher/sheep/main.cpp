@@ -9,6 +9,7 @@
 #include <QLocalSocket>
 #include <QLockFile>
 #include <QTimer>
+#include <QResource>
 
 #include <pthread.h>
 #include <signal.h>
@@ -40,8 +41,7 @@ class Server final : public QObject {
                 closing = true;
                 for (auto* session : sessions.values())
                     session->frontendDisconnected();
-                if (sessions.isEmpty())
-                    QCoreApplication::quit();
+                quitIfIdle();
             });
             readRequests();
         });
@@ -57,6 +57,12 @@ class Server final : public QObject {
     }
 
    private:
+    void quitIfIdle()
+    {
+        if (closing && sessions.isEmpty() && !library.staging())
+            QCoreApplication::quit();
+    }
+
     void send(QJsonObject message)
     {
         if (closing)
@@ -95,6 +101,7 @@ class Server final : public QObject {
             return error(id, -32602, "Expected an object for params");
 
         const auto reply = [this, id](QJsonObject result, const QString& failure) {
+            quitIfIdle();
             if (!failure.isEmpty())
                 return error(id, -32005, failure);
             send({ { "id", id }, { "result", result } });
@@ -109,8 +116,15 @@ class Server final : public QObject {
             return error(id, -32001, "Send hello first");
         } else if (method == "instances.list") {
             result.insert("instances", library.instances());
+            result.insert("groups", library.groups());
+        } else if (method == "instances.details") {
+            QString failure;
+            const auto details = library.details(params.value("instanceId").toString(), failure);
+            return reply(details, failure);
         } else if (method == "versions.list") {
-            return library.catalog.versions(reply);
+            if (params.contains("refresh") && !params.value("refresh").isBool())
+                return error(id, -32602, "Specify a boolean refresh value");
+            return library.catalog.versions(reply, params.value("refresh").toBool());
         } else if (method == "java.list") {
             return library.catalog.javaList(reply);
         } else if (method == "java.select") {
@@ -121,11 +135,16 @@ class Server final : public QObject {
             return library.catalog.selectJava(params.value("path").toString(), reply);
         } else if (method == "instances.create" || method == "instances.import") {
             return library.create(params, method == "instances.import", reply);
-        } else if (method == "instances.rename" || method == "instances.group") {
+        } else if (method == "groups.create" || method == "groups.rename" || method == "groups.remove") {
+            return reply({}, library.editGroup(params, method));
+        } else if (method == "instances.copy" || method == "instances.rename" || method == "instances.group" ||
+                   method == "instances.remove" || method == "instances.memory" || method == "instances.icon" || method == "instances.notes") {
             const auto instanceId = params.value("instanceId").toString();
             if (active.contains(instanceId))
                 return error(id, -32002, "Stop the instance before editing it");
-            return reply({}, library.edit(instanceId, params, method == "instances.rename"));
+            if (method == "instances.copy")
+                return library.copy(instanceId, params, reply);
+            return reply({}, library.edit(instanceId, params, method));
         } else if (method == "launch.start") {
             auto key = params.value("launchId").toString();
             auto instanceId = params.value("instanceId").toString();
@@ -134,6 +153,12 @@ class Server final : public QObject {
                 return error(id, -32602, "Invalid launch ID or unknown instance");
             if (sessions.contains(key) || active.contains(instanceId) || instance->isRunning())
                 return error(id, -32002, "Launch ID or instance already active");
+
+            QString lockError;
+            auto lock = library.lockInstance(instanceId, lockError);
+            if (!lock)
+                return error(id, -32002, lockError);
+            launchLocks.insert(instanceId, std::move(lock));
 
             auto* session = new Sheep::LaunchSession(instance, params, this);
             sessions.insert(key, session);
@@ -145,13 +170,14 @@ class Server final : public QObject {
             connect(session, &Sheep::LaunchSession::finished, this, [this, session, key, instanceId] {
                 sessions.remove(key);
                 active.remove(instanceId);
+                launchLocks.remove(instanceId);
                 session->deleteLater();
-                if (closing && sessions.isEmpty())
-                    QCoreApplication::quit();
+                quitIfIdle();
             });
             if (auto failure = session->start(); !failure.isEmpty()) {
                 sessions.remove(key);
                 active.remove(instanceId);
+                launchLocks.remove(instanceId);
                 session->deleteLater();
                 return error(id, -32003, failure);
             }
@@ -177,6 +203,7 @@ class Server final : public QObject {
     QLocalSocket* peer = nullptr;
     QHash<QString, Sheep::LaunchSession*> sessions;
     QSet<QString> active;
+    QHash<QString, std::shared_ptr<Sheep::InstanceLock>> launchLocks;
     bool ready = false;
     bool closing = false;
 };
@@ -184,6 +211,7 @@ class Server final : public QObject {
 
 int main(int argc, char** argv)
 {
+    Q_INIT_RESOURCE(multimc);
     // GPUI spawns us from a dispatch worker. Its blocked signal mask survives
     // exec, but Qt needs SIGCHLD to reap JavaCheck and the game processes.
     sigset_t signalsToUnblock;

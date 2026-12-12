@@ -2,17 +2,166 @@
 
 #include "Library.h"
 
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QRegularExpression>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "Application.h"
+#include "FileSystem.h"
+#include "InstanceCopyTask.h"
 #include "InstanceImportTask.h"
 #include "InstanceList.h"
+#include "NullInstance.h"
+#include "icons/IconList.h"
 #include "meta/Index.h"
 #include "meta/VersionList.h"
 #include "minecraft/PackProfile.h"
 #include "minecraft/VanillaInstanceCreationTask.h"
+#include "settings/INISettingsObject.h"
 
 namespace Sheep {
+
+class InstanceLock {
+   public:
+    explicit InstanceLock(const QString& path)
+        : descriptor(::open(QFile::encodeName(path).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW))
+    {
+        if (descriptor != -1 && ::flock(descriptor, LOCK_EX | LOCK_NB) == -1) {
+            ::close(descriptor);
+            descriptor = -1;
+        }
+    }
+
+    ~InstanceLock()
+    {
+        if (descriptor != -1) {
+            ::close(descriptor);
+        }
+    }
+
+    bool acquired() const { return descriptor != -1; }
+
+   private:
+    Q_DISABLE_COPY(InstanceLock)
+    int descriptor;
+};
+
+namespace {
+
+QString ownedInstancePath(const MinecraftInstance& instance)
+{
+    const QFileInfo folder(instance.instanceRoot());
+    const auto parent = folder.absoluteDir().canonicalPath();
+    const auto dataRoot = QDir::current().canonicalPath();
+    // Additional instance roots can point outside the isolated Sheep library.
+    if (dataRoot.isEmpty() || !parent.startsWith(dataRoot + "/") || !APPLICATION->instances()->instanceDirs().contains(parent) ||
+        folder.isSymLink() || !folder.isDir()) {
+        return {};
+    }
+    const auto path = folder.canonicalFilePath();
+    const QFileInfo config(FS::PathCombine(path, "instance.cfg"));
+    if (path.isEmpty() || config.isSymLink() || !config.isFile()) {
+        return {};
+    }
+    return path;
+}
+
+constexpr qsizetype maxDetailEntries = 128;
+constexpr qsizetype maxNoteBytes = 64 * 1024;
+constexpr qsizetype maxLogBytes = 256 * 1024;
+constexpr int readDirectoryFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+
+QString ownedGamePath(const MinecraftInstance& instance)
+{
+    const auto instancePath = ownedInstancePath(instance);
+    const QFileInfo game(instance.gameRoot());
+    if (instancePath.isEmpty() || game.absoluteDir().canonicalPath() != instancePath || game.isSymLink() ||
+        (game.exists() && !game.isDir())) {
+        return {};
+    }
+    return FS::PathCombine(instancePath, game.fileName());
+}
+
+QFileInfoList contentEntries(const QString& gamePath, const QString& subfolder, QDir::Filter type)
+{
+    const QFileInfo directory(FS::PathCombine(gamePath, subfolder));
+    if (!directory.isDir() || directory.isSymLink() || directory.canonicalFilePath() != directory.absoluteFilePath()) {
+        return {};
+    }
+    return QDir(directory.absoluteFilePath()).entryInfoList(type | QDir::NoSymLinks | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase);
+}
+
+QString latestLog(const QString& gamePath)
+{
+    const int game = ::open(QFile::encodeName(gamePath).constData(), readDirectoryFlags);
+    if (game == -1) {
+        return {};
+    }
+    const int logs = ::openat(game, "logs", readDirectoryFlags);
+    ::close(game);
+    if (logs == -1) {
+        return {};
+    }
+    const int file = ::openat(logs, "latest.log", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    ::close(logs);
+    if (file == -1) {
+        return {};
+    }
+
+    struct stat info {};
+    QByteArray output;
+    if (::fstat(file, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1) {
+        const auto offset = qMax<off_t>(0, info.st_size - maxLogBytes);
+        output.resize(maxLogBytes);
+        const auto readSize = ::pread(file, output.data(), maxLogBytes, offset);
+        output.resize(qMax<ssize_t>(0, readSize));
+    }
+    ::close(file);
+
+    auto text = QString::fromUtf8(output);
+    // Keep text line breaks and tabs, but avoid binary control characters in JSON.
+    text.removeIf([](QChar c) { return c.category() == QChar::Other_Control && c != '\n' && c != '\r' && c != '\t'; });
+    return text;
+}
+
+bool containsSymlink(const QString& path)
+{
+    QDirIterator entries(path, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (entries.hasNext()) {
+        entries.next();
+        if (entries.fileInfo().isSymLink()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}
+
+std::shared_ptr<InstanceLock> Library::lockInstance(const QString& id, QString& error) const
+{
+    const auto* instance = APPLICATION->instances()->getInstanceById(id);
+    if (!instance || instance->id() != id || instance->isRunning()) {
+        error = tr("Unknown or running instance.");
+        return {};
+    }
+    const auto path = ownedInstancePath(*instance);
+    if (path.isEmpty() || ownedGamePath(*instance).isEmpty()) {
+        error = tr("The instance must be a regular directory inside the SheepLauncher library.");
+        return {};
+    }
+    auto lock = std::make_shared<InstanceLock>(path);
+    if (!lock->acquired()) {
+        error = tr("The instance is locked or its directory cannot be accessed.");
+        return {};
+    }
+    return lock;
+}
 
 QJsonArray Library::instances() const
 {
@@ -21,12 +170,27 @@ QJsonArray Library::instances() const
     for (int i = 0; i < list->count(); ++i) {
         auto instance = list->at(i);
         auto profile = instance->getPackProfile();
+        auto* settings = instance->settings();
+        const auto memoryOverride = settings->get("OverrideMemory").toBool();
+        const auto memoryValue = [settings, memoryOverride](const QString& key) {
+            return memoryOverride ? QJsonValue(settings->get(key).toInt()) : QJsonValue(QJsonValue::Null);
+        };
+        QString lockError;
+        const bool locked = !lockInstance(instance->id(), lockError);
         result.append(QJsonObject{
             { "id", instance->id() }, { "name", instance->name() },
-            { "path", QDir(instance->instanceRoot()).absolutePath() },
+            { "path", QDir(instance->instanceRoot()).absolutePath() }, { "gameRoot", ownedGamePath(*instance) },
             { "group", list->getInstanceGroup(instance->id()) },
             { "lastLaunch", qMax<qint64>(0, instance->lastLaunch()) },
             { "version", profile->storedComponentVersion("net.minecraft") }, { "icon", instance->iconKey() },
+            { "playtimeSeconds", qMax<qint64>(0, instance->totalTimePlayed()) },
+            { "lastPlaytimeSeconds", qMax<qint64>(0, instance->lastTimePlayed()) },
+            { "maxMiB", memoryValue("MaxMemAlloc") }, { "minMiB", memoryValue("MinMemAlloc") },
+            { "overrideConsole", settings->get("OverrideConsole").toBool() },
+            { "showConsole", settings->get("ShowConsole").toBool() },
+            { "showConsoleOnError", settings->get("ShowConsoleOnError").toBool() },
+            { "autoCloseConsole", settings->get("AutoCloseConsole").toBool() },
+            { "locked", locked }, { "running", instance->isRunning() },
         });
     }
     return result;
@@ -39,15 +203,138 @@ static bool validLabel(const QJsonValue& value, bool allowEmpty = false)
     return value.isString() && (allowEmpty || !text.isEmpty()) && text.size() <= 128 && !text.contains(controls);
 }
 
-QString Library::edit(const QString& id, const QJsonObject& params, bool rename)
+QJsonArray Library::groups() const
 {
+    return QJsonArray::fromStringList(APPLICATION->instances()->getGroups());
+}
+
+QJsonObject Library::details(const QString& id, QString& error) const
+{
+    const auto* instance = APPLICATION->instances()->getInstanceById(id);
+    const auto gamePath = instance && instance->id() == id ? ownedGamePath(*instance) : QString{};
+    if (gamePath.isEmpty()) {
+        error = tr("Unknown instance or unsafe game directory.");
+        return {};
+    }
+
+    QJsonArray mods;
+    for (const auto& entry : contentEntries(gamePath, "mods", QDir::Files)) {
+        const auto name = entry.fileName();
+        const bool enabled = entry.suffix() != "disabled";
+        const auto extension = QFileInfo(enabled ? name : entry.completeBaseName()).suffix().toLower();
+        if (extension == "jar" || extension == "zip" || extension == "litemod") {
+            mods.append(QJsonObject{{"name", name}, {"enabled", enabled}});
+            if (mods.size() == maxDetailEntries)
+                break;
+        }
+    }
+
+    QJsonArray worlds;
+    for (const auto& entry : contentEntries(gamePath, "saves", QDir::Dirs)) {
+        const QFileInfo level(FS::PathCombine(entry.absoluteFilePath(), "level.dat"));
+        if (level.isFile() && !level.isSymLink()) {
+            worlds.append(entry.fileName());
+            if (worlds.size() == maxDetailEntries)
+                break;
+        }
+    }
+
+    QJsonArray screenshots;
+    for (const auto& entry : contentEntries(gamePath, "screenshots", QDir::Files)) {
+        const auto extension = entry.suffix().toLower();
+        if (extension == "png" || extension == "jpg" || extension == "jpeg" || extension == "gif" || extension == "webp") {
+            screenshots.append(entry.fileName());
+            if (screenshots.size() == maxDetailEntries)
+                break;
+        }
+    }
+
+    return {
+        {"notes", QString::fromUtf8(instance->notes().toUtf8().left(maxNoteBytes))},
+        {"mods", mods},
+        {"worlds", worlds},
+        {"screenshots", screenshots},
+        {"latestLog", latestLog(gamePath)},
+    };
+}
+
+QString Library::edit(const QString& id, const QJsonObject& params, const QString& method)
+{
+    QString error;
+    const auto lock = lockInstance(id, error);
+    if (!lock) {
+        return error;
+    }
     auto* list = APPLICATION->instances();
     auto* instance = list->getInstanceById(id);
-    if (!instance || instance->id() != id || instance->isRunning())
-        return tr("Unknown or running instance.");
+    if (method == "instances.remove") {
+        if (!list->getLinkedInstancesById(id).isEmpty()) {
+            return tr("Other instances are linked to this instance. Remove those links first.");
+        }
+        instance->saveNow();
+        const auto path = ownedInstancePath(*instance);
+        if (path.isEmpty() || !FS::trash(path)) {
+            return tr("The instance could not be moved to the system Trash.");
+        }
+        list->setInstanceGroup(id, {});
+        list->loadList();
+        return {};
+    }
+
+    if (method == "instances.memory") {
+        const auto max = params.value("maxMiB");
+        const auto min = params.value("minMiB");
+        auto* settings = instance->settings();
+        if (max.isNull() && (min.isUndefined() || min.isNull())) {
+            const SettingsObject::Lock saveTogether(settings);
+            settings->reset("OverrideMemory");
+            settings->reset("MinMemAlloc");
+            settings->reset("MaxMemAlloc");
+            return {};
+        }
+        const auto maximum = max.toInt();
+        const bool useCurrentMinimum = min.isUndefined() || min.isNull();
+        const auto minimum = useCurrentMinimum ? qBound(1, settings->get("MinMemAlloc").toInt(), qMax(1, maximum)) : min.toInt();
+        if (maximum <= 0 || minimum <= 0 || minimum > maximum) {
+            return tr("Memory limits must be positive integers, with the minimum at or below the maximum.");
+        }
+        const SettingsObject::Lock saveTogether(settings);
+        settings->set("OverrideMemory", true);
+        settings->set("MinMemAlloc", minimum);
+        settings->set("MaxMemAlloc", maximum);
+        return {};
+    }
+
+    if (method == "instances.notes") {
+        const auto value = params.value("notes");
+        const auto notes = value.toString();
+        if (instance->notes().toUtf8().size() > maxNoteBytes) {
+            return tr("The existing notes exceed 64 KiB. Editing this preview would discard text.");
+        }
+        if (!value.isString() || notes.contains(QChar::Null) || notes.toUtf8().size() > maxNoteBytes) {
+            return tr("Notes must be text of at most 64 KiB.");
+        }
+        instance->setNotes(notes);
+        return {};
+    }
+
+    if (method == "instances.icon") {
+        const auto key = params.value("icon").toString();
+        const auto* icon = APPLICATION->icons()->icon(key);
+        // The pane library also ships these legacy MultiMC icons.
+        const bool legacyIcon = key == "ftb_glow" || key == "infinity";
+        if ((!icon || !icon->has(IconType::Builtin)) && !legacyIcon) {
+            return tr("Choose a built-in instance icon.");
+        }
+        instance->setIconKey(key);
+        return {};
+    }
+
+    const bool rename = method == "instances.rename";
     const auto value = params.value(rename ? "name" : "group");
-    if (!validLabel(value, !rename))
+    if (!validLabel(value, !rename)) {
         return tr("Invalid name or group.");
+    }
     if (rename) {
         instance->setName(value.toString().trimmed());
         instance->saveNow();
@@ -55,6 +342,88 @@ QString Library::edit(const QString& id, const QJsonObject& params, bool rename)
         list->setInstanceGroup(id, value.toString().trimmed());
     }
     return {};
+}
+
+QString Library::editGroup(const QJsonObject& params, const QString& method)
+{
+    if (creating) {
+        return tr("Wait for the new instance to finish staging before editing groups.");
+    }
+    const auto name = params.value("name");
+    if (!validLabel(name)) {
+        return tr("Enter a valid group name.");
+    }
+    const auto group = name.toString().trimmed();
+    auto* list = APPLICATION->instances();
+    const auto existing = list->getGroups();
+    if (method == "groups.create") {
+        if (existing.contains(group)) {
+            return tr("A group with this name already exists.");
+        }
+        list->setGroupIconKey(group, {});
+        return {};
+    }
+    if (!existing.contains(group)) {
+        return tr("Unknown group.");
+    }
+    if (method == "groups.remove") {
+        list->deleteGroup(group);
+        return {};
+    }
+
+    const auto newName = params.value("newName");
+    if (!validLabel(newName)) {
+        return tr("Enter a valid group name.");
+    }
+    const auto replacement = newName.toString().trimmed();
+    if (replacement != group) {
+        if (existing.contains(replacement)) {
+            return tr("A group with this name already exists.");
+        }
+        list->renameGroup(group, replacement);
+    }
+    return {};
+}
+
+void Library::copy(const QString& id, const QJsonObject& params, Reply reply)
+{
+    if (creating) {
+        return reply({}, tr("Another instance is being created."));
+    }
+    const auto name = params.value("name").toString().trimmed();
+    if (!validLabel(params.value("name")) || name == "." || name == ".." ||
+        (params.contains("group") && !validLabel(params.value("group"), true))) {
+        return reply({}, tr("Choose a valid instance name and group."));
+    }
+    QString error;
+    const auto lock = lockInstance(id, error);
+    if (!lock) {
+        return reply({}, error);
+    }
+    auto* list = APPLICATION->instances();
+    auto* original = list->getInstanceById(id);
+    const auto path = ownedInstancePath(*original);
+    if (path.isEmpty() || containsSymlink(path)) {
+        return reply({}, tr("Instances containing symbolic links cannot be copied."));
+    }
+    original->saveNow();
+    // Hold an independent snapshot for the worker even if an external process
+    // removes the original from the library while the copy is in flight.
+    auto source = std::make_shared<NullInstance>(
+        APPLICATION->settings(), std::make_unique<INISettingsObject>(FS::PathCombine(path, "instance.cfg")), path);
+    const auto group = params.contains("group") ? params.value("group").toString().trimmed() : list->getInstanceGroup(id);
+    InstanceCopyPrefs preferences;
+    preferences.keepPlaytime = false;
+    creating = true;
+    stage(new InstanceCopyTask(source.get(), preferences), name, group, [source, lock, reply = std::move(reply)](QJsonObject result, QString error) {
+        if (error.isEmpty()) {
+            auto* copy = APPLICATION->instances()->getInstanceById(result.value("id").toString());
+            if (copy) {
+                copy->setLastLaunch(0);
+            }
+        }
+        reply(std::move(result), std::move(error));
+    }, original->iconKey());
 }
 
 void Library::create(const QJsonObject& params, bool importPack, Reply reply)
@@ -90,10 +459,10 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
     });
 }
 
-void Library::stage(InstanceTask* task, const QString& name, const QString& group, Reply reply)
+void Library::stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon)
 {
     task->setName(name);
-    task->setIcon("default");
+    task->setIcon(icon);
     auto* list = APPLICATION->instances();
     auto* staging = list->wrapInstanceTask(task);
     staging->setParent(this);

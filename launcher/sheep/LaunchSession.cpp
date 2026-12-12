@@ -106,6 +106,15 @@ QString LaunchSession::start()
             value.contains(QChar::Null)) {
             return tr("quickPlay requires a server address or a world name.");
         }
+        if (type == "world") {
+            const QFileInfo saves(m_instance->gameRoot() + "/saves");
+            const QFileInfo world(saves.absoluteFilePath() + "/" + value);
+            const QFileInfo level(world.absoluteFilePath() + "/level.dat");
+            if (value == "." || value == ".." || value.contains('/') || value.contains('\\') ||
+                saves.isSymLink() || world.isSymLink() || level.isSymLink() || !level.isFile()) {
+                return tr("Choose an existing world in this instance's saves folder.");
+            }
+        }
         quickPlay = std::make_shared<MinecraftTarget>(MinecraftTarget::parse(value, type == "world"));
     }
 

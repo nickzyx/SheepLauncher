@@ -30,11 +30,14 @@ QJsonObject versionResult(const Meta::VersionList& list)
     for (const auto& version : versions) {
         // Looking up an individual component can create an entry before its metadata loads.
         if (!version->version().isEmpty() && !version->type().isEmpty()) {
-            result.append(QJsonObject{
+            QJsonObject entry{
                 {"id", version->version()},
                 {"type", version->type()},
                 {"releaseTime", version->time().toUTC().toString(Qt::ISODate)},
-            });
+            };
+            if (version->isRecommended())
+                entry.insert("recommended", true);
+            result.append(entry);
         }
     }
     return {{"versions", result}};
@@ -96,23 +99,28 @@ void saveJavaSelection(const QString& path, const JavaChecker::Result& details)
 
 }
 
-void RuntimeCatalog::versions(Reply reply)
+void RuntimeCatalog::versions(Reply reply, bool refresh)
 {
     const auto list = APPLICATION->metadataIndex()->get("net.minecraft");
     if (m_versionTask) {
         m_versionReplies.append(std::move(reply));
         return;
     }
-    if (list->status() != Meta::BaseEntity::LoadStatus::NotLoaded) {
-        reply(versionResult(*list), {});
-        return;
+    if (!refresh) {
+        if (list->status() != Meta::BaseEntity::LoadStatus::NotLoaded) {
+            m_lastVersions = versionResult(*list);
+        }
+        if (!m_lastVersions.isEmpty()) {
+            reply(m_lastVersions, {});
+            return;
+        }
     }
 
     m_versionReplies.append(std::move(reply));
     // The cached package list is sufficient for browsing. On a fresh cache Prism
     // fetches the parent index as well, so it can verify the package metadata.
     const auto cachedPath = FS::PathCombine("meta", list->localFilename());
-    auto task = QFileInfo(cachedPath).isFile() ? list->loadTask(Net::Mode::Offline) : list->getLoadTask();
+    auto task = !refresh && QFileInfo(cachedPath).isFile() ? list->loadTask(Net::Mode::Offline) : list->getLoadTask(refresh);
     m_versionTask = task;
     connect(task.get(), &Task::finished, this, [this, list] {
         const auto completed = std::exchange(m_versionTask, Task::Ptr{});
@@ -121,7 +129,11 @@ void RuntimeCatalog::versions(Reply reply)
         if (!completed->wasSuccessful() && error.isEmpty()) {
             error = tr("Prism could not load the Minecraft version catalog.");
         }
-        const auto result = completed->wasSuccessful() ? versionResult(*list) : QJsonObject{};
+        QJsonObject result;
+        if (completed->wasSuccessful()) {
+            result = versionResult(*list);
+            m_lastVersions = result;
+        }
         for (const auto& respond : replies) {
             respond(result, error);
         }

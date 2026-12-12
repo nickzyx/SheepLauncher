@@ -1,22 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <memory>
+
 #include "RuntimeCatalog.h"
 
 class InstanceTask;
+class MinecraftInstance;
 
 namespace Sheep {
+
+class InstanceLock;
 
 class Library : public QObject {
    public:
     using Reply = RuntimeCatalog::Reply;
     RuntimeCatalog catalog;
+    bool staging() const { return creating; }
     QJsonArray instances() const;
+    QJsonArray groups() const;
+    QJsonObject details(const QString& id, QString& error) const;
+    std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error) const;
     void create(const QJsonObject& params, bool importPack, Reply reply);
-    QString edit(const QString& id, const QJsonObject& params, bool rename);
+    void copy(const QString& id, const QJsonObject& params, Reply reply);
+    QString edit(const QString& id, const QJsonObject& params, const QString& method);
+    QString editGroup(const QJsonObject& params, const QString& method);
 
    private:
-    void stage(InstanceTask* task, const QString& name, const QString& group, Reply reply);
+    void stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon = "default");
     bool creating = false;
 };
 
