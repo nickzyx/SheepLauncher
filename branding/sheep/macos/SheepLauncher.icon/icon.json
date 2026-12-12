@@ -1,0 +1,17 @@
+{
+  "fill-specializations": [
+    { "value": { "solid": "extended-srgb:0.12549,0.13725,0.16471,1" } },
+    { "appearance": "dark", "value": { "solid": "extended-srgb:0.046,0.052,0.068,1" } }
+  ],
+  "groups": [
+    {
+      "layers": [
+        { "name": "Wool", "image-name": "Wool.svg", "glass": false },
+        { "name": "Sheep", "image-name": "Sheep.svg", "glass": true }
+      ],
+      "shadow": { "kind": "neutral", "opacity": 0.08 },
+      "translucency": { "enabled": false, "value": 0.5 }
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}

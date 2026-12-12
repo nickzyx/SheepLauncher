@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 452 452" role="img" aria-labelledby="title">
+  <title id="title">Sheep Launcher (blue)</title>
+  <defs>
+    <path id="tile-outline" d="M136 0 H316
+       C363 0 394 2 422 30
+       C450 58 452 89 452 136 V316
+       C452 363 450 394 422 422
+       C394 450 363 452 316 452 H136
+       C89 452 58 450 30 422
+       C2 394 0 363 0 316 V136
+       C0 89 2 58 30 30
+       C58 2 89 0 136 0 Z"/>
+    <clipPath id="tile-clip">
+      <use href="#tile-outline" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#tile-outline"/>
+    </clipPath>
+    <radialGradient id="tile" gradientUnits="userSpaceOnUse" cx="235" cy="192" r="295">
+      <stop stop-color="#3b62e6"/>
+      <stop offset=".65" stop-color="#385de2"/>
+      <stop offset="1" stop-color="#365ae0"/>
+    </radialGradient>
+    <linearGradient id="wool" gradientUnits="userSpaceOnUse" x1="214" y1="272" x2="46" y2="460">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".5" stop-color="#eff3ff"/>
+      <stop offset="1" stop-color="#e1e7ff"/>
+    </linearGradient>
+    <linearGradient id="neck" gradientUnits="userSpaceOnUse" x1="267" y1="312" x2="239" y2="358">
+      <stop stop-color="#beccfc"/>
+      <stop offset="1" stop-color="#d9e3ff"/>
+    </linearGradient>
+  </defs>
+  <path id="background" fill="url(#tile)"
+        d="M136 0 H316
+       C363 0 394 2 422 30
+       C450 58 452 89 452 136 V316
+       C452 363 450 394 422 422
+       C394 450 363 452 316 452 H136
+       C89 452 58 450 30 422
+       C2 394 0 363 0 316 V136
+       C0 89 2 58 30 30
+       C58 2 89 0 136 0 Z"/>
+  <g id="sheep" clip-path="url(#tile-clip)">
+    <path id="body" fill="url(#wool)"
+          d="M-3 261
+             C18 244 40 239 61 256
+             C75 240 94 235 114.7 243.4
+             C126 232 150 232 170 245
+             C181 250 189 263 195.2 273.2
+             C214 297 248 319 290.6 325.6
+             C297.5 337 300 355 297.2 367
+             C294.3 375 290.8 380 284.2 386.2
+             C296 410 293 436 271.3 453
+             L-3 453 Z"/>
+    <path id="chin-shadow" fill="url(#neck)"
+          d="M195.2 273.2
+             C214 297 248 319 290.6 325.6
+             C297.5 337 300 355 297.2 367
+             C251.7 366.4 202.8 330.3 195.2 273.2 Z"/>
+    <path id="head" fill="url(#wool)" fill-rule="evenodd"
+          d="M114.7 243.4
+             C115.9 229.8 120.4 217.4 130.1 207.8
+             C106.9 208.7 87.1 195.9 76.7 178.3
+             C71.1 169 71.9 164.7 79.8 159.6
+             C100.3 146.7 124.2 146.3 146.6 152.5
+             C144.9 128.5 161.1 103.4 195.4 113.6
+             C214.7 81.5 247.3 77.2 271.1 109.5
+             C296.3 100.7 317.5 113.3 319.6 139.7
+             C338.2 133.4 357.8 131.3 372.5 137.2
+             C383.5 141.6 381 147.2 375.1 157.8
+             C365.2 176.3 349.7 185.9 328.4 190.2
+             C347.1 219.7 363 245.2 363.2 270.6
+             C362.4 301.1 342.7 328.7 290.35 325.5
+             C249.4 323 214.2 296.5 195.2 273.2
+             C177.2 251.7 143.3 242.5 114.7 243.4 Z
+             M230.05 193.1
+             A15.75 24.05 -11.3 1 0 239.48 240.27
+             A15.75 24.05 -11.3 1 0 230.05 193.1 Z
+             M301.49 182.95
+             A14.15 22.3 -11.4 1 0 310.30 226.68
+             A14.15 22.3 -11.4 1 0 301.49 182.95 Z"/>
+  </g>
+</svg>

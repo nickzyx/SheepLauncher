@@ -28,6 +28,7 @@ enum PaneResizeCursor {
 }
 
 unsafe extern "C" {
+    fn mw_set_development_icon(bytes: *const u8, len: usize);
     fn mw_bind_overview_window(view: *mut c_void);
     fn mw_copy_screenshots(paths: *const *const libc::c_char, count: usize, image: bool) -> bool;
     fn mw_set_backend_pid(pid: libc::pid_t);
@@ -97,6 +98,8 @@ pub fn copy_screenshots(paths: &[PathBuf], image: bool) -> bool {
 
 pub fn bind_overview_window(window: &Window) {
     if let Some(view) = native_view(window) {
+        let icon = include_bytes!("../../../branding/sheep/macos/SheepLauncher.icns");
+        unsafe { mw_set_development_icon(icon.as_ptr(), icon.len()) };
         unsafe { mw_bind_overview_window(view) };
     }
 }

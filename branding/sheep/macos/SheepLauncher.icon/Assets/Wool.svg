@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 452 452">
+  <defs>
+    <linearGradient id="wool" gradientUnits="userSpaceOnUse" x1="214" y1="272" x2="46" y2="460">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".5" stop-color="#ecf5ff"/>
+      <stop offset="1" stop-color="#d9ecfe"/>
+    </linearGradient>
+    <linearGradient id="neck" gradientUnits="userSpaceOnUse" x1="267" y1="312" x2="239" y2="358">
+      <stop stop-color="#c6dbf3"/>
+      <stop offset="1" stop-color="#dbeaf8"/>
+    </linearGradient>
+  </defs>
+  <path id="body" fill="url(#wool)"
+          d="M-3 261
+             C18 244 40 239 61 256
+             C75 240 94 235 114.7 243.4
+             C126 232 150 232 170 245
+             C181 250 189 263 195.2 273.2
+             C214 297 248 319 290.6 325.6
+             C297.5 337 300 355 297.2 367
+             C294.3 375 290.8 380 284.2 386.2
+             C296 410 293 436 271.3 453
+             L-3 453 Z"/>
+  <path id="chin-shadow" fill="url(#neck)"
+          d="M195.2 273.2
+             C214 297 248 319 290.6 325.6
+             C297.5 337 300 355 297.2 367
+             C251.7 366.4 202.8 330.3 195.2 273.2 Z"/>
+</svg>

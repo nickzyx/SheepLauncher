@@ -52,7 +52,8 @@ tags
 #OSX Stuff
 .DS_Store
 
-branding/
+**/branding/*
+!/branding/sheep/
 secrets/
 run/
 

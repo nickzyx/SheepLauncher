@@ -131,6 +131,13 @@ void mw_configure_settings_window(void *nativeView) {
     [delegate updateLevel:window];
 }
 
+void mw_set_development_icon(const uint8_t *bytes, size_t length) {
+    // Let the Dock select the layered appearance for a packaged app.
+    if ([NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleIconName"]) return;
+    NSImage *icon = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
+    if (icon.isValid) NSApp.applicationIconImage = icon;
+}
+
 void mw_bind_overview_window(void *nativeView) {
     NSView *view = (__bridge NSView *)nativeView;
     boundOverview = view.window;
