@@ -123,43 +123,7 @@ impl Workspace {
             .mr(pane_units(INSTANCE_PANEL_INSET))
             .mt(pane_units(INSTANCE_PANEL_TOP_INSET))
             .mb(pane_units(INSTANCE_PANEL_INSET + 1.));
-        let panel = match self.sidebar_instance() {
-            Some(instance) => panel.child(with_scrollbar(
-                "instance-sidebar-scrollbar",
-                &self.sidebar_scroll,
-                self.sidebar_contents(instance, cx)
-                    .id("instance-sidebar-actions")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.sidebar_scroll),
-            )),
-            None => panel.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .p_4()
-                    .gap_2()
-                    .text_center()
-                    .child(icon("instances/grass").size(px(44.)).opacity(0.65))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(translate("No instance selected")),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(
-                                theme::override_color("sidebar.mutedText")
-                                    .unwrap_or_else(|| color("window.mutedText")),
-                            )
-                            .child(translate("Select an instance to manage it here.")),
-                    ),
-            ),
-        };
+        let panel = self.sidebar_panel(panel, Some(cx), 1.);
         Some(
             div()
                 .flex()
@@ -181,7 +145,67 @@ impl Workspace {
         )
     }
 
-    fn sidebar_contents(&self, instance: &Instance, cx: &Context<Self>) -> Div {
+    pub(super) fn sidebar_preview(&self, scale: f32) -> Div {
+        // The preview already excludes the outer margins. Keep the gap
+        // between the last pane and the sidebar inside the sidebar's width.
+        let panel = instance_panel().ml(pane_units(INSTANCE_PANEL_INSET + 1.));
+        self.sidebar_panel(panel, None, scale)
+    }
+
+    fn sidebar_panel(&self, panel: Div, cx: Option<&Context<Self>>, scale: f32) -> Div {
+        if let Some(instance) = self.sidebar_instance() {
+            let contents = self
+                .sidebar_contents(instance, cx)
+                .id("instance-sidebar-actions")
+                .size_full();
+            if cx.is_some() {
+                panel.child(with_scrollbar(
+                    "instance-sidebar-scrollbar",
+                    &self.sidebar_scroll,
+                    contents
+                        .overflow_y_scroll()
+                        .track_scroll(&self.sidebar_scroll),
+                ))
+            } else {
+                let scroll = ScrollHandle::new();
+                scroll.set_offset(self.sidebar_scroll.offset() * scale);
+                panel.child(crate::workspace::scrollbar::with_preview_scrollbar(
+                    &scroll,
+                    scale,
+                    contents.overflow_hidden().track_scroll(&scroll),
+                ))
+            }
+        } else {
+            panel.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .p_4()
+                    .gap_2()
+                    .text_center()
+                    .child(icon("instances/grass").size(pane_units(44.)).opacity(0.65))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(translate("No instance selected")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(
+                                theme::override_color("sidebar.mutedText")
+                                    .unwrap_or_else(|| color("window.mutedText")),
+                            )
+                            .child(translate("Select an instance to manage it here.")),
+                    ),
+            )
+        }
+    }
+
+    fn sidebar_contents(&self, instance: &Instance, cx: Option<&Context<Self>>) -> Div {
         let id = instance.id.as_str();
         let info = instance
             .version
@@ -195,20 +219,20 @@ impl Workspace {
             ChangeIcon,
             "sidebar-change-icon",
             div()
-                .size(px(50.))
-                .rounded(px(number("sidebar.rowRadius")))
+                .size(pane_units(50.))
+                .rounded(pane_units(number("sidebar.rowRadius")))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(self.instance_artwork(instance).size(px(42.))),
+                .child(self.instance_artwork(instance).size(pane_units(42.))),
             cx,
         );
         let mut body = instance_panel_content()
             .flex()
             .flex_col()
-            .text_size(px(13.))
-            .gap(px(1.))
+            .text_size(pane_units(13.))
+            .gap(pane_units(1.))
             .child(
                 div()
                     .flex()
@@ -223,11 +247,11 @@ impl Workspace {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(pane_units(2.))
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(15.))
+                                    .text_size(pane_units(15.))
                                     .line_clamp(2)
                                     .child(instance.name.clone()),
                             )
@@ -282,9 +306,9 @@ impl Workspace {
                 body = body.child(
                     div()
                         .mx_2()
-                        .my(px(3.))
+                        .my(pane_units(3.))
                         .flex_none()
-                        .h(px(1.))
+                        .h(pane_units(1.))
                         .bg(color("window.border")),
                 );
             }
@@ -294,17 +318,17 @@ impl Workspace {
                 .flex_none()
                 .items_center()
                 .gap_2()
-                .h(px(27.))
+                .h(pane_units(27.))
                 .px_2()
-                .rounded(px(number("sidebar.rowRadius")));
+                .rounded(pane_units(number("sidebar.rowRadius")));
             let row = match action {
                 Launch => row
-                    .h(px(33.))
+                    .h(pane_units(33.))
                     .justify_center()
                     .bg(color("window.accent"))
                     .text_color(color("sidebar.launchText"))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(glyph("play", color("sidebar.launchText").into()).size(px(14.))),
+                    .child(glyph("play", color("sidebar.launchText").into()).size(pane_units(14.))),
                 Stop => row.justify_center().bg(color("window.control")),
                 Delete => row.text_color(color("window.danger")),
                 _ => row.when_some(sidebar_icon(action), |row, icon| row.child(icon)),
@@ -321,8 +345,11 @@ impl Workspace {
         action: InstanceAction,
         key: &'static str,
         content: Div,
-        cx: &Context<Self>,
+        cx: Option<&Context<Self>>,
     ) -> Stateful<Div> {
+        let Some(cx) = cx else {
+            return content.id(key);
+        };
         let id = &instance.id;
         let enabled = self.instance_action_enabled(instance, action);
         let button = content
@@ -378,11 +405,15 @@ fn sidebar_icon(action: InstanceAction) -> Option<AnyElement> {
                         .unwrap_or_else(|| color("window.mutedText"))
                         .into(),
                 )
-                .size(px(18.))
+                .size(pane_units(18.))
                 .into_any_element(),
             );
         }
         _ => return None,
     };
-    Some(crate::icons::settings_icon(key).into_any_element())
+    Some(
+        crate::icons::settings_icon(key)
+            .size(pane_units(20.))
+            .into_any_element(),
+    )
 }

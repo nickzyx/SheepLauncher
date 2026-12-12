@@ -6,8 +6,8 @@ use std::{
 
 use gpui::{
     App, Bounds, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
-    ObjectFit, Pixels, Point, Render, ScrollHandle, Task, WeakEntity, Window, div, img, point,
-    prelude::*, px,
+    ObjectFit, Pixels, Point, Render, ScrollHandle, Size, Task, WeakEntity, Window, div, img,
+    point, prelude::*, px, size,
 };
 
 use super::{
@@ -21,10 +21,18 @@ use crate::{
 };
 
 const PREVIEW_BORDER: Pixels = px(4.);
-const PREVIEW_WIDTH: Pixels = px(256.);
+const PREVIEW_SCALE: f32 = 0.25;
 const GAME_REFRESH: Duration = Duration::from_millis(200);
-
 const REVEAL_DURATION: Duration = Duration::from_millis(140);
+
+// Scale the live pane area, including any sidebar, beneath a full-size tab title.
+// Derive both axes together so portrait and ultrawide windows keep their shape.
+fn preview_size([width, height]: [f32; 2], sidebar: f32) -> Size<Pixels> {
+    size(
+        px((width + sidebar) * PREVIEW_SCALE),
+        px(height * PREVIEW_SCALE),
+    )
+}
 
 struct Reveal {
     opening: bool,
@@ -171,18 +179,17 @@ impl Render for DraggedTabPill {
             window.request_animation_frame();
         }
 
-        let preview_width = PREVIEW_WIDTH.min((viewport.width - px(16.)).max(self.width));
-        let width = self.width + (preview_width - self.width) * expansion;
         let pill_radius = number("tabs.borderRadius");
         let preview_radius = number("tabs.previewBorderRadius");
         let radius = px(pill_radius + (preview_radius - pill_radius) * expansion);
         let inner_radius = (radius - PREVIEW_BORDER).max(px(0.));
         // Inset the rectangular thumbnail just enough to clear the rounded corners.
-        let inset = (inner_radius * (1. - std::f32::consts::FRAC_1_SQRT_2)).ceil();
+        let corner_inset = |r: Pixels| (r * (1. - std::f32::consts::FRAC_1_SQRT_2)).ceil();
+        let inset = corner_inset(inner_radius);
+        let expanded_inset = corner_inset((px(preview_radius) - PREVIEW_BORDER).max(px(0.)));
         // Lay out once at the expanded scale. The clip grows down from the
         // header without reflowing library tiles or resizing the game image.
-        let body_width = preview_width - (PREVIEW_BORDER + px(1.)) * 2.;
-        let Some((height, body)) = self.preview.render(body_width, window, cx) else {
+        let Some((body_size, body)) = self.preview.render(window, cx) else {
             if self.returning.is_some() {
                 self.finish(cx);
                 return div();
@@ -203,12 +210,14 @@ impl Render for DraggedTabPill {
                 });
             }));
         }
+        let preview_width = body_size.width + (PREVIEW_BORDER + expanded_inset) * 2.;
+        let width = self.width + (preview_width - self.width) * expansion;
         let cursor_fraction = (f32::from(self.grab.x) / f32::from(self.width)).clamp(0., 1.);
         let left = (pointer.x - preview_width * cursor_fraction).clamp(
             px(8.),
             (viewport.width - preview_width - px(8.)).max(px(8.)),
         );
-        let body_height = (height + px(1.)) * expansion;
+        let body_height = (body_size.height + expanded_inset) * expansion;
         let card_height = px(PILL_HEIGHT) + body_height;
         let top =
             (pointer.y - self.grab.y).clamp(px(0.), (viewport.height - card_height).max(px(0.)));
@@ -254,8 +263,8 @@ impl Render for DraggedTabPill {
                         .child(
                             body.absolute()
                                 .top_0()
-                                .left((width - body_width) * 0.5 - PREVIEW_BORDER - inset)
-                                .w(body_width),
+                                .left((width - body_size.width) * 0.5 - PREVIEW_BORDER - inset)
+                                .w(body_size.width),
                         ),
                 ),
         )
@@ -311,39 +320,23 @@ impl TabPreview {
         }
     }
 
-    fn render(
-        &mut self,
-        width: Pixels,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<(Pixels, Div)> {
+    fn render(&mut self, window: &mut Window, cx: &mut App) -> Option<(Size<Pixels>, Div)> {
         let rendered = self
             .workspace
             .update(cx, |workspace, cx| {
                 let [source_width, source_height] = workspace.content_size();
-                let height = (width * (source_height / source_width))
-                    .clamp(px(104.), px(192.))
-                    .min((window.viewport_size().height - px(PILL_HEIGHT + 1.)).max(px(1.)));
+                let sidebar = workspace.sidebar_width();
+                let body_size = preview_size([source_width, source_height], sidebar);
                 let (focused, layout) =
                     workspace
                         .tabs
                         .layout_for_tab(self.tab_id, source_width, source_height)?;
                 let split = layout.panes.len() > 1;
-                let width_scale = f32::from(width) / source_width;
-                // A lone library fills the thumbnail. Preserve the viewport's proportions
-                // for split and game previews.
-                let (scale, content_width, content_height) =
-                    if !split && matches!(focused, Tab::Library(_)) {
-                        (width_scale, width, height)
-                    } else {
-                        let scale = width_scale.min(f32::from(height) / source_height);
-                        (scale, px(source_width * scale), px(source_height * scale))
-                    };
                 let mut content = div()
                     .relative()
                     .flex_none()
-                    .w(content_width)
-                    .h(content_height)
+                    .w(px(source_width * PREVIEW_SCALE))
+                    .h_full()
                     .overflow_hidden()
                     .bg(theme::launcher_color())
                     .when_some(theme::font_family(), |preview, font| {
@@ -359,9 +352,9 @@ impl TabPreview {
                         Tab::Game(path) => ElementId::Path(path.as_path().into()),
                     };
                     let body = match leaf {
-                        Tab::Library(id) => {
-                            workspace.library_preview(*id, scale).into_any_element()
-                        }
+                        Tab::Library(id) => workspace
+                            .library_preview(*id, PREVIEW_SCALE)
+                            .into_any_element(),
                         Tab::Game(_) => {
                             let frame = workspace
                                 .pane_session(leaf)
@@ -385,7 +378,7 @@ impl TabPreview {
                         }
                     };
                     let pane = pane_frame(rect, false, split, leaf == focused)
-                        .child(workspace.pane_heading(leaf, scale))
+                        .child(workspace.pane_heading(leaf, PREVIEW_SCALE))
                         .child(
                             div()
                                 .flex_1()
@@ -399,18 +392,23 @@ impl TabPreview {
                 for (_, preview) in self.games.extract_if(|pid, _| !present_games.contains(pid)) {
                     preview.release(cx);
                 }
+                let row = div()
+                    .flex()
+                    .size_full()
+                    .child(content)
+                    .when(sidebar > 0., |row| {
+                        row.child(workspace.sidebar_preview(PREVIEW_SCALE))
+                    });
                 Some((
-                    height,
+                    body_size,
                     div()
-                        .w_full()
-                        .h(height)
+                        .w(body_size.width)
+                        .h(body_size.height)
                         .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                        .overflow_hidden()
                         .child(ScaledPaneContent {
-                            element: content.into_any_element(),
-                            rem_size: window.rem_size() * scale,
+                            element: row.into_any_element(),
+                            rem_size: window.rem_size() * PREVIEW_SCALE,
                         }),
                 ))
             })
@@ -481,5 +479,20 @@ impl Element for ScaledPaneContent {
         cx: &mut App,
     ) {
         window.with_rem_size(Some(self.rem_size), |window| self.element.paint(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_tracks_both_launcher_dimensions_without_height_clamps() {
+        for (width, height) in [(2560., 1360.), (1280., 1360.), (420., 270.), (1600., 320.)] {
+            let expected = size(px(width / 4.), px(height / 4.));
+            assert_eq!(preview_size([width, height], 0.), expected);
+            let sidebar = Workspace::sidebar_extent(width);
+            assert_eq!(preview_size([width - sidebar, height], sidebar), expected);
+        }
     }
 }
