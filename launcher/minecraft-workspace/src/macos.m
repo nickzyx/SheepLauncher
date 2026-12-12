@@ -124,6 +124,97 @@ static NSWindow *overviewWindow(void) {
     return NSApp.keyWindow ?: NSApp.mainWindow ?: NSApp.windows.firstObject;
 }
 
+// Keep the launcher glass in place during a drag. Only the game bodies
+// should show a live window through the material.
+void mw_mask_game_blur(const float (*rects)[4], size_t count, float top) {
+    static CAShapeLayer *mask;
+    NSView *content = boundOverview.contentView;
+    for (NSView *view in content.subviews) {
+        if (![view isKindOfClass:NSVisualEffectView.class]) continue;
+        CALayer *layer = view.layer;
+        if (!layer || (layer.mask && layer.mask != mask)) continue;
+        if (!count) {
+            if (layer.mask == mask) layer.mask = nil;
+            return;
+        }
+        if (!mask) {
+            mask = [CAShapeLayer layer];
+            mask.fillRule = kCAFillRuleEvenOdd;
+        }
+        CGMutablePathRef path = CGPathCreateMutable();
+        CGPathAddRect(path, NULL, layer.bounds);
+        for (size_t i = 0; i < count; ++i) {
+            const float *r = rects[i];
+            NSRect rect = NSMakeRect(r[0], content.isFlipped ? top + r[1] : NSHeight(content.bounds) - top - r[3],
+                                     r[2] - r[0], r[3] - r[1]);
+            CGPathAddRect(path, NULL, [view convertRectToLayer:[view convertRect:rect fromView:content]]);
+        }
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        mask.frame = layer.bounds;
+        mask.path = path;
+        if (layer.mask != mask) layer.mask = mask;
+        [CATransaction commit];
+        CGPathRelease(path);
+        return;
+    }
+}
+
+static NSColor *hintColor(uint32_t rgba) {
+    return [NSColor colorWithSRGBRed:(rgba >> 24) / 255.0 green:((rgba >> 16) & 255) / 255.0
+                                blue:((rgba >> 8) & 255) / 255.0 alpha:(rgba & 255) / 255.0];
+}
+
+// The game belongs to a different process. Put just the hint above it without
+// moving either application window or changing who receives mouse events.
+bool mw_pane_hint(const char *text, double x, double y, float opacity, uint32_t bg, uint32_t ink, uint32_t border) {
+    static NSPanel *panel;
+    static NSTextField *label;
+    NSWindow *host = boundOverview;
+    if (!text || !host.isVisible || !host.isOnActiveSpace || host.isMiniaturized) {
+        if (panel.parentWindow) [panel.parentWindow removeChildWindow:panel];
+        [panel orderOut:nil];
+        return false;
+    }
+    if (!panel) {
+        panel = [[NSPanel alloc] initWithContentRect:NSZeroRect
+            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        panel.opaque = NO;
+        panel.backgroundColor = NSColor.clearColor;
+        panel.ignoresMouseEvents = YES;
+        panel.hidesOnDeactivate = NO;
+        panel.hasShadow = NO;
+        panel.animationBehavior = NSWindowAnimationBehaviorNone;
+        panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
+        panel.contentView.wantsLayer = YES;
+        panel.contentView.layer.cornerRadius = 6;
+        panel.contentView.layer.borderWidth = 1;
+        label = [NSTextField labelWithString:@""];
+        label.font = [NSFont systemFontOfSize:11];
+        [panel.contentView addSubview:label];
+    }
+    label.stringValue = [NSString stringWithUTF8String:text];
+    label.textColor = hintColor(ink);
+    [label sizeToFit];
+    [label setFrameOrigin:NSMakePoint(9, 6)];
+    panel.contentView.layer.backgroundColor = hintColor(bg).CGColor;
+    panel.contentView.layer.borderColor = hintColor(border).CGColor;
+    NSView *view = host.contentView;
+    CGFloat w = ceil(NSWidth(label.frame)) + 18, h = ceil(NSHeight(label.frame)) + 12;
+    x = MAX(2, MIN(round(x - w / 2), NSWidth(view.bounds) - w - 2));
+    if (y + h > NSHeight(view.bounds)) y -= h + 42;
+    NSRect rect = NSMakeRect(x, view.isFlipped ? y : NSHeight(view.bounds) - y - h, w, h);
+    [panel setFrame:[host convertRectToScreen:[view convertRect:rect toView:nil]] display:YES];
+    panel.alphaValue = opacity;
+    if (panel.parentWindow != host) {
+        [host addChildWindow:panel ordered:NSWindowAbove];
+    }
+    // Attaching resets the panel to the host level. The game uses host + 1.
+    if (panel.level != host.level + 2) panel.level = host.level + 2;
+    return true;
+}
+
 // AppKit composites its traffic lights above the GPUI surface. Cut the drag
 // card's silhouette out of each overlapping button without moving the titlebar.
 void mw_set_tab_preview_bounds(double x, double y, double width, double height, double radius) {

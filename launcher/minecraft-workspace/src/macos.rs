@@ -32,6 +32,16 @@ unsafe extern "C" {
     fn mw_copy_screenshots(paths: *const *const libc::c_char, count: usize, image: bool) -> bool;
     fn mw_set_backend_pid(pid: libc::pid_t);
     fn mw_set_tab_preview_bounds(x: f64, y: f64, width: f64, height: f64, radius: f64);
+    fn mw_mask_game_blur(rects: *const [f32; 4], count: usize, top: f32);
+    fn mw_pane_hint(
+        text: *const libc::c_char,
+        x: f64,
+        y: f64,
+        opacity: f32,
+        bg: u32,
+        text_color: u32,
+        border: u32,
+    ) -> bool;
     fn mw_configure_settings_window(view: *mut c_void);
     fn mw_reduce_motion() -> bool;
     fn mw_system_accent() -> u32;
@@ -105,6 +115,39 @@ pub(crate) fn set_tab_preview_bounds(bounds: gpui::Bounds<Pixels>, radius: Pixel
 
 pub(crate) fn clear_tab_preview() {
     unsafe { mw_set_tab_preview_bounds(0., 0., 0., 0., 0.) }
+}
+
+pub(crate) fn mask_game_blur(openings: &[[f32; 4]], top: f32) {
+    unsafe { mw_mask_game_blur(openings.as_ptr(), openings.len(), top) }
+}
+
+pub(crate) fn show_pane_hint(
+    label: &str,
+    anchor: Point<Pixels>,
+    opacity: f32,
+    colors: [gpui::Rgba; 3],
+) -> bool {
+    let Ok(label) = CString::new(label) else {
+        return false;
+    };
+    let [bg, text, border] = colors.map(u32::from);
+    unsafe {
+        mw_pane_hint(
+            label.as_ptr(),
+            anchor.x.to_f64(),
+            anchor.y.to_f64(),
+            opacity,
+            bg,
+            text,
+            border,
+        )
+    }
+}
+
+pub(crate) fn hide_pane_hint() {
+    unsafe {
+        mw_pane_hint(std::ptr::null(), 0., 0., 0., 0, 0, 0);
+    }
 }
 
 pub(crate) fn configure_settings_window(window: &Window) {

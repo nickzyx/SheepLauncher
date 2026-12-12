@@ -2,6 +2,7 @@
 #import <Carbon/Carbon.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <objc/runtime.h>
 #include <libproc.h>
 #include <limits.h>
@@ -300,6 +301,7 @@ static _Atomic bool hasLegacyPlacement;
 static _Atomic bool previewRequested;
 static _Atomic double thumbnailDeadline;
 static _Atomic bool thumbnailWriting;
+static _Atomic unsigned long thumbnailSerial;
 static _Atomic CGWindowID previewWindowID;
 static _Atomic CGWindowID awaitingGLWindowID;
 static void capturePresentedPreview(NSOpenGLContext *context, NSWindow *legacyWindow);
@@ -780,9 +782,72 @@ static void publishThumbnail(NSString *path, NSData *data) {
         }
         if (close(fd) != 0 || remaining || rename(temporaryPath, path.fileSystemRepresentation) != 0) {
             unlink(temporaryPath);
+        } else {
+            atomic_fetch_add(&thumbnailSerial, 1);
         }
     }
     free(temporaryPath);
+}
+
+static void encodeThumbnail(NSString *path, CGImageRef image) {
+    NSMutableData *data = [NSMutableData data];
+    CGImageDestinationRef destination = CGImageDestinationCreateWithData(
+        (__bridge CFMutableDataRef)data, CFSTR("public.jpeg"), 1, NULL);
+    if (destination) {
+        NSDictionary *properties = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @0.85};
+        CGImageDestinationAddImage(destination, image, (__bridge CFDictionaryRef)properties);
+        if (CGImageDestinationFinalize(destination)) {
+            publishThumbnail(path, data);
+        }
+        CFRelease(destination);
+    }
+}
+
+// A Metal-backed window never calls NSOpenGLContext.flushBuffer. Ask only
+// this JVM for its own managed window, never for a display or another app.
+static void captureOwnWindow(CGWindowID windowID, NSString *path) API_AVAILABLE(macos(14.4)) {
+    [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {
+        for (SCWindow *window in content.windows) {
+            if (window.windowID != windowID || atomic_load(&previewWindowID) != windowID) continue;
+            CGSize size = window.frame.size;
+            if (size.width <= 0 || size.height <= 0) break;
+            double scale = MIN(1.0, MIN(512.0 / size.width, 320.0 / size.height));
+            SCStreamConfiguration *config = [SCStreamConfiguration new];
+            config.width = MAX(1, lround(size.width * scale));
+            config.height = MAX(1, lround(size.height * scale));
+            config.showsCursor = NO;
+            config.ignoreShadowsSingleWindow = YES;
+            SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
+            [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *err) {
+                CGImageRef frame = image && !err ? CGImageRetain(image) : NULL;
+                dispatch_async(liveSampleQueue(), ^{
+                    if (frame && atomic_load(&previewWindowID) == windowID) {
+                        encodeThumbnail(path, frame);
+                    }
+                    if (frame) CGImageRelease(frame);
+                    atomic_store(&thumbnailWriting, false);
+                });
+            }];
+            return;
+        }
+        atomic_store(&thumbnailWriting, false);
+    }];
+}
+
+static void requestThumbnail(NSWindow *window, NSString *path, double now) {
+    if (!window.isVisible) return;
+    unsigned long serial = atomic_load(&thumbnailSerial);
+    atomic_store(&thumbnailDeadline, now + 0.3);
+    if (@available(macOS 14.4, *)) {
+        CGWindowID windowID = (CGWindowID)window.windowNumber;
+        // Give the normal OpenGL path a chance to finish before using the fallback.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (serial == atomic_load(&thumbnailSerial) && window.isVisible &&
+                windowID == atomic_load(&previewWindowID) && !atomic_exchange(&thumbnailWriting, true)) {
+                captureOwnWindow(windowID, path);
+            }
+        });
+    }
 }
 
 static void writeThumbnail(NSString *path, uint8_t *pixels, size_t width, size_t height) {
@@ -802,17 +867,7 @@ static void writeThumbnail(NSString *path, uint8_t *pixels, size_t width, size_t
     if (!image) {
         return;
     }
-    NSMutableData *data = [NSMutableData data];
-    CGImageDestinationRef destination = CGImageDestinationCreateWithData(
-        (__bridge CFMutableDataRef)data, CFSTR("public.jpeg"), 1, NULL);
-    if (destination) {
-        NSDictionary *properties = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @0.85};
-        CGImageDestinationAddImage(destination, image, (__bridge CFDictionaryRef)properties);
-        if (CGImageDestinationFinalize(destination)) {
-            publishThumbnail(path, data);
-        }
-        CFRelease(destination);
-    }
+    encodeThumbnail(path, image);
     CGImageRelease(image);
 }
 
@@ -1235,7 +1290,7 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             // Retain recent pixels for a game that stops drawing after its
             // tab is hidden. Native window placement is independent of swaps.
             if (selection.ownPaneVisible && game.isVisible && !liveCapture && now >= thumbnailRefreshAt) {
-                atomic_store(&thumbnailDeadline, now + 0.3);
+                requestThumbnail(game, thumbnailPath, now);
                 thumbnailRefreshAt = now + 2;
             }
             if (!selection.ownPaneVisible && !wasShown && !game.isVisible && !application.isActive && !liveCapture) {
@@ -1487,7 +1542,7 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                                      ^(__unused int _) {
             if (managedWindow && !liveCapture) {
                 double now = NSProcessInfo.processInfo.systemUptime;
-                atomic_store(&thumbnailDeadline, now + 0.3);
+                requestThumbnail(managedWindow, thumbnailPath, now);
                 thumbnailRefreshAt = now + 2;
             }
         }) == NOTIFY_STATUS_OK) {

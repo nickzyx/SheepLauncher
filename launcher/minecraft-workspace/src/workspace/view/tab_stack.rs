@@ -170,6 +170,9 @@ impl Front {
 impl TabLabel {
     fn front_layer(&self, window: &mut Window, cx: &mut App) -> Div {
         let layer = div().absolute().top(px(2.)).size(px(SIDE as f32));
+        if self.behind.is_empty() {
+            return layer.child(card(self.front.clone(), 1.));
+        }
         let Some(source) = artwork(&self.front, window, cx)
             .filter(|s| s.frame_count() == 1 && s.size(0).width.0 > 0 && s.size(0).height.0 > 0)
         else {
@@ -178,7 +181,7 @@ impl TabLabel {
         let scale = window.scale_factor().ceil().clamp(1., 3.) as u32;
         let key = (source.id, scale);
         let render = || tilted(&source, matches!(self.front, ImageSource::Render(_)), scale);
-        let animate = !self.behind.is_empty() && !cx.reduce_motion();
+        let animate = !cx.reduce_motion();
         window.with_global_id("stack-front".into(), |id, window| {
             window.with_element_state(id, |state: Option<Front>, window| {
                 let mut front = state.unwrap_or_else(|| Front {

@@ -63,6 +63,8 @@ fn main() {
             "ImageIO",
             "-framework",
             "OpenGL",
+            "-framework",
+            "ScreenCaptureKit",
             "src/game_window_agent.m",
             "-o",
         ])

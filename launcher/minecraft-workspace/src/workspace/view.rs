@@ -1,5 +1,6 @@
 mod account_manager;
 mod add;
+mod backdrop;
 mod groups;
 mod instance_sidebar;
 mod tab_motion;
@@ -97,11 +98,10 @@ impl Render for Workspace {
         let tooltip = self.render_tooltip(window, cx);
         let backdrops = self.game_backdrops();
         let show_game_backdrop = !backdrops.is_empty();
-        let background = if show_game_backdrop {
-            WindowBackgroundAppearance::Transparent
-        } else {
-            theme::launcher_background()
-        };
+        let mut background = theme::launcher_background();
+        if show_game_backdrop && background == WindowBackgroundAppearance::Opaque {
+            background = WindowBackgroundAppearance::Transparent;
+        }
         if self
             .window_background
             .replace(background)
@@ -110,7 +110,14 @@ impl Render for Workspace {
         {
             window.set_background_appearance(background);
         }
+        let was_showing_games = !self.presented_backdrops.is_empty();
         self.presented_backdrops = backdrops;
+        let openings = self.game_openings();
+        if background == WindowBackgroundAppearance::Blurred
+            && (was_showing_games || show_game_backdrop)
+        {
+            macos::mask_game_blur(&openings, TAB_BAR_HEIGHT + fullscreen_inset);
+        }
         if show_game_backdrop {
             if self.tab_overlay_open() {
                 self.prepare_tab_overlay(window, cx);
@@ -126,7 +133,7 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .pt(px(fullscreen_inset))
-            .when(!show_game_backdrop && fullscreen_inset > 0., |root| {
+            .when(fullscreen_inset > 0., |root| {
                 root.child(
                     div()
                         .absolute()
@@ -213,7 +220,14 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .when(!show_game_backdrop, |row| row.bg(theme::launcher_color()))
+                    .relative()
+                    .map(|row| {
+                        if openings.is_empty() {
+                            row.bg(theme::launcher_color())
+                        } else {
+                            row.child(backdrop::chrome(openings))
+                        }
+                    })
                     .child(self.workspace_panes(cx))
                     .children(self.instance_sidebar(cx)),
             )

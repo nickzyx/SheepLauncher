@@ -171,9 +171,6 @@ impl Workspace {
                 .flex_none()
                 .h_full()
                 .w(px(width))
-                .when(!self.presented_backdrops.is_empty(), |sidebar| {
-                    sidebar.bg(color("window.background").alpha(1.))
-                })
                 .child(
                     div()
                         .id("instance-sidebar")
