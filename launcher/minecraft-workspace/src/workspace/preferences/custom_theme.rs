@@ -634,7 +634,7 @@ fn write_archive(
 // stylesheet resources, license files and unknown metadata together, without
 // following symlinks or exposing a partially written theme in the gallery.
 pub(super) fn duplicate(root: &Path, id: &str, system_light: bool) -> io::Result<String> {
-    if matches!(id, "dark" | "bright" | "system") {
+    if matches!(id, "dark" | "bright" | "system") || super::schemes::preset(id).is_some() {
         return super::theme_editor::duplicate_builtin(root, id, system_light);
     }
     let original = load(root, id)?;

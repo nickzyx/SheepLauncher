@@ -3,14 +3,15 @@ use std::{cell::Cell, panic::Location, rc::Rc};
 use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, Div, Element, ElementId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, ScrollHandle, Style, Window, div, fill,
-    point, prelude::*, px, relative, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, Style, Window, div,
+    fill, point, prelude::*, px, relative, size,
 };
 
 use super::theme::color;
 
 const TRACK_WIDTH: f32 = 12.0;
 const TRACK_INSET: f32 = 3.0;
+const HORIZONTAL_TRACK_HEIGHT: f32 = 10.0;
 const MIN_THUMB: f32 = 20.0;
 
 pub(super) fn with_scrollbar(
@@ -27,6 +28,19 @@ pub(super) fn with_preview_scrollbar(
     content: impl IntoElement,
 ) -> Div {
     with_track("preview-library-scrollbar", handle, content, Some(scale))
+}
+
+pub(super) fn horizontal_track(id: &'static str, handle: &ScrollHandle) -> Div {
+    div()
+        .flex_none()
+        .w_full()
+        .h(px(HORIZONTAL_TRACK_HEIGHT))
+        .child(Track {
+            id,
+            handle: handle.clone(),
+            axis: Axis::Horizontal,
+            preview_scale: None,
+        })
 }
 
 fn with_track(
@@ -54,6 +68,7 @@ fn with_track(
                 .child(Track {
                     id,
                     handle: handle.clone(),
+                    axis: Axis::Vertical,
                     preview_scale,
                 }),
         )
@@ -61,7 +76,7 @@ fn with_track(
 
 #[derive(Clone, Copy)]
 struct Thumb {
-    top: Pixels,
+    start: Pixels,
     length: Pixels,
     travel: Pixels,
     max_offset: Pixels,
@@ -76,9 +91,9 @@ impl Thumb {
         let minimum = px(MIN_THUMB).min(track * 0.5);
         let length = (track * ratio).clamp(minimum, track);
         let travel = track - length;
-        let top = travel * (-offset / max_offset).clamp(0.0, 1.0);
+        let start = travel * (-offset / max_offset).clamp(0.0, 1.0);
         Some(Self {
-            top,
+            start,
             length,
             travel,
             max_offset,
@@ -86,7 +101,7 @@ impl Thumb {
     }
 
     fn grab_fraction(self, pointer: Pixels) -> f32 {
-        let position = pointer - self.top;
+        let position = pointer - self.start;
         if position >= px(0.0) && position <= self.length {
             position / self.length
         } else {
@@ -98,8 +113,39 @@ impl Thumb {
         if self.travel <= px(0.0) {
             return px(0.0);
         }
-        let top = pointer - self.length * grab_fraction;
-        -self.max_offset * (top / self.travel).clamp(0.0, 1.0)
+        let start = pointer - self.length * grab_fraction;
+        -self.max_offset * (start / self.travel).clamp(0.0, 1.0)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+impl Axis {
+    fn coordinate(self, position: Point<Pixels>) -> Pixels {
+        match self {
+            Self::Horizontal => position.x,
+            Self::Vertical => position.y,
+        }
+    }
+
+    fn set_offset(self, handle: &ScrollHandle, offset: Pixels) {
+        let mut position = handle.offset();
+        match self {
+            Self::Horizontal => position.x = offset,
+            Self::Vertical => position.y = offset,
+        }
+        handle.set_offset(position);
+    }
+
+    fn wheel_delta(self, delta: Point<Pixels>) -> Pixels {
+        match self {
+            Self::Horizontal if delta.x == px(0.) => delta.y,
+            _ => self.coordinate(delta),
+        }
     }
 }
 
@@ -108,6 +154,7 @@ type Drag = Rc<Cell<Option<f32>>>;
 struct Track {
     id: &'static str,
     handle: ScrollHandle,
+    axis: Axis,
     preview_scale: Option<f32>,
 }
 
@@ -153,18 +200,36 @@ impl Element for Track {
     ) -> Option<TrackFrame> {
         // The content sibling updates the handle during its prepaint, including on the first frame.
         let scale = self.preview_scale.unwrap_or(1.);
-        let inset = px(TRACK_INSET * scale);
         let viewport = self.handle.bounds();
-        let top = bounds.top().max(viewport.top()) + inset;
-        let bottom = bounds.bottom().min(viewport.bottom()) - inset;
-        let height = bottom - top;
+        let (bounds, track_length, viewport_length) = match self.axis {
+            Axis::Horizontal => {
+                let left = bounds.left().max(viewport.left());
+                let right = bounds.right().min(viewport.right());
+                let width = right - left;
+                (
+                    Bounds::new(point(left, bounds.top()), size(width, bounds.size.height)),
+                    width,
+                    viewport.size.width,
+                )
+            }
+            Axis::Vertical => {
+                let inset = px(TRACK_INSET * scale);
+                let top = bounds.top().max(viewport.top()) + inset;
+                let bottom = bounds.bottom().min(viewport.bottom()) - inset;
+                let height = bottom - top;
+                (
+                    Bounds::new(point(bounds.left(), top), size(bounds.size.width, height)),
+                    height,
+                    viewport.size.height,
+                )
+            }
+        };
         let thumb = Thumb::new(
-            height / scale,
-            viewport.size.height / scale,
-            self.handle.max_offset().y / scale,
-            self.handle.offset().y / scale,
+            track_length / scale,
+            viewport_length / scale,
+            self.axis.coordinate(self.handle.max_offset()) / scale,
+            self.axis.coordinate(self.handle.offset()) / scale,
         )?;
-        let bounds = Bounds::new(point(bounds.left(), top), size(bounds.size.width, height));
         let interaction = if self.preview_scale.is_none() {
             let drag = window.with_element_state(id?, |state: Option<Drag>, _| {
                 let state = state.unwrap_or_default();
@@ -201,31 +266,40 @@ impl Element for Track {
             return;
         };
         let scale = self.preview_scale.unwrap_or(1.);
-        let inset = px(TRACK_INSET * scale);
-        let track = Bounds::new(
-            point(bounds.left() + inset, bounds.top()),
-            size(bounds.size.width - inset * 2., bounds.size.height),
-        );
-        let handle = Bounds::new(
-            point(track.left(), track.top() + thumb.top * scale),
-            size(track.size.width, thumb.length * scale),
-        );
         let dragging = interaction
             .as_ref()
             .is_some_and(|(_, drag)| drag.get().is_some());
-        let corner = px(3. * scale);
-        window.paint_quad(fill(track, color("window.border")).corner_radii(corner));
-        window.paint_quad(
-            fill(
-                handle,
-                color(if dragging {
+        let (track, handle, corner, field, thumb_color) = match self.axis {
+            Axis::Horizontal => (
+                *bounds,
+                Bounds::new(
+                    point(bounds.left() + thumb.start, bounds.top()),
+                    size(thumb.length, bounds.size.height),
+                ),
+                px(HORIZONTAL_TRACK_HEIGHT / 2.),
+                "controls.field",
+                "controls.scrollbarThumb",
+            ),
+            Axis::Vertical => {
+                let inset = px(TRACK_INSET * scale);
+                let track = Bounds::new(
+                    point(bounds.left() + inset, bounds.top()),
+                    size(bounds.size.width - inset * 2., bounds.size.height),
+                );
+                let handle = Bounds::new(
+                    point(track.left(), track.top() + thumb.start * scale),
+                    size(track.size.width, thumb.length * scale),
+                );
+                let thumb_color = if dragging {
                     "window.mutedText"
                 } else {
                     "controls.subdued"
-                }),
-            )
-            .corner_radii(corner),
-        );
+                };
+                (track, handle, px(3. * scale), "window.border", thumb_color)
+            }
+        };
+        window.paint_quad(fill(track, color(field)).corner_radii(corner));
+        window.paint_quad(fill(handle, color(thumb_color)).corner_radii(corner));
         let Some((hitbox, drag)) = interaction else {
             return;
         };
@@ -239,7 +313,8 @@ impl Element for Track {
         );
 
         let thumb = *thumb;
-        let track_top = bounds.top();
+        let axis = self.axis;
+        let track_start = axis.coordinate(bounds.origin);
         let hovered = hitbox.clone();
         let dragging = drag.clone();
         let scroll = self.handle.clone();
@@ -248,11 +323,11 @@ impl Element for Track {
                 && event.button == MouseButton::Left
                 && hovered.is_hovered(window)
             {
-                let pointer = event.position.y - track_top;
+                let pointer = axis.coordinate(event.position) - track_start;
                 let grab_fraction = thumb.grab_fraction(pointer);
                 dragging.set(Some(grab_fraction));
-                if pointer < thumb.top || pointer > thumb.top + thumb.length {
-                    set_offset(&scroll, thumb.offset_at(pointer, grab_fraction));
+                if pointer < thumb.start || pointer > thumb.start + thumb.length {
+                    axis.set_offset(&scroll, thumb.offset_at(pointer, grab_fraction));
                 }
                 window.refresh();
                 cx.stop_propagation();
@@ -266,9 +341,12 @@ impl Element for Track {
                 && let Some(grab_fraction) = dragging.get()
             {
                 if event.pressed_button == Some(MouseButton::Left) {
-                    set_offset(
+                    axis.set_offset(
                         &scroll,
-                        thumb.offset_at(event.position.y - track_top, grab_fraction),
+                        thumb.offset_at(
+                            axis.coordinate(event.position) - track_start,
+                            grab_fraction,
+                        ),
                     );
                     cx.stop_propagation();
                 } else {
@@ -294,19 +372,15 @@ impl Element for Track {
         let scroll = self.handle.clone();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hovered.should_handle_scroll(window) {
-                let current = scroll.offset().y;
-                let next = (current + event.delta.pixel_delta(line_height).y)
-                    .clamp(-scroll.max_offset().y, px(0.0));
+                let current = axis.coordinate(scroll.offset());
+                let delta = axis.wheel_delta(event.delta.pixel_delta(line_height));
+                let next = (current + delta).clamp(-axis.coordinate(scroll.max_offset()), px(0.));
                 if next != current {
-                    set_offset(&scroll, next);
+                    axis.set_offset(&scroll, next);
                     window.refresh();
                     cx.stop_propagation();
                 }
             }
         });
     }
-}
-
-fn set_offset(handle: &ScrollHandle, offset: Pixels) {
-    handle.set_offset(point(handle.offset().x, offset));
 }

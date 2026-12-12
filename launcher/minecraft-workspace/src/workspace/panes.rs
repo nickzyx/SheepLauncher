@@ -7,6 +7,7 @@ use super::{
     Session, TAB_BAR_HEIGHT, Tab, Workspace,
     tabs::{Axis, Direction, PaneRect},
     theme::color,
+    view::library_pane,
 };
 use crate::{
     keybindings::{PaneAction, PaneDirection},
@@ -260,24 +261,23 @@ impl Workspace {
                 Tab::Library(id) => ElementId::from(("library-pane", *id)),
                 Tab::Game(path) => ElementId::Path(path.as_path().into()),
             };
-            let pane = pane_frame(rect, transparent, split, focused)
-                .id(id)
-                .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+            let pane = match leaf {
+                Tab::Library(id) => library_pane(rect, split && focused, self.library(*id, cx))
+                    .when(!self.presented_backdrops.is_empty(), |pane| {
+                        pane.bg(color("window.background").alpha(1.))
+                    }),
+                Tab::Game(_) => pane_frame(rect, transparent, split, focused)
+                    .when(!transparent, |pane| {
+                        pane.child(self.session_body(leaf, Some(cx)))
+                    }),
+            };
+            area = area.child(pane.id(id).capture_any_mouse_down(cx.listener(
+                move |this, _, _, cx| {
                     if !this.game_overlay_open() && &key != this.tabs.selected() {
                         this.select_tab(key.clone(), cx);
                     }
-                }))
-                .when(!transparent, |pane| {
-                    pane.child(match leaf {
-                        Tab::Library(id) => div()
-                            .size_full()
-                            .p_4()
-                            .child(self.library(*id, cx))
-                            .into_any_element(),
-                        Tab::Game(_) => self.session_body(leaf, Some(cx)),
-                    })
-                });
-            area = area.child(pane);
+                },
+            )));
         }
         for divider in layout.dividers {
             let id = divider.id;
@@ -312,11 +312,7 @@ impl Workspace {
             .border_l_1()
             .border_r_1()
             .border_b_1()
-            .border_color(if self.presented_backdrops.is_empty() {
-                color("window.background")
-            } else {
-                gpui::transparent_black().into()
-            })
+            .border_color(gpui::transparent_black())
             .child(area)
     }
 
@@ -378,7 +374,9 @@ fn native_pane_rect(rect: PaneRect, split: bool, [w, h]: [f32; 2], full_width: f
 pub(super) fn pane_frame(rect: PaneRect, transparent: bool, split: bool, focused: bool) -> Div {
     position(rect)
         .overflow_hidden()
-        .when(!transparent, |pane| pane.bg(color("panes.background")))
+        .when(!transparent, |pane| {
+            pane.bg(color("panes.background").alpha(1.))
+        })
         .when(split, |pane| {
             pane.border_2().border_color(color(if focused {
                 "panes.activeBorder"

@@ -1,8 +1,10 @@
+use super::schemes::{self, default_id, extended_key, mode_key};
+use crate::workspace::{preferences::shell, scrollbar};
 use std::{collections::BTreeMap, path::PathBuf};
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, PathPromptOptions, PromptLevel, Rgba, Role,
-    SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, PathPromptOptions, PromptLevel, Role,
+    ScrollHandle, SharedString, Stateful, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -14,12 +16,71 @@ use crate::{
 };
 use custom_theme::Kind as ThemeKind;
 
-const BUILT_INS: &[(&str, &str)] = &[("system", "System"), ("bright", "Bright"), ("dark", "Dark")];
+#[derive(Default)]
+pub(in crate::workspace::preferences) struct ColorThemeCache {
+    loaded: bool,
+    strips: [Strip; 2],
+}
 
 #[derive(Default)]
-pub(in crate::workspace::preferences) struct ColorThemeCache(
-    Option<BTreeMap<String, custom_theme::Definition>>,
-);
+struct Strip {
+    scroll: ScrollHandle,
+    selected: String,
+    items: Vec<ThemeSample>,
+}
+
+struct ThemeSample {
+    id: String,
+    name: SharedString,
+    group: &'static str,
+    colors: theme::Resolved,
+}
+
+impl Strip {
+    fn load(&mut self, light: bool, installed: &BTreeMap<String, custom_theme::Definition>) {
+        self.items.clear();
+        self.selected.clear();
+        self.items.push(ThemeSample {
+            id: default_id(light).to_owned(),
+            name: translate(if light { "Merino Light" } else { "Merino Dark" }),
+            group: "Default",
+            colors: theme::resolve(&BTreeMap::new(), &serde_json::Value::Null, light),
+        });
+        for (i, preset) in schemes::PRESETS
+            .iter()
+            .filter(|p| p.light == light)
+            .enumerate()
+        {
+            self.items.push(ThemeSample {
+                id: preset.id.to_owned(),
+                name: preset.name.into(),
+                group: if i == 0 { "Built-in" } else { "" },
+                colors: theme::resolve(
+                    &preset.definition().palette(),
+                    &serde_json::Value::Null,
+                    light,
+                ),
+            });
+        }
+        for (i, (id, d)) in installed
+            .iter()
+            .filter(|(_, d)| schemes::is_light(d) == light)
+            .enumerate()
+        {
+            let name = d
+                .name
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or(id);
+            self.items.push(ThemeSample {
+                id: id.clone(),
+                name: name.to_owned().into(),
+                group: if i == 0 { "Custom" } else { "" },
+                colors: theme::resolve(&d.palette(), &d.launcher, light),
+            });
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum ThemeAction {
@@ -54,218 +115,264 @@ impl ThemeAction {
     }
 }
 
-fn theme_preview(colors: &theme::Resolved) -> Div {
-    let line = |width, color: Rgba| div().w(px(width)).h(px(3.)).rounded_full().bg(color);
+fn palette_preview(colors: &theme::Resolved, light: bool) -> Div {
+    let ink = colors.color("window.text");
+    let paper = colors.color("window.background");
+    let accent = colors.color("window.accent");
+    let tones = if light {
+        [0xcf493c, 0x368c49, 0xb47810, 0x326dca, 0x9a58ac, 0x118994]
+    } else {
+        [0xff7686, 0x8bd196, 0xffc16d, 0x78aaff, 0xca8ae9, 0x67ccdd]
+    };
+    let [red, green, gold, blue, violet, cyan] =
+        tones.map(|tone| gpui::rgb(tone).blend(accent.opacity(0.14)));
+    let swatches = [
+        ink,
+        red,
+        green,
+        gold,
+        blue,
+        violet,
+        cyan,
+        colors.color("window.control"),
+    ];
     div()
-        .h(px(82.))
-        .w_full()
-        .overflow_hidden()
-        .rounded(px(colors.number("tabs.previewBorderRadius")))
-        .bg(colors.color("window.background"))
-        .border_1()
-        .border_color(colors.color("panes.divider"))
+        .size_full()
         .flex()
         .flex_col()
+        .justify_between()
+        .rounded(px(14.))
+        .border_1()
+        .border_color(ink.opacity(0.13))
+        .bg(paper.alpha(1.))
+        .text_color(ink)
+        .pt_2()
+        .pb(px(6.))
         .child(
             div()
-                .h(px(20.))
-                .flex_none()
+                .px(px(10.))
                 .flex()
-                .items_end()
-                .px_2()
-                .gap_1()
-                .bg(colors.color("tabs.background"))
+                .items_center()
+                .justify_between()
                 .child(
                     div()
-                        .h(px(15.))
-                        .w(px(45.))
-                        .rounded_t(px(colors.number("tabs.borderRadius") / 4.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(colors.color("tabs.activeBackground"))
-                        .child(line(23., colors.color("tabs.activeText"))),
+                        .text_size(px(19.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Aa"),
                 )
                 .child(
                     div()
-                        .h(px(15.))
-                        .w(px(31.))
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .child(line(19., colors.color("tabs.inactiveText"))),
+                        .gap_2()
+                        .child(
+                            div()
+                                .rounded(px(4.))
+                                .px_1()
+                                .bg(colors.color("window.selection"))
+                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(14.))
+                                .child("~/"),
+                        )
+                        .child(
+                            div()
+                                .w(px(12.))
+                                .h(px(22.))
+                                .rounded(px(4.))
+                                .bg(accent)
+                                .flex()
+                                .justify_center()
+                                .items_end()
+                                .pb(px(2.))
+                                .child(div().h(px(1.5)).w(px(7.)).rounded_full().bg(paper)),
+                        ),
                 ),
         )
         .child(
             div()
-                .flex_1()
-                .min_h_0()
                 .flex()
-                .child(
+                .items_center()
+                .justify_center()
+                .children(swatches.into_iter().rev().enumerate().map(|(i, color)| {
                     div()
-                        .w(px(43.))
                         .flex_none()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap_1()
-                        .p_2()
-                        .border_r_1()
-                        .border_color(colors.color("panes.divider"))
-                        .bg(colors.color("sidebar.background"))
-                        .child(line(20., colors.color("window.mutedText")))
-                        .child(
-                            div()
-                                .w_full()
-                                .h(px(12.))
-                                .rounded(px(colors.number("sidebar.rowRadius") / 2.))
-                                .px_1()
-                                .flex()
-                                .items_center()
-                                .bg(colors.color("sidebar.selection"))
-                                .child(line(12., colors.color("sidebar.text"))),
-                        )
-                        .child(line(16., colors.color("window.mutedText"))),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .m_2()
-                        .px_2()
-                        .rounded(px(4.))
-                        .bg(colors.color("window.surface"))
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .gap_1()
-                        .child(line(41., colors.color("window.text")))
-                        .child(line(27., colors.color("window.mutedText")))
-                        .child(
-                            div()
-                                .mt_1()
-                                .w(px(20.))
-                                .h(px(6.))
-                                .rounded(px(2.))
-                                .bg(colors.color("window.accent")),
-                        ),
-                ),
+                        .size(px(18.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(paper)
+                        .bg(color)
+                        .when(i > 0, |dot| dot.mr(px(-6.)))
+                }))
+                .flex_row_reverse(),
         )
 }
 
 impl Preferences {
     pub(in crate::workspace::preferences) fn load_theme_gallery(&mut self) {
-        self.color_themes.0.get_or_insert_with(|| {
-            custom_theme::installed_colors(&self.launcher.data.join(ThemeKind::Colors.directory()))
-        });
+        // Resolve the previews once per reload, not on every scroll frame.
+        let gallery = &mut self.color_themes;
+        if !gallery.loaded {
+            let installed = custom_theme::installed_colors(
+                &self.launcher.data.join(ThemeKind::Colors.directory()),
+            );
+            for light in [false, true] {
+                gallery.strips[light as usize].load(light, &installed);
+            }
+            gallery.loaded = true;
+        }
+        for light in [false, true] {
+            let strip = &mut gallery.strips[light as usize];
+            let id = &self.values[mode_key(light)];
+            let index = strip
+                .items
+                .iter()
+                .position(|item| item.id == *id)
+                .unwrap_or(0);
+            if strip.selected != strip.items[index].id {
+                strip.selected.clone_from(&strip.items[index].id);
+                strip.scroll.scroll_to_item(index);
+            }
+        }
     }
 
     pub(in crate::workspace::preferences) fn invalidate_theme_gallery(&mut self) {
-        self.color_themes.0 = None;
+        self.color_themes.loaded = false;
     }
 
     pub(in crate::workspace::preferences) fn theme_gallery(
         &self,
+        light: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let selected = self.get("Theme", cx);
-        let system_light = macos::system_light();
-        let accent = match self.get("AccentSource", cx).as_str() {
-            "system" => macos::system_accent(),
-            "custom" => custom_theme::hex_color(&self.get("AccentColor", cx)),
-            _ => None,
-        };
-        let installed = self.color_themes.0.as_ref();
-        let has_custom = installed.is_some_and(|themes| themes.contains_key(&selected));
-        let has_built_in = BUILT_INS.iter().any(|(id, _)| *id == selected);
-        let active = if has_custom || has_built_in {
-            selected.as_str()
-        } else {
-            DEFAULT_THEME
-        };
-        let built_ins = BUILT_INS.iter().map(|&(id, name)| {
-            let light = id == "bright" || (id == "system" && system_light);
-            let colors = theme::resolve_with_accent(
-                &BTreeMap::new(),
-                &serde_json::Value::Null,
-                light,
-                accent,
+        let mode = if light { "Light Mode" } else { "Dark Mode" };
+        let active = light == self.light_mode(cx);
+        let default = default_id(light);
+        let extended = self.get(extended_key(light), cx) == "true";
+        let state = &self.color_themes.strips[light as usize];
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(editor::section_title(mode))
+            .when(active, |h| {
+                h.child(
+                    div()
+                        .text_color(theme::color("controls.secondary"))
+                        .child(translate("— Active")),
+                )
+            })
+            .child(
+                div()
+                    .id(("new-theme", light as usize))
+                    .role(Role::Button)
+                    .aria_label(translate(if light {
+                        "New light theme"
+                    } else {
+                        "New dark theme"
+                    }))
+                    .ml_auto()
+                    .flex()
+                    .gap_1()
+                    .items_center()
+                    .cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .text_color(theme::color("window.accent"))
+                    .rounded_md()
+                    .focus_visible(|d| d.bg(theme::color("window.selection")))
+                    .hover(|d| d.opacity(0.78))
+                    .child(
+                        div()
+                            .size(px(12.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme::color("window.accent"))
+                            .text_size(px(11.))
+                            .child("+"),
+                    )
+                    .child(translate("New"))
+                    .on_click(
+                        cx.listener(move |p, _, _, cx| p.open_theme_editor(default.to_owned(), cx)),
+                    ),
             );
-            self.theme_card(id.to_owned(), translate(name), &colors, id == active, cx)
-        });
-        let custom_cards = installed.into_iter().flatten().map(|(id, definition)| {
-            let palette = definition.palette();
-            let light = matches!(
-                theme::appearance(&palette, &definition.launcher),
-                gpui::WindowAppearance::Light
+        let cards = div()
+            .id(("theme-strip", light as usize))
+            .w_full()
+            .min_w_0()
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&state.scroll)
+            .flex()
+            .items_start()
+            .pt_2()
+            .pb(px(6.))
+            .children(
+                state
+                    .items
+                    .iter()
+                    .map(|item| self.theme_card(item, light, item.id == state.selected, cx)),
             );
-            let colors = theme::resolve_with_accent(&palette, &definition.launcher, light, accent);
-            let name = definition
-                .name
-                .as_deref()
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or(id);
-            self.theme_card(
-                id.clone(),
-                name.to_owned().into(),
-                &colors,
-                id == active,
-                cx,
-            )
-        });
+        let track = scrollbar::horizontal_track(
+            if light { "light-themes" } else { "dark-themes" },
+            &state.scroll,
+        );
+        let label = translate("Use extended theme palette");
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(div().grid().grid_cols(3).gap_2().children(built_ins))
-            .when(
-                installed.is_some_and(|themes| !themes.is_empty()),
-                |gallery| {
-                    gallery
-                        .child(editor::section_title(translate("Custom Themes")))
-                        .child(div().grid().grid_cols(3).gap_2().children(custom_cards))
-                },
-            )
+            .gap_2()
+            .min_w_0()
+            .child(header)
             .child(
                 div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(self.theme_button(
-                        ThemeKind::Colors,
-                        ThemeAction::Edit,
-                        has_custom || has_built_in,
-                        cx,
-                    ))
-                    .child(self.theme_button(ThemeKind::Colors, ThemeAction::Import, true, cx))
-                    .child(self.theme_menu(
-                        ThemeKind::Colors,
-                        vec![
-                            (ThemeAction::Duplicate, has_custom || has_built_in),
-                            (ThemeAction::Export, has_custom),
-                            (ThemeAction::ExportPortable, has_custom),
-                            (ThemeAction::Remove, has_custom),
-                            (ThemeAction::OpenFolder, true),
-                            (ThemeAction::OpenSelected, has_custom),
-                            (ThemeAction::Reload, has_custom),
-                            (ThemeAction::ResetColors, true),
-                        ],
-                        cx,
-                    )),
+                    .rounded(px(10.))
+                    .bg(theme::color("controls.card"))
+                    .overflow_hidden()
+                    .child(cards)
+                    .child(div().px_1().child(track))
+                    .child(
+                        div()
+                            .mx_3()
+                            .mt_2()
+                            .border_t_1()
+                            .border_color(theme::color("controls.divider"))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .min_h(px(38.))
+                            .child(label.clone())
+                            .child(
+                                shell::toggle(extended_key(light), label, extended).on_click(
+                                    cx.listener(move |p, _, _, cx| {
+                                        p.set(
+                                            extended_key(light),
+                                            if extended { "false" } else { "true" },
+                                            cx,
+                                        )
+                                    }),
+                                ),
+                            ),
+                    ),
             )
             .into_any_element()
     }
 
     fn theme_card(
         &self,
-        id: String,
-        name: SharedString,
-        colors: &theme::Resolved,
+        sample: &ThemeSample,
+        light: bool,
         selected: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let border = theme::color("panes.divider");
-        let active = theme::color("window.accent");
+        let id = sample.id.clone();
+        let name = sample.name.clone();
+        let group = sample.group;
+        let colors = &sample.colors;
+        let ring = colors.color("window.accent");
+        let divider = !group.is_empty() && group != "Default";
         div()
             .id(SharedString::from(format!("theme-card/{id}")))
             .role(Role::Button)
@@ -274,43 +381,123 @@ impl Preferences {
             .focusable()
             .tab_stop(true)
             .cursor_pointer()
-            .min_w_0()
+            .flex_none()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_2()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(if selected { active } else { border })
-            .focus_visible(move |card| card.border_color(active))
-            .hover(move |card| card.border_color(active))
-            .bg(theme::color("window.surface"))
-            .child(theme_preview(colors))
+            .min_w_0()
+            .rounded_md()
+            .when(group == "Default", |d| d.pl(px(10.)).pr_2())
+            .when(divider, |d| d.pl_2())
+            .focus_visible(|card| card.bg(theme::color("window.selection")))
+            .hover(|card| card.bg(theme::color("controls.rowHover")))
             .child(
                 div()
+                    .h(px(23.))
+                    .pl_1()
+                    .text_size(px(12.))
+                    .text_color(theme::color("controls.secondary"))
+                    .child(translate(group)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w(px(120.))
+                    .h(px(76.))
+                    .p(px(2.))
+                    .rounded(px(18.))
+                    .border_2()
+                    .border_color(if selected {
+                        ring
+                    } else {
+                        gpui::transparent_black().into()
+                    })
+                    .when(divider, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .left(px(-11.))
+                                .top(px(14.))
+                                .h(px(48.))
+                                .w(px(1.))
+                                .bg(theme::color("controls.divider")),
+                        )
+                    })
+                    .child(palette_preview(colors, light)),
+            )
+            .child(
+                div()
+                    .w(px(120.))
+                    .truncate()
+                    .px_1()
+                    .text_center()
+                    .text_size(px(11.))
+                    .text_color(theme::color(if selected {
+                        "window.text"
+                    } else {
+                        "controls.secondary"
+                    }))
+                    .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(name),
+            )
+            .on_click(cx.listener(move |p, _, _, cx| p.choose_theme(light, &id, cx)))
+    }
+
+    pub(in crate::workspace::preferences) fn theme_tools(&self, cx: &Context<Self>) -> AnyElement {
+        let selected = self.active_theme(cx);
+        let has_built_in =
+            matches!(selected.as_str(), "bright" | "dark") || schemes::preset(&selected).is_some();
+        let has_custom = !has_built_in
+            && self.color_themes.strips[self.light_mode(cx) as usize]
+                .items
+                .iter()
+                .any(|item| item.id == selected);
+        shell::card()
+            .child(
+                div()
+                    .py_3()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap_1()
-                    .px_1()
+                    .flex_wrap()
+                    .gap_2()
                     .child(
                         div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name),
+                            .flex_1()
+                            .min_w(px(140.))
+                            .text_color(theme::color("controls.secondary"))
+                            .child(translate("Drop a theme ZIP here or choose a file.")),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(12.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if selected { active } else { border })
-                            .when(selected, |indicator| indicator.bg(active)),
-                    ),
+                    .child(self.theme_button(ThemeKind::Colors, ThemeAction::Import, true, cx)),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.set("Theme", &id, cx)))
+            .child(
+                shell::card_row(true).child(
+                    shell::setting_row().child(translate("Active theme")).child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(self.theme_button(
+                                ThemeKind::Colors,
+                                ThemeAction::Edit,
+                                has_custom || has_built_in,
+                                cx,
+                            ))
+                            .child(self.theme_menu(
+                                ThemeKind::Colors,
+                                vec![
+                                    (ThemeAction::Duplicate, has_custom || has_built_in),
+                                    (ThemeAction::Export, has_custom),
+                                    (ThemeAction::ExportPortable, has_custom),
+                                    (ThemeAction::Remove, has_custom),
+                                    (ThemeAction::OpenFolder, true),
+                                    (ThemeAction::OpenSelected, has_custom),
+                                    (ThemeAction::Reload, has_custom),
+                                    (ThemeAction::ResetColors, true),
+                                ],
+                                cx,
+                            )),
+                    ),
+                ),
+            )
+            .into_any_element()
     }
 
     pub(in crate::workspace::preferences) fn icon_theme_tools(
@@ -488,7 +675,11 @@ impl Preferences {
     ) {
         let root = self.launcher.data.join(kind.directory());
         let key = kind.key();
-        let id = self.get(key, cx);
+        let id = if kind == ThemeKind::Colors {
+            self.active_theme(cx)
+        } else {
+            self.get(key, cx)
+        };
         match action {
             ThemeAction::Import => {
                 let reply = cx.prompt_for_paths(PathPromptOptions {
@@ -527,7 +718,7 @@ impl Preferences {
                 "selected theme",
                 cx,
             ),
-            ThemeAction::Edit => self.open_theme_editor(cx),
+            ThemeAction::Edit => self.open_theme_editor(id, cx),
             ThemeAction::Duplicate => {
                 let system_light = macos::system_light();
                 cx.spawn(async move |weak, cx| {
@@ -604,7 +795,14 @@ impl Preferences {
                     let _ = weak.update(cx, |this, cx| match result {
                         Ok(()) => {
                             this.invalidate_theme_gallery();
-                            if this.get(key, cx) == removed_id {
+                            if kind == ThemeKind::Colors {
+                                for light in [false, true] {
+                                    if this.get(mode_key(light), cx) == removed_id {
+                                        this.update_value(mode_key(light), default_id(light), cx);
+                                    }
+                                }
+                                this.choose_scheme(&this.color_scheme(cx), cx);
+                            } else if this.get(key, cx) == removed_id {
                                 this.set(key, kind.default(), cx);
                             } else {
                                 cx.notify();
@@ -630,7 +828,9 @@ impl Preferences {
             ThemeAction::ResetColors => {
                 self.update_value("AccentSource", "theme", cx);
                 self.update_value("AccentColor", DEFAULT_ACCENT_COLOR, cx);
-                self.set("Theme", DEFAULT_THEME, cx);
+                self.update_value("LightTheme", "bright", cx);
+                self.update_value("DarkTheme", DEFAULT_THEME, cx);
+                self.choose_scheme("dark", cx);
             }
             ThemeAction::ResetIcons => self.set(key, kind.default(), cx),
         }

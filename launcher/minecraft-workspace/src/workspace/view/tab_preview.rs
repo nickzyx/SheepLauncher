@@ -11,7 +11,8 @@ use gpui::{
 };
 
 use super::{
-    LIBRARY_MAX_WIDTH, Tab, Workspace, color, number, pane_units,
+    INSTANCE_PANEL_INSET, LIBRARY_MAX_WIDTH, Tab, Workspace, color, library_pane, number,
+    pane_units,
     tab_motion::{PILL_HEIGHT, tab_pull},
     tab_pill, tab_title, theme,
 };
@@ -234,7 +235,7 @@ impl Render for DraggedTabPill {
                 .rounded(radius)
                 .overflow_hidden()
                 .when(theme::shadows(), |preview| preview.shadow_md())
-                .bg(color("panes.background").alpha(1.))
+                .bg(color("window.background").alpha(1.))
                 .border(PREVIEW_BORDER)
                 .border_color(color("tabs.activeBackground"))
                 .child(
@@ -333,7 +334,8 @@ impl TabPreview {
                 // column to the thumbnail without scaling down the empty margins.
                 let (scale, content_width, content_height) =
                     if !split && matches!(focused, Tab::Library(_)) {
-                        let column = pane_units(LIBRARY_MAX_WIDTH).to_pixels(window.rem_size());
+                        let column = pane_units(LIBRARY_MAX_WIDTH + INSTANCE_PANEL_INSET * 2.)
+                            .to_pixels(window.rem_size());
                         (width / column.min(px(source_width)), width, height)
                     } else {
                         let scale = (f32::from(width) / source_width)
@@ -354,18 +356,16 @@ impl TabPreview {
 
                 let mut present_games = HashSet::new();
                 for (leaf, rect) in layout.panes {
-                    let pane = pane_frame(rect, false, split, leaf == focused)
-                        .when(split, |pane| pane.border_1());
                     let id = match leaf {
                         Tab::Library(id) => ElementId::from(("preview-library-pane", *id)),
                         Tab::Game(path) => ElementId::Path(path.as_path().into()),
                     };
-                    let body = match leaf {
-                        Tab::Library(id) => div()
-                            .size_full()
-                            .when(split, |pane| pane.p_1())
-                            .child(workspace.library_preview(*id, scale))
-                            .into_any_element(),
+                    let pane = match leaf {
+                        Tab::Library(id) => library_pane(
+                            rect,
+                            split && leaf == focused,
+                            workspace.library_preview(*id, scale),
+                        ),
                         Tab::Game(_) => {
                             let frame = workspace
                                 .pane_session(leaf)
@@ -379,16 +379,19 @@ impl TabPreview {
                                         .or_insert_with(|| selection.game_preview(pid))
                                         .image(window, cx)
                                 });
-                            match frame {
+                            let body = match frame {
                                 Some(image) => img(image)
                                     .size_full()
                                     .object_fit(ObjectFit::Contain)
                                     .into_any_element(),
                                 None => workspace.session_body(leaf, None),
-                            }
+                            };
+                            pane_frame(rect, false, split, leaf == focused)
+                                .when(split, |pane| pane.border_1())
+                                .child(body)
                         }
                     };
-                    content = content.child(pane.id(id).child(body));
+                    content = content.child(pane.id(id));
                 }
                 for (_, preview) in self.games.extract_if(|pid, _| !present_games.contains(pid)) {
                     preview.release(cx);

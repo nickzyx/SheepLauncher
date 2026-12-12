@@ -18,12 +18,10 @@ thread_local! {
 
 #[derive(Default)]
 struct Current {
-    palette: Palette,
-    launcher: Value,
+    modes: [Option<Resolved>; 2],
     light: bool,
-    accent: Option<u32>,
-    active: Option<Resolved>,
-    logs: Palette,
+    glass: bool,
+    neutral: bool,
     preview: Option<Resolved>,
 }
 
@@ -236,9 +234,9 @@ fn current<T>(f: impl FnOnce(&Resolved) -> T) -> T {
         if let Some(preview) = &state.preview {
             return f(preview);
         }
-        let resolved = state.active.get_or_insert_with(|| {
-            resolve_with_accent(&state.palette, &state.launcher, state.light, state.accent)
-        });
+        let light = state.light;
+        let resolved = state.modes[light as usize]
+            .get_or_insert_with(|| resolve(&Palette::new(), &Value::Null, light));
         f(resolved)
     })
 }
@@ -318,26 +316,51 @@ pub(super) fn sync_appearance(appearance: WindowAppearance) {
         appearance,
         WindowAppearance::Light | WindowAppearance::VibrantLight
     );
+    CURRENT.with_borrow_mut(|state| state.light = light);
+}
+
+pub(super) fn install(dark: Resolved, light: Resolved, glass: bool, tint: bool) {
     CURRENT.with_borrow_mut(|state| {
-        if state.light != light {
-            state.light = light;
-            state.active = None;
-        }
+        state.modes = [Some(dark), Some(light)];
+        state.glass = glass;
+        state.neutral = !tint;
     });
 }
 
-pub(super) fn install(palette: Palette, logs: Palette, launcher: Value, accent: Option<u32>) {
-    CURRENT.with_borrow_mut(|state| {
-        state.palette = palette;
-        state.logs = logs;
-        state.launcher = launcher;
-        state.accent = accent;
-        state.active = None;
-    });
+// Only the main window opts into the glass material. The regular theme colors
+// are also used in editors, menus, content panes and tab previews.
+pub(super) fn launcher_background() -> WindowBackgroundAppearance {
+    if CURRENT.with_borrow(|state| state.glass) {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        window_background()
+    }
+}
+
+pub(super) fn launcher_color(path: &str) -> Rgba {
+    debug_assert!(matches!(path, "window.background" | "tabs.background"));
+    let (glass, neutral) = CURRENT.with_borrow(|state| (state.glass, state.neutral));
+    current(|theme| {
+        let mut fill = theme.color(path);
+        if neutral {
+            let gray = if theme.light { 0.94 } else { 0.095 };
+            fill.r = gray;
+            fill.g = gray;
+            fill.b = gray;
+        }
+        if glass {
+            fill.a *= if theme.light { 0.52 } else { 0.62 };
+        }
+        fill
+    })
 }
 
 pub(super) fn accent() -> Option<u32> {
-    CURRENT.with_borrow(|state| state.accent)
+    CURRENT.with_borrow(|state| {
+        state.modes[state.light as usize]
+            .as_ref()
+            .and_then(|t| t.accent)
+    })
 }
 
 pub(super) fn role_color(role: &str) -> Option<Rgba> {
@@ -379,12 +402,10 @@ pub(super) fn console_font() -> (SharedString, f32) {
 }
 
 pub(super) fn log_colors(line: &str) -> (Option<Rgba>, Option<Rgba>) {
-    CURRENT.with_borrow(|state| {
-        let colors = state
-            .preview
-            .as_ref()
-            .and_then(|preview| preview.logs.as_ref())
-            .unwrap_or(&state.logs);
+    current(|theme| {
+        let Some(colors) = &theme.logs else {
+            return (None, None);
+        };
         if colors.is_empty() {
             return (None, None);
         }
@@ -451,4 +472,40 @@ fn mix(base: u32, accent: u32, weight: u32, parts: u32) -> u32 {
         ((base * (parts - weight) + accent * weight) / parts) << shift
     };
     component(16) | component(8) | component(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glass_is_limited_to_launcher_chrome() {
+        let modes = || {
+            let dark = resolve(&Palette::new(), &Value::Null, false);
+            let light = resolve(&Palette::new(), &Value::Null, true);
+            (dark, light)
+        };
+        for appearance in [WindowAppearance::Dark, WindowAppearance::Light] {
+            sync_appearance(appearance);
+            let (dark, light) = modes();
+            install(dark, light, false, true);
+            let before = FIELDS
+                .iter()
+                .map(|f| current(|t| t.value(f.path)))
+                .collect::<Vec<_>>();
+            assert_eq!(launcher_background(), WindowBackgroundAppearance::Opaque);
+            let (dark, light) = modes();
+            install(dark, light, true, true);
+            assert_eq!(launcher_background(), WindowBackgroundAppearance::Blurred);
+            assert_eq!(window_background(), WindowBackgroundAppearance::Opaque);
+            for path in ["window.background", "tabs.background"] {
+                assert!(launcher_color(path).a < 1.);
+                assert_eq!(launcher_color(path).alpha(1.), color(path));
+            }
+            for (f, value) in FIELDS.iter().zip(before) {
+                assert_eq!(current(|t| t.value(f.path)), value, "{}", f.path);
+            }
+        }
+        CURRENT.set(Current::default());
+    }
 }

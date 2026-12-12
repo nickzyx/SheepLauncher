@@ -139,16 +139,20 @@ struct ThemeDocument {
 
 impl ThemeDocument {
     fn open(root: PathBuf, id: String, system_light: bool) -> io::Result<Self> {
+        let preset = super::schemes::preset(&id);
         let builtin_name = match id.as_str() {
             "dark" | "" => Some("Dark"),
             "bright" => Some("Bright"),
             "system" => Some("System"),
-            _ => None,
+            _ => preset.map(|p| p.name),
         };
         let built_in = builtin_name.is_some();
-        let light = id == "bright" || (id == "system" && system_light);
+        let light =
+            id == "bright" || (id == "system" && system_light) || preset.is_some_and(|p| p.light);
         let original = if built_in {
-            Value::Object(Map::new())
+            preset
+                .map(|p| p.document())
+                .unwrap_or_else(|| Value::Object(Map::new()))
         } else {
             let path = custom_theme::folder(&root, &id, Kind::Colors)?.join(DEFINITION);
             read_document(&path)?
@@ -184,7 +188,7 @@ impl ThemeDocument {
 
     fn edited(&self, edits: &ColorEdits, launcher_edits: &native::Edits) -> io::Result<Value> {
         let mut result = self.original.clone();
-        if self.built_in {
+        if self.built_in && self.original.get("colors").is_none() {
             let palette = WIDGETS
                 .iter()
                 .map(|role| {
@@ -371,10 +375,9 @@ fn typed_color(value: &str) -> Option<u32> {
 }
 
 impl Preferences {
-    pub(super) fn open_theme_editor(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_theme_editor(&mut self, id: String, cx: &mut Context<Self>) {
         let owner = cx.weak_entity();
         let root = self.launcher.data.join(Kind::Colors.directory());
-        let id = self.get("Theme", cx);
         let system_light = crate::macos::system_light();
         let bounds = Bounds::centered(None, size(px(810.), px(640.)), cx);
         cx.spawn(async move |weak, cx| {
@@ -702,7 +705,7 @@ impl ThemeEditor {
                 Ok(id) => {
                     stop_preview(cx.entity_id(), cx);
                     let _ = editor.owner.update(cx, |prefs, cx| {
-                        let was_active = prefs.get("Theme", cx) == id;
+                        let was_active = prefs.active_theme(cx) == id;
                         prefs.invalidate_theme_gallery();
                         prefs.set("Theme", &id, cx);
                         if was_active {

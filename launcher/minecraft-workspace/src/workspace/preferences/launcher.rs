@@ -5,6 +5,11 @@ use gpui::{
     px,
 };
 
+#[path = "appearance.rs"]
+mod appearance;
+#[path = "schemes.rs"]
+mod schemes;
+pub(super) use schemes::theme_preferences;
 #[path = "custom_theme.rs"]
 mod custom_theme;
 #[path = "language.rs"]
@@ -78,8 +83,20 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
         icon: "appearance",
         sections: &[
             Group {
-                label: "Color theme",
-                fields: &[Field::ThemeGallery],
+                label: "Appearance",
+                fields: &[Field::Appearance],
+            },
+            Group {
+                label: "Light Mode",
+                fields: &[Field::ThemeGallery(true)],
+            },
+            Group {
+                label: "Dark Mode",
+                fields: &[Field::ThemeGallery(false)],
+            },
+            Group {
+                label: "Import Theme",
+                fields: &[Field::ThemeTools],
             },
             Group {
                 label: "Accent",
@@ -368,19 +385,12 @@ pub(in crate::workspace) fn translate(source: &str) -> SharedString {
 
 pub(super) fn apply_appearance(launcher: &WorkspaceStore, cx: &mut App) {
     let defaults = launcher.read_preferences().unwrap_or_default();
-    let chosen = setting(&defaults, "Theme");
-    let (palette, log_palette, launcher_theme) = chosen
-        .as_deref()
-        .and_then(|id| custom_theme::load(&launcher.data.join("themes"), id).ok())
-        .map(|theme| (theme.palette(), theme.log_palette(), theme.launcher))
-        .unwrap_or_default();
-    let appearance = match chosen.as_deref() {
-        Some("system") => None,
-        Some("bright") => Some(WindowAppearance::Light),
-        _ => Some(crate::workspace::theme::appearance(
-            &palette,
-            &launcher_theme,
-        )),
+    let root = launcher.data.join("themes");
+    let preferences = theme_preferences(&defaults, &root);
+    let appearance = match preferences["ColorScheme"].as_str() {
+        "auto" => None,
+        "light" => Some(WindowAppearance::Light),
+        _ => Some(WindowAppearance::Dark),
     };
     let locale = setting(&defaults, "Language").unwrap_or_default();
     language::select(&launcher.data.join("translations"), &locale);
@@ -396,7 +406,12 @@ pub(super) fn apply_appearance(launcher: &WorkspaceStore, cx: &mut App) {
             .and_then(custom_theme::hex_color),
         _ => None,
     };
-    crate::workspace::theme::install(palette, log_palette, launcher_theme, accent);
+    crate::workspace::theme::install(
+        schemes::resolve_mode(&preferences, &root, false, accent),
+        schemes::resolve_mode(&preferences, &root, true, accent),
+        preferences["InterfaceStyle"] == "glass",
+        preferences["TintWithTheme"] != "false",
+    );
     crate::workspace::theme::sync_appearance(appearance.unwrap_or_else(|| cx.window_appearance()));
     let icon_id = setting(&defaults, "IconTheme");
     let icon_sources = icon_id

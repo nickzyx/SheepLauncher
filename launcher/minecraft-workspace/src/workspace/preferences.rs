@@ -47,7 +47,9 @@ enum Field {
     ),
     Action(&'static str, &'static str),
     Custom(&'static str),
-    ThemeGallery,
+    Appearance,
+    ThemeGallery(bool),
+    ThemeTools,
 }
 
 impl Field {
@@ -57,7 +59,6 @@ impl Field {
             Self::Text(key, _, value)
             | Self::Number(key, _, value)
             | Self::Choice(key, _, value, _) => Some((key, value)),
-            Self::ThemeGallery => Some(("Theme", launcher::DEFAULT_THEME)),
             _ => None,
         }
     }
@@ -70,7 +71,9 @@ impl Field {
             | Self::Choice(_, label, _, _)
             | Self::Action(_, label)
             | Self::Custom(label) => label,
-            Self::ThemeGallery => "Color theme",
+            Self::Appearance => "Color scheme, interface style, glass, tint with theme",
+            Self::ThemeTools => "Import, edit and manage themes",
+            Self::ThemeGallery(_) => "Color theme, use extended theme palette",
         }
     }
 }
@@ -160,7 +163,8 @@ impl Workspace {
                         })
                         .detach();
                     }
-                    let mut values = BTreeMap::new();
+                    let mut values =
+                        launcher::theme_preferences(&config, &launcher.data.join("themes"));
                     for field in pages().flat_map(|p| p.sections).flat_map(|g| g.fields) {
                         let Some((key, default)) = field.initial() else {
                             continue;
@@ -331,6 +335,10 @@ impl Preferences {
     }
 
     fn set(&mut self, key: &'static str, value: &str, cx: &mut Context<Self>) {
+        if key == "Theme" {
+            self.use_color_theme(value, cx);
+            return;
+        }
         self.update_value(key, value, cx);
         self.notice = None;
         self.autosave(cx);
@@ -343,10 +351,20 @@ impl Preferences {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let (changes, error) = validated_edits(&self.initial, &self.values, |group| {
+        let (mut changes, error) = validated_edits(&self.initial, &self.values, |group| {
             launcher::validate(group)?;
             self.validate_apply(group, cx)
         });
+        // Persist the whole pair on first selection so changing schemes does
+        // not lose a custom theme inherited from the legacy Theme key.
+        if ["Theme", "ColorScheme", "LightTheme", "DarkTheme"]
+            .iter()
+            .any(|k| changes.contains_key(k))
+        {
+            for key in ["Theme", "ColorScheme", "LightTheme", "DarkTheme"] {
+                changes.insert(key, self.values[key].clone());
+            }
+        }
         if !changes.is_empty() {
             crate::client::save_global_preferences(&self.launcher, &changes)
                 .map_err(|e| e.to_string())?;
@@ -360,6 +378,10 @@ impl Preferences {
                 matches!(
                     *key,
                     "Theme"
+                        | "InterfaceStyle"
+                        | "TintWithTheme"
+                        | "LightExtendedPalette"
+                        | "DarkExtendedPalette"
                         | "IconTheme"
                         | "Language"
                         | "ConsoleFont"
@@ -485,7 +507,9 @@ impl Preferences {
         let label = field.label();
         let control = match field {
             Field::Custom("language-selector") => return self.language_selector(cx),
-            Field::ThemeGallery => return self.theme_gallery(cx),
+            Field::ThemeGallery(light) => return self.theme_gallery(light, cx),
+            Field::Appearance => return self.appearance_card(cx),
+            Field::ThemeTools => return self.theme_tools(cx),
             Field::Custom("icon-theme-tools") => return self.icon_theme_tools(cx),
             Field::Custom("console-preview") => return self.console_preview(cx),
             Field::Custom("sheep-java") => return self.sheep_java_control(cx).into_any_element(),
@@ -555,19 +579,26 @@ impl Render for Preferences {
             self.load_theme_gallery();
         }
         let sections = self.page.sections;
-        let body = editor::section_scroll("launcher-preference-sections", &self.scroll).children(
-            sections.iter().enumerate().map(|(i, group)| {
+        let body = editor::section_scroll("launcher-preference-sections", &self.scroll)
+            .when(self.page.label == launcher::THEMES_PAGE, |page| {
+                page.restrict_scroll_to_axis()
+            })
+            .children(sections.iter().enumerate().map(|(i, group)| {
                 let section = div()
                     .id(("preference-group", i))
                     .flex_none()
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .when(!group.label.is_empty(), |section| {
-                        section.child(editor::section_title(translate(group.label)))
-                    });
-                if let [Field::ThemeGallery] = group.fields {
-                    return section.child(self.control(Field::ThemeGallery, cx));
+                    .when(
+                        !group.label.is_empty()
+                            && !matches!(group.fields, [Field::ThemeGallery(_)]),
+                        |section| section.child(editor::section_title(translate(group.label))),
+                    );
+                if let [field @ (Field::ThemeGallery(_) | Field::Appearance | Field::ThemeTools)] =
+                    group.fields
+                {
+                    return section.child(self.control(*field, cx));
                 }
                 section.child(shell::card().children(group.fields.iter().enumerate().map(
                     |(idx, &field)| {
@@ -576,8 +607,7 @@ impl Render for Preferences {
                             .child(self.control(field, cx))
                     },
                 )))
-            }),
-        );
+            }));
         let body = super::scrollbar::with_scrollbar(
             "launcher-preferences-scrollbar",
             &self.scroll.handle,

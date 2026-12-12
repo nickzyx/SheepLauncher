@@ -34,10 +34,39 @@ use super::{
 const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
 const TAB_WIDTH: f32 = 160.;
 const LIBRARY_MAX_WIDTH: f32 = 760.;
+const INSTANCE_PANEL_INSET: f32 = 7.;
 const WINDOW_CONTROLS_GROUP: &str = "fullscreen-window-controls";
 
 fn pane_units(pixels: f32) -> gpui::Rems {
     gpui::rems(pixels / 16.)
+}
+
+fn instance_panel() -> Div {
+    theme::sidebar_panel()
+        .flex_1()
+        .min_w_0()
+        .rounded(pane_units(number("sidebar.borderRadius")))
+        .border(pane_units(1.))
+        .bg(color("sidebar.background").alpha(1.))
+        .text_color(theme::override_color("sidebar.text").unwrap_or_else(|| color("window.text")))
+}
+
+pub(super) fn library_pane(
+    rect: super::tabs::PaneRect,
+    active_split: bool,
+    body: impl IntoElement,
+) -> Div {
+    super::panes::position(rect)
+        .overflow_hidden()
+        .flex()
+        .p(pane_units(INSTANCE_PANEL_INSET))
+        .child(
+            instance_panel()
+                .when(active_split, |pane| {
+                    pane.border_color(color("panes.activeBorder"))
+                })
+                .child(body),
+        )
 }
 
 impl Render for Workspace {
@@ -76,7 +105,7 @@ impl Render for Workspace {
         let background = if show_game_backdrop {
             WindowBackgroundAppearance::Transparent
         } else {
-            theme::window_background()
+            theme::launcher_background()
         };
         if self
             .window_background
@@ -110,7 +139,7 @@ impl Render for Workspace {
                         .right_0()
                         .top_0()
                         .h(px(fullscreen_inset))
-                        .bg(color("window.background")),
+                        .bg(theme::launcher_color("window.background")),
                 )
             })
             .when_some(theme::font_family(), |root, font| root.font_family(font))
@@ -189,6 +218,9 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
+                    .when(!show_game_backdrop, |row| {
+                        row.bg(theme::launcher_color("window.background"))
+                    })
                     .child(self.workspace_panes(cx))
                     .children(self.instance_sidebar(cx)),
             )
@@ -349,7 +381,7 @@ impl Workspace {
             .gap_2()
             .pl(px(88.0))
             .pr_3()
-            .bg(color("tabs.background"))
+            .bg(theme::launcher_color("tabs.background"))
             .when(show_window_controls, |bar| {
                 bar.child(fullscreen_window_controls())
             })
@@ -762,6 +794,7 @@ impl Workspace {
         div()
             .id("instance-picker")
             .size_full()
+            .p(pane_units(8.))
             .pr(pane_units(12.))
             .flex()
             .flex_col()
@@ -774,7 +807,7 @@ impl Workspace {
                     .flex_wrap()
                     .flex_none()
                     .gap_2()
-                    .py_2()
+                    .py_1()
                     .child(section_title("Installed instances"))
                     .child(
                         div()

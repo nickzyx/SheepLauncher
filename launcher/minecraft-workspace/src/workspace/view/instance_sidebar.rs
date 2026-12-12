@@ -123,14 +123,10 @@ impl Workspace {
         if width == 0. {
             return None;
         }
-        let panel = theme::sidebar_panel()
-            .flex_1()
-            .min_h_0()
-            .mr(px(7.))
-            .my(px(7.))
-            .text_color(
-                theme::override_color("sidebar.text").unwrap_or_else(|| color("window.text")),
-            );
+        let panel = instance_panel()
+            .mr(pane_units(INSTANCE_PANEL_INSET))
+            .my(pane_units(INSTANCE_PANEL_INSET))
+            .mb(pane_units(INSTANCE_PANEL_INSET + 1.));
         let panel = match self.sidebar_instance() {
             Some(instance) => panel.child(with_scrollbar(
                 "instance-sidebar-scrollbar",
@@ -175,7 +171,9 @@ impl Workspace {
                 .flex_none()
                 .h_full()
                 .w(px(width))
-                .bg(color("window.background"))
+                .when(!self.presented_backdrops.is_empty(), |sidebar| {
+                    sidebar.bg(color("window.background").alpha(1.))
+                })
                 .child(
                     div()
                         .id("instance-sidebar")
