@@ -64,6 +64,7 @@ bool mw_reduce_motion(void) {
 
 static __weak NSWindow *boundOverview;
 static __weak NSView *boundOverviewView;
+static NSDictionary<NSNumber *, NSValue *> *selectedPanes;
 static BOOL overviewWasBound;
 static pid_t backendPID;
 
@@ -74,6 +75,7 @@ void mw_set_backend_pid(pid_t pid) {
 // AppKit handles zoom and restore. Forward the remaining callbacks to GPUI.
 @interface MWSettingsWindowDelegate : NSObject <NSWindowDelegate>
 @property (nonatomic, weak) id<NSWindowDelegate> gpuiDelegate;
+@property (nonatomic) NSWindowLevel normalLevel;
 @end
 
 @implementation MWSettingsWindowDelegate
@@ -91,23 +93,42 @@ void mw_set_backend_pid(pid_t pid) {
     frame.size.width = NSWidth(window.frame);
     return frame;
 }
+
+- (void)updateLevel:(NSWindow *)window {
+    // Minecraft is a separate process at overview + 1. Only raise the focused
+    // settings window, so switching back to the game or another app still works.
+    NSWindowLevel level = self.normalLevel;
+    if (window.isKeyWindow && boundOverview && selectedPanes.count) {
+        level = MAX(level, boundOverview.level + 2);
+    }
+    if (window.level != level) window.level = level;
+}
+
+- (void)keyChanged:(NSNotification *)notification {
+    [self updateLevel:notification.object];
+}
 @end
 
 void mw_configure_settings_window(void *nativeView) {
     NSWindow *window = [(__bridge NSView *)nativeView window];
     if (!window) return;
     NSWindowCollectionBehavior behavior = window.collectionBehavior;
-    behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenAuxiliary |
+    behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenNone |
                   NSWindowCollectionBehaviorFullScreenAllowsTiling);
-    window.collectionBehavior = behavior | NSWindowCollectionBehaviorFullScreenNone |
+    window.collectionBehavior = behavior | NSWindowCollectionBehaviorFullScreenAuxiliary |
                                 NSWindowCollectionBehaviorFullScreenDisallowsTiling;
     window.maxSize = NSMakeSize(1100.0, window.maxSize.height);
 
     static char delegateKey;
     MWSettingsWindowDelegate *delegate = [[MWSettingsWindowDelegate alloc] init];
     delegate.gpuiDelegate = window.delegate;
+    delegate.normalLevel = window.level;
     objc_setAssociatedObject(window, &delegateKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     window.delegate = delegate;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:delegate selector:@selector(keyChanged:) name:NSWindowDidBecomeKeyNotification object:window];
+    [center addObserver:delegate selector:@selector(keyChanged:) name:NSWindowDidResignKeyNotification object:window];
+    [delegate updateLevel:window];
 }
 
 void mw_bind_overview_window(void *nativeView) {
@@ -369,7 +390,6 @@ static NSArray *geometryObservers;
 @end
 
 static MWTabSelection tabSelection;
-static NSDictionary<NSNumber *, NSValue *> *selectedPanes;
 static NSMutableDictionary<NSNumber *, MWLivePresentation *> *livePanes;
 static NSTimer *liveFrameTimer;
 static unsigned long long nextLiveToken;
@@ -573,6 +593,11 @@ static void readTabSelection(void) {
         panes[@(pid)] = [NSValue valueWithRect:bounds];
     }, NULL);
     selectedPanes = panes;
+    // A game can finish starting while a settings window already has focus.
+    NSWindow *key = NSApp.keyWindow;
+    if ([key.delegate isKindOfClass:MWSettingsWindowDelegate.class]) {
+        [(MWSettingsWindowDelegate *)key.delegate updateLevel:key];
+    }
 }
 
 static BOOL canShowLivePane(NSWindow *window) {
