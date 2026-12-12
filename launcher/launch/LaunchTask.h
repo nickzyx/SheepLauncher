@@ -39,6 +39,8 @@
 #include <QObjectPtr.h>
 #include <minecraft/MinecraftInstance.h>
 #include <QProcess>
+#include <functional>
+#include "minecraft/launch/MinecraftLaunchOptions.h"
 #include "LaunchStep.h"
 #include "LogModel.h"
 #include "MessageLevel.h"
@@ -47,14 +49,14 @@
 class LaunchTask : public Task {
     Q_OBJECT
    protected:
-    explicit LaunchTask(MinecraftInstance* instance);
+    explicit LaunchTask(MinecraftInstance* instance, const MinecraftLaunchOptions& options);
     void init();
 
    public:
     enum State { NotStarted, Running, Waiting, Failed, Aborted, Finished };
 
    public: /* methods */
-    static std::unique_ptr<LaunchTask> create(MinecraftInstance* inst);
+    static std::unique_ptr<LaunchTask> create(MinecraftInstance* inst, const MinecraftLaunchOptions& options = {});
     virtual ~LaunchTask() = default;
 
     void appendStep(shared_qobject_ptr<LaunchStep> step);
@@ -63,7 +65,17 @@ class LaunchTask : public Task {
 
     MinecraftInstance* instance() { return m_instance; }
 
-    void setPid(qint64 pid) { m_pid = pid; }
+    void setPid(qint64 pid);
+
+    void setProcessExitCode(int code) { m_exitCode = code; }
+    int processExitCode() const { return m_exitCode; }
+    const MinecraftLaunchOptions& options() const { return m_options; }
+    const QMap<QString, QString>& checkedJavaSettings() const { return m_checkedJavaSettings; }
+    QMap<QString, QString>& checkedJavaSettings() { return m_checkedJavaSettings; }
+
+    using Confirmation = std::function<void(const QString& title, const QString& message, std::function<void(bool)> reply)>;
+    void setConfirmationHandler(Confirmation handler) { m_confirmation = std::move(handler); }
+    void requestConfirmation(const QString& title, const QString& message, std::function<void(bool)> reply);
 
     qint64 pid() { return m_pid; }
 
@@ -93,12 +105,16 @@ class LaunchTask : public Task {
    protected: /* methods */
     virtual void emitFailed(QString reason) override;
     virtual void emitSucceeded() override;
+    void emitAborted() override;
 
    signals:
     /**
      * @brief emitted when the launch preparations are done
      */
     void readyForLaunch();
+    void processStarted(qint64 pid);
+    void stepStarted(Task* step);
+    void logMessage(const QString& line, MessageLevel level);
 
     void requestProgress(Task* task);
 
@@ -113,6 +129,8 @@ class LaunchTask : public Task {
 
    private: /*methods */
     void finalizeSteps(bool successful, const QString& error);
+    void startCurrentStep();
+    void resetLaunchState();
 
    protected:
     bool parseXmlLogs(const QString& line, MessageLevel level);
@@ -124,7 +142,12 @@ class LaunchTask : public Task {
     QMap<QString, QString> m_censorFilter;
     int currentStep = -1;
     State state = NotStarted;
+    const MinecraftLaunchOptions m_options;
+    QMap<QString, QString> m_checkedJavaSettings;
+    Confirmation m_confirmation;
+    bool m_cancelRequested = false;
     qint64 m_pid = -1;
+    int m_exitCode = -1;
     LogParser m_stdoutParser;
     LogParser m_stderrParser;
 };

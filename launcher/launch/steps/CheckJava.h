@@ -25,8 +25,9 @@ class CheckJava : public LaunchStep {
     explicit CheckJava(LaunchTask* parent) : LaunchStep(parent) {};
     virtual ~CheckJava() = default;
 
-    virtual void executeTask();
-    virtual bool canAbort() const { return false; }
+    void executeTask() override;
+    bool canAbort() const override;
+    bool abort() override;
    private slots:
     void checkJavaFinished(const JavaChecker::Result& result);
 

@@ -118,6 +118,7 @@ class PackProfile : public QAbstractListModel {
     void setOldConfigVersion(const QString& uid, const QString& version);
 
     QString getComponentVersion(const QString& uid) const;
+    QString storedComponentVersion(const QString& uid);
 
     bool setComponentVersion(const QString& uid, const QString& version, bool important = false);
 

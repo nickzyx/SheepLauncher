@@ -1338,6 +1338,17 @@ if(APPLE)
     endif()
 endif()
 
+if(SHEEP_BACKEND)
+    add_executable(sheep-backend
+        sheep/main.cpp
+        sheep/Library.cpp sheep/Library.h
+        sheep/LaunchSession.cpp sheep/LaunchSession.h
+        sheep/RuntimeCatalog.cpp sheep/RuntimeCatalog.h
+    )
+    target_link_libraries(sheep-backend PRIVATE Launcher_logic)
+    add_dependencies(sheep-backend NewLaunchLegacy JavaCheck)
+endif()
+
 add_executable(${Launcher_Name} MACOSX_BUNDLE WIN32 main.cpp ${LAUNCHER_RCS})
 target_link_options(${Launcher_Name} PRIVATE
     # /MANIFEST:NO disables generating a manifest file, we instead provide our own

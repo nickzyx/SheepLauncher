@@ -40,6 +40,8 @@
 #include "minecraft/auth/MinecraftAccount.h"
 #include "minecraft/launch/MinecraftTarget.h"
 
+#include "minecraft/launch/MinecraftLaunchOptions.h"
+
 class InstanceWindow;
 
 enum class LaunchDecision { Undecided, Continue, Abort };
@@ -70,7 +72,12 @@ class LaunchController : public Task {
 
     QString id() const { return m_instance->id(); }
 
+    void setLaunchOptions(MinecraftLaunchOptions options) { m_options = std::move(options); }
+
     bool abort() override;
+
+   signals:
+    void launchTaskCreated(LaunchTask* task);
 
    private:
     void login();
@@ -89,6 +96,7 @@ class LaunchController : public Task {
     void onProgressRequested(Task* task) const;
 
    private:
+    MinecraftLaunchOptions m_options;
     LaunchMode m_wantedLaunchMode = LaunchMode::Normal;
     LaunchMode m_actualLaunchMode = LaunchMode::Normal;
     BaseProfilerFactory* m_profiler = nullptr;

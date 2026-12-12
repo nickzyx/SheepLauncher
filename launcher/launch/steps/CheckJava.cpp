@@ -46,7 +46,7 @@ void CheckJava::executeTask()
     auto instance = m_parent->instance();
     auto settings = instance->settings();
 
-    QString javaPathSetting = settings->get("JavaPath").toString();
+    QString javaPathSetting = instance->launchJavaSetting("JavaPath");
     m_javaPath = FS::ResolveExecutable(javaPathSetting);
 
     bool perInstance = settings->get("OverrideJava").toBool() || settings->get("OverrideJavaLocation").toBool();
@@ -94,6 +94,7 @@ void CheckJava::executeTask()
     if (m_javaSignature != storedSignature || storedVersion.size() == 0 || storedArchitecture.size() == 0 ||
         storedRealArchitecture.size() == 0 || storedVendor.size() == 0) {
         m_JavaChecker.reset(new JavaChecker(realJavaPath, "", 0, 0, 0));
+        m_JavaChecker->setAbortable(m_parent->options().headless);
         emit logLine(QString("Checking Java version..."), MessageLevel::Launcher);
         connect(m_JavaChecker.get(), &JavaChecker::checkFinished, this, &CheckJava::checkJavaFinished);
         m_JavaChecker->start();
@@ -131,11 +132,22 @@ void CheckJava::checkJavaFinished(const JavaChecker::Result& result)
         case JavaChecker::Result::Validity::Valid: {
             auto instance = m_parent->instance();
             printJavaInfo(result.javaVersion.toString(), result.mojangPlatform, result.realPlatform, result.javaVendor);
-            instance->settings()->set("JavaVersion", result.javaVersion.toString());
-            instance->settings()->set("JavaArchitecture", result.mojangPlatform);
-            instance->settings()->set("JavaRealArchitecture", result.realPlatform);
-            instance->settings()->set("JavaVendor", result.javaVendor);
-            instance->settings()->set("JavaSignature", m_javaSignature);
+            QMap<QString, QString> checked {
+                {"JavaVersion", result.javaVersion.toString()},
+                {"JavaArchitecture", result.mojangPlatform},
+                {"JavaRealArchitecture", result.realPlatform},
+                {"JavaVendor", result.javaVendor},
+                {"JavaSignature", m_javaSignature},
+            };
+            if (m_parent->options().headless) {
+                for (auto [key, value] : checked.asKeyValueRange()) {
+                    m_parent->checkedJavaSettings().insert(key, value);
+                }
+            } else {
+                for (auto [key, value] : checked.asKeyValueRange()) {
+                    instance->settings()->set(key, value);
+                }
+            }
             m_parent->instance()->updateRuntimeContext();
             emitSucceeded();
             return;
@@ -148,4 +160,20 @@ void CheckJava::printJavaInfo(const QString& version, const QString& architectur
     emit logLine(
         QString("Java is version %1, using %2 (%3) architecture, from %4").arg(version, architecture, realArchitecture, vendor),
         MessageLevel::Launcher);
+}
+
+bool CheckJava::canAbort() const
+{
+    return m_JavaChecker && m_JavaChecker->canAbort();
+}
+
+bool CheckJava::abort()
+{
+    if (!canAbort()) {
+        return false;
+    }
+    m_JavaChecker->abort();
+    m_JavaChecker.reset();
+    emitAborted();
+    return true;
 }

@@ -39,6 +39,7 @@
 #include <java/JavaVersion.h>
 #include <QDir>
 #include <QProcess>
+#include <QSize>
 
 #include "BaseInstance.h"
 #include "minecraft/launch/MinecraftTarget.h"
@@ -46,6 +47,7 @@
 class DataPackFolderModel;
 class LaunchStep;
 class LaunchProfile;
+struct MinecraftLaunchOptions;
 class Mod;
 class ModFolderModel;
 class PackProfile;
@@ -123,10 +125,11 @@ class MinecraftInstance : public BaseInstance {
     //////  Launch stuff //////
     QList<Task::Ptr> createUpdateTask() override;
     LaunchTask* createLaunchTask(AuthSessionPtr account, MinecraftTarget::Ptr targetToJoin) override;
+    LaunchTask* createLaunchTask(AuthSessionPtr account, MinecraftTarget::Ptr targetToJoin, const MinecraftLaunchOptions& options);
     QStringList extraArguments() override;
     QStringList verboseDescription(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin) override;
     QList<Mod*> getJarMods() const;
-    QString createLaunchScript(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin);
+    QString createLaunchScript(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin, const QSize& windowSize = {});
     /// get arguments passed to java
     QStringList javaArguments();
     QString getLauncher();
@@ -154,6 +157,7 @@ class MinecraftInstance : public BaseInstance {
     virtual QStringList processMinecraftArgs(AuthSessionPtr account, MinecraftTarget::Ptr targetToJoin) const;
 
     virtual JavaVersion getJavaVersion();
+    QString launchJavaSetting(const QString& key) const;
 
    protected:
     QMap<QString, QString> createCensorFilterFromSession(AuthSessionPtr session);

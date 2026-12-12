@@ -178,7 +178,7 @@ void NetJob::emitFailed(QString reason)
 {
 #ifdef LAUNCHER_APPLICATION
 
-    if (APPLICATION_DYN && m_askRetry && isOnline()) {
+    if (APPLICATION_DYN && !APPLICATION->isHeadless() && m_askRetry && isOnline()) {
         auto failed = getFailedActions();
         QWidget* activeWindow = QApplication::activeWindow();
         auto* dialog = new NetworkJobFailedDialog(objectName(), m_try, m_done.size(), failed.size(), activeWindow);

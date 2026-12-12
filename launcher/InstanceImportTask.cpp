@@ -174,6 +174,10 @@ void InstanceImportTask::processZipPack()
         emitFailed(tr("Unable to open supplied modpack zip file."));
         return;
     }
+    if (APPLICATION->isHeadless() && m_modpackType != ModpackType::Modrinth) {
+        emitFailed(tr("Choose a Modrinth .mrpack archive."));
+        return;
+    }
     if (m_modpackType == ModpackType::Unknown) {
         emitFailed(tr("Archive does not contain a recognized modpack type."));
         return;

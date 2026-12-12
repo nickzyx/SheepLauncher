@@ -108,6 +108,9 @@ void JavaChecker::stderrReady()
 
 void JavaChecker::finished(int exitcode, QProcess::ExitStatus status)
 {
+    if (!isRunning()) {
+        return;
+    }
     m_killTimer.stop();
     m_process.reset();
 
@@ -173,22 +176,17 @@ void JavaChecker::finished(int exitcode, QProcess::ExitStatus status)
 
 void JavaChecker::error(QProcess::ProcessError err)
 {
-    if (err == QProcess::FailedToStart) {
-        qDebug() << "Java checker has failed to start:" << m_process->errorString();
-        qDebug() << "Process environment:";
-        qDebug() << m_process->environment();
-        qDebug() << "Native environment:";
-        qDebug() << QProcessEnvironment::systemEnvironment().toStringList();
-        m_killTimer.stop();
-
-        Result result = {
-            .path = m_path,
-            .id = m_id,
-        };
-        result.errorLog = m_process->errorString();
-        result.validity = Result::Validity::Errored;
-        emit checkFinished(result);
+    // A crash (including our timeout) also emits finished(). Let that slot
+    // deliver checkFinished once, so callers never wait on a completed task.
+    if (!isRunning() || err != QProcess::FailedToStart) {
+        return;
     }
+    qDebug() << "Java checker has failed to start:" << m_process->errorString();
+    m_killTimer.stop();
+    Result result = { .path = m_path, .id = m_id };
+    result.errorLog = m_process->errorString();
+    result.validity = Result::Validity::Errored;
+    emit checkFinished(result);
     emitSucceeded();
 }
 
@@ -199,4 +197,16 @@ void JavaChecker::timeout()
         qDebug() << "Java checker has been killed by timeout.";
         m_process->kill();
     }
+}
+
+bool JavaChecker::abort()
+{
+    if (!canAbort()) {
+        return false;
+    }
+    m_killTimer.stop();
+    disconnect(m_process.get(), nullptr, this, nullptr);
+    m_process->kill();
+    emitAborted();
+    return true;
 }

@@ -41,6 +41,7 @@
 #include "java/JavaInstall.h"
 #include "java/JavaInstallList.h"
 #include "java/JavaVersion.h"
+#include "launch/LaunchTask.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
 
@@ -49,9 +50,9 @@ void VerifyJavaInstall::executeTask()
     auto instance = m_parent->instance();
     auto packProfile = instance->getPackProfile();
     auto settings = instance->settings();
-    auto storedVersion = settings->get("JavaVersion").toString();
+    const auto javaVersion = instance->getJavaVersion();
     auto ignoreCompatibility = settings->get("IgnoreJavaCompatibility").toBool();
-    auto javaArchitecture = settings->get("JavaArchitecture").toString();
+    auto javaArchitecture = instance->launchJavaSetting("JavaArchitecture");
     auto maxMemAlloc = settings->get("MaxMemAlloc").toInt();
 
     if (javaArchitecture == "32" && maxMemAlloc > 2048) {
@@ -62,8 +63,6 @@ void VerifyJavaInstall::executeTask()
     }
 
     auto compatibleMajors = packProfile->getProfile()->getCompatibleJavaMajors();
-
-    JavaVersion javaVersion(storedVersion);
 
     if (compatibleMajors.isEmpty() || compatibleMajors.contains(javaVersion.major())) {
         emitSucceeded();

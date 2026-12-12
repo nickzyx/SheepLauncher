@@ -41,6 +41,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QSet>
 #include <QVariant>
 #include "Json.h"
 
@@ -299,9 +300,14 @@ QString AssetObject::getRelPath() const
 NetJob::Ptr AssetsIndex::getDownloadJob() const
 {
     auto job = makeShared<NetJob>(QObject::tr("Assets for %1").arg(id), APPLICATION->network());
-    for (auto& object : objects.values()) {
+    // Multiple logical names can point at the same content-addressed file.
+    QSet<QString> scheduled;
+    for (const auto& object : objects) {
+        if (scheduled.contains(object.hash))
+            continue;
         auto dl = object.getDownloadAction();
         if (dl) {
+            scheduled.insert(object.hash);
             job->addNetAction(dl);
         }
     }

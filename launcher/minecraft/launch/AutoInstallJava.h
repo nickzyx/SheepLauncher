@@ -49,7 +49,7 @@ class AutoInstallJava : public LaunchStep {
     ~AutoInstallJava() override = default;
 
     void executeTask() override;
-    bool canAbort() const override { return m_current_task ? m_current_task->canAbort() : false; }
+    bool canAbort() const override { return !m_parent->options().headless && m_current_task && m_current_task->canAbort(); }
     bool abort() override;
 
    protected:

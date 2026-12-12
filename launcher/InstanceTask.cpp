@@ -135,7 +135,8 @@ void InstanceTask::scheduleToDelete(QWidget* parent, const QDir& dir, const QStr
 
 void InstanceTask::downloadFiles(MinecraftInstance* inst)
 {
-    if (!APPLICATION->settings()->get("DownloadGameFilesDuringInstanceCreation").toBool()) {
+    // The GPUI launch pipeline prepares game files with progress and cancellation.
+    if (APPLICATION->isHeadless() || !APPLICATION->settings()->get("DownloadGameFilesDuringInstanceCreation").toBool()) {
         emitSucceeded();
         return;
     }

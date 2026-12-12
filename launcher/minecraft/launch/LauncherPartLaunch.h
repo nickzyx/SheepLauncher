@@ -27,10 +27,11 @@ class LauncherPartLaunch : public LaunchStep {
     explicit LauncherPartLaunch(LaunchTask* parent);
     virtual ~LauncherPartLaunch() = default;
 
-    virtual void executeTask();
-    virtual bool abort();
-    virtual void proceed();
-    virtual bool canAbort() const { return true; }
+    void executeTask() override;
+    bool abort() override;
+    void proceed() override;
+    void finalize() override;
+    bool canAbort() const override { return true; }
     void setWorkingDirectory(const QString& wd);
     void setAuthSession(AuthSessionPtr session) { m_session = session; }
 
@@ -46,5 +47,7 @@ class LauncherPartLaunch : public LaunchStep {
     QString m_launchScript;
     MinecraftTarget::Ptr m_targetToJoin;
 
+    // Paths and keys for fullscreen preferences changed for the lifetime of this process.
+    QList<QPair<QString, QString>> m_windowPreferences;
     bool mayProceed = false;
 };

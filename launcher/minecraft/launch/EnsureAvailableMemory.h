@@ -29,8 +29,13 @@ class EnsureAvailableMemory : public LaunchStep {
     ~EnsureAvailableMemory() override = default;
 
     void executeTask() override;
-    bool canAbort() const override { return false; }
+    bool canAbort() const override { return m_waiting; }
+    bool abort() override;
 
    private:
+    void warn(const QString& title, const QString& text, const QString& message);
+    void finishWarning(const QString& message, bool accepted);
+
     MinecraftInstance* m_instance;
+    bool m_waiting = false;
 };

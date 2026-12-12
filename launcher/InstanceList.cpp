@@ -309,7 +309,7 @@ void InstanceList::setGroupIconKey(const GroupId& groupName, const QString& icon
 
 void InstanceList::deleteGroup(const GroupId& name)
 {
-    m_groupDataCache.remove(name);
+    const bool hadGroup = m_groupDataCache.remove(name);
     m_collapsedGroups.remove(name);
 
     bool removed = false;
@@ -327,13 +327,14 @@ void InstanceList::deleteGroup(const GroupId& name)
             }
         }
     }
-    if (removed) {
+    if (removed || (APPLICATION->isHeadless() && hadGroup)) {
         saveGroupList();
     }
 }
 
 void InstanceList::renameGroup(const QString& src, const QString& dst)
 {
+    const bool hadGroup = m_groupDataCache.contains(src);
     m_groupDataCache[dst].iconKey = m_groupDataCache[src].iconKey;
     m_groupDataCache.remove(src);
 
@@ -357,7 +358,7 @@ void InstanceList::renameGroup(const QString& src, const QString& dst)
             }
         }
     }
-    if (modified) {
+    if (modified || (APPLICATION->isHeadless() && hadGroup)) {
         saveGroupList();
     }
 }
@@ -520,6 +521,8 @@ QList<InstanceId> InstanceList::discoverInstances()
         for (const auto& dirInfo :
              QDirListing(rootDir, QDirListing::IteratorFlag::DirsOnly | QDirListing::IteratorFlag::ResolveSymlinks |
                                       QDirListing::IteratorFlag::IncludeHidden | QDirListing::IteratorFlag::FollowDirSymlinks)) {
+            if (APPLICATION_DYN && APPLICATION->isHeadless() && dirInfo.isSymLink())
+                continue;
             if (!QFileInfo::exists(FS::PathCombine(dirInfo.absoluteFilePath(), "instance.cfg"))) {
                 continue;
             }
@@ -562,7 +565,12 @@ InstanceList::InstListError InstanceList::loadList()
 
     std::vector<std::unique_ptr<MinecraftInstance>> newList;
 
-    for (auto& id : discoverInstances()) {
+    const auto ids = discoverInstances();
+    if (APPLICATION->isHeadless() && !m_groupsLoaded) {
+        loadGroupList();
+        m_groupsLoaded = true;
+    }
+    for (const auto& id : ids) {
         if (existingIds.contains(id)) {
             existingIds.remove(id);
             qInfo() << "Should keep and soft-reload" << id;
@@ -742,6 +750,10 @@ void InstanceList::decreaseGroupCount(const QString& group)
     }
 
     if (--m_groupDataCache[group].refs < 1) {
+        if (APPLICATION->isHeadless()) {
+            m_groupDataCache[group].refs = 0;
+            return;
+        }
         m_groupDataCache.remove(group);
         m_collapsedGroups.remove(group);
     }
@@ -758,6 +770,11 @@ void InstanceList::saveGroupList()
     QString groupFileName = QDir::current().filePath("instgroups.json");
 
     QMap<QString, QSet<QString>> reverseGroupMap;
+    if (APPLICATION->isHeadless()) {
+        for (const auto& name : m_groupDataCache.keys()) {
+            reverseGroupMap.insert(name, {});
+        }
+    }
     for (auto iter = m_instanceGroupIndex.begin(); iter != m_instanceGroupIndex.end(); iter++) {
         const QString& id = iter.key();
         const QString& group = iter.value();

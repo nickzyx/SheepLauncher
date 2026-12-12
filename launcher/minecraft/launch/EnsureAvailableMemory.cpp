@@ -19,6 +19,7 @@
 #include "EnsureAvailableMemory.h"
 
 #include "HardwareInfo.h"
+#include "launch/LaunchTask.h"
 #include "ui/dialogs/CustomMessageBox.h"
 
 EnsureAvailableMemory::EnsureAvailableMemory(LaunchTask* parent, MinecraftInstance* instance) : LaunchStep(parent), m_instance(instance) {}
@@ -47,25 +48,7 @@ void EnsureAvailableMemory::executeTask()
             break;
     }
 
-    bool shouldAbort = false;
-
-    if (m_instance->settings()->get("LowMemWarning").toBool()) {
-        auto* dialog = CustomMessageBox::selectable(nullptr, tr("High memory pressure"), text, QMessageBox::Icon::Warning,
-                                                    QMessageBox::StandardButton::Yes | QMessageBox::StandardButton::No,
-                                                    QMessageBox::StandardButton::No);
-
-        shouldAbort = dialog->exec() == QMessageBox::No;
-    }
-
-    const auto message = tr("The system is under high memory pressure");
-    if (shouldAbort) {
-        emit logLine(message, MessageLevel::Fatal);
-        emitFailed(message);
-        return;
-    }
-
-    emit logLine(message, MessageLevel::Warning);
-    emitSucceeded();
+    warn(tr("High memory pressure"), text, tr("The system is under high memory pressure"));
 #else
     const uint64_t available = HardwareInfo::availableRamMiB();
     if (available == 0) {
@@ -79,33 +62,58 @@ void EnsureAvailableMemory::executeTask()
     const uint64_t max = std::max(settingMin, settingMax);
 
     if (static_cast<double>(max) * 0.7 > static_cast<double>(available)) {
-        bool shouldAbort = false;
-
-        if (m_instance->settings()->get("LowMemWarning").toBool()) {
-            auto* dialog = CustomMessageBox::selectable(
-                nullptr, tr("Low free memory"),
-                tr("There might not be enough free RAM to launch this instance with the current memory settings.\n\n"
-                   "Maximum allocated: %1 MiB\nFree: %2 MiB (out of %3 MiB total)\n\n"
-                   "Launch anyway? This may cause slowdowns in the game and your system.")
-                    .arg(max)
-                    .arg(available)
-                    .arg(HardwareInfo::totalRamMiB()),
-                QMessageBox::Icon::Warning, QMessageBox::StandardButton::Yes | QMessageBox::StandardButton::No,
-                QMessageBox::StandardButton::No);
-
-            shouldAbort = dialog->exec() == QMessageBox::No;
-        }
-
-        const auto message = tr("Not enough RAM available to launch this instance");
-        if (shouldAbort) {
-            emit logLine(message, MessageLevel::Fatal);
-            emitFailed(message);
-            return;
-        }
-
-        emit logLine(message, MessageLevel::Warning);
+        warn(tr("Low free memory"),
+             tr("There might not be enough free RAM to launch this instance with the current memory settings.\n\n"
+                "Maximum allocated: %1 MiB\nFree: %2 MiB (out of %3 MiB total)\n\n"
+                "Launch anyway? This may cause slowdowns in the game and your system.")
+                 .arg(max)
+                 .arg(available)
+                 .arg(HardwareInfo::totalRamMiB()),
+             tr("Not enough RAM available to launch this instance"));
+    } else {
+        emitSucceeded();
     }
-
-    emitSucceeded();
 #endif
+}
+
+void EnsureAvailableMemory::warn(const QString& title, const QString& text, const QString& message)
+{
+    if (!m_instance->settings()->get("LowMemWarning").toBool()) {
+        finishWarning(message, true);
+        return;
+    }
+    if (m_parent->options().headless) {
+        m_waiting = true;
+        m_parent->requestConfirmation(title, text, [this, message](bool accepted) {
+            if (m_waiting) {
+                m_waiting = false;
+                finishWarning(message, accepted);
+            }
+        });
+        return;
+    }
+    auto* dialog = CustomMessageBox::selectable(nullptr, title, text, QMessageBox::Warning, QMessageBox::Yes | QMessageBox::No,
+                                                QMessageBox::No);
+    finishWarning(message, dialog->exec() != QMessageBox::No);
+}
+
+void EnsureAvailableMemory::finishWarning(const QString& message, bool accepted)
+{
+    if (!accepted) {
+        emit logLine(message, MessageLevel::Fatal);
+        emitFailed(message);
+        return;
+    }
+    emit logLine(message, MessageLevel::Warning);
+    emitSucceeded();
+}
+
+bool EnsureAvailableMemory::abort()
+{
+    if (!m_waiting) {
+        return false;
+    }
+    m_waiting = false;
+    emitAborted();
+    return true;
 }

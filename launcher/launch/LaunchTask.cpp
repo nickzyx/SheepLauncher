@@ -52,14 +52,31 @@ void LaunchTask::init()
     m_instance->setRunning(true);
 }
 
-std::unique_ptr<LaunchTask> LaunchTask::create(MinecraftInstance* inst)
+std::unique_ptr<LaunchTask> LaunchTask::create(MinecraftInstance* inst, const MinecraftLaunchOptions& options)
 {
-    auto task = std::unique_ptr<LaunchTask>(new LaunchTask(inst));
+    auto task = std::unique_ptr<LaunchTask>(new LaunchTask(inst, options));
     task->init();
     return task;
 }
 
-LaunchTask::LaunchTask(MinecraftInstance* instance) : m_instance(instance) {}
+LaunchTask::LaunchTask(MinecraftInstance* instance, const MinecraftLaunchOptions& options) : m_instance(instance), m_options(options) {}
+
+void LaunchTask::setPid(qint64 pid)
+{
+    m_pid = pid;
+    if (pid > 0) {
+        emit processStarted(pid);
+    }
+}
+
+void LaunchTask::requestConfirmation(const QString& title, const QString& message, std::function<void(bool)> reply)
+{
+    if (m_confirmation) {
+        m_confirmation(title, message, std::move(reply));
+    } else {
+        reply(false);
+    }
+}
 
 void LaunchTask::appendStep(shared_qobject_ptr<LaunchStep> step)
 {
@@ -94,23 +111,33 @@ void LaunchTask::onStepFinished()
     // initial -> just start the first step
     if (currentStep == -1) {
         currentStep++;
-        m_steps[currentStep]->start();
+        startCurrentStep();
         return;
     }
 
     auto step = m_steps[currentStep];
+    if (m_cancelRequested) {
+        finalizeSteps(false, {});
+        return;
+    }
     if (step->wasSuccessful()) {
         // end?
         if (currentStep == m_steps.size() - 1) {
             finalizeSteps(true, QString());
         } else {
             currentStep++;
-            step = m_steps[currentStep];
-            step->start();
+            startCurrentStep();
         }
     } else {
         finalizeSteps(false, step->failReason());
     }
+}
+
+void LaunchTask::startCurrentStep()
+{
+    auto step = m_steps[currentStep];
+    emit stepStarted(step.get());
+    step->start();
 }
 
 void LaunchTask::finalizeSteps(bool successful, const QString& error)
@@ -118,9 +145,14 @@ void LaunchTask::finalizeSteps(bool successful, const QString& error)
     for (auto step = currentStep; step >= 0; step--) {
         m_steps[step]->finalize();
     }
-    if (successful) {
+    if (m_cancelRequested) {
+        state = LaunchTask::Aborted;
+        emitAborted();
+    } else if (successful) {
+        state = LaunchTask::Finished;
         emitSucceeded();
     } else {
+        state = LaunchTask::Failed;
         emitFailed(error);
     }
 }
@@ -166,7 +198,7 @@ bool LaunchTask::canAbort() const
         case LaunchTask::Running:
         case LaunchTask::Waiting: {
             auto step = m_steps[currentStep];
-            return step->canAbort();
+            return m_options.headless || step->canAbort();
         }
     }
     return false;
@@ -187,6 +219,15 @@ bool LaunchTask::abort()
         case LaunchTask::Running:
         case LaunchTask::Waiting: {
             auto step = m_steps[currentStep];
+            if (m_options.headless) {
+                if (!m_cancelRequested) {
+                    m_cancelRequested = true;
+                    if (step->canAbort()) {
+                        step->abort();
+                    }
+                }
+                return true;
+            }
             if (!step->canAbort()) {
                 return false;
             }
@@ -234,7 +275,9 @@ bool LaunchTask::parseXmlLogs(const QString& line, MessageLevel level)
     auto items = parser->parseAvailable();
     if (auto err = parser->getError(); err.has_value()) {
         auto& model = *getLogModel();
-        model.append(MessageLevel::Error, tr("[Log4j Parse Error] Failed to parse log4j log event: %1").arg(err.value().errMessage));
+        const auto message = tr("[Log4j Parse Error] Failed to parse log4j log event: %1").arg(err.value().errMessage);
+        model.append(MessageLevel::Error, message);
+        emit logMessage(message, MessageLevel::Error);
         return false;
     }
 
@@ -253,6 +296,7 @@ bool LaunchTask::parseXmlLogs(const QString& line, MessageLevel level)
                            .arg(entry.message);
             msg = censorPrivateInfo(msg);
             model->append(entry.level, msg);
+            emit logMessage(msg, entry.level);
         } else if (std::holds_alternative<LogParser::PlainText>(item)) {
             auto msg = std::get<LogParser::PlainText>(item).message;
 
@@ -264,6 +308,7 @@ bool LaunchTask::parseXmlLogs(const QString& line, MessageLevel level)
             msg = censorPrivateInfo(msg);
 
             model->append(newLevel, msg);
+            emit logMessage(msg, newLevel);
         }
     }
 
@@ -287,19 +332,35 @@ void LaunchTask::onLogLine(QString line, MessageLevel level)
     line = censorPrivateInfo(line);
 
     getLogModel()->append(level, line);
+    emit logMessage(line, level);
 }
 
 void LaunchTask::emitSucceeded()
 {
-    m_instance->setRunning(false);
+    resetLaunchState();
     Task::emitSucceeded();
 }
 
 void LaunchTask::emitFailed(QString reason)
 {
-    m_instance->setRunning(false);
+    resetLaunchState();
     m_instance->setCrashed(true);
     Task::emitFailed(reason);
+}
+
+void LaunchTask::emitAborted()
+{
+    resetLaunchState();
+    Task::emitAborted();
+}
+
+void LaunchTask::resetLaunchState()
+{
+    if (!m_checkedJavaSettings.isEmpty()) {
+        m_checkedJavaSettings.clear();
+        m_instance->updateRuntimeContext();
+    }
+    m_instance->setRunning(false);
 }
 
 QStringList LaunchTask::substituteVariables(QString& cmd, bool isLaunch) const

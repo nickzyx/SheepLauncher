@@ -49,6 +49,7 @@
 
 #include "launch/LaunchTask.h"
 #include "launch/TaskStepWrapper.h"
+#include "sheep/CacheUpdateStep.h"
 #include "launch/steps/CheckJava.h"
 #include "launch/steps/LaunchCommand.h"
 #include "launch/steps/LookupServerAddress.h"
@@ -287,7 +288,8 @@ void MinecraftInstance::loadSpecificSettings()
 
 void MinecraftInstance::updateRuntimeContext()
 {
-    m_runtimeContext.updateFromInstanceSettings(m_settings.get());
+    m_runtimeContext.javaArchitecture = launchJavaSetting("JavaArchitecture");
+    m_runtimeContext.javaRealArchitecture = launchJavaSetting("JavaRealArchitecture");
     m_components->invalidateLaunchProfile();
 }
 
@@ -666,7 +668,7 @@ QMap<QString, QString> MinecraftInstance::getVariables()
     out.insert("INST_ID", id());
     out.insert("INST_DIR", QDir::toNativeSeparators(QDir(instanceRoot()).absolutePath()));
     out.insert("INST_MC_DIR", QDir::toNativeSeparators(QDir(gameRoot()).absolutePath()));
-    out.insert("INST_JAVA", QDir::toNativeSeparators(QDir(settings()->get("JavaPath").toString()).absolutePath()));
+    out.insert("INST_JAVA", QDir::toNativeSeparators(QDir(launchJavaSetting("JavaPath")).absolutePath()));
     out.insert("INST_JAVA_ARGS", javaArguments().join(' '));
     out.insert("NO_COLOR", "1");
 #ifdef Q_OS_MACOS
@@ -801,7 +803,7 @@ QStringList MinecraftInstance::processMinecraftArgs(AuthSessionPtr session, Mine
     return args;
 }
 
-QString MinecraftInstance::createLaunchScript(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin)
+QString MinecraftInstance::createLaunchScript(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin, const QSize& windowSize)
 {
     QString launchScript;
 
@@ -838,7 +840,9 @@ QString MinecraftInstance::createLaunchScript(AuthSessionPtr session, MinecraftT
     // window size, title and state, legacy
     {
         QString windowParams;
-        if (settings()->get("LaunchMaximized").toBool()) {
+        if (windowSize.isValid()) {
+            windowParams = QString("%1x%2").arg(windowSize.width()).arg(windowSize.height());
+        } else if (settings()->get("LaunchMaximized").toBool()) {
             // FIXME doesn't support maximisation
             if (!isLegacy()) {
                 auto screen = QGuiApplication::primaryScreen();
@@ -1143,8 +1147,13 @@ QList<LaunchStep::Ptr> MinecraftInstance::createUpdateTask()
 
 LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin)
 {
+    return createLaunchTask(std::move(session), std::move(targetToJoin), {});
+}
+
+LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin, const MinecraftLaunchOptions& options)
+{
     updateRuntimeContext();
-    auto process = LaunchTask::create(this);
+    auto process = LaunchTask::create(this, options);
     auto pptr = process.get();
 
     APPLICATION->icons()->saveIcon(iconKey(), FS::PathCombine(gameRoot(), "icon.png"), "PNG");
@@ -1159,7 +1168,7 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
         process->appendStep(makeShared<CreateGameFolders>(pptr));
     }
 
-    if (!targetToJoin && settings()->get("JoinServerOnLaunch").toBool()) {
+    if (!options.headless && !targetToJoin && settings()->get("JoinServerOnLaunch").toBool()) {
         QString fullAddress = settings()->get("JoinServerOnLaunchAddress").toString();
         if (!fullAddress.isEmpty()) {
             targetToJoin.reset(new MinecraftTarget(MinecraftTarget::parse(fullAddress, false)));
@@ -1171,7 +1180,7 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
         }
     }
 
-    if (targetToJoin && targetToJoin->port == 25565) {
+    if (targetToJoin && !targetToJoin->address.isEmpty() && targetToJoin->port == 25565) {
         // Resolve server address to join on launch
         auto step = makeShared<LookupServerAddress>(pptr);
         step->setLookupAddress(targetToJoin->address);
@@ -1186,15 +1195,24 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
         process->appendStep(step);
     }
 
+    const auto appendUpdate = [&](const Task::Ptr& task) {
+        if (options.headless)
+            process->appendStep(makeShared<Sheep::CacheUpdateStep>(pptr, task));
+        else
+            process->appendStep(makeShared<TaskStepWrapper>(pptr, task));
+    };
+
     // load meta
     {
         auto mode = session->launchMode != LaunchMode::Offline ? Net::Mode::Online : Net::Mode::Offline;
-        process->appendStep(makeShared<TaskStepWrapper>(pptr, makeShared<MinecraftLoadAndCheck>(this, mode)));
+        appendUpdate(makeShared<MinecraftLoadAndCheck>(this, mode, options.headless));
     }
 
     // check java
     {
-        process->appendStep(makeShared<AutoInstallJava>(pptr));
+        if (options.javaPath.isEmpty()) {
+            process->appendStep(makeShared<AutoInstallJava>(pptr));
+        }
         process->appendStep(makeShared<CheckJava>(pptr));
         // verify that minimum Java requirements are met
         process->appendStep(makeShared<VerifyJavaInstall>(pptr));
@@ -1211,7 +1229,7 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
     if (session->launchMode != LaunchMode::Offline) {
         process->appendStep(makeShared<ClaimAccount>(pptr, session));
         for (auto t : createUpdateTask()) {
-            process->appendStep(makeShared<TaskStepWrapper>(pptr, t));
+            appendUpdate(t);
         }
     } else {
         process->appendStep(makeShared<EnsureOfflineLibraries>(pptr, this));
@@ -1265,7 +1283,7 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
     if (session) {
         process->setCensorFilter(createCensorFilterFromSession(session));
     }
-    if (m_settings->get("QuitAfterGameStop").toBool()) {
+    if (!options.headless && m_settings->get("QuitAfterGameStop").toBool()) {
         process->appendStep(makeShared<QuitAfterGameStop>(pptr));
     }
     m_launchProcess = std::move(process);
@@ -1275,7 +1293,22 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
 
 JavaVersion MinecraftInstance::getJavaVersion()
 {
-    return JavaVersion(settings()->get("JavaVersion").toString());
+    return JavaVersion(launchJavaSetting("JavaVersion"));
+}
+
+QString MinecraftInstance::launchJavaSetting(const QString& key) const
+{
+    if (m_launchProcess && m_launchProcess->isRunning()) {
+        const auto& launch = *m_launchProcess;
+        if (key == "JavaPath" && !launch.options().javaPath.isEmpty()) {
+            return launch.options().javaPath;
+        }
+        const auto& checked = launch.checkedJavaSettings();
+        if (auto found = checked.constFind(key); found != checked.cend()) {
+            return *found;
+        }
+    }
+    return m_settings->get(key).toString();
 }
 
 ModFolderModel* MinecraftInstance::loaderModList()

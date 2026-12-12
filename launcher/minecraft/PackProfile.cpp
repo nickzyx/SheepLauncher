@@ -1006,6 +1006,17 @@ bool PackProfile::setComponentVersion(const QString& uid, const QString& version
     }
 }
 
+QString PackProfile::storedComponentVersion(const QString& uid)
+{
+    // Library discovery must not resolve dependencies or start downloads.
+    if (!d->loaded && !load())
+        return {};
+    const auto component = d->componentIndex.value(uid);
+    if (!component)
+        return {};
+    return component->m_cachedVersion.isEmpty() ? component->m_version : component->m_cachedVersion;
+}
+
 QString PackProfile::getComponentVersion(const QString& uid) const
 {
     const auto iter = d->componentIndex.find(uid);

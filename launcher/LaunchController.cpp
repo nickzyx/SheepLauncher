@@ -69,7 +69,25 @@ void LaunchController::executeTask()
         return;
     }
 
-    if (!JavaCommon::checkJVMArgs(m_instance->settings()->get("JvmArgs").toString(), m_parentWidget)) {
+    const auto jvmArgs = m_instance->settings()->get("JvmArgs").toString();
+    if (m_options.headless) {
+        const auto argsError = JavaCommon::jvmArgsError(jvmArgs);
+        if (!argsError.isEmpty()) {
+            emitFailed(argsError);
+            return;
+        }
+        if (m_wantedLaunchMode != LaunchMode::Demo) {
+            emitFailed(tr("This launch session requires Minecraft demo mode."));
+            return;
+        }
+        m_actualLaunchMode = LaunchMode::Demo;
+        m_session = std::make_shared<AuthSession>();
+        m_session->MakeDemo(m_offlineName, MinecraftAccount::uuidFromUsername(m_offlineName).toString(QUuid::Id128));
+        launchInstance();
+        return;
+    }
+
+    if (!JavaCommon::checkJVMArgs(jvmArgs, m_parentWidget)) {
         emitFailed(tr("Invalid Java arguments specified. Please fix this first."));
         return;
     }
@@ -372,12 +390,14 @@ void LaunchController::launchInstance()
     Q_ASSERT(m_session.get() != nullptr);
 
     if (!m_instance->reloadSettings()) {
-        QMessageBox::critical(m_parentWidget, tr("Error!"), tr("Couldn't load the instance profile."));
+        if (!m_options.headless) {
+            QMessageBox::critical(m_parentWidget, tr("Error!"), tr("Couldn't load the instance profile."));
+        }
         emitFailed(tr("Couldn't load the instance profile."));
         return;
     }
 
-    m_launcher = m_instance->createLaunchTask(m_session, m_targetToJoin);
+    m_launcher = m_instance->createLaunchTask(m_session, m_targetToJoin, m_options);
     if (!m_launcher) {
         emitFailed(tr("Couldn't instantiate a launcher."));
         return;
@@ -385,12 +405,13 @@ void LaunchController::launchInstance()
 
     const auto* console = qobject_cast<InstanceWindow*>(m_parentWidget);
     const auto showConsole = m_instance->settings()->get("ShowConsole").toBool();
-    if (!console && showConsole) {
+    if (!m_options.headless && !console && showConsole) {
         APPLICATION->showInstanceWindow(m_instance);
     }
     connect(m_launcher, &LaunchTask::readyForLaunch, this, &LaunchController::readyForLaunch);
     connect(m_launcher, &LaunchTask::succeeded, this, &LaunchController::onSucceeded);
     connect(m_launcher, &LaunchTask::failed, this, &LaunchController::onFailed);
+    connect(m_launcher, &LaunchTask::aborted, this, &LaunchController::emitAborted);
     connect(m_launcher, &LaunchTask::requestProgress, this, &LaunchController::onProgressRequested);
 
     // Prepend Online and Auth Status
@@ -414,6 +435,7 @@ void LaunchController::launchInstance()
                                  .arg(BuildConfig.LAUNCHER_DISPLAYNAME, BuildConfig.printableVersionString(), BuildConfig.BUILD_PLATFORM);
         m_launcher->prependStep(makeShared<TextPrint>(m_launcher, versionString + "\n", MessageLevel::Launcher));
     }
+    emit launchTaskCreated(m_launcher);
     m_launcher->start();
 }
 
@@ -472,7 +494,7 @@ void LaunchController::onSucceeded()
 
 void LaunchController::onFailed(QString reason)
 {
-    if (m_instance->settings()->get("ShowConsoleOnError").toBool()) {
+    if (!m_options.headless && m_instance->settings()->get("ShowConsoleOnError").toBool()) {
         APPLICATION->showInstanceWindow(m_instance, "console");
     }
     emitFailed(std::move(reason));
@@ -480,6 +502,10 @@ void LaunchController::onFailed(QString reason)
 
 void LaunchController::onProgressRequested(Task* task) const
 {
+    if (m_options.headless) {
+        m_launcher->proceed();
+        return;
+    }
     ProgressDialog progDialog(m_parentWidget);
     progDialog.showSkipButton();
     m_launcher->proceed();
@@ -490,6 +516,9 @@ bool LaunchController::abort()
 {
     if (!m_launcher) {
         return true;
+    }
+    if (m_options.headless) {
+        return m_launcher->abort();
     }
     if (!m_launcher->canAbort()) {
         return false;

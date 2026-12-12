@@ -3,13 +3,15 @@
 #include "MinecraftInstance.h"
 #include "PackProfile.h"
 
-MinecraftLoadAndCheck::MinecraftLoadAndCheck(MinecraftInstance* inst, Net::Mode netmode) : m_inst(inst), m_netmode(netmode) {}
+MinecraftLoadAndCheck::MinecraftLoadAndCheck(MinecraftInstance* inst, Net::Mode netmode, bool headlessDemo)
+    : m_inst(inst), m_netmode(netmode), m_headlessDemo(headlessDemo)
+{}
 
 void MinecraftLoadAndCheck::executeTask()
 {
     // add offline metadata load task
     auto* components = m_inst->getPackProfile();
-    if (m_netmode == Net::Mode::Online && m_inst->settings()->get("UseLatestMinecraftVersion").toBool()) {
+    if (!m_headlessDemo && m_netmode == Net::Mode::Online && m_inst->settings()->get("UseLatestMinecraftVersion").toBool()) {
         auto releaseType = m_inst->settings()->get("UseLatestMinecraftVersionType").toString();
         if (components->updateLatestMinecraft(releaseType == "release") && APPLICATION->settings()->get("AutomaticJavaSwitch").toBool() &&
             m_inst->settings()->get("AutomaticJava").toBool() && m_inst->settings()->get("OverrideJavaLocation").toBool()) {
@@ -24,17 +26,29 @@ void MinecraftLoadAndCheck::executeTask()
     m_task = components->getCurrentTask();
 
     if (!m_task) {
-        emitSucceeded();
+        finishLoad();
         return;
     }
-    connect(m_task.get(), &Task::succeeded, this, &MinecraftLoadAndCheck::emitSucceeded);
+    connect(m_task.get(), &Task::succeeded, this, &MinecraftLoadAndCheck::finishLoad);
     connect(m_task.get(), &Task::failed, this, &MinecraftLoadAndCheck::emitFailed);
     connect(m_task.get(), &Task::aborted, this, &MinecraftLoadAndCheck::emitAborted);
     propagateFromOther(m_task.get());
 }
 
+void MinecraftLoadAndCheck::finishLoad()
+{
+    if (m_headlessDemo && !m_inst->supportsDemo()) {
+        emitFailed(tr("This instance's Minecraft version does not support demo mode."));
+        return;
+    }
+    emitSucceeded();
+}
+
 bool MinecraftLoadAndCheck::canAbort() const
 {
+    if (m_headlessDemo) {
+        return true;
+    }
     if (m_task) {
         return m_task->canAbort();
     }
@@ -43,6 +57,13 @@ bool MinecraftLoadAndCheck::canAbort() const
 
 bool MinecraftLoadAndCheck::abort()
 {
+    if (m_headlessDemo && m_task) {
+        // Other instances can depend on the same metadata downloads.
+        disconnect(m_task.get(), nullptr, this, nullptr);
+        m_task.reset();
+        emitAborted();
+        return true;
+    }
     if (m_task && m_task->canAbort()) {
         return m_task->abort();
     }

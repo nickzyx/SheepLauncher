@@ -44,6 +44,11 @@ bool ModrinthCreationTask::abort()
 
 void ModrinthCreationTask::executeTask()
 {
+    if (APPLICATION->isHeadless()) {
+        // The GPUI importer creates a separate instance, even for the same pack.
+        createInstance();
+        return;
+    }
     auto* instanceList = APPLICATION->instances();
 
     // FIXME: How to handle situations when there's more than one install already for a given modpack?
@@ -170,7 +175,7 @@ void ModrinthCreationTask::createInstance()
     QString parentFolder(FS::PathCombine(m_stagingPath, "mrpack"));
 
     QString indexPath = FS::PathCombine(m_stagingPath, "modrinth.index.json");
-    if (m_files.empty() && !parseManifest(indexPath, m_files, true, true)) {
+    if (m_files.empty() && !parseManifest(indexPath, m_files, true, !APPLICATION->isHeadless())) {
         return;
     }
 
@@ -207,6 +212,10 @@ void ModrinthCreationTask::createInstance()
     }
 
     if (!promptForUntrustedMods()) {
+        if (APPLICATION->isHeadless()) {
+            emitFailed(tr("This pack contains bundled mods or downloads outside Modrinth that need review."));
+            return;
+        }
         emitAborted();
         return;
     }
@@ -443,6 +452,10 @@ bool ModrinthCreationTask::parseManifest(const QString& indexPath, std::vector<F
 
 void ModrinthCreationTask::ensureMetaLoop()
 {
+    if (m_resources.isEmpty()) {
+        finishInstall();
+        return;
+    }
     const QDir folder = FS::PathCombine(m_newInstance->modsRoot(), ".index");
     auto ensureMetadataTask = makeShared<EnsureMetadataTask>(m_resources, folder, ModPlatform::ResourceProvider::MODRINTH);
     ensureMetadataTask->setUpdateLock(true);
@@ -490,6 +503,8 @@ bool ModrinthCreationTask::promptForUntrustedMods()
         return true;
     }
 
+    if (APPLICATION->isHeadless())
+        return false;
     UntrustedModsDialog dialog{ untrustedMods, m_parent };
     return dialog.exec() == QDialog::Accepted;
 }

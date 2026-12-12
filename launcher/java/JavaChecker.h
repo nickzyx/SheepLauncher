@@ -28,6 +28,8 @@ class JavaChecker : public Task {
 
     explicit JavaChecker(QString path, QString args, int minMem = 0, int maxMem = 0, int id = 0);
     ~JavaChecker() override = default;
+    bool canAbort() const override { return Task::canAbort() && isRunning() && m_process != nullptr; }
+    bool abort() override;
 
    signals:
     void checkFinished(const Result& result);

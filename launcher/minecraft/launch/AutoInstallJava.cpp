@@ -43,6 +43,7 @@
 #include "Json.h"
 #include "MessageLevel.h"
 #include "QObjectPtr.h"
+#include <QPointer>
 #include "SysInfo.h"
 #include "java/JavaInstall.h"
 #include "java/JavaInstallList.h"
@@ -136,6 +137,18 @@ void AutoInstallJava::executeTask()
         emitSucceeded();
         return;
     }
+    if (m_parent->options().headless) {
+        // Jobs run on the same Qt loop. Only one should unpack a given shared
+        // runtime. Other launches recheck the installed files when it finishes.
+        static QHash<QString, QPointer<AutoInstallJava>> installing;
+        if (auto* owner = installing.value(wantedJavaName).data()) {
+            setStatus(tr("Waiting for Java installation"));
+            connect(owner, &Task::finished, this, &AutoInstallJava::executeTask, Qt::SingleShotConnection);
+            return;
+        }
+        installing.insert(wantedJavaName, this);
+        connect(this, &Task::finished, this, [wantedJavaName] { installing.remove(wantedJavaName); }, Qt::SingleShotConnection);
+    }
     QDir javaDir(APPLICATION->javaPath());
     auto relativeBinary = FS::PathCombine(wantedJavaName, "bin", JavaUtils::javaExecutable);
     auto wantedJavaPath = javaDir.absoluteFilePath(relativeBinary);
@@ -171,10 +184,14 @@ void AutoInstallJava::executeTask()
 
 void AutoInstallJava::setJavaPath(QString path)
 {
-    auto* settings = m_instance->settings();
-    settings->set("OverrideJavaLocation", true);
-    settings->set("JavaPath", path);
-    settings->set("AutomaticJava", true);
+    if (m_parent->options().headless) {
+        m_parent->checkedJavaSettings().insert("JavaPath", path);
+    } else {
+        auto* settings = m_instance->settings();
+        settings->set("OverrideJavaLocation", true);
+        settings->set("JavaPath", path);
+        settings->set("AutomaticJava", true);
+    }
     emit logLine(tr("Compatible Java found at: %1.").arg(path), MessageLevel::Launcher);
     emitSucceeded();
 }

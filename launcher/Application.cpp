@@ -293,8 +293,9 @@ std::tuple<QDateTime, QString, QString, QString, QString> readLockFile(const QSt
 }
 }  // namespace
 
-Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc, argv), m_mode(mode)
 {
+    const bool backend = mode == Mode::Backend;
     if (console::isConsole()) {
         isANSIColorConsole = true;
     }
@@ -377,7 +378,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         QDir foo(FS::PathCombine(binPath, "../.."));
         m_rootPath = foo.absolutePath();
         // on macOS, touch the root to force Finder to reload the .app metadata (and fix any icon change issues)
-        FS::updateTimestamp(m_rootPath);
+        if (!backend)
+            FS::updateTimestamp(m_rootPath);
 #endif
     }
 
@@ -450,7 +452,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
      * We want to initialize this before logging to avoid messing with the log of a potential already running copy.
      */
     auto appID = ApplicationId::fromPathAndVersion(QDir::currentPath(), BuildConfig.printableVersionString());
-    {
+    if (!backend) {
         // FIXME: you can run the same binaries with multiple data dirs and they won't clash. This could cause issues for updates.
         m_peerInstance = new LocalPeer(this, appID);
         connect(m_peerInstance, &LocalPeer::messageReceived, this, &Application::messageReceived);
@@ -583,7 +585,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         qInfo() << "<> Log initialized.";
     }
 
-    {
+    if (!backend) {
         auto migrated = handleDataMigration(
             dataPath, FS::PathCombine(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation), "../../PolyMC"), "PolyMC",
             "polymc.cfg");
@@ -642,7 +644,10 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     // Initialize application settings
     {
         // Provide a fallback for migration from PolyMC
-        m_settings.reset(new INISettingsObject({ BuildConfig.LAUNCHER_CONFIGFILE, "polymc.cfg", "multimc.cfg" }, this));
+        if (backend)
+            m_settings.reset(new INISettingsObject(BuildConfig.LAUNCHER_CONFIGFILE, this));
+        else
+            m_settings.reset(new INISettingsObject({ BuildConfig.LAUNCHER_CONFIGFILE, "polymc.cfg", "multimc.cfg" }, this));
 
         // Theming
         m_settings->registerSetting("IconTheme", QString());
@@ -961,7 +966,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     }
 
     // Themes
-    m_themeManager = std::make_unique<ThemeManager>();
+    if (!backend)
+        m_themeManager = std::make_unique<ThemeManager>();
 
 #ifdef Q_OS_MACOS
     // for macOS: getting directory settings will generate URL security-scoped bookmarks if needed and not present
@@ -985,12 +991,14 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         auto additionalInstanceDirsSetting = m_settings->getSetting("AdditionalInstanceDirs");
         // instance path: check for problems with '!' in instance path and warn the user in the log
         // and remember that we have to show him a dialog when the gui starts (if it does so)
-        QString instDir = m_settings->get("InstanceDir").toString();
+        QString instDir = backend ? QStringLiteral("instances") : m_settings->get("InstanceDir").toString();
         qInfo() << "Instance path              :" << instDir;
         if (FS::checkProblemticPathJava(QDir(instDir))) {
             qWarning() << "Your instance path contains \'!\' and this is known to cause java problems!";
         }
-        QStringList additionalDirs = Json::toStringList(m_settings->get("AdditionalInstanceDirs").toString());
+        QStringList additionalDirs;
+        if (!backend)
+            additionalDirs = Json::toStringList(m_settings->get("AdditionalInstanceDirs").toString());
 
         QStringList allInstDirs;
         allInstDirs << instDir;
@@ -1009,8 +1017,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     }
 
     // and accounts
-    {
-        m_accounts.reset(new AccountList(this));
+    m_accounts.reset(new AccountList(this));
+    if (!backend) {
         qInfo() << "Loading accounts...";
         m_accounts->setListFilePath("accounts.json", true);
         m_accounts->loadList();
@@ -1041,7 +1049,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     }
 
     // load translations
-    {
+    if (!backend) {
         m_translations.reset(new TranslationsModel("translations"));
         m_translations->downloadIndex();
         qInfo() << "Your language is" << m_translations->selectedLanguage();
@@ -1057,7 +1065,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     }
 
 #ifdef Q_OS_MACOS
-    connect(this, &Application::clickedOnDock, this, [this]() { this->showMainWindow(); });
+    if (!backend)
+        connect(this, &Application::clickedOnDock, this, [this]() { this->showMainWindow(); });
 #endif
 
     connect(this, &Application::aboutToQuit, this, [this]() {
@@ -1074,6 +1083,11 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     updateCapabilities();
 
     detectLibraries();
+
+    if (backend) {
+        m_status = Initialized;
+        return;
+    }
 
     // check update locks
     {
@@ -1351,7 +1365,7 @@ bool Application::event(QEvent* event)
     }
 #endif
 
-    if (event->type() == QEvent::FileOpen) {
+    if (m_mode == Mode::Desktop && event->type() == QEvent::FileOpen) {
         if (!m_mainWindow) {
             showMainWindow(false);
         }
@@ -1438,6 +1452,10 @@ void Application::performMainStartupAction()
 void Application::showFatalErrorMessage(const QString& title, const QString& content)
 {
     m_status = Application::Failed;
+    if (m_mode == Mode::Backend) {
+        qCritical() << title << content;
+        return;
+    }
     auto* dialog = CustomMessageBox::selectable(nullptr, title, content, QMessageBox::Critical);
     dialog->exec();
 }

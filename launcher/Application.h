@@ -111,7 +111,8 @@ class Application : public QApplication {
     Q_DECLARE_FLAGS(Capabilities, Capability)
 
    public:
-    Application(int& argc, char** argv);
+    enum class Mode { Desktop, Backend };
+    Application(int& argc, char** argv, Mode mode = Mode::Desktop);
     ~Application() override;
 
     bool event(QEvent* event) override;
@@ -137,6 +138,7 @@ class Application : public QApplication {
     AccountList* accounts() const { return m_accounts.get(); }
 
     Status status() const { return m_status; }
+    bool isHeadless() const { return m_mode == Mode::Backend; }
 
     const QMap<QString, std::shared_ptr<BaseProfilerFactory>>& profilers() const { return m_profilers; }
 
@@ -260,6 +262,7 @@ class Application : public QApplication {
 
     QString m_rootPath;
     QString m_dataPath;
+    const Mode m_mode;
     Status m_status = Application::StartingUp;
     Capabilities m_capabilities;
     bool m_portable = false;
