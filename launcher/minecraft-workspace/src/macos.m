@@ -549,9 +549,27 @@ static void updateLiveImages(void) {
 
 static NSRect livePaneBounds(NSView *content, NSRect rect) {
     NSRect bounds = content.bounds;
-    NSRect area = NSMakeRect(NSMinX(bounds) + 1, NSMinY(bounds) + (content.isFlipped ? paneTopInset : 1),
-        MAX(0, NSWidth(bounds) - 2), MAX(0, NSHeight(bounds) - paneTopInset - 1));
+    CGFloat topInset = paneTopInset + fullScreenMenuInset(content.window);
+    NSRect area = NSMakeRect(NSMinX(bounds) + 1, NSMinY(bounds) + (content.isFlipped ? topInset : 1),
+        MAX(0, NSWidth(bounds) - 2), MAX(0, NSHeight(bounds) - topInset - 1));
     return mw_pane_rect(area, rect, content.isFlipped);
+}
+
+pid_t mw_hovered_game_pane(void) {
+    NSWindow *window = geometryWindow;
+    NSView *content = window.contentView;
+    if (!content || !window.isVisible || !window.isOnActiveSpace || NSApp.isHidden ||
+        window.isMiniaturized || window.attachedSheet || (!NSApp.isActive && !workspaceIsFrontmost) ||
+        tabSelection.mode == MWPaneBehindPalette) {
+        return 0;
+    }
+    NSPoint mouse = [content convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil];
+    for (NSNumber *pid in selectedPanes) {
+        if (NSMouseInRect(mouse, livePaneBounds(content, selectedPanes[pid].rectValue), content.isFlipped)) {
+            return pid.intValue;
+        }
+    }
+    return 0;
 }
 
 static BOOL showLivePane(NSWindow *window, MWLivePresentation *pane) {

@@ -14,14 +14,17 @@ use std::{cell::Cell, rc::Rc};
 use crate::workspace::theme::{self, color, number};
 use gpui::{
     AccessibleAction, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId,
-    FontWeight, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point, Render, Role,
-    ScrollHandle, SharedString, SpringAnimation, SpringConfig, Stateful, UniformListScrollHandle,
-    Window, WindowBackgroundAppearance, canvas, div, point, prelude::*, px, rgba,
+    FontWeight, ImageSource, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point,
+    Render, Role, ScrollHandle, SharedString, SpringAnimation, SpringConfig, Stateful,
+    UniformListScrollHandle, Window, WindowBackgroundAppearance, canvas, div, img, point,
+    prelude::*, px, rgba,
 };
 
 use crate::{
     client::Instance,
-    icons::{glyph, icon, inherited_glyph, instance_icon_choices, library_icon},
+    icons::{
+        glyph, icon, inherited_glyph, instance_icon_choices, library_icon, library_icon_source,
+    },
     keybindings::TabCommand,
     macos::{self, GameShortcut},
 };
@@ -33,9 +36,10 @@ use super::{
 
 const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
 const TAB_WIDTH: f32 = 160.;
-const INSTANCE_PANEL_INSET: f32 = 7.;
+const TAB_PADDING: Pixels = px(8.);
+pub(super) const INSTANCE_PANEL_INSET: f32 = 7.;
 // Match the side gap, which includes the workspace's 1 px transparent border.
-const INSTANCE_PANEL_TOP_INSET: f32 =
+pub(super) const INSTANCE_PANEL_TOP_INSET: f32 =
     INSTANCE_PANEL_INSET + 1. - (TAB_BAR_HEIGHT - tab_motion::PILL_HEIGHT) / 2.;
 const WINDOW_CONTROLS_GROUP: &str = "fullscreen-window-controls";
 
@@ -43,7 +47,7 @@ fn pane_units(pixels: f32) -> gpui::Rems {
     gpui::rems(pixels / 16.)
 }
 
-fn instance_panel() -> Div {
+pub(super) fn instance_panel() -> Div {
     theme::sidebar_panel()
         .flex_1()
         .min_w_0()
@@ -55,27 +59,6 @@ fn instance_panel() -> Div {
 
 fn instance_panel_content() -> Div {
     div().p_2().pr(pane_units(12.))
-}
-
-pub(super) fn library_pane(
-    rect: super::tabs::PaneRect,
-    active_split: bool,
-    body: impl IntoElement,
-) -> Div {
-    super::panes::position(rect)
-        .overflow_hidden()
-        .flex()
-        .p(pane_units(INSTANCE_PANEL_INSET))
-        .when(rect.y == 0., |pane| {
-            pane.pt(pane_units(INSTANCE_PANEL_TOP_INSET))
-        })
-        .child(
-            instance_panel()
-                .when(active_split, |pane| {
-                    pane.border_color(color("panes.activeBorder"))
-                })
-                .child(body),
-        )
 }
 
 impl Render for Workspace {
@@ -486,7 +469,7 @@ impl Workspace {
         let slot = div()
             .id(("tab-slot", id))
             .w(px(TAB_WIDTH))
-            .min_w(px(64.))
+            .min_w(px(96.))
             .h(px(tab_motion::PILL_HEIGHT))
             .flex_initial();
         let drag_source = self.tab_drag.filter(|drag| drag.source == id);
@@ -494,7 +477,7 @@ impl Workspace {
             // Keep the reorder target in layout, with only the carried pill painted.
             return slot;
         }
-        let title: SharedString = self.display_tab_title(entry).into();
+        let label = self.tab_label(entry);
         let active = self.tabs.selected() == entry;
         let strip = self.tab_scroll_handle.clone();
         let drag_owner = cx.weak_entity();
@@ -507,7 +490,7 @@ impl Workspace {
             .id(("workspace-tab", id))
             .group("launcher-tab")
             .role(Role::Tab)
-            .aria_label(title.clone())
+            .aria_label(label.title.clone())
             .aria_selected(active)
             .w_full()
             .cursor_pointer()
@@ -551,7 +534,7 @@ impl Workspace {
             .on_drag(
                 TabDrag {
                     id,
-                    title: title.clone(),
+                    label: label.clone(),
                 },
                 move |drag, cursor_offset, window, cx| {
                     let width = strip
@@ -572,7 +555,7 @@ impl Workspace {
                     let preview = tab_preview::TabPreview::new(drag_owner.clone(), id);
                     let pill = cx.new(|cx| {
                         DraggedTabPill::new(
-                            drag.title.clone(),
+                            drag.label.clone(),
                             width,
                             cursor_offset,
                             grab,
@@ -588,7 +571,7 @@ impl Workspace {
                     pill
                 },
             )
-            .child(tab_title(title));
+            .child(label.render());
         let tab = if self.tab_drag.is_some() {
             tab.child(div().size(TAB_CLOSE_SIZE).flex_none())
         } else {
@@ -653,6 +636,40 @@ impl Workspace {
             |slot| slot.opacity(0.23),
         )
         .child(tab)
+    }
+
+    fn pane_artwork(&self, pane: &Tab) -> PaneIcon {
+        match pane {
+            Tab::Library(_) => PaneIcon::Library,
+            Tab::Game(path) => {
+                let key = self
+                    .instances
+                    .iter()
+                    .find(|instance| &instance.path == path)
+                    .map_or("grass", |instance| instance.icon_key.as_str());
+                PaneIcon::Game(library_icon_source(self.launcher.as_ref(), key))
+            }
+        }
+    }
+
+    pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
+        self.pane_artwork(pane).render(size)
+    }
+
+    fn tab_label(&self, pane: &Tab) -> TabLabel {
+        let icons = self
+            .tabs
+            .tab_members(pane)
+            .into_iter()
+            .filter(|member| *member != pane)
+            .take(2)
+            .chain(std::iter::once(pane))
+            .map(|member| self.pane_artwork(member))
+            .collect();
+        TabLabel {
+            title: self.display_tab_title(pane).into(),
+            icons,
+        }
     }
 
     pub(super) fn session_body(&self, tab: &Tab, cx: Option<&Context<Self>>) -> AnyElement {
@@ -1660,7 +1677,7 @@ impl Workspace {
 
 struct TabDrag {
     id: u64,
-    title: SharedString,
+    label: TabLabel,
 }
 
 fn tab_pill(active: bool) -> Div {
@@ -1669,7 +1686,7 @@ fn tab_pill(active: bool) -> Div {
         .flex()
         .items_center()
         .gap_1()
-        .pl_3()
+        .pl(TAB_PADDING)
         .pr_1()
         .rounded(px(number("tabs.borderRadius")))
         .border_1()
@@ -1686,8 +1703,114 @@ fn tab_pill(active: bool) -> Div {
         .text_size(px(number("typography.tabSize")))
 }
 
-fn tab_title(title: SharedString) -> Div {
-    div().flex_1().min_w_0().truncate().child(title)
+#[derive(Clone)]
+enum PaneIcon {
+    Library,
+    Game(ImageSource),
+}
+
+impl PaneIcon {
+    fn render(&self, size: Pixels) -> Div {
+        match self {
+            Self::Library => inherited_glyph("instances").size(size),
+            Self::Game(source) => div().size(size).flex_none().child(
+                img(source.clone())
+                    .size_full()
+                    .rounded(px(3.))
+                    .with_fallback(|| img("instances/grass").size_full().into_any_element()),
+            ),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct TabLabel {
+    title: SharedString,
+    icons: Vec<PaneIcon>,
+}
+
+impl TabLabel {
+    fn render(&self) -> Div {
+        const STEP: Pixels = px(6.);
+        const TILE_WIDTH: Pixels = px(22.);
+        let front = self.icons.len() - 1;
+        let split = front > 0;
+        let tilt_overhang = if split { px(2.) } else { px(0.) };
+        let stack = div()
+            .relative()
+            .w(TILE_WIDTH + STEP * front as f32 + tilt_overhang)
+            .h(px(22.))
+            .flex_none()
+            .children(self.icons.iter().enumerate().map(|(index, icon)| {
+                let tilted = split && index == front;
+                div()
+                    .absolute()
+                    .top(px(if tilted { 2. } else { 3. }))
+                    .left(STEP * (front - index) as f32 + tilt_overhang / 2.)
+                    .w(TILE_WIDTH)
+                    .h(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(tilted, |tile| {
+                        tile.text_color(color("window.background").alpha(1.))
+                            .child(tilted_tab_tile())
+                    })
+                    .when(!tilted, |tile| {
+                        tile.rounded(px(4.))
+                            .border_1()
+                            .border_color(color("window.border"))
+                            .bg(color("window.surface").alpha(1.))
+                    })
+                    .when(split && !tilted, |tile| {
+                        tile.text_color(color("window.mutedText"))
+                    })
+                    .child(icon.render(px(if split { 12. } else { 13. })))
+            }));
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .child(stack)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.title.clone()),
+            )
+    }
+}
+
+fn tilted_tab_tile() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let x = bounds.size.width / 2.;
+            let y = bounds.size.height / 2.;
+            let r = px(4.);
+            let mut path = PathBuilder::fill();
+            path.move_to(point(-x + r, -y));
+            path.line_to(point(x - r, -y));
+            path.curve_to(point(x, -y + r), point(x, -y));
+            path.line_to(point(x, y - r));
+            path.curve_to(point(x - r, y), point(x, y));
+            path.line_to(point(-x + r, y));
+            path.curve_to(point(-x, y - r), point(-x, y));
+            path.line_to(point(-x, -y + r));
+            path.curve_to(point(-x + r, -y), point(-x, -y));
+            path.close();
+            path.rotate(-7.);
+            path.translate(bounds.center());
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color("window.text").alpha(1.));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 const TAB_CLOSE_SIZE: Pixels = px(22.);
@@ -1745,7 +1868,7 @@ fn tab_bar_button(id: &'static str, label: &'static str, glyph: impl IntoElement
         .child(glyph)
 }
 
-fn workspace_action(
+pub(super) fn workspace_action(
     element: Stateful<Div>,
     activate: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Clone + 'static,
     cx: &Context<Workspace>,

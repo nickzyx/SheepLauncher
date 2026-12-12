@@ -664,21 +664,22 @@ fn sidebar(style: &theme::Resolved) -> Div {
 
 fn panes(style: &theme::Resolved) -> Div {
     let color = |path| style.color(path);
+    let pane = |title, border| {
+        sample_label(title)
+            .flex_1()
+            .min_w_0()
+            .min_h(px(66.))
+            .rounded(px(style.number("sidebar.borderRadius")))
+            .border_1()
+            .border_color(color(border))
+            .bg(color("panes.background"))
+    };
     div()
         .flex()
-        .gap_1()
-        .bg(color("panes.background"))
-        .child(
-            sample_label("Library")
-                .flex_1()
-                .min_w_0()
-                .min_h(px(66.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(color("panes.activeBorder")),
-        )
-        .child(div().flex_none().w(px(2.)).bg(color("panes.divider")))
-        .child(sample_label("Console").flex_1().min_w_0())
+        .gap(px(8.))
+        .bg(color("window.background"))
+        .child(pane("Library", "panes.activeBorder"))
+        .child(pane("Console", "panes.divider"))
 }
 
 fn command_palette(style: &theme::Resolved) -> Div {

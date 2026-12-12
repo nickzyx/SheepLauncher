@@ -6,18 +6,18 @@ use std::{
 
 use gpui::{
     App, Bounds, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
-    ObjectFit, Pixels, Point, Render, ScrollHandle, SharedString, Task, WeakEntity, Window, div,
-    img, point, prelude::*, px,
+    ObjectFit, Pixels, Point, Render, ScrollHandle, Task, WeakEntity, Window, div, img, point,
+    prelude::*, px,
 };
 
 use super::{
-    Tab, Workspace, color, library_pane, number, pane_units,
+    TAB_PADDING, Tab, TabLabel, Workspace, color, number, pane_units,
     tab_motion::{PILL_HEIGHT, tab_pull},
-    tab_pill, tab_title, theme,
+    tab_pill, theme,
 };
 use crate::{
     macos::{self, GamePreview},
-    workspace::panes::{pane_frame, position},
+    workspace::panes::pane_frame,
 };
 
 const PREVIEW_BORDER: Pixels = px(4.);
@@ -64,7 +64,7 @@ struct ReturnToSlot {
 }
 
 pub(in crate::workspace) struct DraggedTabPill {
-    title: SharedString,
+    label: TabLabel,
     width: Pixels,
     cursor_offset: Point<Pixels>,
     grab: Point<Pixels>,
@@ -88,7 +88,7 @@ impl DraggedTabPill {
     }
 
     pub(super) fn new(
-        title: SharedString,
+        label: TabLabel,
         width: Pixels,
         cursor_offset: Point<Pixels>,
         grab: Point<Pixels>,
@@ -102,7 +102,7 @@ impl DraggedTabPill {
         })
         .detach();
         Self {
-            title,
+            label,
             width,
             cursor_offset,
             grab,
@@ -134,7 +134,7 @@ impl Render for DraggedTabPill {
         let pill = tab_pill(true)
             .when_some(theme::font_family(), |pill, font| pill.font_family(font))
             .flex_none()
-            .child(tab_title(self.title.clone()));
+            .child(self.label.render());
 
         // Use the same threshold state as the strip even when several mouse
         // events arrive between rendered frames.
@@ -239,7 +239,7 @@ impl Render for DraggedTabPill {
                 .border_color(color("tabs.activeBackground"))
                 .child(
                     pill.w_full()
-                        .pl(pane_units(12.).to_pixels(window.rem_size()) + px(1.) - PREVIEW_BORDER)
+                        .pl(TAB_PADDING + px(1.) - PREVIEW_BORDER)
                         .h(px(PILL_HEIGHT) - PREVIEW_BORDER * 2.)
                         .rounded_t(inner_radius)
                         .rounded_b((inner_radius - body_height).max(px(0.)))
@@ -345,6 +345,7 @@ impl TabPreview {
                     .w(content_width)
                     .h(content_height)
                     .overflow_hidden()
+                    .bg(theme::launcher_color())
                     .when_some(theme::font_family(), |preview, font| {
                         preview.font_family(font)
                     })
@@ -357,12 +358,10 @@ impl TabPreview {
                         Tab::Library(id) => ElementId::from(("preview-library-pane", *id)),
                         Tab::Game(path) => ElementId::Path(path.as_path().into()),
                     };
-                    let pane = match leaf {
-                        Tab::Library(id) => library_pane(
-                            rect,
-                            split && leaf == focused,
-                            workspace.library_preview(*id, scale),
-                        ),
+                    let body = match leaf {
+                        Tab::Library(id) => {
+                            workspace.library_preview(*id, scale).into_any_element()
+                        }
                         Tab::Game(_) => {
                             let frame = workspace
                                 .pane_session(leaf)
@@ -376,25 +375,29 @@ impl TabPreview {
                                         .or_insert_with(|| selection.game_preview(pid))
                                         .image(window, cx)
                                 });
-                            let body = match frame {
+                            match frame {
                                 Some(image) => img(image)
                                     .size_full()
                                     .object_fit(ObjectFit::Contain)
                                     .into_any_element(),
                                 None => workspace.session_body(leaf, None),
-                            };
-                            pane_frame(rect, false, split, leaf == focused)
-                                .when(split, |pane| pane.border_1())
-                                .child(body)
+                            }
                         }
                     };
+                    let pane = pane_frame(rect, false, split, leaf == focused)
+                        .child(workspace.pane_heading(leaf, scale))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .overflow_hidden()
+                                .child(body),
+                        );
                     content = content.child(pane.id(id));
                 }
                 for (_, preview) in self.games.extract_if(|pid, _| !present_games.contains(pid)) {
                     preview.release(cx);
-                }
-                for divider in layout.dividers {
-                    content = content.child(position(divider.rect).bg(color("panes.divider")));
                 }
                 Some((
                     height,

@@ -35,6 +35,7 @@ unsafe extern "C" {
     fn mw_prepare_window_drag();
     fn mw_selection_changed(behind_palette: bool);
     fn mw_game_pane_is_visible(pid: libc::pid_t) -> bool;
+    fn mw_hovered_game_pane() -> libc::pid_t;
     fn mw_observe_pane_focus(callback: &Block<dyn Fn(libc::pid_t)>) -> *mut c_void;
     fn mw_stop_observing_pane_focus(observer: *mut c_void);
     fn mw_register_tabs_hotkey(binding: *const libc::c_char) -> bool;
@@ -175,6 +176,12 @@ pub fn overview_window_id() -> u32 {
 
 pub fn frontmost_pid() -> u32 {
     unsafe { mw_frontmost_pid() as u32 }
+}
+
+pub fn hovered_game_pane() -> Option<u32> {
+    // Called by the workspace on the GPUI main thread.
+    let pid = unsafe { mw_hovered_game_pane() };
+    (pid > 0).then_some(pid as u32)
 }
 
 pub fn yield_to_game(pid: u32) {
@@ -365,6 +372,10 @@ impl TabSelection {
         file.persist(self.path.with_extension("keybindings"))?;
         unsafe { mw_keybindings_changed() };
         Ok(())
+    }
+
+    pub fn has_visible_games(&self) -> bool {
+        !self.visible.is_empty()
     }
 
     pub fn behind_overlay(&self) -> bool {

@@ -1,13 +1,15 @@
+mod header;
+
 use gpui::{
     Context, Div, ElementId, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*,
-    relative,
+    px, relative,
 };
 
 use super::{
     Session, TAB_BAR_HEIGHT, Tab, Workspace,
-    tabs::{Axis, Direction, PaneRect},
+    tabs::{Axis, Direction, Divider, PaneRect},
     theme::color,
-    view::library_pane,
+    view::{INSTANCE_PANEL_INSET, INSTANCE_PANEL_TOP_INSET, instance_panel},
 };
 use crate::{
     keybindings::{PaneAction, PaneDirection},
@@ -15,7 +17,22 @@ use crate::{
     macos,
 };
 
-const BORDER: f32 = 2.0;
+use header::HEADER_HEIGHT;
+
+const BORDER: f32 = 1.;
+
+#[derive(Clone, Copy)]
+pub(super) struct PaneDrag {
+    divider: Divider,
+    start: gpui::Point<gpui::Pixels>,
+}
+
+pub(super) fn layout_size([width, height]: [f32; 2]) -> [f32; 2] {
+    [
+        (width - 2. * INSTANCE_PANEL_INSET).max(1.),
+        (height - INSTANCE_PANEL_TOP_INSET - INSTANCE_PANEL_INSET).max(1.),
+    ]
+}
 
 impl From<PaneDirection> for Direction {
     fn from(direction: PaneDirection) -> Self {
@@ -40,9 +57,8 @@ impl Workspace {
         let size = Self::pane_area(window.viewport_size(), fullscreen_inset);
         if self.pane_size != size {
             self.pane_size = size;
-            if (self.tabs.has_split() || self.game_sidebar_open)
-                && self.sessions.iter().any(|session| session.game.is_some())
-            {
+            // The fixed-height header changes normalized bounds even for one game.
+            if self.sessions.iter().any(|session| session.game.is_some()) {
                 self.publish_launcher_focus();
             }
         }
@@ -66,16 +82,12 @@ impl Workspace {
     pub(super) fn visible_games(&self) -> Vec<(u32, [f32; 4])> {
         let [w, h] = self.content_size();
         let layout = self.tabs.layout(w, h);
-        let split = layout.panes.len() > 1;
         layout
             .panes
             .into_iter()
             .filter_map(|(pane, rect)| {
                 let pid = self.pane_session(pane)?.game.as_ref()?.id();
-                Some((
-                    pid,
-                    native_pane_rect(rect, split, [w, h], self.pane_size[0]),
-                ))
+                Some((pid, native_pane_rect(rect, [w, h], self.pane_size)))
             })
             .collect()
     }
@@ -261,32 +273,38 @@ impl Workspace {
                 Tab::Library(id) => ElementId::from(("library-pane", *id)),
                 Tab::Game(path) => ElementId::Path(path.as_path().into()),
             };
-            let pane = match leaf {
-                Tab::Library(id) => library_pane(rect, split && focused, self.library(*id, cx))
-                    .when(!self.presented_backdrops.is_empty(), |pane| {
-                        pane.bg(color("window.background").alpha(1.))
-                    }),
-                Tab::Game(_) => pane_frame(rect, transparent, split, focused)
-                    .when(!transparent, |pane| {
-                        pane.child(self.session_body(leaf, Some(cx)))
-                    }),
-            };
-            area = area.child(pane.id(id).capture_any_mouse_down(cx.listener(
-                move |this, _, _, cx| {
+            let body = div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .overflow_hidden()
+                .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
                     if !this.game_overlay_open() && &key != this.tabs.selected() {
                         this.select_tab(key.clone(), cx);
                     }
-                },
-            )));
+                }));
+            let body = match leaf {
+                Tab::Library(id) => body.child(self.library(*id, cx)),
+                Tab::Game(_) if transparent => body,
+                Tab::Game(_) => body
+                    .bg(color("panes.background").alpha(1.))
+                    .child(self.session_body(leaf, Some(cx))),
+            };
+            let show_controls = focused || pid.is_some_and(|pid| self.hovered_game == Some(pid));
+            area = area.child(
+                pane_frame(rect, transparent, split, focused)
+                    .id(id)
+                    .group("workspace-pane")
+                    .child(self.pane_header(leaf, show_controls, cx))
+                    .child(body),
+            );
         }
         for divider in layout.dividers {
             let id = divider.id;
             area = area.child(
-                position(divider.rect)
-                    .id(("pane-divider", id))
+                position(div(), divider.rect)
+                    .id(("pane-gutter", id))
                     .aria_label("Resize panes")
-                    .bg(color("panes.divider"))
-                    .hover(|d| d.bg(color("panes.activeBorder")))
                     .when(divider.axis == Axis::Horizontal, |d| d.cursor_col_resize())
                     .when(divider.axis == Axis::Vertical, |d| d.cursor_row_resize())
                     .on_mouse_down(
@@ -295,7 +313,10 @@ impl Workspace {
                             if event.click_count == 2 {
                                 this.tabs.balance();
                             } else {
-                                this.dragging_divider = Some(id);
+                                this.dragging_divider = Some(PaneDrag {
+                                    divider,
+                                    start: event.position,
+                                });
                             }
                             this.publish_launcher_focus();
                             cx.notify();
@@ -304,11 +325,27 @@ impl Workspace {
                     ),
             );
         }
+        // Keep the resize cursor and pointer tracking over scrollbars and controls.
+        if let Some(drag) = self.dragging_divider {
+            area = area.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when(drag.divider.axis == Axis::Horizontal, |d| {
+                        d.cursor_col_resize()
+                    })
+                    .when(drag.divider.axis == Axis::Vertical, |d| {
+                        d.cursor_row_resize()
+                    }),
+            );
+        }
         div()
             .flex()
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .p(px(INSTANCE_PANEL_INSET))
+            .pt(px(INSTANCE_PANEL_TOP_INSET))
             .border_l_1()
             .border_r_1()
             .border_b_1()
@@ -319,10 +356,10 @@ impl Workspace {
     fn drag_pane_divider(
         &mut self,
         event: &MouseMoveEvent,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.dragging_divider else {
+        let Some(PaneDrag { divider, start }) = self.dragging_divider else {
             return;
         };
         if event.pressed_button != Some(MouseButton::Left) {
@@ -330,19 +367,14 @@ impl Workspace {
             return;
         }
         let [width, height] = self.content_size();
-        let top = f32::from(window.viewport_size().height) - height - 1.;
-        let x = (f32::from(event.position.x) - 1.) / width;
-        let y = (f32::from(event.position.y) - top) / height;
-        let ratio = self
-            .tabs
-            .layout(width, height)
-            .dividers
-            .into_iter()
-            .find(|divider| divider.id == id)
-            .map(|divider| divider.ratio_at(x, y));
-        if let Some(ratio) = ratio
-            && self.tabs.resize(id, ratio)
-        {
+        // Use displacement from the grab point so grabbing an edge never jumps.
+        let delta = event.position - start;
+        let rect = divider.rect;
+        let ratio = divider.ratio_at(
+            rect.x + rect.width / 2. + f32::from(delta.x) / width,
+            rect.y + rect.height / 2. + f32::from(delta.y) / height,
+        );
+        if self.tabs.resize(divider.id, ratio) {
             self.publish_launcher_focus();
             cx.notify();
         }
@@ -356,29 +388,33 @@ impl Workspace {
     }
 }
 
-// GPUI lays panes out beside the sidebar. Native positions are relative to the
-// entire launcher content area, including the space reserved for the sidebar.
-fn native_pane_rect(rect: PaneRect, split: bool, [w, h]: [f32; 2], full_width: f32) -> [f32; 4] {
-    let inset = if split { BORDER } else { 0. };
-    let dx = (inset / w).min(rect.width / 4.);
-    let dy = (inset / h).min(rect.height / 4.);
-    let width_fraction = w / full_width;
+pub(super) fn game_size(rect: PaneRect, [w, h]: [f32; 2]) -> [f32; 2] {
     [
-        (rect.x + dx) * width_fraction,
-        rect.y + dy,
-        (rect.width - dx * 2.) * width_fraction,
-        rect.height - dy * 2.,
+        (w * rect.width - 2. * BORDER).max(1.),
+        (h * rect.height - 2. * BORDER - HEADER_HEIGHT).max(1.),
+    ]
+}
+
+// The native agent uses the whole area below the tab bar, including the sidebar.
+// Only the inner body of a pane belongs to the game window.
+fn native_pane_rect(rect: PaneRect, [w, h]: [f32; 2], [full_w, full_h]: [f32; 2]) -> [f32; 4] {
+    let [width, height] = game_size(rect, [w, h]);
+    let x = INSTANCE_PANEL_INSET + rect.x * w + BORDER;
+    let y = INSTANCE_PANEL_TOP_INSET + rect.y * h + BORDER + HEADER_HEIGHT;
+    [
+        x.min(full_w - width) / full_w,
+        y.min(full_h - height) / full_h,
+        width / full_w,
+        height / full_h,
     ]
 }
 
 pub(super) fn pane_frame(rect: PaneRect, transparent: bool, split: bool, focused: bool) -> Div {
-    position(rect)
-        .overflow_hidden()
-        .when(!transparent, |pane| {
-            pane.bg(color("panes.background").alpha(1.))
-        })
+    position(instance_panel(), rect)
+        .when(transparent, |pane| pane.bg(gpui::transparent_black()))
         .when(split, |pane| {
-            pane.border_2().border_color(color(if focused {
+            // Keep existing themes' inactive border color without painting the gutter.
+            pane.border_color(color(if focused {
                 "panes.activeBorder"
             } else {
                 "panes.divider"
@@ -386,11 +422,47 @@ pub(super) fn pane_frame(rect: PaneRect, transparent: bool, split: bool, focused
         })
 }
 
-pub(super) fn position(rect: PaneRect) -> Div {
-    div()
-        .absolute()
+fn position(pane: Div, rect: PaneRect) -> Div {
+    pane.absolute()
         .left(relative(rect.x))
         .top(relative(rect.y))
         .w(relative(rect.width))
         .h(relative(rect.height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::Tabs;
+
+    #[test]
+    fn native_game_bodies_exclude_headers_gutters_and_sidebar() {
+        let full = [1200., 800.];
+        let sidebar = 240.;
+        let [w, h] = layout_size([full[0] - sidebar, full[1]]);
+        let mut tabs = Tabs::new();
+        let top = tabs.selected().clone();
+        let lower = tabs.split(Direction::Down);
+        let bounds = |pane| {
+            let rect = tabs.layout(w, h).rect(pane).unwrap();
+            let [x, y, width, height] = native_pane_rect(rect, [w, h], full);
+            [x * full[0], y * full[1], width * full[0], height * full[1]]
+        };
+        let [x, y, width, height] = bounds(&top);
+        let [_, next_y, _, next_height] = bounds(&lower);
+        assert_eq!(x.round(), 8.);
+        assert_eq!(y.round(), INSTANCE_PANEL_TOP_INSET + BORDER + HEADER_HEIGHT);
+        assert_eq!((x + width).round(), full[0] - sidebar - 8.);
+        assert_eq!(
+            (next_y - y - height).round(),
+            8. + 2. * BORDER + HEADER_HEIGHT
+        );
+        assert_eq!((next_y + next_height).round(), full[1] - 8.);
+
+        assert!(tabs.toggle_zoom());
+        let rect = tabs.layout(w, h).rect(&lower).unwrap();
+        let [_, top, _, height] = native_pane_rect(rect, [w, h], full);
+        assert_eq!((top * full[1]).round(), y.round());
+        assert_eq!(((top + height) * full[1]).round(), full[1] - 8.);
+    }
 }

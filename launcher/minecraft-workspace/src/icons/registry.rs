@@ -34,6 +34,9 @@ registry! {
     "pane-layout" => "columns-2";
     "split-horizontal" => "panel-left";
     "split-vertical" => "panel-top";
+    "move-pane-to-tab" => "copy";
+    "zoom-pane" => "maximize-2";
+    "restore-pane" => "minimize-2";
     "sidebar-toggle" => "panel-right";
     "search" => "search";
     "chevron-left" => "chevron-left";

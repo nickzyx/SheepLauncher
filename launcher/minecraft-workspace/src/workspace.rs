@@ -223,7 +223,8 @@ pub struct Workspace {
     tab_landing: Option<(u64, gpui::Point<Pixels>)>,
     tab_close_pending: bool,
     pane_size: [f32; 2],
-    dragging_divider: Option<u64>,
+    dragging_divider: Option<panes::PaneDrag>,
+    hovered_game: Option<u32>,
     _pane_focus: Option<Task<()>>,
     tab_scroll_handle: ScrollHandle,
     selected_instances: HashMap<u64, String>,
@@ -274,7 +275,24 @@ impl Workspace {
                         last_session_check = Instant::now();
                         workspace.refresh(cx);
                     }
-                    Duration::from_millis(if chrome.is_some() { 30 } else { 400 })
+                    // Native game windows receive their own mouse moves above GPUI.
+                    let watch_games = workspace.tabs.has_split()
+                        && !workspace.tabs.is_zoomed()
+                        && !workspace.game_overlay_open()
+                        && workspace
+                            .selection
+                            .as_ref()
+                            .is_ok_and(|s| s.has_visible_games());
+                    let hovered = watch_games.then(macos::hovered_game_pane).flatten();
+                    if hovered != workspace.hovered_game {
+                        workspace.hovered_game = hovered;
+                        cx.notify();
+                    }
+                    Duration::from_millis(if chrome.is_some() || watch_games {
+                        30
+                    } else {
+                        400
+                    })
                 }) else {
                     break;
                 };
@@ -365,6 +383,7 @@ impl Workspace {
             tab_close_pending: false,
             pane_size: [1., 1.],
             dragging_divider: None,
+            hovered_game: None,
             _pane_focus: pane_focus,
             tab_scroll_handle: ScrollHandle::new(),
             selected_instances: HashMap::new(),
@@ -535,15 +554,8 @@ impl Workspace {
     fn display_tab_title(&self, tab: &Tab) -> String {
         self.tabs
             .custom_title(tab)
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                self.tabs
-                    .tab_members(tab)
-                    .into_iter()
-                    .map(|pane| self.tab_title(pane))
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            })
+            .unwrap_or_else(|| self.tab_title(tab))
+            .to_owned()
     }
 
     fn open_tab_rename(&mut self, cx: &mut Context<Self>) {
@@ -793,16 +805,18 @@ impl Workspace {
         if self.game_sidebar_open {
             width -= Self::sidebar_extent(width);
         }
+        let [width, height] = panes::layout_size([width, height]);
         let rect = self
             .tabs
             .layout(width, height)
             .rect(self.tabs.selected())
             .expect("the focused pane is visible");
+        let [game_width, game_height] = panes::game_size(rect, [width, height]);
         let tab = TabTarget {
             window_id,
             top_inset: f64::from(TAB_BAR_HEIGHT),
-            width: (width * rect.width).max(64.) as u32,
-            height: (height * rect.height).max(64.) as u32,
+            width: game_width.max(64.) as u32,
+            height: game_height.max(64.) as u32,
             selection_path: selection.path().to_owned(),
         };
         let id = id.to_owned();

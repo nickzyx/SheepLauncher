@@ -191,7 +191,7 @@ pub(crate) const FIELDS: &[Field] = &[
     ),
     color(
         "panes.divider",
-        "Divider",
+        "Inactive border",
         Border(0x373244, 0xcfc9d7),
         "window.border",
     ),

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-const DIVIDER_WIDTH: f32 = 6.0;
+const GUTTER_WIDTH: f32 = 8.0;
 const MIN_PANE_EXTENT: f32 = 96.0;
 const KEYBOARD_RESIZE_STEP: f32 = 0.05;
 
@@ -264,7 +264,7 @@ impl Pane {
                     Axis::Horizontal => width,
                     Axis::Vertical => height,
                 };
-                let gutter = (DIVIDER_WIDTH / viewport_extent).min(extent / 4.0);
+                let gutter = (GUTTER_WIDTH / viewport_extent).min(extent / 4.0);
                 let usable_extent = extent - gutter;
                 let first_min = first.min_extent(*axis) / viewport_extent;
                 let second_min = second.min_extent(*axis) / viewport_extent;
@@ -311,7 +311,7 @@ impl Pane {
                 let first = first.min_extent(axis);
                 let second = second.min_extent(axis);
                 if axis == *split_axis {
-                    first + DIVIDER_WIDTH + second
+                    first + GUTTER_WIDTH + second
                 } else {
                     first.max(second)
                 }
@@ -838,5 +838,113 @@ fn cyclic_index(index: usize, count: usize, forward: bool) -> usize {
         (index + 1) % count
     } else {
         (index + count - 1) % count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_close(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < 0.0001,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn nested_panes_leave_eight_pixel_gutters_on_each_axis() {
+        let mut tabs = Tabs::new();
+        let left = tabs.selected().clone();
+        let upper_right = tabs.split(Direction::Right);
+        let lower_right = tabs.split(Direction::Down);
+        let (width, height) = (960.0, 600.0);
+        let layout = tabs.layout(width, height);
+        let left = layout.rect(&left).unwrap();
+        let upper_right = layout.rect(&upper_right).unwrap();
+        let lower_right = layout.rect(&lower_right).unwrap();
+        let gutter = layout.dividers[0].rect;
+        let nested_gutter = layout.dividers[1].rect;
+
+        assert_close(gutter.width * width, 8.0);
+        assert_close(nested_gutter.height * height, 8.0);
+        assert_close(gutter.x, left.x + left.width);
+        assert_close(upper_right.x, gutter.x + gutter.width);
+        assert_close(nested_gutter.x, upper_right.x);
+        assert_close(nested_gutter.width, upper_right.width);
+        assert_close(nested_gutter.y, upper_right.y + upper_right.height);
+        assert_close(lower_right.y, nested_gutter.y + nested_gutter.height);
+    }
+
+    #[test]
+    fn dragging_nested_divider_uses_its_parent_and_respects_minimum_sizes() {
+        let mut tabs = Tabs::new();
+        let left = tabs.selected().clone();
+        tabs.split(Direction::Right);
+        let right = tabs.split(Direction::Right);
+        let (width, height) = (960.0, 600.0);
+        let layout = tabs.layout(width, height);
+        let left_bounds = layout.rect(&left).unwrap();
+        let divider = layout.dividers[1];
+        let center = divider.rect.x + divider.rect.width / 2.0;
+        let target = center + 48.0 / width;
+        assert_close(divider.ratio_at(center, 0.0), divider.ratio);
+
+        assert!(tabs.resize(divider.id, divider.ratio_at(target, 0.0)));
+        let layout = tabs.layout(width, height);
+        let divider = layout.dividers[1];
+        assert_eq!(layout.rect(&left), Some(left_bounds));
+        assert_close(divider.rect.x + divider.rect.width / 2.0, target);
+
+        assert!(tabs.resize(divider.id, divider.ratio_at(2.0, 0.0)));
+        assert_close(
+            tabs.layout(width, height).rect(&right).unwrap().width * width,
+            MIN_PANE_EXTENT,
+        );
+    }
+
+    #[test]
+    fn balance_restores_nested_ratios_while_zoom_hides_other_panes() {
+        let mut tabs = Tabs::new();
+        tabs.split(Direction::Right);
+        let focused = tabs.split(Direction::Right);
+        let (width, height) = (960.0, 600.0);
+        let nested = tabs.layout(width, height).dividers[1].id;
+        assert!(tabs.resize(nested, 0.6));
+
+        assert!(tabs.toggle_zoom());
+        let layout = tabs.layout(width, height);
+        assert_eq!(layout.panes, vec![(&focused, PaneRect::FULL)]);
+        assert!(layout.dividers.is_empty());
+        assert!(!tabs.resize(nested, 0.7));
+        assert!(tabs.balance());
+
+        assert!(tabs.toggle_zoom());
+        let layout = tabs.layout(width, height);
+        assert_eq!(layout.panes.len(), 3);
+        assert_close(layout.dividers[0].ratio, 1.0 / 3.0);
+        assert_close(layout.dividers[1].ratio, 0.5);
+        assert!(!tabs.balance());
+    }
+
+    #[test]
+    fn moving_an_active_tab_preserves_its_focused_pane_and_split() {
+        let mut tabs = Tabs::new();
+        let first = tabs.selected().clone();
+        let focused = tabs.split(Direction::Down);
+        let second = tabs.add_library();
+        let third = tabs.add_library();
+        let active_id = tabs.tab_id(&focused).unwrap();
+        let third_id = tabs.tab_id(&third).unwrap();
+        assert!(tabs.toggle_zoom());
+
+        assert!(tabs.move_tab(active_id, third_id));
+        assert_eq!(
+            tabs.iter().collect::<Vec<_>>(),
+            vec![&second, &third, &focused],
+        );
+        assert_eq!(tabs.selected(), &focused);
+        assert_eq!(tabs.tab_members(&focused), vec![&first, &focused]);
+        assert!(tabs.is_zoomed());
     }
 }

@@ -33,7 +33,7 @@ impl Workspace {
 
     pub(in crate::workspace) fn content_size(&self) -> [f32; 2] {
         let [width, height] = self.pane_size;
-        [width - self.sidebar_width(), height]
+        crate::workspace::panes::layout_size([width - self.sidebar_width(), height])
     }
 
     pub(super) fn library_selection(&self, pane: u64) -> Option<&str> {
