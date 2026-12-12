@@ -48,6 +48,7 @@ use input::TextInput;
 use tabs::{Tab, Tabs};
 
 const TAB_BAR_HEIGHT: f32 = 44.0;
+const LAUNCHER_TITLE: &str = "Sheep Launcher";
 
 struct Session {
     id: String,
@@ -542,7 +543,7 @@ impl Workspace {
 
     fn tab_title(&self, tab: &Tab) -> &str {
         match tab {
-            Tab::Library(_) => "Library",
+            Tab::Library(_) => LAUNCHER_TITLE,
             Tab::Game(key) => self
                 .sessions
                 .iter()

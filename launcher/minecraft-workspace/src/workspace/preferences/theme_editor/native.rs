@@ -7,7 +7,7 @@ use gpui::{Context, Div, Entity, FontWeight, Role, SharedString, div, prelude::*
 use serde_json::{Map, Value};
 
 use super::{ThemeEditor, button, invalid, theme, translate};
-use crate::workspace::{input::TextInput, theme::Kind};
+use crate::workspace::{LAUNCHER_TITLE, input::TextInput, theme::Kind};
 
 pub(super) type Edits = BTreeMap<&'static str, Option<Value>>;
 
@@ -598,7 +598,7 @@ fn tabs(style: &theme::Resolved) -> Div {
         .bg(color("window.background"))
         .text_size(px(style.number("typography.tabSize")))
         .child(
-            sample_label("Library")
+            sample_label(LAUNCHER_TITLE)
                 .flex_1()
                 .min_w_0()
                 .rounded(radius)
@@ -678,7 +678,7 @@ fn panes(style: &theme::Resolved) -> Div {
         .flex()
         .gap(px(8.))
         .bg(color("window.background"))
-        .child(pane("Library", "panes.activeBorder"))
+        .child(pane(LAUNCHER_TITLE, "panes.activeBorder"))
         .child(pane("Console", "panes.divider"))
 }
 

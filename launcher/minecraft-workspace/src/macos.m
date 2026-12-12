@@ -555,6 +555,31 @@ static NSRect livePaneBounds(NSView *content, NSRect rect) {
     return mw_pane_rect(area, rect, content.isFlipped);
 }
 
+// GPUI only updates cursor rects for the key window. A native Minecraft
+// window can keep keyboard focus while the pointer moves through a gutter.
+void mw_pane_resize_cursor(bool columns, bool inside) {
+    static NSCursor *ownedCursor;
+    NSCursor *cursor;
+    if (@available(macOS 15.0, *)) {
+        cursor = columns ? NSCursor.columnResizeCursor : NSCursor.rowResizeCursor;
+    } else {
+        cursor = columns ? NSCursor.resizeLeftRightCursor : NSCursor.resizeUpDownCursor;
+    }
+    if (!inside) {
+        if (ownedCursor == cursor) {
+            // In the key window GPUI owns the next cursor, including during a drag.
+            if (!boundOverview.isKeyWindow && NSCursor.currentCursor == ownedCursor) {
+                [NSCursor.arrowCursor set];
+            }
+            ownedCursor = nil;
+        }
+        return;
+    }
+    if (!boundOverview || NSApp.currentEvent.window != boundOverview || boundOverview.attachedSheet) return;
+    ownedCursor = cursor;
+    if (NSCursor.currentCursor != cursor) [cursor set];
+}
+
 pid_t mw_hovered_game_pane(void) {
     NSWindow *window = geometryWindow;
     NSView *content = window.contentView;

@@ -35,7 +35,7 @@ use super::{
 };
 
 const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
-const TAB_WIDTH: f32 = 160.;
+const TAB_WIDTH: f32 = 184.;
 const TAB_PADDING: Pixels = px(8.);
 pub(super) const INSTANCE_PANEL_INSET: f32 = 7.;
 // Match the side gap, which includes the workspace's 1 px transparent border.

@@ -35,6 +35,7 @@ unsafe extern "C" {
     fn mw_prepare_window_drag();
     fn mw_selection_changed(behind_palette: bool);
     fn mw_game_pane_is_visible(pid: libc::pid_t) -> bool;
+    fn mw_pane_resize_cursor(columns: bool, inside: bool);
     fn mw_hovered_game_pane() -> libc::pid_t;
     fn mw_observe_pane_focus(callback: &Block<dyn Fn(libc::pid_t)>) -> *mut c_void;
     fn mw_stop_observing_pane_focus(observer: *mut c_void);
@@ -176,6 +177,11 @@ pub fn overview_window_id() -> u32 {
 
 pub fn frontmost_pid() -> u32 {
     unsafe { mw_frontmost_pid() as u32 }
+}
+
+pub fn pane_resize_cursor(columns: bool, inside: bool) {
+    // Called from the workspace hitbox on the AppKit main thread.
+    unsafe { mw_pane_resize_cursor(columns, inside) }
 }
 
 pub fn hovered_game_pane() -> Option<u32> {

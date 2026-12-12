@@ -48,31 +48,31 @@ impl Workspace {
     pub(super) fn pane_header(&self, leaf: &Tab, show_controls: bool, cx: &Context<Self>) -> Div {
         let split = self.tabs.has_split();
         let (zoom_icon, zoom_label) = if self.tabs.is_zoomed() {
-            ("restore-pane", "Restore Pane Layout")
+            ("pane-restore", "Restore Pane Layout")
         } else {
-            ("zoom-pane", "Zoom Pane")
+            ("pane-zoom", "Zoom Pane")
         };
         let controls = [
             (
-                "split-horizontal",
+                "pane-split-right",
                 "Split Right",
                 PaneAction::Split(PaneDirection::Right),
                 true,
             ),
             (
-                "split-vertical",
+                "pane-split-down",
                 "Split Down",
                 PaneAction::Split(PaneDirection::Down),
                 true,
             ),
             (
-                "move-pane-to-tab",
+                "pane-move-to-new-tab",
                 "Move Pane to New Tab",
                 PaneAction::MoveToNewTab,
                 split,
             ),
             (zoom_icon, zoom_label, PaneAction::Zoom, split),
-            ("close-tab", "Close Pane", PaneAction::Close, true),
+            ("pane-close", "Close Pane", PaneAction::Close, true),
         ];
         let pane = leaf.clone();
         self.pane_heading(leaf, 1.)

@@ -6,22 +6,25 @@ pub(super) struct Spec {
     pub svg: &'static [u8],
 }
 
-macro_rules! lucide {
+macro_rules! artwork {
     ($name:literal, $aliases:expr) => {
+        artwork!($name, $aliases, "lucide")
+    };
+    ($name:literal, $aliases:expr, $directory:literal) => {
         Spec {
             aliases: $aliases,
-            path: concat!("lucide/", $name, ".svg"),
-            svg: include_bytes!(concat!("lucide/", $name, ".svg")),
+            path: concat!($directory, "/", $name, ".svg"),
+            svg: include_bytes!(concat!($directory, "/", $name, ".svg")),
         }
     };
 }
 
 macro_rules! registry {
-    ($($key:literal => $name:literal $(, [$($alias:literal),+])?;)+) => {
+    ($($key:literal => $name:literal $(in $directory:literal)? $(, [$($alias:literal),+])?;)+) => {
         pub(super) fn lookup(key: &str) -> Spec {
             match key {
-                $($key => lucide!($name, &[$($($alias),+)?]),)+
-                _ => lucide!("image-off", &[]),
+                $($key => artwork!($name, &[$($($alias),+)?] $(, $directory)?),)+
+                _ => artwork!("image-off", &[]),
             }
         }
     };
@@ -37,6 +40,12 @@ registry! {
     "move-pane-to-tab" => "copy";
     "zoom-pane" => "maximize-2";
     "restore-pane" => "minimize-2";
+    "pane-split-right" => "split-right" in "pane-controls", ["split-horizontal"];
+    "pane-split-down" => "split-down" in "pane-controls", ["split-vertical"];
+    "pane-move-to-new-tab" => "move-to-new-tab" in "pane-controls", ["move-pane-to-tab"];
+    "pane-zoom" => "zoom" in "pane-controls", ["zoom-pane"];
+    "pane-restore" => "restore" in "pane-controls", ["restore-pane"];
+    "pane-close" => "close" in "pane-controls", ["close-tab"];
     "sidebar-toggle" => "panel-right";
     "search" => "search";
     "chevron-left" => "chevron-left";

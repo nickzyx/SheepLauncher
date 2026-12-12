@@ -1,8 +1,8 @@
 mod header;
 
 use gpui::{
-    Context, Div, ElementId, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*,
-    px, relative,
+    Context, CursorStyle, Div, ElementId, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div,
+    prelude::*, px, relative,
 };
 
 use super::{
@@ -32,6 +32,32 @@ pub(super) fn layout_size([width, height]: [f32; 2]) -> [f32; 2] {
         (width - 2. * INSTANCE_PANEL_INSET).max(1.),
         (height - INSTANCE_PANEL_TOP_INSET - INSTANCE_PANEL_INSET).max(1.),
     ]
+}
+
+impl Divider {
+    // Extend the grab target over the two facing borders. The rendered gap and
+    // the center used for drag calculations stay unchanged.
+    fn resize_zone(self, width: f32, height: f32) -> PaneRect {
+        let mut zone = self.rect;
+        match self.axis {
+            Axis::Horizontal => {
+                zone.x -= BORDER / width;
+                zone.width += 2. * BORDER / width;
+            }
+            Axis::Vertical => {
+                zone.y -= BORDER / height;
+                zone.height += 2. * BORDER / height;
+            }
+        }
+        zone
+    }
+
+    fn cursor(self) -> CursorStyle {
+        match self.axis {
+            Axis::Horizontal => CursorStyle::ResizeColumn,
+            Axis::Vertical => CursorStyle::ResizeRow,
+        }
+    }
 }
 
 impl From<PaneDirection> for Direction {
@@ -302,11 +328,20 @@ impl Workspace {
         for divider in layout.dividers {
             let id = divider.id;
             area = area.child(
-                position(div(), divider.rect)
+                position(div(), divider.resize_zone(w, h))
                     .id(("pane-gutter", id))
                     .aria_label("Resize panes")
-                    .when(divider.axis == Axis::Horizontal, |d| d.cursor_col_resize())
-                    .when(divider.axis == Axis::Vertical, |d| d.cursor_row_resize())
+                    .cursor(divider.cursor())
+                    .on_mouse_move(move |event, _, cx| {
+                        if event.pressed_button.is_none() && !cx.has_active_drag() {
+                            macos::pane_resize_cursor(divider.axis == Axis::Horizontal, true);
+                        }
+                    })
+                    .on_hover(move |inside, _, _| {
+                        if !inside {
+                            macos::pane_resize_cursor(divider.axis == Axis::Horizontal, false);
+                        }
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -327,17 +362,7 @@ impl Workspace {
         }
         // Keep the resize cursor and pointer tracking over scrollbars and controls.
         if let Some(drag) = self.dragging_divider {
-            area = area.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .when(drag.divider.axis == Axis::Horizontal, |d| {
-                        d.cursor_col_resize()
-                    })
-                    .when(drag.divider.axis == Axis::Vertical, |d| {
-                        d.cursor_row_resize()
-                    }),
-            );
+            area = area.child(div().absolute().inset_0().cursor(drag.divider.cursor()));
         }
         div()
             .flex()
@@ -434,6 +459,30 @@ fn position(pane: Div, rect: PaneRect) -> Div {
 mod tests {
     use super::*;
     use crate::workspace::Tabs;
+
+    #[test]
+    fn resize_cursors_cover_the_gap_and_both_borders_only() {
+        let mut tabs = Tabs::new();
+        tabs.split(Direction::Right);
+        tabs.split(Direction::Down);
+        let (w, h) = (1024., 512.);
+        let layout = tabs.layout(w, h);
+        let columns = layout.dividers[0];
+        let rows = layout.dividers[1];
+        assert_eq!(columns.cursor(), CursorStyle::ResizeColumn);
+        assert_eq!(rows.cursor(), CursorStyle::ResizeRow);
+
+        let vertical = columns.resize_zone(w, h);
+        assert_eq!(vertical.x * w, columns.rect.x * w - 1.);
+        assert_eq!(vertical.width * w, 10.);
+        assert_eq!((vertical.y, vertical.height), (0., 1.));
+
+        let horizontal = rows.resize_zone(w, h);
+        assert_eq!(horizontal.y * h, rows.rect.y * h - 1.);
+        assert_eq!(horizontal.height * h, 10.);
+        assert_eq!(horizontal.x, rows.rect.x);
+        assert_eq!(horizontal.width, rows.rect.width);
+    }
 
     #[test]
     fn native_game_bodies_exclude_headers_gutters_and_sidebar() {
