@@ -251,6 +251,7 @@ pub struct Workspace {
 
 impl Drop for Workspace {
     fn drop(&mut self) {
+        self.cancel_pane_resize();
         if let Some(backend) = self.sheep_backend() {
             backend.disconnect();
         }
@@ -502,6 +503,7 @@ impl Workspace {
             self.tabs.remove(&tab);
         }
         if visible_exit {
+            self.cancel_pane_resize();
             self.publish_selection_with_activation(self.tabs.selected() != &previous);
         }
         for (id, behavior, failed) in consoles {
@@ -629,6 +631,7 @@ impl Workspace {
     }
 
     fn tab_selected(&mut self, cx: &mut Context<Self>) {
+        self.cancel_pane_resize();
         self.hovered_tab = None;
         match self.tabs.selected() {
             Tab::Library(_) if !self.busy => self.load_library(cx),
@@ -881,6 +884,9 @@ impl Workspace {
             Err(error) => {
                 let session = self.sessions.remove(index);
                 launch::console::report(&session.key, &error);
+                if self.tabs.tab_id(&game_tab) == self.tabs.tab_id(self.tabs.selected()) {
+                    self.cancel_pane_resize();
+                }
                 self.tabs.launch_failed(&game_tab, session.replaced_tab);
                 if selected && matches!(self.tabs.selected(), Tab::Library(_)) {
                     self.launcher_error = Some(error);

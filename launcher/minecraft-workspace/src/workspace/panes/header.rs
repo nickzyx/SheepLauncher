@@ -93,9 +93,10 @@ impl Workspace {
                     .flex()
                     .justify_end()
                     .when(!show_controls, |row| {
-                        row.invisible().when(self.hovered_game.is_none(), |row| {
-                            row.group_hover("workspace-pane", |style| style.visible())
-                        })
+                        row.invisible().when(
+                            self.hovered_game.is_none() && self.dragging_divider.is_none(),
+                            |row| row.group_hover("workspace-pane", |style| style.visible()),
+                        )
                     })
                     .children(controls.into_iter().map(|(icon, label, action, enabled)| {
                         pane_control(leaf, icon, label, action, enabled, cx)

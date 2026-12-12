@@ -1,8 +1,8 @@
 mod header;
 
 use gpui::{
-    Context, CursorStyle, Div, ElementId, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div,
-    prelude::*, px, relative,
+    Context, CursorStyle, DispatchPhase, Div, ElementId, HoverListenerMode, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window, canvas, div, prelude::*, px, relative,
 };
 
 use super::{
@@ -25,6 +25,7 @@ const BORDER: f32 = 1.;
 pub(super) struct PaneDrag {
     divider: Divider,
     start: gpui::Point<gpui::Pixels>,
+    snap: Option<f32>,
 }
 
 pub(super) fn layout_size([width, height]: [f32; 2]) -> [f32; 2] {
@@ -206,7 +207,7 @@ impl Workspace {
             PaneAction::Zoom => self.tabs.toggle_zoom(),
             PaneAction::Balance => self.tabs.balance(),
         };
-        self.dragging_divider = None;
+        self.cancel_pane_resize();
         if changed && self.tabs.selected() != &selected {
             if matches!(self.tabs.selected(), Tab::Library(_)) {
                 cx.activate(true);
@@ -272,16 +273,8 @@ impl Workspace {
         let [w, h] = self.content_size();
         let layout = self.tabs.layout(w, h);
         let split = layout.panes.len() > 1;
+        let resizing = self.dragging_divider.is_some();
         let mut area = div()
-            .on_mouse_move(cx.listener(Self::drag_pane_divider))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_pane_drag(cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_pane_drag(cx)),
-            )
             .relative()
             .flex_1()
             .min_w_0()
@@ -316,7 +309,8 @@ impl Workspace {
                     .bg(color("panes.background").alpha(1.))
                     .child(self.session_body(leaf, Some(cx))),
             };
-            let show_controls = focused || pid.is_some_and(|pid| self.hovered_game == Some(pid));
+            let show_controls =
+                focused || (!resizing && pid.is_some_and(|pid| self.hovered_game == Some(pid)));
             area = area.child(
                 pane_frame(rect, transparent, split, focused)
                     .id(id)
@@ -327,21 +321,38 @@ impl Workspace {
         }
         for divider in layout.dividers {
             let id = divider.id;
+            let cursor = divider.cursor();
+            let snapped = self
+                .dragging_divider
+                .is_some_and(|drag| drag.divider.id == id && drag.snap.is_some());
             area = area.child(
                 position(div(), divider.resize_zone(w, h))
                     .id(("pane-gutter", id))
                     .aria_label("Resize panes")
-                    .cursor(divider.cursor())
+                    // The two edge pixels belong to the resize target, not to pane hover.
+                    .occlude()
+                    .cursor(cursor)
+                    .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                    .when(snapped, |zone| {
+                        let guide = div().rounded_full().bg(color("panes.activeBorder"));
+                        zone.flex()
+                            .items_center()
+                            .justify_center()
+                            .child(match divider.axis {
+                                Axis::Horizontal => guide.w(px(2.)).h_full(),
+                                Axis::Vertical => guide.h(px(2.)).w_full(),
+                            })
+                    })
                     .on_mouse_move(move |event, _, cx| {
                         if event.pressed_button.is_none() && !cx.has_active_drag() {
-                            macos::pane_resize_cursor(divider.axis == Axis::Horizontal, true);
+                            macos::pane_resize_cursor(Some(cursor));
                         }
                     })
-                    .on_hover(move |inside, _, _| {
-                        if !inside {
-                            macos::pane_resize_cursor(divider.axis == Axis::Horizontal, false);
+                    .on_hover(cx.listener(move |this, inside: &bool, _, _| {
+                        if this.dragging_divider.is_none() {
+                            macos::pane_resize_cursor(inside.then_some(cursor));
                         }
-                    })
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -351,7 +362,10 @@ impl Workspace {
                                 this.dragging_divider = Some(PaneDrag {
                                     divider,
                                     start: event.position,
+                                    snap: None,
                                 });
+                                this.hovered_game = None;
+                                macos::pane_resize_cursor(Some(cursor));
                             }
                             this.publish_launcher_focus();
                             cx.notify();
@@ -360,9 +374,11 @@ impl Workspace {
                     ),
             );
         }
-        // Keep the resize cursor and pointer tracking over scrollbars and controls.
-        if let Some(drag) = self.dragging_divider {
-            area = area.child(div().absolute().inset_0().cursor(drag.divider.cursor()));
+        if split {
+            area = area.child(self.resize_events(cx));
+        }
+        if resizing {
+            area = area.child(div().absolute().inset_0().occlude());
         }
         div()
             .flex()
@@ -378,35 +394,96 @@ impl Workspace {
             .child(area)
     }
 
-    fn drag_pane_divider(
-        &mut self,
-        event: &MouseMoveEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(PaneDrag { divider, start }) = self.dragging_divider else {
+    // Capture movement and release before a scrollbar or the next pane can consume
+    // them. Install before the press so a quick drag also works between paints.
+    fn resize_events(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.weak_entity();
+        let drag = self.dragging_divider;
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                if let Some(drag) = drag {
+                    window.set_window_cursor_style(drag.divider.cursor());
+                }
+                let owner = view.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture
+                        || (drag.is_none() && event.pressed_button.is_none())
+                    {
+                        return;
+                    }
+                    let _ = owner.update(cx, |this, cx| {
+                        if this.dragging_divider.is_some() {
+                            this.drag_pane_divider(event, cx);
+                            cx.stop_propagation();
+                        }
+                    });
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        let _ = view.update(cx, |this, cx| {
+                            if this.dragging_divider.is_some() {
+                                this.end_pane_drag(cx);
+                                cx.stop_propagation();
+                            }
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    fn drag_pane_divider(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(PaneDrag {
+            divider,
+            start,
+            snap,
+        }) = self.dragging_divider
+        else {
             return;
         };
         if event.pressed_button != Some(MouseButton::Left) {
             self.end_pane_drag(cx);
             return;
         }
+        macos::pane_resize_cursor(Some(divider.cursor()));
         let [width, height] = self.content_size();
-        // Use displacement from the grab point so grabbing an edge never jumps.
+        // Always measure from the grab point so snapping never moves the origin.
         let delta = event.position - start;
         let rect = divider.rect;
         let ratio = divider.ratio_at(
             rect.x + rect.width / 2. + f32::from(delta.x) / width,
             rect.y + rect.height / 2. + f32::from(delta.y) / height,
         );
-        if self.tabs.resize(divider.id, ratio) {
+        let next = if event.modifiers.alt {
+            None
+        } else {
+            self.tabs
+                .layout(width, height)
+                .snap_ratio(divider, ratio, [width, height], snap)
+        };
+        if let Some(drag) = self.dragging_divider.as_mut() {
+            drag.snap = next;
+        }
+        let resized = self.tabs.resize(divider.id, next.unwrap_or(ratio));
+        if resized {
             self.publish_launcher_focus();
+        }
+        if resized || next != snap {
             cx.notify();
         }
     }
 
+    pub(super) fn cancel_pane_resize(&mut self) {
+        self.dragging_divider = None;
+        macos::pane_resize_cursor(None);
+    }
+
     fn end_pane_drag(&mut self, cx: &mut Context<Self>) {
-        if self.dragging_divider.take().is_some() {
+        if self.dragging_divider.is_some() {
+            self.cancel_pane_resize();
             self.publish_launcher_focus();
             cx.notify();
         }

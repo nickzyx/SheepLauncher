@@ -63,6 +63,7 @@ bool mw_reduce_motion(void) {
 @end
 
 static __weak NSWindow *boundOverview;
+static __weak NSView *boundOverviewView;
 static BOOL overviewWasBound;
 static pid_t backendPID;
 
@@ -112,6 +113,7 @@ void mw_configure_settings_window(void *nativeView) {
 void mw_bind_overview_window(void *nativeView) {
     NSView *view = (__bridge NSView *)nativeView;
     boundOverview = view.window;
+    boundOverviewView = view;
     overviewWasBound = boundOverview != nil;
 }
 
@@ -555,29 +557,44 @@ static NSRect livePaneBounds(NSView *content, NSRect rect) {
     return mw_pane_rect(area, rect, content.isFlipped);
 }
 
-// GPUI only updates cursor rects for the key window. A native Minecraft
-// window can keep keyboard focus while the pointer moves through a gutter.
-void mw_pane_resize_cursor(bool columns, bool inside) {
-    static NSCursor *ownedCursor;
-    NSCursor *cursor;
-    if (@available(macOS 15.0, *)) {
-        cursor = columns ? NSCursor.columnResizeCursor : NSCursor.rowResizeCursor;
-    } else {
-        cursor = columns ? NSCursor.resizeLeftRightCursor : NSCursor.resizeUpDownCursor;
-    }
-    if (!inside) {
-        if (ownedCursor == cursor) {
-            // In the key window GPUI owns the next cursor, including during a drag.
-            if (!boundOverview.isKeyWindow && NSCursor.currentCursor == ownedCursor) {
-                [NSCursor.arrowCursor set];
-            }
-            ownedCursor = nil;
+// GPUI installs a cursor rect for the entire view after mouse callbacks. While a
+// gutter owns the pointer, keep AppKit from replacing the resize cursor with it.
+void mw_pane_resize_cursor(bool columns, bool active) {
+    static NSCursor *resizeCursor;
+    static BOOL suspendedRects;
+    static BOOL pending;
+    NSWindow *window = boundOverview;
+    if (!active || !window || window.attachedSheet) {
+        if (!resizeCursor) return;
+        if (NSCursor.currentCursor == resizeCursor) [NSCursor.arrowCursor set];
+        resizeCursor = nil;
+        if (suspendedRects) {
+            suspendedRects = NO;
+            [window enableCursorRects];
+            if (boundOverviewView) [window invalidateCursorRectsForView:boundOverviewView];
         }
         return;
     }
-    if (!boundOverview || NSApp.currentEvent.window != boundOverview || boundOverview.attachedSheet) return;
-    ownedCursor = cursor;
-    if (NSCursor.currentCursor != cursor) [cursor set];
+
+    if (!resizeCursor && window.areCursorRectsEnabled) {
+        [window disableCursorRects];
+        suspendedRects = YES;
+    }
+    if (@available(macOS 15.0, *)) {
+        resizeCursor = columns ? NSCursor.columnResizeCursor : NSCursor.rowResizeCursor;
+    } else {
+        resizeCursor = columns ? NSCursor.resizeLeftRightCursor : NSCursor.resizeUpDownCursor;
+    }
+    // currentCursor is the app's last request, even when another window changed
+    // the displayed cursor. Reapply after AppKit finishes dispatching this event.
+    [resizeCursor set];
+    if (!pending) {
+        pending = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            pending = NO;
+            [resizeCursor set];
+        });
+    }
 }
 
 pid_t mw_hovered_game_pane(void) {
