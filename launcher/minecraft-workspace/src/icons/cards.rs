@@ -45,9 +45,9 @@ static CARDS: LazyLock<HashMap<String, Project>> = LazyLock::new(|| {
 });
 
 #[derive(IntoElement)]
-pub(super) struct WorkspaceIcon(&'static Project);
+pub(super) struct WorkspaceIcon(&'static Project, bool);
 
-pub(super) fn lookup(key: &str) -> Option<WorkspaceIcon> {
+pub(super) fn lookup(key: &str, light: bool) -> Option<WorkspaceIcon> {
     let spec = super::registry::lookup(key);
     // Custom pane controls and compact interface symbols keep their monochrome glyphs.
     if !spec.path.starts_with("lucide/")
@@ -70,7 +70,7 @@ pub(super) fn lookup(key: &str) -> Option<WorkspaceIcon> {
     CARDS
         .get(key)
         .or_else(|| CARDS.get(spec.name))
-        .map(WorkspaceIcon)
+        .map(|p| WorkspaceIcon(p, light))
 }
 
 fn gradient(top: Rgba, bottom: Rgba) -> gpui::Background {
@@ -84,7 +84,7 @@ fn gradient(top: Rgba, bottom: Rgba) -> gpui::Background {
 impl RenderOnce for WorkspaceIcon {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let project = self.0;
-        let palette = if crate::workspace::light_mode() {
+        let palette = if self.1 {
             &project.light
         } else {
             &project.dark
@@ -189,7 +189,7 @@ mod tests {
             "pane-close",
             "check",
         ] {
-            assert!(lookup(key).is_none(), "{key}");
+            assert!(lookup(key, false).is_none(), "{key}");
         }
     }
 
@@ -205,7 +205,10 @@ mod tests {
             ("nil-mods", "nil-mods"),
             ("appearance", "palette"),
         ] {
-            assert!(std::ptr::eq(lookup(role).unwrap().0, &CARDS[id]), "{role}");
+            assert!(
+                std::ptr::eq(lookup(role, false).unwrap().0, &CARDS[id]),
+                "{role}"
+            );
         }
     }
 }

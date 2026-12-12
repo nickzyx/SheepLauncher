@@ -262,6 +262,14 @@ pub(super) fn override_color(path: &str) -> Option<Rgba> {
     current(|t| t.overrides.get(path).copied())
 }
 
+pub(super) fn mode_color(light: bool, path: &str) -> Rgba {
+    CURRENT.with_borrow_mut(|state| {
+        state.modes[light as usize]
+            .get_or_insert_with(|| resolve(&Palette::new(), &Value::Null, light))
+            .color(path)
+    })
+}
+
 pub(super) fn color(path: &str) -> Rgba {
     current(|t| t.color(path))
 }

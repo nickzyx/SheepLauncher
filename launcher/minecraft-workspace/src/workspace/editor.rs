@@ -84,7 +84,7 @@ fn styled_button(
         })
         .child(label)
 }
-fn primary(
+pub(super) fn primary(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,

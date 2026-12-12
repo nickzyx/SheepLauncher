@@ -237,6 +237,7 @@ impl Preferences {
 
     pub(in crate::workspace::preferences) fn invalidate_theme_gallery(&mut self) {
         self.color_themes.loaded = false;
+        self.icon_gallery.invalidate();
     }
 
     pub(in crate::workspace::preferences) fn theme_gallery(
@@ -500,109 +501,31 @@ impl Preferences {
             .into_any_element()
     }
 
-    pub(in crate::workspace::preferences) fn icon_theme_preview() -> AnyElement {
-        // Use the sidebar resolver so custom themes and inherited icons preview as installed.
-        let samples = [
-            "manage",
-            "java",
-            "language",
-            "settings",
-            "mods",
-            "worlds",
-            "screenshots",
-            "folder",
-        ];
-        shell::setting_row()
-            .flex_wrap()
-            .py_1()
-            .child(translate("Preview"))
-            .child(
-                div().flex().flex_wrap().gap_2().children(
-                    samples
-                        .into_iter()
-                        .map(|key| crate::icons::settings_icon(key).size(px(30.))),
-                ),
-            )
-            .into_any_element()
-    }
-
-    pub(in crate::workspace::preferences) fn icon_theme_tools(
-        &self,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn icon_actions(&self, custom: bool, cx: &Context<Self>) -> Div {
         let kind = ThemeKind::Icons;
-        let themes = custom_theme::installed(&self.launcher.data.join(kind.directory()), kind);
-        let selected = self.get(kind.key(), cx);
-        let has_custom = themes.contains_key(&selected);
-        let can_choose = !themes.is_empty();
-        let selected_index = themes.keys().position(|id| *id == selected);
         div()
             .flex()
+            .gap_1()
             .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
             .child(
-                themes
-                    .get(&selected)
-                    .cloned()
-                    .unwrap_or_else(|| translate("Custom Icon Themes").to_string()),
+                self.theme_button(kind, ThemeAction::Import, true, cx)
+                    .px_2(),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        editor::button(
-                            "choose-custom-icon-theme",
-                            "Choose Icon Theme…",
-                            can_choose,
-                        )
-                        .when(can_choose, |button| {
-                            button.on_click(cx.listener(
-                                move |_, event: &ClickEvent, window, cx| {
-                                    let items = themes
-                                        .values()
-                                        .map(|name| (name.as_str(), true))
-                                        .collect::<Vec<_>>();
-                                    if let Some(reply) = macos::show_checked_context_menu(
-                                        window,
-                                        event.position(),
-                                        &items,
-                                        selected_index,
-                                    ) {
-                                        let ids = themes.keys().cloned().collect::<Vec<_>>();
-                                        cx.spawn(async move |weak, cx| {
-                                            if let Ok(index) = reply.recv().await
-                                                && let Some(id) = ids.get(index)
-                                            {
-                                                let _ = weak.update(cx, |this, cx| {
-                                                    this.set(kind.key(), id, cx)
-                                                });
-                                            }
-                                        })
-                                        .detach();
-                                    }
-                                },
-                            ))
-                        }),
-                    )
-                    .child(self.theme_menu(
-                        kind,
-                        vec![
-                            (ThemeAction::Import, true),
-                            (ThemeAction::OpenFolder, true),
-                            (ThemeAction::OpenSelected, has_custom),
-                            (ThemeAction::Export, has_custom),
-                            (ThemeAction::Remove, has_custom),
-                            (ThemeAction::Reload, has_custom),
-                            (ThemeAction::ResetIcons, true),
-                        ],
-                        cx,
-                    )),
+                self.theme_menu(
+                    kind,
+                    vec![
+                        (ThemeAction::OpenFolder, true),
+                        (ThemeAction::OpenSelected, custom),
+                        (ThemeAction::Export, custom),
+                        (ThemeAction::Remove, custom),
+                        (ThemeAction::Reload, custom),
+                        (ThemeAction::ResetIcons, true),
+                    ],
+                    cx,
+                )
+                .px_2(),
             )
-            .into_any_element()
     }
 
     fn theme_button(

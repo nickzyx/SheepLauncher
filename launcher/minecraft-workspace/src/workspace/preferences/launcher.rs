@@ -114,30 +114,20 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
                     Field::Text("AccentColor", "Custom accent color", DEFAULT_ACCENT_COLOR),
                 ],
             },
-            Group {
-                label: "Icons",
-                fields: &[
-                    Field::Choice(
-                        "IconTheme",
-                        "Icon theme",
-                        "workspace",
-                        &[
-                            ("workspace", "Sheep Launcher"),
-                            ("multimc", "MultiMC · Legacy"),
-                            ("pe_colored", "MultiMC · Simple (Colored)"),
-                            ("pe_blue", "MultiMC · Simple (Blue)"),
-                            ("pe_dark", "MultiMC · Simple (Dark)"),
-                            ("pe_light", "MultiMC · Simple (Light)"),
-                            ("flat", "MultiMC · Flat"),
-                            ("OSX", "MultiMC · OS X"),
-                            ("iOS", "MultiMC · iOS"),
-                        ],
-                    ),
-                    Field::Custom("icon-theme-preview"),
-                    Field::Custom("icon-theme-tools"),
-                ],
-            },
         ],
+    },
+    PageSpec {
+        label: ICONS_PAGE,
+        icon: "resource-packs",
+        sections: &[Group {
+            label: "Icons",
+            fields: &[Field::Choice(
+                "IconTheme",
+                "Icon theme",
+                "workspace",
+                ICON_PACKS,
+            )],
+        }],
     },
     PageSpec {
         label: "Language",
@@ -147,6 +137,22 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
             fields: &[Field::Custom("language-selector")],
         }],
     },
+];
+
+#[path = "icon_themes.rs"]
+mod icon_themes;
+pub(super) use icon_themes::IconGallery;
+pub(super) const ICONS_PAGE: &str = "Icon Themes";
+const ICON_PACKS: &[(&str, &str)] = &[
+    ("workspace", "Sheep Launcher"),
+    ("multimc", "MultiMC · Legacy"),
+    ("pe_colored", "MultiMC · Simple (Colored)"),
+    ("pe_blue", "MultiMC · Simple (Blue)"),
+    ("pe_dark", "MultiMC · Simple (Dark)"),
+    ("pe_light", "MultiMC · Simple (Light)"),
+    ("flat", "MultiMC · Flat"),
+    ("OSX", "MultiMC · OS X"),
+    ("iOS", "MultiMC · iOS"),
 ];
 
 pub(super) const THEMES_PAGE: &str = "Themes";

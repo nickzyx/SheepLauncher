@@ -9,6 +9,8 @@ mod registry;
 
 pub struct LauncherIcons;
 
+const APP_ICON: &str = "branding/sheep-launcher.png";
+
 pub(crate) const THEMES: &[&str] = &[
     "workspace",
     "multimc",
@@ -31,7 +33,11 @@ thread_local! {
     static ACTIVE: RefCell<Vec<IconLayer>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(crate) fn set_icon_theme(theme: Option<&str>, mut layers: Vec<IconLayer>) {
+pub(crate) fn set_icon_theme(theme: Option<&str>, layers: Vec<IconLayer>) {
+    ACTIVE.set(theme_layers(theme, layers));
+}
+
+pub(crate) fn theme_layers(theme: Option<&str>, mut layers: Vec<IconLayer>) -> Vec<IconLayer> {
     if let Some(id) = THEMES
         .iter()
         .copied()
@@ -42,7 +48,7 @@ pub(crate) fn set_icon_theme(theme: Option<&str>, mut layers: Vec<IconLayer>) {
     {
         layers.push(IconLayer::Builtin(id));
     }
-    ACTIVE.set(layers);
+    layers
 }
 
 // GPUI caches decoded images by path. A theme author may edit a file in place.
@@ -138,9 +144,19 @@ fn monochrome(key: &str, color: Option<Hsla>) -> impl IntoElement + use<> {
     .size_full()
 }
 
+pub(crate) fn preview_icon(layers: &[IconLayer], key: &'static str, light: bool) -> Div {
+    icon_or(resolve(layers, key).map(Artwork::source), move || {
+        workspace_glyph(key, None, light)
+    })
+}
+
 fn themed_or(key: &'static str, fallback: impl Fn() -> AnyElement + 'static) -> Div {
+    icon_or(themed_source(key), fallback)
+}
+
+fn icon_or(source: Option<ImageSource>, fallback: impl Fn() -> AnyElement + 'static) -> Div {
     let container = div().flex_none().size(px(16.));
-    match themed_source(key) {
+    match source {
         Some(source) => container.child(img(source).size_full().with_fallback(fallback)),
         None => container.child(fallback()),
     }
@@ -148,8 +164,18 @@ fn themed_or(key: &'static str, fallback: impl Fn() -> AnyElement + 'static) -> 
 
 // Keep inline controls tintable. Only the icon theme's content artwork uses
 // the Studio cards, after trying any installed theme overrides.
-fn workspace_glyph(key: &'static str, tint: Option<Hsla>) -> AnyElement {
-    if let Some(card) = cards::lookup(key) {
+fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyElement {
+    // The app artwork already includes its tile. Match the Studio card's outer inset.
+    if key == "manage" {
+        return div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(img(APP_ICON).size(gpui::relative(16. / 18.)))
+            .into_any_element();
+    }
+    if let Some(card) = cards::lookup(key, light) {
         return card.into_any_element();
     }
     monochrome(key, tint).into_any_element()
@@ -160,11 +186,15 @@ pub(crate) fn settings_icon(key: &'static str) -> Div {
 }
 
 pub(crate) fn glyph(key: &'static str, color: Hsla) -> Div {
-    themed_or(key, move || workspace_glyph(key, Some(color)))
+    themed_or(key, move || {
+        workspace_glyph(key, Some(color), crate::workspace::light_mode())
+    })
 }
 
 pub(crate) fn inherited_glyph(key: &'static str) -> Div {
-    themed_or(key, move || workspace_glyph(key, None))
+    themed_or(key, move || {
+        workspace_glyph(key, None, crate::workspace::light_mode())
+    })
 }
 
 macro_rules! icons {
@@ -242,6 +272,11 @@ const PACK_ICONS: &[(&str, &[u8])] = &[
 
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == APP_ICON {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../../branding/sheep/linux/hicolor/128x128/apps/sheep-launcher.png"
+            ))));
+        }
         let (assets, path) = match path
             .strip_prefix("theme/")
             .and_then(|path| path.split_once('/'))
@@ -343,4 +378,31 @@ pub fn instance_icon_choices() -> Vec<(String, String)> {
         .iter()
         .map(|(key, name)| (key.to_string(), name.to_string()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_artwork_is_bundled_at_preview_resolution() {
+        let bytes = LauncherIcons.load(APP_ICON).unwrap().unwrap();
+        let image = image::load_from_memory(&bytes).unwrap();
+        assert_eq!(image.width(), image.height());
+        assert!(image.width() >= 48 * 2);
+    }
+
+    #[test]
+    fn preview_layers_preserve_launcher_overrides_without_changing_the_active_theme() {
+        let blue = theme_layers(Some("pe_blue"), vec![]);
+        assert_eq!(
+            resolve(&blue, "manage"),
+            Some(Artwork::Embedded("theme/pe_blue/launcher".into()))
+        );
+        let path = PathBuf::from("launcher.svg");
+        let custom = IconLayer::Custom(BTreeMap::from([("launcher".into(), path.clone())]));
+        let layers = theme_layers(Some("pe_blue"), vec![custom]);
+        assert_eq!(resolve(&layers, "manage"), Some(Artwork::File(path)));
+        assert!(themed_source("manage").is_none());
+    }
 }
