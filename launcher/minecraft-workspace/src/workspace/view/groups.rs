@@ -5,7 +5,7 @@ use gpui::{
     Window, div, prelude::*,
 };
 
-use super::{pane_units, workspace_action};
+use super::{IconLocation, icon_button, pane_units, workspace_action};
 use crate::{
     client::Instance,
     icons::glyph,
@@ -159,21 +159,7 @@ impl Workspace {
             );
         let menu_anchor = Rc::new(Cell::new(Point::default()));
         let anchor = menu_anchor.clone();
-        let menu = div()
-            .when(cx.is_some(), |menu| {
-                menu.on_children_prepainted(move |bounds, _, _| {
-                    if let Some(label) = bounds.first() {
-                        anchor.set(label.bottom_left());
-                    }
-                })
-            })
-            .id("group-menu")
-            .size(pane_units(28.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_md()
-            .child(glyph("more", color("window.mutedText").into()).size(pane_units(14.)));
+        let more = glyph("more", color("window.mutedText").into()).size(pane_units(14.));
         let (header, menu) = if let Some(cx) = cx {
             let toggle_name = name.to_owned();
             let menu_name = name.to_owned();
@@ -197,20 +183,29 @@ impl Workspace {
             }));
             let menu_name = name.to_owned();
             let menu = workspace_action(
-                menu.role(Role::Button)
-                    .aria_label(format!("Options for {title}"))
-                    .focus_visible(|button| button.bg(color("window.selection")))
-                    .when(ready, |button| {
-                        button
-                            .cursor_pointer()
-                            .hover(|s| s.bg(color("window.hover")))
-                    }),
+                icon_button(
+                    "group-menu",
+                    format!("Options for {title}"),
+                    more,
+                    IconLocation::Pane,
+                    cx,
+                )
+                .when(!ready, |button| button.cursor_default()),
                 move |this, window, cx| this.group_menu(&menu_name, menu_anchor.get(), window, cx),
                 cx,
             );
             (header, menu)
         } else {
-            (header, menu)
+            (
+                header,
+                div()
+                    .id("group-menu")
+                    .size(pane_units(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(more),
+            )
         };
         let drop_name = name.to_owned();
         div()
@@ -240,7 +235,14 @@ impl Workspace {
                     .bg(color("window.surface"))
                     .rounded_md()
                     .child(header)
-                    .child(menu),
+                    .child(
+                        div()
+                            .mr(pane_units(2.))
+                            .on_children_prepainted(move |bounds, _, _| {
+                                anchor.set(bounds[0].bottom_left());
+                            })
+                            .child(menu),
+                    ),
             )
             .when(!collapsed && !instances.is_empty(), |section| {
                 section.child(self.instance_grid(instances, pane, ready, cx))

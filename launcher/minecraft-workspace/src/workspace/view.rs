@@ -9,8 +9,8 @@ mod tab_stack;
 use tab_stack::TabLabel;
 mod tooltip;
 pub(super) use tab_preview::DraggedTabPill;
-pub(super) use tooltip::{Tooltip, pane_tooltip};
-use tooltip::{instance_tooltip, tab_tooltip};
+pub(super) use tooltip::Tooltip;
+use tooltip::{control_tooltip, instance_tooltip};
 
 use std::{cell::Cell, rc::Rc};
 
@@ -116,7 +116,11 @@ impl Render for Workspace {
         if background == WindowBackgroundAppearance::Blurred
             && (was_showing_games || show_game_backdrop)
         {
-            macos::mask_game_blur(&openings, TAB_BAR_HEIGHT + fullscreen_inset);
+            macos::mask_game_blur(
+                &openings,
+                TAB_BAR_HEIGHT + fullscreen_inset,
+                super::panes::GAME_RADIUS,
+            );
         }
         if show_game_backdrop {
             if self.tab_overlay_open() {
@@ -358,27 +362,24 @@ fn fullscreen_window_controls() -> impl IntoElement {
 
 impl Workspace {
     fn tab_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> impl IntoElement {
-        let new_tab_slot = div().size(TAB_BAR_BUTTON_SIZE).flex_none().ml_1().when(
-            self.tab_drag.is_none(),
-            |slot| {
-                let new_tab_bounds = Rc::new(Cell::new(gpui::Bounds::default()));
-                slot.on_children_prepainted({
-                    let new_tab_bounds = new_tab_bounds.clone();
-                    move |bounds, _, _| new_tab_bounds.set(bounds[0])
-                })
-                .child(workspace_action(
-                    tab_bar_button(
-                        "new-tab",
-                        "New Tab",
-                        inherited_glyph("new-tab").size(px(14.)),
-                    )
-                    .rounded_full()
-                    .tooltip(tab_tooltip("New Tab", new_tab_bounds, cx)),
-                    |this, window, cx| this.handle_shortcut(GameShortcut::NewTab, window, cx),
-                    cx,
-                ))
-            },
-        );
+        let new_tab_slot =
+            div()
+                .size(ICON_BUTTON_SIZE)
+                .flex_none()
+                .ml_1()
+                .when(self.tab_drag.is_none(), |slot| {
+                    slot.child(workspace_action(
+                        icon_button(
+                            "new-tab",
+                            "New Tab",
+                            inherited_glyph("new-tab").size(px(14.)),
+                            IconLocation::TabBar,
+                            cx,
+                        ),
+                        |this, window, cx| this.handle_shortcut(GameShortcut::NewTab, window, cx),
+                        cx,
+                    ))
+                });
         div()
             .relative()
             .flex()
@@ -457,26 +458,30 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .flex_none()
-                    .gap_1()
+                    .gap_2()
                     .child(workspace_action(
-                        tab_bar_button(
+                        icon_button(
                             "pane-layout",
                             "Pane Layout",
                             inherited_glyph("pane-layout").size(px(14.)),
+                            IconLocation::TabBar,
+                            cx,
                         ),
                         |this, window, cx| this.show_pane_menu(window, cx),
                         cx,
                     ))
                     .child(workspace_action(
-                        tab_bar_button(
+                        icon_button(
                             "open-command-palette",
                             "Open Command Palette",
                             inherited_glyph("command-palette").size(px(14.)),
+                            IconLocation::TabBar,
+                            cx,
                         ),
                         |this, window, cx| this.handle_shortcut(GameShortcut::Palette, window, cx),
                         cx,
                     ))
-                    .child(self.account_manager_button(self.pane_size[0] < 680., cx))
+                    .child(self.account_manager_button(cx))
                     .child(self.sidebar_toggle(cx)),
             )
     }
@@ -498,12 +503,7 @@ impl Workspace {
         let active = self.tabs.selected() == entry;
         let strip = self.tab_scroll_handle.clone();
         let drag_owner = cx.weak_entity();
-        let close_bounds = Rc::new(Cell::new(gpui::Bounds::default()));
         let tab = tab_pill(active)
-            .on_children_prepainted({
-                let close_bounds = close_bounds.clone();
-                move |bounds, _, _| close_bounds.set(bounds[1])
-            })
             .id(("workspace-tab", id))
             .group("launcher-tab")
             .role(Role::Tab)
@@ -590,18 +590,22 @@ impl Workspace {
             )
             .child(label);
         let tab = if self.tab_drag.is_some() {
-            tab.child(div().size(TAB_CLOSE_SIZE).flex_none())
+            tab.child(div().size(ICON_BUTTON_SIZE).flex_none())
         } else {
             tab.child(workspace_action(
-                tab_close_glyph()
-                    .id("close-tab")
-                    .role(Role::Button)
-                    .aria_label("Close Tab")
-                    .invisible()
-                    .group_hover("launcher-tab", |button| button.visible())
-                    .map(|button| tab_button_states(button, active))
-                    .tooltip(tab_tooltip("Close Tab", close_bounds, cx))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                icon_button(
+                    "close-tab",
+                    "Close Tab",
+                    inherited_glyph("close-tab").size(px(14.)),
+                    if active {
+                        IconLocation::SelectedTab
+                    } else {
+                        IconLocation::TabBar
+                    },
+                    cx,
+                )
+                .opacity(0.)
+                .group_hover("launcher-tab", |button| button.opacity(1.)),
                 move |this, window, cx| {
                     cx.stop_propagation();
                     this.request_close_tab(id, window, cx);
@@ -1853,59 +1857,68 @@ fn tab_pill(active: bool) -> Div {
         .text_size(px(number("typography.tabSize")))
 }
 
-const TAB_CLOSE_SIZE: Pixels = px(22.);
+pub(super) const ICON_BUTTON_SIZE: Pixels = px(24.);
 
-fn tab_close_glyph() -> Div {
-    div()
-        .size(TAB_CLOSE_SIZE)
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .text_color(color("tabs.inactiveText"))
-        .child(inherited_glyph("close-tab").size(px(14.)))
+#[derive(Clone, Copy)]
+pub(super) enum IconLocation {
+    TabBar,
+    SelectedTab,
+    Pane,
 }
 
-const TAB_BAR_BUTTON_SIZE: Pixels = px(28.);
-
-fn tab_button_states(button: Stateful<Div>, on_selected_tab: bool) -> Stateful<Div> {
+pub(super) fn icon_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    glyph: impl IntoElement,
+    location: IconLocation,
+    cx: &Context<Workspace>,
+) -> Stateful<Div> {
+    let label = label.into();
+    let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
+    let anchor = bounds.clone();
     let highlight = |key| {
         let mut fill = gpui::Hsla::from(color(key));
-        if on_selected_tab {
+        if matches!(location, IconLocation::SelectedTab) {
             // Match the change in lightness against the pill instead of the strip.
             let delta = fill.l - gpui::Hsla::from(theme::launcher_color()).l;
             fill.l = (gpui::Hsla::from(color("tabs.activeBackground")).l + delta).clamp(0., 1.);
         }
         fill
     };
-    button
+    div()
+        .on_children_prepainted(move |children, _, _| anchor.set(children[0]))
+        .id(id)
+        .role(Role::Button)
+        .accessibility_id(id)
+        .aria_label(label.clone())
+        .cursor_pointer()
+        .flex_none()
+        .size(ICON_BUTTON_SIZE)
+        .rounded_full()
+        .text_color(color("window.mutedText"))
         .hover(|style| {
             style
                 .bg(highlight("tabs.hoverBackground"))
                 .text_color(color("tabs.activeText"))
         })
-        .active(|style| style.bg(highlight("window.control")))
-}
-
-fn tab_bar_button(id: &'static str, label: &'static str, glyph: impl IntoElement) -> Stateful<Div> {
-    div()
-        .id(id)
-        .role(Role::Button)
-        .accessibility_id(id)
-        .aria_label(label)
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(TAB_BAR_BUTTON_SIZE)
-        .rounded(px(5.0))
-        .border_1()
-        .border_color(gpui::transparent_black())
-        .text_color(color("window.mutedText"))
-        .map(|button| tab_button_states(button, false))
-        .focus_visible(|button| button.border_color(color("window.accent")))
-        .child(glyph)
+        .active(|style| style.bg(highlight("window.selection")))
+        .focus_visible(|style| style.border_1().border_color(color("window.accent")))
+        .tooltip(control_tooltip(label, bounds, location, cx))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.dismiss_control_tooltip();
+                cx.stop_propagation();
+            }),
+        )
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph),
+        )
 }
 
 pub(super) fn workspace_action(

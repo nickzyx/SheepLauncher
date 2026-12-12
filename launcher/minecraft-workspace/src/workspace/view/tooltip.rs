@@ -9,7 +9,7 @@ use gpui::{
     WeakEntity, Window, anchored, deferred, div, point, prelude::*, px,
 };
 
-use super::{Workspace, color, tab_motion::PILL_HEIGHT, theme};
+use super::{IconLocation, Workspace, color, tab_motion::PILL_HEIGHT, theme};
 use crate::{macos, workspace::theme::role_color};
 
 const FADE: Duration = Duration::from_millis(110);
@@ -22,45 +22,24 @@ pub(in crate::workspace) struct Tooltip {
 }
 
 enum Content {
-    TabBar(&'static str, Bounds<Pixels>),
-    Pane(&'static str, Bounds<Pixels>),
+    TabBar(SharedString, Bounds<Pixels>),
+    Pane(SharedString, Bounds<Pixels>),
     Instance(InstanceTooltip, Point<Pixels>),
 }
 
-pub(super) fn tab_tooltip(
-    label: &'static str,
+pub(super) fn control_tooltip(
+    label: SharedString,
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    location: IconLocation,
     cx: &Context<Workspace>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
     let owner = cx.weak_entity();
     move |_, cx| {
-        show(
-            &owner,
-            Content::TabBar(label, row_bounds(bounds.get(), PILL_HEIGHT)),
-            cx,
-        )
-    }
-}
-
-fn row_bounds(mut anchor: Bounds<Pixels>, height: f32) -> Bounds<Pixels> {
-    anchor.origin.y = anchor.center().y - px(height / 2.);
-    anchor.size.height = px(height);
-    anchor
-}
-
-pub(in crate::workspace) fn pane_tooltip(
-    label: &'static str,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
-    row_height: f32,
-    cx: &Context<Workspace>,
-) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
-    let owner = cx.weak_entity();
-    move |_, cx| {
-        show(
-            &owner,
-            Content::Pane(label, row_bounds(bounds.get(), row_height)),
-            cx,
-        )
+        let content = match location {
+            IconLocation::Pane => Content::Pane(label.clone(), bounds.get()),
+            _ => Content::TabBar(label.clone(), bounds.get()),
+        };
+        show(&owner, content, cx)
     }
 }
 
@@ -145,9 +124,7 @@ impl Workspace {
         // The previous frame can retain GPUI's empty tooltip view until
         // another repaint. Start fading on pointer exit even on an idle tab.
         let anchor = match &tooltip.content {
-            Content::TabBar(_, bounds) => Some(*bounds),
-            // The pane control reports its centered glyph, not its full hit area.
-            Content::Pane(_, bounds) => Some(bounds.dilate(px(5.))),
+            Content::TabBar(_, bounds) | Content::Pane(_, bounds) => Some(*bounds),
             Content::Instance(..) => None,
         };
         if anchor.is_some_and(|bounds| !bounds.contains(&window.mouse_position())) {
@@ -179,7 +156,7 @@ impl Workspace {
                     label,
                     point(
                         bounds.center().x,
-                        bounds.bottom() + px(4.) - px(3.) * (1. - opacity),
+                        bounds.center().y + px(PILL_HEIGHT / 2. + 4.) - px(3.) * (1. - opacity),
                     ),
                     opacity,
                     [
@@ -196,9 +173,9 @@ impl Workspace {
         let (anchor, bubble) = match &tooltip.content {
             Content::TabBar(label, bounds) | Content::Pane(label, bounds) => (
                 anchored()
-                    .attach(*bounds, Anchor::BottomCenter)
+                    .position(bounds.center())
                     .anchor(Anchor::TopCenter)
-                    .offset(point(px(0.), px(4.))),
+                    .offset(point(px(0.), px(PILL_HEIGHT / 2. + 4.))),
                 div()
                     .px_2()
                     .py_1()
@@ -209,7 +186,7 @@ impl Workspace {
                     .bg(color("tabs.background"))
                     .text_color(color("tabs.inactiveText"))
                     .text_size(px(11.))
-                    .child(*label),
+                    .child(label.clone()),
             ),
             Content::Instance(info, pointer) => (
                 anchored().position(*pointer).offset(point(px(1.), px(1.))),

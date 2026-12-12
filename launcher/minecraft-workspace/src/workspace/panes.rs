@@ -20,6 +20,9 @@ use crate::{
 use header::HEADER_HEIGHT;
 
 const BORDER: f32 = 1.;
+// Match the visible curve of the title-hidden AppKit game window. The pane
+// border sits one point outside that curve, including during native handoff.
+pub(super) const GAME_RADIUS: f32 = 13.;
 
 #[derive(Clone, Copy)]
 struct ResizeTarget {
@@ -400,6 +403,12 @@ impl Workspace {
                 Tab::Library(id) => body.child(self.library(*id, cx)),
                 Tab::Game(_) if transparent => body,
                 Tab::Game(_) => body
+                    .when(pid.is_some(), |body| body.rounded(px(GAME_RADIUS)))
+                    .when(pid.is_none(), |body| {
+                        body.rounded_b(px(
+                            (super::theme::number("sidebar.borderRadius") - BORDER).max(0.)
+                        ))
+                    })
                     .bg(color("panes.background").alpha(1.))
                     .child(self.session_body(leaf, Some(cx))),
             };
@@ -407,6 +416,9 @@ impl Workspace {
                 focused || (!resizing && pid.is_some_and(|pid| self.hovered_game == Some(pid)));
             area = area.child(
                 pane_frame(rect, transparent, split, focused)
+                    .when(pid.is_some(), |pane| {
+                        pane.rounded_b(px(GAME_RADIUS + BORDER))
+                    })
                     .id(id)
                     .group("workspace-pane")
                     .child(self.pane_header(leaf, show_controls, cx))

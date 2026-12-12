@@ -92,30 +92,26 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn sidebar_toggle(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn sidebar_toggle(&self, cx: &Context<Self>) -> Stateful<Div> {
         let open = self.sidebar_width() > 0.;
         let label = if open {
             "Hide Instance Sidebar"
         } else {
             "Show Instance Sidebar"
         };
-        let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
-        let anchor = bounds.clone();
-        div()
-            .flex_none()
-            .on_children_prepainted(move |children, _, _| anchor.set(children[0]))
-            .child(workspace_action(
-                tab_bar_button(
-                    "toggle-instance-sidebar",
-                    label,
-                    inherited_glyph("sidebar-toggle").size(px(16.)),
-                )
-                .aria_expanded(open)
-                .when(open, |button| button.text_color(color("window.accent")))
-                .tooltip(tab_tooltip(label, bounds, cx)),
-                |this, _, cx| this.toggle_instance_sidebar(cx),
+        workspace_action(
+            icon_button(
+                "toggle-instance-sidebar",
+                label,
+                inherited_glyph("sidebar-toggle").size(px(16.)),
+                IconLocation::TabBar,
                 cx,
-            ))
+            )
+            .aria_expanded(open)
+            .when(open, |button| button.text_color(color("window.accent"))),
+            |this, _, cx| this.toggle_instance_sidebar(cx),
+            cx,
+        )
     }
 
     pub(super) fn instance_sidebar(&self, cx: &Context<Self>) -> Option<Div> {

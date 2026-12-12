@@ -1,6 +1,4 @@
-use std::{cell::Cell, rc::Rc};
-
-use gpui::{Context, Div, MouseButton, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{Context, Div, MouseButton, SharedString, Stateful, div, prelude::*, px};
 
 use crate::{
     icons::inherited_glyph,
@@ -10,11 +8,10 @@ use crate::{
 use super::super::{
     Tab, Workspace,
     theme::{color, number},
-    view::{pane_tooltip, workspace_action},
+    view::{ICON_BUTTON_SIZE, IconLocation, icon_button, workspace_action},
 };
 
 pub(super) const HEADER_HEIGHT: f32 = 34.;
-const CONTROL_SIZE: f32 = 24.;
 
 impl Workspace {
     pub(in crate::workspace) fn pane_heading(&self, leaf: &Tab, scale: f32) -> Div {
@@ -27,7 +24,9 @@ impl Workspace {
             .items_center()
             .px(unit(8.))
             .overflow_hidden()
-            .rounded_t(unit(number("sidebar.borderRadius")))
+            .rounded_t(unit(
+                (number("sidebar.borderRadius") - super::BORDER).max(0.),
+            ))
             .bg(color("sidebar.background").alpha(1.))
             .child(
                 div()
@@ -87,17 +86,20 @@ impl Workspace {
             )
             .child(
                 div()
-                    .w(px(CONTROL_SIZE * controls.len() as f32))
+                    .w(ICON_BUTTON_SIZE * controls.len() as f32)
                     .min_w_0()
                     .flex_shrink_1()
                     .overflow_hidden()
                     .flex()
                     .justify_end()
                     .when(!show_controls, |row| {
-                        row.invisible().when(
-                            self.hovered_game.is_none() && self.dragging_divider.is_none(),
-                            |row| row.group_hover("workspace-pane", |style| style.visible()),
-                        )
+                        if self.hovered_game.is_some() || self.dragging_divider.is_some() {
+                            row.invisible()
+                        } else {
+                            // Keep hit testing active when the pointer enters directly on a button.
+                            row.opacity(0.)
+                                .group_hover("workspace-pane", |style| style.opacity(1.))
+                        }
                     })
                     .children(controls.into_iter().map(|(icon, label, action, enabled)| {
                         pane_control(leaf, icon, label, action, enabled, cx)
@@ -114,45 +116,22 @@ fn pane_control(
     enabled: bool,
     cx: &Context<Workspace>,
 ) -> Stateful<Div> {
-    let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
-    let button = div()
-        .on_children_prepainted({
-            let bounds = bounds.clone();
-            move |children, _, _| bounds.set(children[0])
-        })
-        .id(action.shortcut_name())
-        .role(Role::Button)
-        .aria_label(label)
-        .size(px(CONTROL_SIZE))
-        .min_w_0()
-        .flex_shrink_1()
-        .overflow_hidden()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(4.))
-        .text_color(color("sidebar.mutedText"))
-        .child(inherited_glyph(icon).size(px(14.)).max_w_full());
+    let button = icon_button(
+        action.shortcut_name(),
+        label,
+        inherited_glyph(icon).size(px(14.)),
+        IconLocation::Pane,
+        cx,
+    );
     if !enabled {
-        return button.opacity(0.45);
+        return button.cursor_default().opacity(0.45);
     }
 
     let pane = leaf.clone();
     workspace_action(
-        button
-            .cursor_pointer()
-            .hover(|style| {
-                style
-                    .bg(color("window.hover"))
-                    .text_color(color("sidebar.text"))
-            })
-            .active(|style| style.bg(color("window.selection")))
-            .focus_visible(|style| style.border_1().border_color(color("window.accent")))
-            .tooltip(pane_tooltip(label, bounds, HEADER_HEIGHT, cx))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+        button,
         move |this, window, cx| {
             cx.stop_propagation();
-            this.dismiss_control_tooltip();
             if this.game_overlay_open()
                 || this.tabs.tab_id(&pane) != this.tabs.tab_id(this.tabs.selected())
             {
