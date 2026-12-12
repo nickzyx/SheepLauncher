@@ -1,0 +1,197 @@
+#[cfg(target_os = "macos")]
+mod backend;
+#[cfg(target_os = "macos")]
+mod client;
+#[cfg(target_os = "macos")]
+mod icons;
+#[cfg(target_os = "macos")]
+mod keybindings;
+#[cfg(target_os = "macos")]
+mod launch;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+mod workspace;
+
+#[cfg(target_os = "macos")]
+gpui::actions!(launcher, [Quit, CloseAuxiliaryWindow]);
+
+#[cfg(target_os = "macos")]
+fn configure_shortcuts(
+    bindings: &keybindings::TabKeybindings,
+    cx: &mut gpui::App,
+) -> Result<(), String> {
+    configure_launcher_shortcuts(bindings, cx);
+    configure_focus_shortcut(bindings).inspect_err(|_| {
+        macos::register_tabs_hotkey(None);
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn configure_launcher_shortcuts(bindings: &keybindings::TabKeybindings, cx: &mut gpui::App) {
+    use gpui::{Action, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem};
+    use keybindings::{PaneAction, TabCommand, WORKSPACE_KEY_CONTEXT};
+
+    let workspace_context = KeyBindingContextPredicate::parse(WORKSPACE_KEY_CONTEXT).unwrap();
+    let auxiliary_close_context =
+        KeyBindingContextPredicate::parse("AuxiliaryWindow && !TextInput").unwrap();
+    let mut keys = vec![KeyBinding::new(
+        "cmd-w",
+        CloseAuxiliaryWindow,
+        Some("AuxiliaryWindow"),
+    )];
+    let mut tab_items = Vec::new();
+    let mut pane_items = Vec::new();
+    for command in TabCommand::all() {
+        let action: Box<dyn Action> = match command {
+            TabCommand::New => Box::new(workspace::NewTab),
+            TabCommand::Rename => Box::new(workspace::RenameTab),
+            TabCommand::Close => Box::new(workspace::CloseTab),
+            TabCommand::Next => Box::new(workspace::NextTab),
+            TabCommand::Previous => Box::new(workspace::PreviousTab),
+            TabCommand::Palette => Box::new(workspace::OpenCommandPalette),
+            TabCommand::Settings => Box::new(workspace::OpenLauncherSettings),
+            TabCommand::FocusTabBar => Box::new(workspace::FocusTabBar),
+            TabCommand::Quit => Box::new(Quit),
+            TabCommand::Pane(action) => Box::new(action),
+            TabCommand::Group(action) => Box::new(action),
+            TabCommand::Instance(action) => Box::new(action),
+        };
+        let context = matches!(
+            command,
+            TabCommand::Rename
+                | TabCommand::Pane(_)
+                | TabCommand::Group(_)
+                | TabCommand::Instance(_)
+        )
+        .then(|| workspace_context.clone().into());
+        for binding in bindings.bindings(command) {
+            let keystroke = binding.gpui_binding();
+            keys.push(
+                KeyBinding::load(
+                    &keystroke,
+                    action.boxed_clone(),
+                    context.clone(),
+                    false,
+                    None,
+                    cx,
+                )
+                .expect("validated shortcut must round-trip through GPUI"),
+            );
+            if command == TabCommand::Pane(PaneAction::Close) && keystroke != "cmd-w" {
+                keys.push(
+                    KeyBinding::load(
+                        &keystroke,
+                        Box::new(CloseAuxiliaryWindow),
+                        Some(auxiliary_close_context.clone().into()),
+                        false,
+                        None,
+                        cx,
+                    )
+                    .expect("validated shortcut must round-trip through GPUI"),
+                );
+            }
+        }
+        if !matches!(
+            command,
+            TabCommand::Settings
+                | TabCommand::Palette
+                | TabCommand::Quit
+                | TabCommand::Group(_)
+                | TabCommand::Instance(_)
+        ) {
+            if command == TabCommand::FocusTabBar {
+                tab_items.push(MenuItem::separator());
+            }
+            let items = if matches!(command, TabCommand::Pane(_)) {
+                &mut pane_items
+            } else {
+                &mut tab_items
+            };
+            items.push(MenuItem::Action {
+                name: command.label().into(),
+                action,
+                os_action: None,
+                checked: false,
+                disabled: false,
+            });
+        }
+    }
+    cx.clear_key_bindings();
+    cx.bind_keys(keys);
+    cx.set_menus([
+        Menu {
+            name: "Minecraft Workspace".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("Settings…", workspace::OpenLauncherSettings),
+                MenuItem::action("Command Palette…", workspace::OpenCommandPalette),
+                MenuItem::separator(),
+                MenuItem::action("Quit Minecraft Workspace", Quit),
+            ],
+        },
+        Menu {
+            name: "Tab".into(),
+            disabled: false,
+            items: tab_items,
+        },
+        Menu {
+            name: "Pane".into(),
+            disabled: false,
+            items: pane_items,
+        },
+    ]);
+}
+
+#[cfg(target_os = "macos")]
+fn configure_focus_shortcut(bindings: &keybindings::TabKeybindings) -> Result<(), String> {
+    let binding = bindings.binding(keybindings::TabCommand::FocusTabBar);
+    let row = binding.map(keybindings::TabBinding::native_row);
+    if macos::register_tabs_hotkey(row.as_deref()) {
+        return Ok(());
+    }
+    Err(match binding {
+        Some(binding) => format!(
+            "macOS couldn’t register {} for the global Focus Tab Bar shortcut.",
+            binding.display()
+        ),
+        None => "macOS couldn’t remove the global Focus Tab Bar shortcut.".into(),
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    use gpui::{
+        Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size,
+    };
+
+    gpui_platform::application()
+        .with_assets(icons::LauncherIcons)
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(|cx| {
+            cx.set_reduce_motion(macos::reduce_motion());
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(420.0), px(320.0))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Minecraft Workspace".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(13.0), px(15.0))),
+                    }),
+                    app_owns_titlebar_drag: true,
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| workspace::Workspace::new(window, cx)),
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("Minecraft Workspace currently requires macOS.");
+}

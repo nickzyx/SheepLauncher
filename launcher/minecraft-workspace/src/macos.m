@@ -1,0 +1,1082 @@
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+#include <libproc.h>
+#include <notify.h>
+#include <signal.h>
+
+#include "live_pane.h"
+#include "shortcut_keys.h"
+
+bool mw_reduce_motion(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
+@interface NSWindow (MWKeyAppearance)
+- (BOOL)hasKeyAppearance;
+- (void)_sendForcedWindowChangedKeyState;
+@end
+
+static __weak NSWindow *boundOverview;
+static BOOL overviewWasBound;
+static pid_t backendPID;
+
+void mw_set_backend_pid(pid_t pid) {
+    backendPID = pid;
+}
+
+// AppKit handles zoom and restore. Forward the remaining callbacks to GPUI.
+@interface MWSettingsWindowDelegate : NSObject <NSWindowDelegate>
+@property (nonatomic, weak) id<NSWindowDelegate> gpuiDelegate;
+@end
+
+@implementation MWSettingsWindowDelegate
+- (BOOL)respondsToSelector:(SEL)selector {
+    return [super respondsToSelector:selector] || [self.gpuiDelegate respondsToSelector:selector];
+}
+
+- (id)forwardingTargetForSelector:(SEL)selector {
+    id delegate = self.gpuiDelegate;
+    return [delegate respondsToSelector:selector] ? delegate : [super forwardingTargetForSelector:selector];
+}
+
+- (NSRect)windowWillUseStandardFrame:(NSWindow *)window defaultFrame:(NSRect)frame {
+    frame.origin.x = NSMinX(window.frame);
+    frame.size.width = NSWidth(window.frame);
+    return frame;
+}
+@end
+
+void mw_configure_settings_window(void *nativeView) {
+    NSWindow *window = [(__bridge NSView *)nativeView window];
+    if (!window) return;
+    NSWindowCollectionBehavior behavior = window.collectionBehavior;
+    behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenAuxiliary |
+                  NSWindowCollectionBehaviorFullScreenAllowsTiling);
+    window.collectionBehavior = behavior | NSWindowCollectionBehaviorFullScreenNone |
+                                NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+    window.maxSize = NSMakeSize(1100.0, window.maxSize.height);
+
+    static char delegateKey;
+    MWSettingsWindowDelegate *delegate = [[MWSettingsWindowDelegate alloc] init];
+    delegate.gpuiDelegate = window.delegate;
+    objc_setAssociatedObject(window, &delegateKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    window.delegate = delegate;
+}
+
+void mw_bind_overview_window(void *nativeView) {
+    NSView *view = (__bridge NSView *)nativeView;
+    boundOverview = view.window;
+    overviewWasBound = boundOverview != nil;
+}
+
+static NSWindow *overviewWindow(void) {
+    if (overviewWasBound) {
+        return boundOverview;
+    }
+    return NSApp.keyWindow ?: NSApp.mainWindow ?: NSApp.windows.firstObject;
+}
+
+// AppKit composites its traffic lights above the GPUI surface. Cut the drag
+// card's silhouette out of each overlapping button without moving the titlebar.
+void mw_set_tab_preview_bounds(double x, double y, double width, double height, double radius) {
+    static char previewMaskKey;
+    static char previewAlphaKey;
+    static BOOL masked;
+    NSWindow *window = boundOverview;
+    BOOL preview = width > 0 && height > 0 && !(window.styleMask & NSWindowStyleMaskFullScreen);
+    if (!preview && !masked) return;
+
+    NSView *content = window.contentView;
+    NSRect card = NSMakeRect(x, content.isFlipped ? y : NSHeight(content.bounds) - y - height, width, height);
+    masked = NO;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++) {
+        NSButton *button = [window standardWindowButton:kind];
+        if (!button) continue;
+        CAShapeLayer *mask = objc_getAssociatedObject(button, &previewMaskKey);
+        NSNumber *alpha = objc_getAssociatedObject(button, &previewAlphaKey);
+        NSRect local = preview && button.window == window ? [button convertRect:card fromView:content] : NSZeroRect;
+        if (!NSIntersectsRect(button.bounds, local)) {
+            if (mask) {
+                if (button.layer.mask == mask) button.layer.mask = nil;
+                objc_setAssociatedObject(button, &previewMaskKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            if (alpha) {
+                button.alphaValue = alpha.doubleValue;
+                objc_setAssociatedObject(button, &previewAlphaKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            continue;
+        }
+
+        masked = YES;
+        CALayer *layer = button.layer;
+        if (!layer || alpha || (layer.mask && layer.mask != mask)) {
+            if (!alpha) {
+                objc_setAssociatedObject(button, &previewAlphaKey, @(button.alphaValue), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                button.alphaValue = 0;
+            }
+            continue;
+        }
+        if (!mask) {
+            mask = [CAShapeLayer layer];
+            mask.fillRule = kCAFillRuleEvenOdd;
+            objc_setAssociatedObject(button, &previewMaskKey, mask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        mask.frame = layer.bounds;
+        CGMutablePathRef path = CGPathCreateMutable();
+        CGPathAddRect(path, NULL, mask.bounds);
+        CGPathAddRoundedRect(path, NULL, [button convertRectToLayer:local], radius, radius);
+        mask.path = path;
+        CGPathRelease(path);
+        if (layer.mask != mask) layer.mask = mask;
+    }
+    [CATransaction commit];
+}
+
+uint32_t mw_system_accent(void) {
+    NSColor *accent = [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (!accent) return UINT32_MAX;
+    return ((uint32_t)lround(accent.redComponent * 255) << 16)
+        | ((uint32_t)lround(accent.greenComponent * 255) << 8)
+        | (uint32_t)lround(accent.blueComponent * 255);
+}
+
+bool mw_system_light(void) {
+    NSString *style = [NSUserDefaults.standardUserDefaults persistentDomainForName:NSGlobalDomain][@"AppleInterfaceStyle"];
+    return ![style isEqualToString:@"Dark"];
+}
+
+uint32_t mw_overview_window_id(void) {
+    return (uint32_t)MAX(0, overviewWindow().windowNumber);
+}
+
+pid_t mw_frontmost_pid(void) {
+    return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+}
+
+void *mw_observe_pane_focus(void (^callback)(pid_t)) {
+    id observer = [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            NSRunningApplication *application = note.userInfo[NSWorkspaceApplicationKey];
+            callback(application.processIdentifier);
+        }];
+    return (__bridge_retained void *)observer;
+}
+
+void mw_stop_observing_pane_focus(void *observer) {
+    if (observer) {
+        [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:(__bridge_transfer id)observer];
+    }
+}
+
+uint32_t mw_listen_for_shortcut(const char *name, int *token, notify_handler_t handler) {
+    return notify_register_dispatch(name, token, dispatch_get_main_queue(), handler);
+}
+
+void mw_keybindings_changed(void) {
+    NSString *name = [NSString stringWithFormat:@"com.minecraft-workspace.keybindings.%d", getpid()];
+    notify_post(name.UTF8String);
+}
+
+void mw_yield_to_game(pid_t pid) {
+    if (@available(macOS 14, *)) {
+        NSRunningApplication *game = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if (game && NSApp.isActive) {
+            [NSApp yieldActivationToApplication:game];
+        }
+    }
+}
+
+static __weak NSWindow *geometryWindow;
+static NSTimer *geometryTimer;
+static NSString *geometryFile;
+static NSString *selectionFile;
+static NSString *lastGeometry;
+static CGFloat paneTopInset;
+static NSArray *geometryObservers;
+
+@interface MWLivePaneView : NSView
+@end
+
+@implementation MWLivePaneView
+- (NSView *)hitTest:(__unused NSPoint)point {
+    return nil;
+}
+@end
+
+@interface MWLivePresentation : NSObject {
+@public
+    MWLiveReader reader;
+    CGImageRef preparedImage;
+}
+@property pid_t pid;
+@property NSRect bounds;
+@property MWLivePanePhase phase;
+@property unsigned long long token;
+@property CFTimeInterval deadline;
+@property (copy) NSString *streamPath;
+@property (copy) NSString *resumePath;
+@property (strong) MWLivePaneView *view;
+@end
+
+@implementation MWLivePresentation
+- (void)dealloc {
+    [_view removeFromSuperview];
+    if (preparedImage) CGImageRelease(preparedImage);
+    mw_live_reader_close(&reader);
+}
+@end
+
+static MWTabSelection tabSelection;
+static NSDictionary<NSNumber *, NSValue *> *selectedPanes;
+static NSMutableDictionary<NSNumber *, MWLivePresentation *> *livePanes;
+static NSTimer *liveFrameTimer;
+static unsigned long long nextLiveToken;
+static unsigned long long coldFenceTimeoutRevision;
+static CFTimeInterval retryColdFenceAfter;
+static BOOL windowDrag;
+static BOOL windowResize;
+static BOOL pointerInDragRegion;
+static NSPoint prewarmPointer;
+
+static void publishOverviewGeometry(void);
+
+void mw_minimize_fullscreen_window(void) {
+    NSWindow *window = geometryWindow ?: overviewWindow();
+    if (!(window.styleMask & NSWindowStyleMaskFullScreen)) {
+        [window miniaturize:nil];
+        return;
+    }
+
+    // AppKit ignores miniaturize: while a window is fullscreen.
+    static __weak NSWindow *pendingWindow;
+    static id exitObserver;
+    if (pendingWindow == window) {
+        return;
+    }
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    if (exitObserver) {
+        [center removeObserver:exitObserver];
+    }
+    pendingWindow = window;
+    exitObserver = [center addObserverForName:NSWindowDidExitFullScreenNotification
+        object:window queue:nil usingBlock:^(NSNotification *note) {
+            [NSNotificationCenter.defaultCenter removeObserver:exitObserver];
+            exitObserver = nil;
+            pendingWindow = nil;
+            __weak NSWindow *exited = note.object;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [exited miniaturize:nil];
+            });
+        }];
+    [window toggleFullScreen:nil];
+}
+
+static BOOL workspaceIsFrontmost;
+static BOOL (*nativeKeyAppearance)(NSWindow *, SEL);
+
+static BOOL workspaceKeyAppearance(NSWindow *window, SEL selector) {
+    if (window == geometryWindow && workspaceIsFrontmost && !window.attachedSheet &&
+        (!NSApp.keyWindow || NSApp.keyWindow == window)) {
+        return YES;
+    }
+    return nativeKeyAppearance(window, selector);
+}
+
+static void updateWorkspaceAppearance(NSRunningApplication *front) {
+    pid_t pid = front.processIdentifier;
+    struct proc_bsdinfo info;
+    BOOL active = pid == getpid();
+    if (!active && pid > 0 &&
+        proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info)) {
+        if (info.pbi_ppid == (uint32_t)getpid()) {
+            active = YES;
+        } else if (backendPID > 0 && info.pbi_ppid == (uint32_t)backendPID) {
+            struct proc_bsdinfo backend;
+            active = proc_pidinfo(backendPID, PROC_PIDTBSDINFO, 0, &backend, sizeof(backend)) == sizeof(backend) &&
+                backend.pbi_ppid == (uint32_t)getpid();
+        }
+    }
+    if (workspaceIsFrontmost == active) {
+        return;
+    }
+    workspaceIsFrontmost = active;
+    [geometryWindow _sendForcedWindowChangedKeyState];
+}
+
+static void observeWorkspaceAppearance(NSWindow *window) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // On macOS the drawable belongs to another process. Override only
+        // the GPUI window's appearance query; AppKit still owns key status,
+        // button actions, hover tracking and keyboard delivery.
+        Class cls = NSClassFromString(@"GPUIWindow");
+        SEL selector = @selector(hasKeyAppearance);
+        Method method = class_getInstanceMethod(cls, selector);
+        if (![window isKindOfClass:cls] || !method ||
+            ![window respondsToSelector:@selector(_sendForcedWindowChangedKeyState)]) {
+            return;
+        }
+        nativeKeyAppearance = (BOOL (*)(NSWindow *, SEL))method_getImplementation(method);
+        if (!class_addMethod(cls, selector, (IMP)workspaceKeyAppearance, method_getTypeEncoding(method))) {
+            return;
+        }
+        NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+        updateWorkspaceAppearance(workspace.frontmostApplication);
+        [workspace.notificationCenter addObserverForName:NSWorkspaceDidActivateApplicationNotification
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                updateWorkspaceAppearance(note.userInfo[NSWorkspaceApplicationKey]);
+            }];
+    });
+}
+
+static CGFloat fullScreenMenuInset(NSWindow *window) {
+    if (!(window.styleMask & NSWindowStyleMaskFullScreen) || !window.isOnActiveSpace || !NSMenu.menuBarVisible) {
+        return 0;
+    }
+    // A fullscreen content view may already start below the menu bar, e.g.
+    // on a display with a camera housing. Reserve only the overlapping part.
+    NSView *content = window.contentView;
+    NSRect bounds = [window convertRectToScreen:[content convertRect:content.bounds toView:nil]];
+    CGFloat menuBottom = NSMaxY(window.screen.frame) - NSApp.mainMenu.menuBarHeight;
+    return MAX(0, NSMaxY(bounds) - menuBottom);
+}
+
+static BOOL updateFullScreenMenu(NSWindow *window, BOOL fullScreen, CGFloat tabHeight) {
+    static __weak NSWindow *revealedWindow;
+    static NSApplicationPresentationOptions saved, revealed;
+    static NSInteger trackingMenus;
+    NSPoint mouse = NSEvent.mouseLocation;
+    CGFloat distance = NSMaxY(window.screen.frame) - mouse.y;
+    BOOL inside = fullScreen && NSApp.isActive && window.isOnActiveSpace &&
+        mouse.x >= NSMinX(window.frame) && mouse.x < NSMaxX(window.frame) && distance >= 0;
+
+    if (revealedWindow) {
+        if (revealedWindow == window && inside &&
+            (distance <= NSApp.mainMenu.menuBarHeight + tabHeight || trackingMenus > 0 || NSEvent.pressedMouseButtons)) {
+            return NSMenu.menuBarVisible;
+        }
+        if (saved != revealed && (revealedWindow.styleMask & NSWindowStyleMaskFullScreen) &&
+            NSApp.presentationOptions == revealed) {
+            NSApp.presentationOptions = saved;
+        }
+        revealedWindow = nil;
+    }
+    NSApplicationPresentationOptions options = NSApp.presentationOptions;
+    // Only the topmost pixel starts a reveal. The tab row may keep one open
+    // so the user can reach the controls after the menu has appeared.
+    if (!inside || distance * window.screen.backingScaleFactor >= 1 || NSEvent.pressedMouseButtons) {
+        return NO;
+    }
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil
+            usingBlock:^(__unused NSNotification *note) { trackingMenus++; }];
+        [center addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil
+            usingBlock:^(__unused NSNotification *note) { if (trackingMenus > 0) trackingMenus--; }];
+        [center addObserverForName:NSWindowWillExitFullScreenNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) {
+                if (note.object == revealedWindow) {
+                    if (saved != revealed && NSApp.presentationOptions == revealed) NSApp.presentationOptions = saved;
+                    revealedWindow = nil;
+                }
+            }];
+    });
+    // Keep the native menu available as the pointer moves onto the tab row.
+    // Restore the app's original presentation when the pointer leaves both.
+    saved = options;
+    revealed = options;
+    revealedWindow = window;
+    if ((options & NSApplicationPresentationFullScreen) && (options & NSApplicationPresentationAutoHideMenuBar)) {
+        revealed &= ~(NSApplicationPresentationAutoHideMenuBar | NSApplicationPresentationAutoHideToolbar);
+        NSApp.presentationOptions = revealed;
+    }
+    return NSMenu.menuBarVisible;
+}
+
+bool mw_fullscreen_chrome(double tabHeight, bool *hover, double *inset) {
+    NSWindow *window = geometryWindow ?: overviewWindow();
+    BOOL fullScreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+    *hover = updateFullScreenMenu(window, fullScreen, tabHeight);
+    // AppKit moves the native buttons into a transparent companion window
+    // in fullscreen. Let clicks through to the GPUI controls underneath.
+    static __weak NSWindow *passThroughTitlebar;
+    NSWindow *buttons = fullScreen && NSMenu.menuBarVisible ?
+        [window standardWindowButton:NSWindowCloseButton].window : nil;
+    NSWindow *titlebar = buttons != window ? buttons : nil;
+    if (passThroughTitlebar != titlebar) {
+        passThroughTitlebar.ignoresMouseEvents = NO;
+        passThroughTitlebar = nil;
+        if (titlebar && !titlebar.ignoresMouseEvents) {
+            titlebar.ignoresMouseEvents = YES;
+            passThroughTitlebar = titlebar;
+        }
+    }
+    if (!fullScreen) {
+        return false;
+    }
+    *inset = fullScreenMenuInset(window);
+    return true;
+}
+
+static void clearLivePanes(void) {
+    [liveFrameTimer invalidate];
+    liveFrameTimer = nil;
+    [livePanes removeAllObjects];
+}
+
+static void readTabSelection(void) {
+    NSMutableDictionary<NSNumber *, NSValue *> *panes = [NSMutableDictionary dictionary];
+    tabSelection = mw_read_tab_selection(selectionFile.fileSystemRepresentation, ^(pid_t pid, CGRect bounds) {
+        panes[@(pid)] = [NSValue valueWithRect:bounds];
+    }, NULL);
+    selectedPanes = panes;
+}
+
+static BOOL canShowLivePane(NSWindow *window) {
+    return window.isVisible && window.isOnActiveSpace && !NSApp.isHidden && !window.isMiniaturized &&
+        !(window.styleMask & NSWindowStyleMaskFullScreen) && !window.attachedSheet;
+}
+
+static BOOL pointerNearDragRegion(NSWindow *window, NSPoint mouse) {
+    if (!NSApp.isActive && !workspaceIsFrontmost) {
+        return NO;
+    }
+    NSRect frame = window.frame;
+    const CGFloat border = 6;
+    if (!NSPointInRect(mouse, NSInsetRect(frame, -border, -border))) {
+        return NO;
+    }
+    return mouse.y >= NSMaxY(frame) - paneTopInset || mouse.y <= NSMinY(frame) + border ||
+        mouse.x <= NSMinX(frame) + border || mouse.x >= NSMaxX(frame) - border;
+}
+
+static BOOL hasLivePaneInPhase(MWLivePanePhase phase) {
+    for (MWLivePresentation *pane in livePanes.objectEnumerator) {
+        if (pane.phase == phase) return YES;
+    }
+    return NO;
+}
+
+static void beginLivePrewarm(CFTimeInterval now) {
+    for (NSNumber *key in selectedPanes) {
+        if (livePanes[key]) continue;
+        // A stream is created only after the renderer demonstrates that it
+        // supports readback. Other panes keep following native geometry.
+        NSString *path = [NSString stringWithFormat:@"%@.live-%d", selectionFile, key.intValue];
+        if (access(path.fileSystemRepresentation, F_OK) != 0) continue;
+        MWLivePresentation *pane = [MWLivePresentation new];
+        pane.pid = key.intValue;
+        pane.bounds = selectedPanes[key].rectValue;
+        pane.streamPath = path;
+        pane.resumePath = [NSString stringWithFormat:@"%@.resumed-%d", selectionFile, pane.pid];
+        do {
+            pane.token = ++nextLiveToken;
+        } while (!pane.token);
+        pane.phase = MWLivePanePrewarm;
+        pane.deadline = now + 0.55;
+        livePanes[key] = pane;
+    }
+}
+
+static CGImageRef readLiveImage(MWLivePresentation *pane) {
+    if (!mw_live_reader_open(&pane->reader, pane.streamPath.fileSystemRepresentation)) return NULL;
+    return mw_live_read_image(&pane->reader, pane.token);
+}
+
+static void updateLiveImages(void) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (MWLivePresentation *pane in livePanes.objectEnumerator) {
+        if (!pane.view) continue;
+        CGImageRef image = readLiveImage(pane);
+        if (image) {
+            pane.view.layer.contents = (__bridge id)image;
+            CGImageRelease(image);
+        }
+    }
+    [CATransaction commit];
+}
+
+static NSRect livePaneBounds(NSView *content, NSRect rect) {
+    NSRect bounds = content.bounds;
+    NSRect area = NSMakeRect(NSMinX(bounds) + 1, NSMinY(bounds) + (content.isFlipped ? paneTopInset : 1),
+        MAX(0, NSWidth(bounds) - 2), MAX(0, NSHeight(bounds) - paneTopInset - 1));
+    return mw_pane_rect(area, rect, content.isFlipped);
+}
+
+static BOOL showLivePane(NSWindow *window, MWLivePresentation *pane) {
+    NSView *content = window.contentView;
+    NSRect bounds = livePaneBounds(content, pane.bounds);
+    if (!content || NSIsEmptyRect(bounds)) return NO;
+    MWLivePaneView *view = [[MWLivePaneView alloc] initWithFrame:bounds];
+    view.wantsLayer = YES;
+    view.layer.masksToBounds = YES;
+    view.layer.contentsGravity = kCAGravityResize;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    view.layer.contents = (__bridge id)pane->preparedImage;
+    [content addSubview:view positioned:NSWindowAbove relativeTo:nil];
+    [CATransaction commit];
+    [CATransaction flush];
+    pane.view = view;
+    CGImageRelease(pane->preparedImage);
+    pane->preparedImage = NULL;
+    if (!liveFrameTimer) {
+        liveFrameTimer = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(__unused NSTimer *timer) {
+            updateLiveImages();
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:liveFrameTimer forMode:NSRunLoopCommonModes];
+    }
+    return YES;
+}
+
+static BOOL livePaneHasResumed(MWLivePresentation *pane) {
+    unsigned long long token = 0;
+    FILE *file = fopen(pane.resumePath.fileSystemRepresentation, "r");
+    if (!file) return NO;
+    BOOL resumed = fscanf(file, "%llu", &token) == 1 && token == pane.token;
+    fclose(file);
+    return resumed;
+}
+
+static void updateLivePanes(NSWindow *window) {
+    if (!canShowLivePane(window) || tabSelection.mode == MWPaneBehindPalette || selectedPanes.count == 0) {
+        clearLivePanes();
+        pointerInDragRegion = NO;
+        return;
+    }
+    if (!(NSEvent.pressedMouseButtons & 1)) windowDrag = NO;
+    BOOL dragging = windowDrag || windowResize || window.inLiveResize;
+    NSPoint mouse = NSEvent.mouseLocation;
+    BOOL near = pointerNearDragRegion(window, mouse);
+    // Re-arm on purposeful pointer movement without capturing continuously
+    // when the pointer is parked over the tab bar or a resize edge.
+    BOOL prewarm = near && (!pointerInDragRegion ||
+        fabs(mouse.x - prewarmPointer.x) + fabs(mouse.y - prewarmPointer.y) > 6);
+    pointerInDragRegion = near;
+
+    CFTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (livePanes.count == 0 && (dragging || prewarm)) {
+        prewarmPointer = mouse;
+        beginLivePrewarm(now);
+    }
+    for (NSNumber *key in livePanes.allKeys) {
+        MWLivePresentation *pane = livePanes[key];
+        if (kill(pane.pid, 0) != 0) {
+            [livePanes removeObjectForKey:key];
+            continue;
+        }
+        if (pane.phase == MWLivePanePrewarm) {
+            if (!dragging && (!near || now >= pane.deadline)) {
+                prewarmPointer = mouse;
+                [livePanes removeObjectForKey:key];
+                continue;
+            }
+            CGImageRef image = readLiveImage(pane);
+            if (image) {
+                if (pane->preparedImage) CGImageRelease(pane->preparedImage);
+                pane->preparedImage = image;
+            }
+            if (dragging && pane->preparedImage && showLivePane(window, pane)) {
+                pane.phase = MWLivePaneShown;
+            }
+        } else if (pane.phase == MWLivePaneShown && !dragging) {
+            pane.phase = MWLivePaneResume;
+            pane.deadline = now + 1.5;
+        } else if (pane.phase == MWLivePaneResume && (livePaneHasResumed(pane) || now >= pane.deadline)) {
+            prewarmPointer = mouse;
+            [livePanes removeObjectForKey:key];
+        }
+    }
+    if (!livePanes.count) clearLivePanes();
+}
+
+static void notifyPanePlacement(void) {
+    NSString *name = [NSString stringWithFormat:@"com.minecraft-workspace.geometry.%d", getpid()];
+    notify_post(name.UTF8String);
+}
+
+static void writeOverviewGeometry(void) {
+    NSWindow *window = geometryWindow;
+    if (!window || !geometryFile) {
+        return;
+    }
+    NSRect frame = window.frame;
+    frame.size.height -= fullScreenMenuInset(window);
+    NSMutableString *geometry = [NSMutableString stringWithFormat:@"%ld %d %.3f %.3f %.3f %.3f %ld %d",
+        (long)window.windowNumber, window.isOnActiveSpace && !NSApp.isHidden && !window.isMiniaturized,
+        NSMinX(frame), NSMinY(frame), NSWidth(frame), NSHeight(frame), (long)window.level,
+        (window.styleMask & NSWindowStyleMaskFullScreen) != 0];
+    if (!livePanes.count) {
+        [geometry appendString:@" 0 0 0 0"];
+    } else {
+        for (MWLivePresentation *pane in livePanes.objectEnumerator) {
+            if (pane.view) pane.view.frame = livePaneBounds(window.contentView, pane.bounds);
+            [geometry appendFormat:@" %u %llu %d %llu", (unsigned)pane.phase,
+                pane.token, pane.pid, tabSelection.revision];
+        }
+    }
+    [geometry appendString:@"\n"];
+    if (![geometry isEqualToString:lastGeometry] &&
+        [geometry writeToFile:geometryFile atomically:YES encoding:NSUTF8StringEncoding error:NULL]) {
+        lastGeometry = geometry;
+        notifyPanePlacement();
+    }
+}
+
+void mw_selection_changed(bool behindPalette) {
+    if (geometryWindow) {
+        readTabSelection();
+        if (behindPalette) {
+            clearLivePanes();
+        } else {
+            for (NSNumber *key in livePanes.allKeys) {
+                NSValue *bounds = selectedPanes[key];
+                if (bounds) {
+                    livePanes[key].bounds = bounds.rectValue;
+                } else {
+                    [livePanes removeObjectForKey:key];
+                }
+            }
+        }
+        writeOverviewGeometry();
+    }
+    notifyPanePlacement();
+}
+
+static void publishOverviewGeometry(void) {
+    NSWindow *window = geometryWindow;
+    if (window) {
+        updateLivePanes(window);
+        writeOverviewGeometry();
+    }
+}
+
+static CGWindowID presentedLiveWindow(pid_t pid) {
+    NSString *path = [NSString stringWithFormat:@"%@.presented-%d", selectionFile, pid];
+    FILE *file = fopen(path.fileSystemRepresentation, "r");
+    if (!file) return kCGNullWindowID;
+    unsigned long long revision;
+    unsigned int window;
+    BOOL matches = fscanf(file, "%llu %u", &revision, &window) == 2 && revision == tabSelection.revision;
+    fclose(file);
+    return matches ? window : kCGNullWindowID;
+}
+
+static BOOL liveWindowBounds(NSDictionary *window, pid_t pid, CGRect *frame) {
+    NSDictionary *bounds = window[(__bridge NSString *)kCGWindowBounds];
+    return [window[(__bridge NSString *)kCGWindowOwnerPID] intValue] == pid &&
+        bounds && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, frame);
+}
+
+static CGWindowID visibleLiveWindow(NSWindow *host, NSScreen *primaryScreen, pid_t pid) {
+    // A game can already be drawn even when its first presentation report
+    // has not arrived. Confirm it directly using the current pane geometry.
+    NSRect hostFrame = host.frame;
+    CGFloat top = paneTopInset + fullScreenMenuInset(host);
+    NSValue *bounds = selectedPanes[@(pid)];
+    if (!bounds) return kCGNullWindowID;
+    CGRect area = CGRectMake(NSMinX(hostFrame) + 1, NSMaxY(primaryScreen.frame) - NSMaxY(hostFrame) + top,
+        NSWidth(hostFrame) - 2, NSHeight(hostFrame) - top - 1);
+    CGRect pane = mw_pane_rect(area, bounds.rectValue, YES);
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    for (NSDictionary *window in windows) {
+        CGRect frame;
+        if (liveWindowBounds(window, pid, &frame) &&
+            [window[(__bridge NSString *)kCGWindowAlpha] doubleValue] > 0 &&
+            fabs(CGRectGetMinX(frame) - CGRectGetMinX(pane)) < 1 &&
+            fabs(CGRectGetMinY(frame) - CGRectGetMinY(pane)) < 1 &&
+            fabs(CGRectGetWidth(frame) - CGRectGetWidth(pane)) < 1 &&
+            fabs(CGRectGetHeight(frame) - CGRectGetHeight(pane)) < 1) {
+            return [window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];
+        }
+    }
+    return kCGNullWindowID;
+}
+
+bool mw_game_pane_is_visible(pid_t pid) {
+    if (!geometryWindow) {
+        return false;
+    }
+    NSScreen *screen = NSScreen.screens.firstObject;
+    return screen && visibleLiveWindow(geometryWindow, screen, pid) != kCGNullWindowID;
+}
+
+static BOOL liveWindowIsParked(CGWindowID windowID, pid_t pid, NSArray<NSScreen *> *screens) {
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, windowID));
+    NSDictionary *window = windows.firstObject;
+    CGRect frame;
+    if ([window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] != windowID ||
+        !liveWindowBounds(window, pid, &frame)) {
+        return NO;
+    }
+    BOOL checkedDisplay = NO;
+    for (NSScreen *screen in screens) {
+        CGDirectDisplayID display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+        if (display != kCGNullDirectDisplay) {
+            if (CGRectIntersectsRect(frame, CGDisplayBounds(display))) {
+                return NO;
+            }
+            checkedDisplay = YES;
+        }
+    }
+    return checkedDisplay;
+}
+
+static void waitForLiveWindowParking(void) {
+    BOOL cold = hasLivePaneInPhase(MWLivePanePrewarm);
+    if ((!cold && !hasLivePaneInPhase(MWLivePaneShown)) || !(NSEvent.pressedMouseButtons & 1)) return;
+    CFTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (cold && coldFenceTimeoutRevision == tabSelection.revision && now < retryColdFenceAfter) return;
+    NSArray<NSScreen *> *screens = NSScreen.screens;
+    if (screens.count == 0) return;
+    NSMutableDictionary<NSNumber *, NSNumber *> *pending = [NSMutableDictionary dictionary];
+    for (MWLivePresentation *pane in livePanes.objectEnumerator) {
+        CGWindowID window = presentedLiveWindow(pane.pid);
+        if (window == kCGNullWindowID) {
+            window = visibleLiveWindow(geometryWindow, screens.firstObject, pane.pid);
+        }
+        if (window != kCGNullWindowID) pending[@(pane.pid)] = @(window);
+    }
+    if (pending.count == 0) return;
+    CFTimeInterval deadline = now + (cold ? 0.140 : 0.068);
+    while ((NSEvent.pressedMouseButtons & 1) && NSProcessInfo.processInfo.systemUptime < deadline) {
+        BOOL preparing = hasLivePaneInPhase(MWLivePanePrewarm);
+        if (preparing) publishOverviewGeometry();
+        for (NSNumber *key in pending.allKeys) {
+            MWLivePresentation *pane = livePanes[key];
+            if (!pane || (pane.phase == MWLivePaneShown && liveWindowIsParked(pending[key].unsignedIntValue, pane.pid, screens))) {
+                [pending removeObjectForKey:key];
+            }
+        }
+        if (pending.count == 0) return;
+        // Give the game and WindowServer time to park while keeping the
+        // initiating mouse event in this callback.
+        usleep(preparing ? 4000 : 2000);
+    }
+    if (hasLivePaneInPhase(MWLivePanePrewarm) && (NSEvent.pressedMouseButtons & 1)) {
+        coldFenceTimeoutRevision = tabSelection.revision;
+        retryColdFenceAfter = NSProcessInfo.processInfo.systemUptime + 5;
+    }
+}
+
+void mw_prepare_window_drag(void) {
+    if (!geometryWindow || windowDrag || !(NSEvent.pressedMouseButtons & 1)) {
+        return;
+    }
+    windowDrag = YES;
+    publishOverviewGeometry();
+    waitForLiveWindowParking();
+}
+
+static void stopTrackingOverview(void) {
+    [geometryTimer invalidate];
+    geometryTimer = nil;
+    for (id observer in geometryObservers) {
+        [NSNotificationCenter.defaultCenter removeObserver:observer];
+    }
+    geometryObservers = nil;
+    clearLivePanes();
+    livePanes = nil;
+    selectedPanes = nil;
+    tabSelection = (MWTabSelection){0};
+    geometryWindow = nil;
+    geometryFile = nil;
+    selectionFile = nil;
+    lastGeometry = nil;
+    windowDrag = NO;
+    windowResize = NO;
+    pointerInDragRegion = NO;
+    coldFenceTimeoutRevision = 0;
+    retryColdFenceAfter = 0;
+}
+
+static void observeOverviewMovement(NSWindow *window) {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    geometryObservers = @[
+        [center addObserverForName:NSWindowWillMoveNotification object:window queue:nil
+            usingBlock:^(__unused NSNotification *note) { mw_prepare_window_drag(); }],
+        [center addObserverForName:NSWindowDidMoveNotification object:window queue:nil
+            usingBlock:^(__unused NSNotification *note) {
+                if (!windowDrag && (NSEvent.pressedMouseButtons & 1)) {
+                    windowDrag = YES;
+                    publishOverviewGeometry();
+                } else {
+                    writeOverviewGeometry();
+                }
+            }],
+        [center addObserverForName:NSWindowWillStartLiveResizeNotification object:window queue:nil
+            usingBlock:^(__unused NSNotification *note) {
+                windowResize = YES;
+                publishOverviewGeometry();
+                waitForLiveWindowParking();
+            }],
+        [center addObserverForName:NSWindowDidResizeNotification object:window queue:nil
+            usingBlock:^(NSNotification *note) {
+                NSWindow *resized = note.object;
+                if (!windowResize && resized.inLiveResize) {
+                    windowResize = YES;
+                    publishOverviewGeometry();
+                } else {
+                    writeOverviewGeometry();
+                }
+            }],
+        [center addObserverForName:NSWindowDidEndLiveResizeNotification object:window queue:nil
+            usingBlock:^(__unused NSNotification *note) {
+                windowResize = NO;
+                publishOverviewGeometry();
+            }],
+        [center addObserverForName:NSWindowWillCloseNotification object:window queue:nil
+            usingBlock:^(__unused NSNotification *note) { stopTrackingOverview(); }],
+    ];
+}
+
+bool mw_track_overview_geometry(const char *selectionPath, double topInset) {
+    NSWindow *window = overviewWindow();
+    NSString *selection = [NSString stringWithUTF8String:selectionPath];
+    NSString *path = [selection stringByAppendingString:@".geometry"];
+    if (!window || !path) {
+        return false;
+    }
+    if (window != geometryWindow || ![path isEqualToString:geometryFile]) {
+        stopTrackingOverview();
+        window.hidesOnDeactivate = NO;
+        geometryWindow = window;
+        geometryFile = path;
+        selectionFile = selection;
+        livePanes = [NSMutableDictionary dictionary];
+        readTabSelection();
+        paneTopInset = topInset;
+        observeWorkspaceAppearance(window);
+        observeOverviewMovement(window);
+        geometryTimer = [NSTimer timerWithTimeInterval:0.03 repeats:YES block:^(__unused NSTimer *timer) {
+            publishOverviewGeometry();
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:geometryTimer forMode:NSRunLoopCommonModes];
+    }
+    publishOverviewGeometry();
+    return lastGeometry != nil;
+}
+
+void mw_focus_tabs(void) {
+    NSWindow *window = overviewWindow();
+    [window deminiaturize:nil];
+    [window makeKeyAndOrderFront:nil];
+    [NSRunningApplication.currentApplication activateWithOptions:NSApplicationActivateAllWindows];
+
+    // Keep the tab bar reachable if macOS defers activation to the game.
+    __weak NSWindow *overview = window;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        NSWindow *window = overview;
+        if (!window || !window.isVisible || NSApp.isActive || window.level != NSNormalWindowLevel) {
+            return;
+        }
+        window.level = NSFloatingWindowLevel;
+        [window orderFrontRegardless];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            NSWindow *window = overview;
+            if (window.level == NSFloatingWindowLevel) {
+                window.level = NSNormalWindowLevel;
+            }
+        });
+    });
+}
+
+static EventHotKeyRef tabsHotkey;
+static EventHotKeyID tabsHotkeyID = { 'MCWS', 0 };
+static UInt32 tabsHotkeyCode;
+static UInt32 tabsHotkeyModifiers;
+static NSString *tabsHotkeyBinding;
+
+static OSStatus showTabs(__unused EventHandlerCallRef next, EventRef event, __unused void *context) {
+    EventHotKeyID hotKey;
+    if (!tabsHotkey || GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID,
+                          NULL, sizeof(hotKey), NULL, &hotKey) != noErr ||
+        hotKey.signature != tabsHotkeyID.signature || hotKey.id != tabsHotkeyID.id) {
+        return eventNotHandledErr;
+    }
+    mw_focus_tabs();
+    NSString *name = [NSString stringWithFormat:@"com.minecraft-workspace.focus-tab-bar.%d", getpid()];
+    notify_post(name.UTF8String);
+    return noErr;
+}
+
+static BOOL resolveTabsHotkey(NSString *binding, UInt32 *code, UInt32 *carbonModifiers) {
+    NSArray<NSString *> *fields = [binding componentsSeparatedByString:@" "];
+    if (fields.count != 2) {
+        return NO;
+    }
+    NSString *key = fields[1];
+    MWShortcutModifiers modifiers = fields[0].integerValue;
+    NSDictionary<NSString *, NSNumber *> *specialKeys = @{
+        @"space": @(kVK_Space), @"tab": @(kVK_Tab), @"enter": @(kVK_Return),
+        @"backspace": @(kVK_Delete), @"delete": @(kVK_ForwardDelete), @"escape": @(kVK_Escape),
+        @"up": @(kVK_UpArrow), @"down": @(kVK_DownArrow), @"left": @(kVK_LeftArrow), @"right": @(kVK_RightArrow),
+        @"pageup": @(kVK_PageUp), @"pagedown": @(kVK_PageDown), @"home": @(kVK_Home), @"end": @(kVK_End),
+        @"insert": @(kVK_Help),
+        @"f1": @(kVK_F1), @"f2": @(kVK_F2), @"f3": @(kVK_F3), @"f4": @(kVK_F4), @"f5": @(kVK_F5),
+        @"f6": @(kVK_F6), @"f7": @(kVK_F7), @"f8": @(kVK_F8), @"f9": @(kVK_F9), @"f10": @(kVK_F10),
+        @"f11": @(kVK_F11), @"f12": @(kVK_F12), @"f13": @(kVK_F13), @"f14": @(kVK_F14), @"f15": @(kVK_F15),
+        @"f16": @(kVK_F16), @"f17": @(kVK_F17), @"f18": @(kVK_F18), @"f19": @(kVK_F19), @"f20": @(kVK_F20),
+    };
+    NSNumber *specialCode = specialKeys[key];
+    if (specialCode) {
+        *code = specialCode.unsignedIntValue;
+    } else {
+        TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+        const UCKeyboardLayout *layout = shortcutKeyboardLayout(source);
+        BOOL found = NO;
+        for (UInt16 candidate = 0; layout && !found && candidate < 128; candidate++) {
+            for (MWShortcutModifiers shift = 0; shift <= MWShortcutShift; shift += MWShortcutShift) {
+                MWShortcutModifiers physicalModifiers = modifiers | shift;
+                MWShortcutModifiers normalizedModifiers = physicalModifiers;
+                NSString *translated = printableShortcutKey(layout, candidate, &normalizedModifiers);
+                if (normalizedModifiers == modifiers && [translated isEqualToString:key]) {
+                    *code = candidate;
+                    modifiers = physicalModifiers;
+                    found = YES;
+                    break;
+                }
+            }
+        }
+        if (source) {
+            CFRelease(source);
+        }
+        if (!found) {
+            return NO;
+        }
+    }
+    *carbonModifiers = ((modifiers & MWShortcutCommand) ? cmdKey : 0) |
+        ((modifiers & MWShortcutShift) ? shiftKey : 0) |
+        ((modifiers & MWShortcutOption) ? optionKey : 0) |
+        ((modifiers & MWShortcutControl) ? controlKey : 0);
+    return YES;
+}
+
+static BOOL replaceTabsHotkey(NSString *binding) {
+    if (!binding) {
+        if (tabsHotkey && UnregisterEventHotKey(tabsHotkey) != noErr) {
+            return NO;
+        }
+        tabsHotkey = NULL;
+        return YES;
+    }
+    UInt32 code, modifiers;
+    if (!resolveTabsHotkey(binding, &code, &modifiers)) {
+        return NO;
+    }
+    if (tabsHotkey && code == tabsHotkeyCode && modifiers == tabsHotkeyModifiers) {
+        return YES;
+    }
+
+    EventTargetRef target = GetApplicationEventTarget();
+    static EventHandlerRef handler;
+    EventTypeSpec event = { kEventClassKeyboard, kEventHotKeyPressed };
+    if (!handler && InstallEventHandler(target, showTabs, 1, &event, NULL, &handler) != noErr) {
+        return NO;
+    }
+    EventHotKeyID identifier = { tabsHotkeyID.signature, tabsHotkeyID.id + 1 };
+    EventHotKeyRef replacement = NULL;
+    if (RegisterEventHotKey(code, modifiers, identifier, target, 0, &replacement) != noErr) {
+        return NO;
+    }
+    if (tabsHotkey && UnregisterEventHotKey(tabsHotkey) != noErr) {
+        UnregisterEventHotKey(replacement);
+        return NO;
+    }
+    tabsHotkey = replacement;
+    tabsHotkeyID = identifier;
+    tabsHotkeyCode = code;
+    tabsHotkeyModifiers = modifiers;
+    return YES;
+}
+
+bool mw_register_tabs_hotkey(const char *binding) {
+    NSString *row = binding ? [NSString stringWithUTF8String:binding] : nil;
+    if ((binding && !row) || !replaceTabsHotkey(row)) {
+        return false;
+    }
+    tabsHotkeyBinding = row;
+    static id layoutObserver;
+    if (row && !layoutObserver) {
+        layoutObserver = [NSDistributedNotificationCenter.defaultCenter
+            addObserverForName:(__bridge NSString *)kTISNotifySelectedKeyboardInputSourceChanged
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+                if (!replaceTabsHotkey(tabsHotkeyBinding)) {
+                    // A physical key for the previous layout must not intercept the new layout.
+                    replaceTabsHotkey(nil);
+                }
+            }];
+    }
+    return true;
+}
+
+@interface MWContextMenuTarget : NSObject
+@property (nonatomic) NSUInteger selection;
+- (void)selectItem:(NSMenuItem *)sender;
+@end
+
+@implementation MWContextMenuTarget
+- (void)selectItem:(NSMenuItem *)sender {
+    self.selection = (NSUInteger)sender.tag;
+}
+@end
+
+void mw_show_context_menu(void *nativeView, float x, float y,
+    const char *const *titles, const bool *enabled, size_t count, size_t checked,
+    void (^onSelect)(size_t)) {
+    NSView *view = (__bridge NSView *)nativeView;
+    __weak NSWindow *window = view.window;
+    MWContextMenuTarget *target = [[MWContextMenuTarget alloc] init];
+    target.selection = NSNotFound;
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = NO;
+    for (size_t index = 0; index < count; index++) {
+        NSString *title = [NSString stringWithUTF8String:titles[index]];
+        if (!title.length) {
+            [menu addItem:NSMenuItem.separatorItem];
+        } else {
+            NSMenuItem *item = [menu addItemWithTitle:title
+                action:@selector(selectItem:) keyEquivalent:@""];
+            item.tag = (NSInteger)index;
+            item.target = target;
+            item.enabled = enabled[index];
+            if (index == checked) {
+                item.state = NSControlStateValueOn;
+            }
+        }
+    }
+
+    // Menu tracking runs a nested event loop. Start it outside GPUI's event handler.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *owner = window;
+        NSView *content = owner.contentView;
+        if (!owner.isVisible || !content) {
+            return;
+        }
+        NSRect bounds = content.bounds;
+        NSPoint origin = NSMakePoint(NSMinX(bounds) + x,
+            content.isFlipped ? NSMinY(bounds) + y : NSMaxY(bounds) - y);
+        origin.x = MIN(MAX(origin.x, NSMinX(bounds)), NSMaxX(bounds));
+        origin.y = MIN(MAX(origin.y, NSMinY(bounds)), NSMaxY(bounds));
+        [menu popUpMenuPositioningItem:nil atLocation:origin inView:content];
+        if (target.selection != NSNotFound) {
+            onSelect(target.selection);
+        }
+    });
+}
+
+char *mw_language_name(const char *code) {
+    @autoreleasepool {
+        NSString *identifier = [NSString stringWithUTF8String:code];
+        NSLocale *locale = [NSLocale localeWithLocaleIdentifier:identifier];
+        NSString *name = [locale displayNameForKey:NSLocaleIdentifier value:identifier];
+        return strdup((name ?: identifier).UTF8String);
+    }
+}

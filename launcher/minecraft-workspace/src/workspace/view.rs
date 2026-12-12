@@ -1,0 +1,2067 @@
+mod account_manager;
+mod add;
+mod groups;
+mod instance_sidebar;
+mod tab_motion;
+mod tab_preview;
+mod tooltip;
+pub(super) use tab_preview::DraggedTabPill;
+pub(super) use tooltip::Tooltip;
+use tooltip::{instance_tooltip, tab_tooltip};
+
+use std::{cell::Cell, rc::Rc};
+
+use crate::workspace::theme::{self, color, number};
+use gpui::{
+    AccessibleAction, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId,
+    FontWeight, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point, Render, Role,
+    ScrollHandle, SharedString, SpringAnimation, SpringConfig, Stateful, UniformListScrollHandle,
+    Window, WindowBackgroundAppearance, canvas, div, point, prelude::*, px, rgba,
+};
+
+use crate::{
+    client::Instance,
+    icons::{glyph, icon, inherited_glyph, instance_icon_choices, library_icon},
+    keybindings::TabCommand,
+    macos::{self, GameShortcut},
+};
+
+use super::{
+    CloseTab, Dialog, FocusTabBar, GroupChoice, NameAction, NewTab, OpenCommandPalette,
+    TAB_BAR_HEIGHT, Tab, Workspace, scrollbar::with_scrollbar, version_list,
+};
+
+const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
+const TAB_WIDTH: f32 = 160.;
+const LIBRARY_MAX_WIDTH: f32 = 760.;
+const WINDOW_CONTROLS_GROUP: &str = "fullscreen-window-controls";
+
+fn pane_units(pixels: f32) -> gpui::Rems {
+    gpui::rems(pixels / 16.)
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.tab_drag.is_some() && !cx.has_active_drag() {
+            self.end_tab_drag(cx);
+        }
+        if self.tab_drag.is_some() || window.last_input_was_keyboard() {
+            self.hovered_tab = None;
+        }
+        theme::sync_appearance(window.appearance());
+        if std::mem::take(&mut self.focus_dialog) || window.focused(cx).is_none() {
+            let focus = self
+                .palette_focus(cx)
+                .or_else(|| {
+                    self.dialog
+                        .as_ref()
+                        .and_then(|dialog| dialog.input_focus(cx))
+                })
+                .unwrap_or_else(|| self.focus.clone());
+            window.focus(&focus, cx);
+        }
+        let hide_native_titlebar = window.is_fullscreen();
+        if hide_native_titlebar != self.native_titlebar_hidden {
+            window.set_native_titlebar_visibility(!hide_native_titlebar);
+            self.native_titlebar_hidden = hide_native_titlebar;
+        }
+        let fullscreen = self.fullscreen_chrome.filter(|_| hide_native_titlebar);
+        let fullscreen_inset = fullscreen.map_or(0., |(_, inset)| inset);
+        self.update_pane_size(window, fullscreen_inset);
+        self.selected_instances
+            .retain(|pane, _| self.tabs.tab_id(&Tab::Library(*pane)).is_some());
+        let tooltip = self.render_tooltip(window, cx);
+        let backdrops = self.game_backdrops();
+        let show_game_backdrop = !backdrops.is_empty();
+        let background = if show_game_backdrop {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            theme::window_background()
+        };
+        if self
+            .window_background
+            .replace(background)
+            .unwrap_or_default()
+            != background
+        {
+            window.set_background_appearance(background);
+        }
+        self.presented_backdrops = backdrops;
+        if show_game_backdrop {
+            if self.tab_overlay_open() {
+                self.prepare_tab_overlay(window, cx);
+            } else if !self.game_overlay_open() {
+                // Keep drawing through the handoff until the native panes are above us.
+                window.request_animation_frame();
+            }
+        }
+        div()
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .pt(px(fullscreen_inset))
+            .when(!show_game_backdrop && fullscreen_inset > 0., |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top_0()
+                        .h(px(fullscreen_inset))
+                        .bg(color("window.background")),
+                )
+            })
+            .when_some(theme::font_family(), |root, font| root.font_family(font))
+            .text_color(color("window.text"))
+            .text_size(px(14.0))
+            .when(self.dialog.is_none(), |root| {
+                root.key_context("Workspace")
+                    .on_action(cx.listener(
+                        |this, action: &crate::keybindings::PaneAction, window, cx| {
+                            this.handle_pane_action(*action, window, cx);
+                        },
+                    ))
+                    .on_action(cx.listener(
+                        |this, action: &crate::keybindings::GroupAction, window, cx| {
+                            this.start_group_command(*action, window, cx);
+                        },
+                    ))
+                    .on_action(cx.listener(
+                        |this, action: &crate::keybindings::InstanceAction, window, cx| {
+                            this.start_instance_command(*action, window, cx);
+                        },
+                    ))
+            })
+            .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+                this.handle_shortcut(GameShortcut::Palette, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &super::RenameTab, window, cx| {
+                this.handle_shortcut(GameShortcut::RenameTab, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| {
+                this.handle_shortcut(GameShortcut::NewTab, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                this.handle_shortcut(GameShortcut::CloseTab, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &super::NextTab, window, cx| {
+                this.handle_shortcut(GameShortcut::NextTab, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &super::PreviousTab, window, cx| {
+                this.handle_shortcut(GameShortcut::PreviousTab, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusTabBar, window, cx| {
+                if this.dialog.is_none() {
+                    this.run_command(TabCommand::FocusTabBar, window, cx);
+                }
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && this.tab_drag.is_some() {
+                    cx.stop_active_drag(window);
+                    this.end_tab_drag(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.palette.is_some() {
+                    this.command_palette_key(event, window, cx);
+                    return;
+                }
+                if this.dialog.is_none() || this.busy {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "escape" => this.close_dialog(cx),
+                    "enter" => this.submit_dialog(cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            // A stretched tab can still be attached when released over a pane.
+            .on_drop(cx.listener(|this, drag: &TabDrag, window, cx| {
+                this.drop_tab(drag.id, window, cx);
+            }))
+            .child(self.tab_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(self.workspace_panes(cx))
+                    .children(self.instance_sidebar(cx)),
+            )
+            .when(self.tab_drag.is_none(), |root| {
+                root.when_some(self.tab_preview.as_ref(), |root, (_, preview)| {
+                    root.child(div().absolute().inset_0().child(preview.clone()))
+                })
+            })
+            .children(
+                self.dialog
+                    .as_ref()
+                    .filter(|_| !self.has_palette_form())
+                    .map(|dialog| self.dialog(dialog, cx)),
+            )
+            .children(self.command_palette(window, cx))
+            .children(tooltip)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FullscreenControl {
+    Close,
+    Minimize,
+    ExitFullscreen,
+}
+
+impl FullscreenControl {
+    fn run(self, window: &mut Window) {
+        match self {
+            Self::Close => window.remove_window(),
+            Self::Minimize => macos::minimize_fullscreen_window(),
+            Self::ExitFullscreen => window.toggle_fullscreen(),
+        }
+    }
+
+    fn button(self) -> Stateful<Div> {
+        let (id, label, fill) = match self {
+            Self::Close => ("fullscreen-close", "Close Window", 0xff5f57),
+            Self::Minimize => ("fullscreen-minimize", "Minimize Window", 0xfebc2e),
+            Self::ExitFullscreen => ("fullscreen-exit", "Exit Full Screen", 0x28c840),
+        };
+        div()
+            .id(id)
+            .role(Role::Button)
+            .accessibility_id(id)
+            .aria_label(label)
+            .focusable()
+            .tab_stop(true)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(14.0))
+            .rounded_full()
+            .bg(gpui::rgb(fill))
+            .active(|style| style.opacity(0.8))
+            .focus_visible(|style| style.border_1().border_color(color("window.text")))
+            .child(
+                div()
+                    .id("glyph")
+                    .size(px(8.0))
+                    .opacity(0.0)
+                    .group_hover(WINDOW_CONTROLS_GROUP, |style| style.opacity(1.0))
+                    .child(self.glyph()),
+            )
+            .on_click(move |_, window, _| self.run(window))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, _| {
+                self.run(window)
+            })
+    }
+
+    fn glyph(self) -> impl IntoElement {
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let at = |x, y| bounds.origin + point(px(x), px(y));
+                let mut path = PathBuilder::stroke(px(1.0));
+                match self {
+                    Self::Close => {
+                        path.move_to(at(1.5, 1.5));
+                        path.line_to(at(6.5, 6.5));
+                        path.move_to(at(6.5, 1.5));
+                        path.line_to(at(1.5, 6.5));
+                    }
+                    Self::Minimize => {
+                        path.move_to(at(1.0, 4.0));
+                        path.line_to(at(7.0, 4.0));
+                    }
+                    Self::ExitFullscreen => {
+                        path.move_to(at(1.0, 1.0));
+                        path.line_to(at(3.0, 3.0));
+                        path.move_to(at(1.0, 3.0));
+                        path.line_to(at(3.0, 3.0));
+                        path.line_to(at(3.0, 1.0));
+                        path.move_to(at(7.0, 7.0));
+                        path.line_to(at(5.0, 5.0));
+                        path.move_to(at(5.0, 7.0));
+                        path.line_to(at(5.0, 5.0));
+                        path.line_to(at(7.0, 5.0));
+                    }
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgba(0x00000099));
+                }
+            },
+        )
+        .size_full()
+    }
+}
+
+fn fullscreen_window_controls() -> impl IntoElement {
+    div()
+        .id(WINDOW_CONTROLS_GROUP)
+        .group(WINDOW_CONTROLS_GROUP)
+        .absolute()
+        .top(px(15.0))
+        .left(px(13.0))
+        .flex()
+        .gap(px(9.0))
+        .children(
+            [
+                FullscreenControl::Close,
+                FullscreenControl::Minimize,
+                FullscreenControl::ExitFullscreen,
+            ]
+            .map(FullscreenControl::button),
+        )
+}
+
+impl Workspace {
+    fn tab_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> impl IntoElement {
+        let new_tab_slot = div().size(TAB_BAR_BUTTON_SIZE).flex_none().ml_1().when(
+            self.tab_drag.is_none(),
+            |slot| {
+                let new_tab_bounds = Rc::new(Cell::new(gpui::Bounds::default()));
+                slot.on_children_prepainted({
+                    let new_tab_bounds = new_tab_bounds.clone();
+                    move |bounds, _, _| new_tab_bounds.set(bounds[0])
+                })
+                .child(workspace_action(
+                    tab_bar_button(
+                        "new-tab",
+                        "New Tab",
+                        inherited_glyph("new-tab").size(px(14.)),
+                    )
+                    .rounded_full()
+                    .tooltip(tab_tooltip("New Tab", new_tab_bounds, cx)),
+                    |this, window, cx| this.handle_shortcut(GameShortcut::NewTab, window, cx),
+                    cx,
+                ))
+            },
+        );
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .flex_none()
+            .h(px(TAB_BAR_HEIGHT))
+            .gap_2()
+            .pl(px(88.0))
+            .pr_3()
+            .bg(color("tabs.background"))
+            .when(show_window_controls, |bar| {
+                bar.child(fullscreen_window_controls())
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("workspace-tabs")
+                            .role(Role::TabList)
+                            .track_focus(&self.tab_bar_focus)
+                            .focus_visible(|style| style.border_color(color("window.accent")))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                if event.keystroke.modifiers.modified() || this.tab_drag.is_some() {
+                                    return;
+                                }
+                                match event.keystroke.key.as_str() {
+                                    "left" => this.previous_tab(cx),
+                                    "right" => this.next_tab(cx),
+                                    "escape" => {
+                                        window.focus(&this.focus, cx);
+                                        if this.selected_session().is_some() {
+                                            this.publish_selection();
+                                        }
+                                    }
+                                    _ => return,
+                                }
+                                cx.stop_propagation();
+                            }))
+                            .flex()
+                            .min_w_0()
+                            .h_full()
+                            .items_center()
+                            .gap_1()
+                            .overflow_x_scroll()
+                            .track_scroll(&self.tab_scroll_handle)
+                            .on_drag_move(cx.listener(
+                                |this, event: &gpui::DragMoveEvent<TabDrag>, window, cx| {
+                                    this.track_tab_drag(event.event.position, window, cx);
+                                },
+                            ))
+                            .children(
+                                self.tabs
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, entry)| self.tab_item(index, entry, cx)),
+                            ),
+                    )
+                    .child(new_tab_slot)
+                    .child(div().flex_1().min_w(px(16.0)).h_full().on_mouse_down(
+                        MouseButton::Left,
+                        |_, window, _| {
+                            macos::prepare_window_drag();
+                            window.start_window_move()
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_none()
+                    .gap_1()
+                    .child(workspace_action(
+                        tab_bar_button(
+                            "pane-layout",
+                            "Pane Layout",
+                            inherited_glyph("pane-layout").size(px(14.)),
+                        ),
+                        |this, window, cx| this.show_pane_menu(window, cx),
+                        cx,
+                    ))
+                    .child(workspace_action(
+                        tab_bar_button(
+                            "open-command-palette",
+                            "Open Command Palette",
+                            inherited_glyph("command-palette").size(px(14.)),
+                        ),
+                        |this, window, cx| this.handle_shortcut(GameShortcut::Palette, window, cx),
+                        cx,
+                    ))
+                    .child(self.account_manager_button(self.pane_size[0] < 680., cx))
+                    .child(self.sidebar_toggle(cx)),
+            )
+    }
+
+    fn tab_item(&self, index: usize, entry: &Tab, cx: &Context<Self>) -> Stateful<Div> {
+        let id = self.tabs.tab_id(entry).expect("tab in strip");
+        let slot = div()
+            .id(("tab-slot", id))
+            .w(px(TAB_WIDTH))
+            .min_w(px(64.))
+            .h(px(tab_motion::PILL_HEIGHT))
+            .flex_initial();
+        let drag_source = self.tab_drag.filter(|drag| drag.source == id);
+        if drag_source.is_some_and(|drag| !drag.outside) {
+            // Keep the reorder target in layout, with only the carried pill painted.
+            return slot;
+        }
+        let title: SharedString = self.display_tab_title(entry).into();
+        let active = self.tabs.selected() == entry;
+        let strip = self.tab_scroll_handle.clone();
+        let drag_owner = cx.weak_entity();
+        let close_bounds = Rc::new(Cell::new(gpui::Bounds::default()));
+        let tab = tab_pill(active)
+            .on_children_prepainted({
+                let close_bounds = close_bounds.clone();
+                move |bounds, _, _| close_bounds.set(bounds[1])
+            })
+            .id(("workspace-tab", id))
+            .group("launcher-tab")
+            .role(Role::Tab)
+            .aria_label(title.clone())
+            .aria_selected(active)
+            .w_full()
+            .cursor_pointer()
+            // GPUI measures glyph colors before paint. Only a real pointer
+            // move should brighten an inactive title after selection changes.
+            .when(!active && self.tab_drag.is_none(), |tab| {
+                tab.when(self.hovered_tab == Some(id), |tab| {
+                    tab.text_color(color("tabs.activeText")).when_some(
+                        theme::override_color("tabs.hoverBackground"),
+                        |tab, hover| tab.bg(hover),
+                    )
+                })
+                .on_mouse_move(
+                    cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                        if event.pressed_button.is_none() && this.hovered_tab != Some(id) {
+                            this.hovered_tab = Some(id);
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if !hovered && this.hovered_tab == Some(id) {
+                        this.hovered_tab = None;
+                        cx.notify();
+                    }
+                }))
+            })
+            .focus_visible(|tab| {
+                tab.underline().text_color(if active {
+                    color("window.accent")
+                } else {
+                    color("tabs.inactiveText")
+                })
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
+                    this.tab_press = Some((id, event.position));
+                }),
+            )
+            .on_drag(
+                TabDrag {
+                    id,
+                    title: title.clone(),
+                },
+                move |drag, cursor_offset, window, cx| {
+                    let width = strip
+                        .bounds_for_item(index)
+                        .map_or(px(TAB_WIDTH), |bounds| bounds.size.width);
+                    // GPUI's offset is measured at the drag threshold. Keep the
+                    // actual press point so fast and slow pulls travel equally far.
+                    let grab = drag_owner
+                        .update(cx, |this, _| {
+                            this.tab_press
+                                .take()
+                                .filter(|(tab, _)| *tab == id)
+                                .map_or(cursor_offset, |(_, press)| {
+                                    cursor_offset + (press - window.mouse_position())
+                                })
+                        })
+                        .unwrap_or(cursor_offset);
+                    let preview = tab_preview::TabPreview::new(drag_owner.clone(), id);
+                    let pill = cx.new(|cx| {
+                        DraggedTabPill::new(
+                            drag.title.clone(),
+                            width,
+                            cursor_offset,
+                            grab,
+                            strip.clone(),
+                            preview,
+                            cx,
+                        )
+                    });
+                    let _ = drag_owner.update(cx, |this, cx| {
+                        this.begin_tab_drag(id, grab, width, window, cx);
+                        this.tab_preview = Some((id, pill.clone()));
+                    });
+                    pill
+                },
+            )
+            .child(tab_title(title));
+        let tab = if self.tab_drag.is_some() {
+            tab.child(div().size(TAB_CLOSE_SIZE).flex_none())
+        } else {
+            tab.child(workspace_action(
+                tab_close_glyph()
+                    .id("close-tab")
+                    .role(Role::Button)
+                    .aria_label("Close Tab")
+                    .invisible()
+                    .group_hover("launcher-tab", |button| button.visible())
+                    .map(|button| tab_button_states(button, active))
+                    .tooltip(tab_tooltip("Close Tab", close_bounds, cx))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                move |this, window, cx| {
+                    cx.stop_propagation();
+                    this.request_close_tab(id, window, cx);
+                },
+                cx,
+            ))
+        };
+        let entry = entry.clone();
+        let tab = workspace_action(
+            tab,
+            move |this, _, cx| this.select_tab(entry.clone(), cx),
+            cx,
+        );
+        let target = self.tab_visual_index(index);
+        let pitch = self.tab_pitch();
+        let tab = div().size_full().child(tab).with_spring(
+            ("tab-slide", id),
+            SpringAnimation::new(TAB_SPRING).to(target as f32),
+            move |tab, position| tab.relative().left(pitch * (position - index as f32)),
+        );
+        let landing = self.tab_landing.filter(|(landed, _)| *landed == id);
+        let tab = if let Some((_, offset)) = landing {
+            div()
+                .size_full()
+                .with_spring(
+                    ("tab-landing", id),
+                    SpringAnimation::new(TAB_SPRING).to(0.).from(1.),
+                    move |pill, remaining| {
+                        // Only the moving pill may paint beyond the scrollable strip.
+                        // Once it settles, restore normal clipping for scrolled tabs.
+                        if remaining == 0. {
+                            pill.child(tab)
+                        } else {
+                            pill.relative()
+                                .left(offset.x * remaining)
+                                .top(offset.y * remaining)
+                                .child(gpui::deferred(tab))
+                        }
+                    },
+                )
+                .into_any_element()
+        } else {
+            tab.into_any_element()
+        };
+        slot.when(
+            self.tab_preview
+                .as_ref()
+                .is_some_and(|(source, _)| *source == id),
+            |slot| slot.opacity(0.23),
+        )
+        .child(tab)
+    }
+
+    pub(super) fn session_body(&self, tab: &Tab, cx: Option<&Context<Self>>) -> AnyElement {
+        let Some(session) = self.pane_session(tab) else {
+            return div().into_any_element();
+        };
+        div()
+            .size_full()
+            .p_4()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_center()
+            .text_color(color("window.mutedText"))
+            .child(if session.game.is_none() {
+                format!("Starting {}…", session.name)
+            } else {
+                format!("Waiting for {}’s game window…", session.name)
+            })
+            .when_some(session.progress.as_ref(), |pane, progress| {
+                pane.child(progress.clone())
+            })
+            .when_some(
+                session
+                    .game
+                    .is_none()
+                    .then_some(&session.backend_id)
+                    .zip(cx),
+                |pane, (id, cx)| {
+                    let id = id.clone();
+                    let button = button_with_hover(
+                        format!("cancel-launch/{id}"),
+                        "Cancel Launch",
+                        true,
+                        Style::Control,
+                        true,
+                    );
+                    pane.child(button.on_click(cx.listener(move |workspace, _, _, _| {
+                        workspace.cancel_sheep_launch(&id);
+                    })))
+                },
+            )
+            .children(self.notice.as_ref().map(|notice| {
+                div()
+                    .text_color(color("window.warning"))
+                    .child(notice.clone())
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn library(&self, pane: u64, cx: &Context<Self>) -> Div {
+        let scroll = self
+            .library_scrolls
+            .borrow_mut()
+            .entry(pane)
+            .or_default()
+            .clone();
+        super::scrollbar::with_scrollbar(
+            "library-scrollbar",
+            &scroll,
+            self.library_contents(pane, Some(cx))
+                .overflow_y_scroll()
+                .track_scroll(&scroll),
+        )
+        .size_full()
+        .max_w(pane_units(LIBRARY_MAX_WIDTH))
+        .mx_auto()
+    }
+
+    pub(super) fn library_preview(&self, pane: u64, scale: f32) -> Div {
+        let scroll = ScrollHandle::new();
+        if let Some(source) = self.library_scrolls.borrow().get(&pane) {
+            scroll.set_offset(source.offset() * scale);
+        }
+        super::scrollbar::with_preview_scrollbar(
+            &scroll,
+            scale,
+            self.library_contents(pane, None)
+                .overflow_hidden()
+                .track_scroll(&scroll),
+        )
+        .size_full()
+        .max_w(pane_units(LIBRARY_MAX_WIDTH))
+        .mx_auto()
+    }
+
+    fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {
+        let ready = self.sheep_backend().is_some() && !self.busy;
+        let [width, height] = self.content_size();
+        let compact = self
+            .tabs
+            .layout(width, height)
+            .rect(&Tab::Library(pane))
+            .is_some_and(|rect| rect.width * width < 300.);
+        let action = |id, label, style| button_with_hover(id, label, ready, style, cx.is_some());
+        let new_group = action("new-group", "New Group…", Style::Control);
+        let import = action(
+            "import-modrinth-pack",
+            "Import Modrinth Pack…",
+            Style::Control,
+        );
+        let add = action("add-instance", "Add Instance…", Style::Primary);
+        let settings = button_with_hover(
+            "settings",
+            "Settings…",
+            self.workspace_store().is_some(),
+            Style::Control,
+            cx.is_some(),
+        );
+        let actions = if let Some(cx) = cx {
+            [
+                workspace_action(
+                    new_group
+                        .element
+                        .role(Role::Button)
+                        .aria_label(super::preferences::translate("New Group…"))
+                        .when(ready, |button| button.cursor_pointer())
+                        .focus_visible(|button| button.border_color(color("window.accent"))),
+                    |this, _, cx| {
+                        if this.sheep_backend().is_some()
+                            && !this.busy
+                            && this.dialog.is_none()
+                            && this.palette.is_none()
+                        {
+                            this.open_create_group(cx);
+                        }
+                    },
+                    cx,
+                ),
+                import.on_click(cx.listener(|this, _, _, cx| {
+                    this.choose_sheep_pack(cx);
+                })),
+                add.on_click(cx.listener(|this, _, _, cx| this.open_add(cx))),
+                settings.on_click(cx.listener(|this, _, _, cx| this.open_preferences(cx))),
+            ]
+        } else {
+            [
+                new_group.element,
+                import.visual(),
+                add.visual(),
+                settings.visual(),
+            ]
+        };
+        div()
+            .id("instance-picker")
+            .size_full()
+            .pr(pane_units(12.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .flex_none()
+                    .gap_2()
+                    .py_2()
+                    .child(section_title("Installed instances"))
+                    .child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .flex_wrap()
+                            .justify_end()
+                            .when(compact, |actions| actions.w_full().flex_col())
+                            .gap_2()
+                            .children(actions),
+                    ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(color("window.mutedText"))
+                    .child("Prism backend · Minecraft demo mode"),
+            )
+            .when_some(self.global_play_time.as_ref(), |library, duration| {
+                library.child(
+                    div()
+                        .text_xs()
+                        .text_color(color("window.mutedText"))
+                        .child(format!("Total play time · {duration}")),
+                )
+            })
+            .when_some(self.launcher_error.as_ref(), |list, error| {
+                list.child(error_box(error))
+            })
+            .when_some(self.notice.as_ref(), |list, notice| {
+                list.child(
+                    div()
+                        .text_sm()
+                        .text_color(color("window.warning"))
+                        .child(notice.clone()),
+                )
+            })
+            .when(
+                self.launcher_error.is_some() && self.sheep_backend().is_none(),
+                |list| {
+                    let retry = button_with_hover(
+                        "refresh-library",
+                        "Retry",
+                        !self.busy,
+                        Style::Control,
+                        cx.is_some(),
+                    );
+                    list.child(match cx {
+                        Some(cx) => {
+                            retry.on_click(cx.listener(|this, _, _, cx| this.open_library(cx)))
+                        }
+                        None => retry.visual(),
+                    })
+                },
+            )
+            .when(
+                self.launcher_error.is_none()
+                    && self.instances.is_empty()
+                    && self.groups.is_empty(),
+                |list| {
+                    list.child(div().text_sm().text_color(color("window.mutedText")).child(
+                        if self.sheep_backend().is_some() {
+                            "Use Add Instance to create a vanilla Minecraft instance."
+                        } else {
+                            "Connecting to the Sheep backend…"
+                        },
+                    ))
+                },
+            )
+            .children(self.library_groups(pane, ready, cx))
+    }
+
+    fn instance_tile(
+        &self,
+        instance: &Instance,
+        pane: u64,
+        ready: bool,
+        cx: Option<&Context<Self>>,
+    ) -> Stateful<Div> {
+        let id = instance.id.clone();
+        let tile_id = if self.tabs.has_split() {
+            format!("pane/{pane}/instance/{id}")
+        } else {
+            format!("instance/{id}")
+        };
+        let name = SharedString::from(instance.name.clone());
+        let status = self.session_for(&id).map(|session| {
+            if session.game.is_some() {
+                "Running"
+            } else {
+                "Starting…"
+            }
+        });
+        let anchor = Rc::new(Cell::new(Point::default()));
+        let keyboard_anchor = anchor.clone();
+        let selected = self.library_selection(pane) == Some(id.as_str());
+        let tile = div()
+            .when(cx.is_some(), |tile| {
+                tile.on_children_prepainted(move |bounds, _, _| {
+                    keyboard_anchor.set(bounds[0].bottom_left());
+                })
+            })
+            .id(tile_id.clone())
+            .w(pane_units(116.))
+            .h(pane_units(124.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(color("window.border"))
+            .bg(color("window.surface"))
+            .when(selected, |tile| {
+                tile.bg(color("window.selection"))
+                    .border_color(color("window.accent"))
+            })
+            .text_center()
+            .child(
+                library_icon(self.launcher.as_ref(), &instance.icon_key)
+                    .size(pane_units(48.))
+                    .flex_none(),
+            )
+            .child(div().w_full().text_sm().line_clamp(2).child(name.clone()))
+            .when_some(status, |tile, status| {
+                tile.child(
+                    div()
+                        .text_xs()
+                        .text_color(color("window.accentText"))
+                        .child(status),
+                )
+            });
+        let Some(cx) = cx else {
+            return tile.when(!ready, |tile| tile.opacity(0.52));
+        };
+        let details = instance
+            .version
+            .iter()
+            .chain(instance.group.iter())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let tile = tile
+            .role(Role::Button)
+            .accessibility_id(tile_id)
+            .aria_selected(selected)
+            .aria_label(name.clone())
+            .when_some(status, |tile, status| tile.aria_description(status))
+            .when(!self.game_overlay_open(), |tile| {
+                tile.tooltip(instance_tooltip(name.clone(), details, id.clone(), cx))
+            });
+        if !ready {
+            return tile.opacity(0.52);
+        }
+        let menu_id = id.clone();
+        let keyboard_id = id.clone();
+        let keyboard_anchor = anchor.clone();
+        let a11y_id = id.clone();
+        let workspace = cx.weak_entity();
+        groups::draggable_tile(tile, instance)
+            .focusable()
+            .tab_stop(true)
+            .aria_keyshortcuts("Shift+F10")
+            .cursor_pointer()
+            .when(!selected, |tile| {
+                tile.hover(|tile| tile.bg(color("window.hover")))
+            })
+            .active(|tile| tile.bg(color("window.selection")))
+            .focus_visible(|tile| tile.border_color(color("window.accent")))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if matches!(
+                    event,
+                    ClickEvent::Mouse(mouse)
+                        if mouse.down.modifiers.control || mouse.up.modifiers.control
+                ) {
+                    this.show_instance_menu(pane, &id, event.position(), window, cx);
+                } else if event.is_keyboard() || event.click_count() == 2 {
+                    this.activate_instance(pane, &id, window, cx);
+                } else {
+                    this.select_library_instance(pane, &id, cx);
+                }
+            }))
+            .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if event.is_right_click() {
+                    this.show_instance_menu(pane, &menu_id, event.position(), window, cx);
+                }
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if !event.is_held
+                    && key.key == "f10"
+                    && key.modifiers.shift
+                    && !key.modifiers.control
+                    && !key.modifiers.alt
+                    && !key.modifiers.platform
+                {
+                    this.show_instance_menu(pane, &keyboard_id, keyboard_anchor.get(), window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_a11y_action(AccessibleAction::Click, {
+                let workspace = workspace.clone();
+                let id = a11y_id.clone();
+                move |_, window, cx| {
+                    let _ = workspace
+                        .update(cx, |this, cx| this.activate_instance(pane, &id, window, cx));
+                }
+            })
+            .on_a11y_action(AccessibleAction::ShowContextMenu, move |_, window, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.show_instance_menu(pane, &a11y_id, anchor.get(), window, cx);
+                });
+            })
+    }
+
+    fn activate_instance(&mut self, pane: u64, id: &str, window: &Window, cx: &mut Context<Self>) {
+        if self.select_library_instance(pane, id, cx) {
+            self.launch(id, window.viewport_size(), cx);
+        }
+    }
+
+    fn show_sheep_instance_menu(
+        &self,
+        id: String,
+        window: &Window,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+        actions: &[super::instance_actions::InstanceAction],
+    ) {
+        let Some(instance) = self.instances.iter().find(|instance| instance.id == id) else {
+            return;
+        };
+        let actions: Vec<_> = actions
+            .iter()
+            .copied()
+            .filter(|action| self.instance_action_enabled(instance, *action))
+            .collect();
+        let items: Vec<_> = actions
+            .iter()
+            .map(|action| (self.instance_action_label(&id, *action), true))
+            .collect();
+        let Some(selection) = macos::show_context_menu(window, at, &items) else {
+            return;
+        };
+        cx.spawn_in(window, async move |workspace, cx| {
+            if let Ok(item) = selection.recv().await
+                && let Some(action) = actions.get(item)
+            {
+                let _ = cx.update(|window, app| {
+                    workspace.update(app, |workspace, cx| {
+                        workspace.run_instance_action(&id, *action, window, cx)
+                    })
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn show_instance_menu(
+        &mut self,
+        pane: u64,
+        id: &str,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || self.dialog.is_some() || self.palette.is_some() {
+            return;
+        }
+        let id = id.to_owned();
+        if !self.select_library_instance(pane, &id, cx) {
+            return;
+        }
+        use super::instance_actions::InstanceAction::*;
+        self.show_sheep_instance_menu(
+            id,
+            window,
+            at,
+            cx,
+            &[
+                Launch,
+                Stop,
+                Edit,
+                Content,
+                Notes,
+                Logs,
+                Memory,
+                ChangeIcon,
+                Rename,
+                ChangeGroup,
+                Copy,
+                InstanceFolder,
+                MinecraftFolder,
+                ModsFolder,
+                ConfigFolder,
+                Worlds,
+                Screenshots,
+                Delete,
+            ],
+        );
+    }
+
+    fn instance_icon_strip(
+        &self,
+        instance: &Instance,
+        enabled: bool,
+        scroll: &ScrollHandle,
+        cx: &Context<Self>,
+    ) -> Div {
+        let choices = instance_icon_choices();
+        let count = choices.len();
+        if scroll.bounds().size.width == px(0.0)
+            && let Some(index) = choices
+                .iter()
+                .position(|(key, _)| key == &instance.icon_key)
+        {
+            scroll.scroll_to_item(index);
+        }
+        let tiles = choices
+            .into_iter()
+            .enumerate()
+            .map(|(index, (icon_key, label))| {
+                let selected = instance.icon_key == icon_key;
+                let active = enabled && !selected;
+                let id = instance.id.clone();
+                let gradient_start = [0x23364a, 0x263348, 0x24453f, 0x34334e, 0x4a3149][index % 5];
+                let tile = div()
+                    .id(format!("general-icon/{icon_key}"))
+                    .role(Role::Button)
+                    .aria_label(if selected {
+                        format!("{label}, selected")
+                    } else {
+                        label.clone()
+                    })
+                    .aria_selected(selected)
+                    .w(px(100.0))
+                    .rounded(px(14.0))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .items_center()
+                    .child(
+                        div()
+                            .h(px(60.0))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(14.0))
+                            .border_2()
+                            .border_color(color(if selected {
+                                "controls.link"
+                            } else {
+                                "controls.divider"
+                            }))
+                            .bg(gpui::linear_gradient(
+                                130.0,
+                                gpui::linear_color_stop(gpui::rgb(gradient_start), 0.0),
+                                gpui::linear_color_stop(color("controls.iconTile"), 1.0),
+                            ))
+                            .child(library_icon(self.launcher.as_ref(), &icon_key).size(px(35.0))),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_center()
+                            .truncate()
+                            .text_size(px(11.0))
+                            .text_color(if selected {
+                                color("window.text")
+                            } else {
+                                color("controls.subdued")
+                            })
+                            .child(label),
+                    );
+                let keyboard_scroll = scroll.clone();
+                general_click(tile, enabled, cx, move |this, _, cx| {
+                    if active && !this.busy && this.session_for(&id).is_none() {
+                        let id = id.clone();
+                        let icon_key = icon_key.clone();
+                        this.mutate_sheep(
+                            "instances.icon",
+                            serde_json::json!({"instanceId": id, "icon": icon_key}),
+                            false,
+                            cx,
+                        );
+                    }
+                })
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    if !enabled || event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    match event.keystroke.key.as_str() {
+                        "left" if index > 0 => {
+                            keyboard_scroll.scroll_to_item(index - 1);
+                            window.focus_prev(cx);
+                        }
+                        "right" if index + 1 < count => {
+                            keyboard_scroll.scroll_to_item(index + 1);
+                            window.focus_next(cx);
+                        }
+                        _ => return,
+                    }
+                    window.refresh();
+                    cx.stop_propagation();
+                })
+            });
+        general_group()
+            .child(
+                div()
+                    .id("general-instance-icon-strip")
+                    .w_full()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .track_scroll(scroll)
+                    .flex()
+                    .items_start()
+                    .gap(px(8.0))
+                    .px_3()
+                    .pt_3()
+                    .pb_2()
+                    .children(tiles),
+            )
+            .child(general_icon_scroll(scroll, cx))
+    }
+
+    pub(super) fn dialog(&self, dialog: &Dialog, cx: &Context<Self>) -> AnyElement {
+        let ready = !self.busy;
+        let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
+            Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
+            Dialog::Add { creation, version, .. } => (
+                "New Instance", self.creation_body(cx).into_any_element(),
+                Some(("Create Instance", ready && creation.ready(version.as_deref(),cx), false)),
+            ),
+            Dialog::Icon { instance, scroll } => (
+                "Change Icon", self.instance_icon_strip(instance, ready, scroll, cx).into_any_element(), None),
+            Dialog::Edit { instance, minimum, maximum, override_memory } => {
+                (
+                    "Java Memory",
+                    form()
+                        .child(section_title(instance.name.clone()))
+                        .child(
+                            toggle("override-memory", "Override Java memory", *override_memory, ready)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(Dialog::Edit { override_memory, .. }) = &mut this.dialog {
+                                        *override_memory = !*override_memory;
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .when(*override_memory, |form| form.child(
+                            div().flex().gap_3()
+                                .child(field("Minimum (MiB)", minimum.clone()))
+                                .child(field("Maximum (MiB)", maximum.clone())),
+                        ))
+                        .into_any_element(),
+                    Some(("Save Memory", ready, false)),
+                )
+            }
+            Dialog::Name { action, value, .. } => (
+                action.title(),
+                form().child(field("Name", value.clone())).into_any_element(),
+                Some((match action {
+                    NameAction::Rename => "Rename",
+                    NameAction::Copy => "Copy Instance",
+                }, ready, false)),
+            ),
+            Dialog::Remove { name, .. } => (
+                "Remove Instance",
+                form()
+                    .child(format!("Move “{name}” and its worlds, mods, and settings to the system Trash?"))
+                    .into_any_element(),
+                Some(("Move to Trash", ready, true)),
+            ),
+            Dialog::CreateGroup { name } => (
+                "Create Group",
+                form().child(field("Group name", name.clone())).into_any_element(),
+                Some(("Create Group", ready, false)),
+            ),
+            Dialog::RenameGroup { name, .. } => (
+                "Rename Group",
+                form().child(field("Group name", name.clone())).into_any_element(),
+                Some(("Rename Group", ready, false)),
+            ),
+            Dialog::ChangeGroup { choice, name, .. } => (
+                "Change Group",
+                form()
+                    .child(
+                        div()
+                            .id("group-choices")
+                            .max_h(px(168.0))
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .border_1()
+                            .border_color(color("window.border"))
+                            .rounded(px(5.0))
+                            .child(group_choice(
+                                "ungrouped-choice", super::preferences::translate("Ungrouped"),
+                                GroupChoice::Ungrouped, choice, ready, cx,
+                            ))
+                            .children(self.groups.keys().map(|group| {
+                                group_choice(
+                                    format!("group-choice/{group}"), group.clone().into(),
+                                    GroupChoice::Existing(group.clone()), choice, ready, cx,
+                                )
+                            })),
+                    )
+                    .child(group_choice(
+                        "new-group-choice", super::preferences::translate("New Group…"),
+                        GroupChoice::New, choice, ready, cx,
+                    ))
+                    .when(*choice == GroupChoice::New, |form| {
+                        form.child(field("Group name", name.clone()))
+                    })
+                    .into_any_element(),
+                Some((match choice {
+                    GroupChoice::Ungrouped => "Ungroup Instance",
+                    GroupChoice::Existing(_) => "Move Instance",
+                    GroupChoice::New => "Create Group and Move",
+                }, ready, false)),
+            ),
+            Dialog::RemoveGroup { name } => (
+                "Remove Group",
+                form()
+                    .child(format!("Remove the group “{name}”?"))
+                    .child(super::preferences::translate("Instances in this group will move to Ungrouped and keep their worlds, mods, and settings."))
+                    .into_any_element(),
+                Some(("Remove Group", ready, true)),
+            ),
+        };
+
+        let body = div()
+            .id("dialog-body")
+            .flex_1()
+            .min_h_0()
+            .px_4()
+            .py_3()
+            .overflow_y_scroll()
+            .child(body)
+            .when_some(self.dialog_error.as_ref(), |body, error| {
+                body.child(error_box(error))
+            });
+        let body = if let Dialog::Add { creation, .. } = dialog {
+            with_scrollbar(
+                "creation-dialog-scrollbar",
+                &creation.body_scroll,
+                body.track_scroll(&creation.body_scroll),
+            )
+            .into_any_element()
+        } else {
+            body.into_any_element()
+        };
+
+        div()
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_4()
+            .bg(color("window.modalBackdrop"))
+            .occlude()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .max_h_full()
+                    .w_full()
+                    .when(matches!(dialog, Dialog::Add { .. }), |card| {
+                        card.h(px(610.))
+                    })
+                    .max_w(px(if matches!(dialog, Dialog::Add { .. }) {
+                        780.
+                    } else {
+                        480.
+                    }))
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(color("window.border"))
+                    .bg(color("window.surface"))
+                    .when(theme::shadows(), |dialog| dialog.shadow_lg())
+                    .child(
+                        div()
+                            .flex_none()
+                            .px_4()
+                            .py_3()
+                            .border_b_1()
+                            .border_color(color("window.border"))
+                            .child(section_title(title)),
+                    )
+                    .child(body)
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .px_4()
+                            .py_3()
+                            .border_t_1()
+                            .border_color(color("window.border"))
+                            .when(!ready, |footer| {
+                                footer.child(
+                                    div()
+                                        .mr_auto()
+                                        .text_color(color("window.mutedText"))
+                                        .child(super::preferences::translate("Working…")),
+                                )
+                            })
+                            .child(
+                                control(
+                                    "close-dialog",
+                                    if confirm.is_some() { "Cancel" } else { "Done" },
+                                    ready,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))),
+                            )
+                            .when_some(confirm, |footer, (label, enabled, danger)| {
+                                footer.child(
+                                    button(
+                                        "confirm-dialog",
+                                        label,
+                                        enabled,
+                                        if danger {
+                                            Style::Danger
+                                        } else {
+                                            Style::Primary
+                                        },
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| this.submit_dialog(cx))),
+                                )
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn add_version_control(
+        &self,
+        filtered: Vec<usize>,
+        loading: bool,
+        scroll: &UniformListScrollHandle,
+        cx: &Context<Self>,
+    ) -> Div {
+        let count = filtered.len();
+        let can_refresh = !self.busy && !loading;
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(section_title(super::preferences::translate(
+                        "Minecraft version",
+                    )))
+                    .child(
+                        control(
+                            "refresh-minecraft-versions",
+                            if loading { "Refreshing…" } else { "Refresh" },
+                            can_refresh,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.load_instance_versions(true, cx);
+                        })),
+                    ),
+            )
+            .when(count == 0, |section| {
+                section.child(
+                    div()
+                        .p_3()
+                        .rounded(px(5.0))
+                        .border_1()
+                        .border_color(color("window.border"))
+                        .text_color(color("window.mutedText"))
+                        .child(super::preferences::translate(if loading {
+                            "Loading Minecraft versions…"
+                        } else {
+                            "No versions match the selected filters."
+                        })),
+                )
+            })
+            .when(count > 0, |section| {
+                section.child(version_list::table(
+                    count,
+                    px(224.0),
+                    Some(scroll),
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        let Some(Dialog::Add {
+                            versions, version, ..
+                        }) = this.dialog.as_ref()
+                        else {
+                            return Vec::new();
+                        };
+                        range
+                            .filter_map(|index| versions.get(*filtered.get(index)?))
+                            .map(|release| {
+                                version_list::row(
+                                    release,
+                                    version.as_ref() == Some(&release.version),
+                                    !this.busy,
+                                    cx,
+                                    |this, _, cx, selected| {
+                                        if let Some(Dialog::Add { version, .. }) = &mut this.dialog
+                                        {
+                                            *version = Some(selected.to_owned());
+                                            this.update_creation_name(cx);
+                                            this.dialog_error = None;
+                                            cx.notify();
+                                        }
+                                    },
+                                )
+                            })
+                            .collect()
+                    }),
+                ))
+            })
+    }
+
+    fn add_group_control(
+        &self,
+        group: Option<&str>,
+        ready: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let label: SharedString = match group {
+            None => super::preferences::translate("Automatic"),
+            Some("") => super::preferences::translate("Ungrouped"),
+            Some(name) => name.to_owned().into(),
+        };
+        let button = div()
+            .id("add-instance-group")
+            .role(Role::Button)
+            .aria_label(super::preferences::translate("Group"))
+            .aria_description(label.clone())
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .min_h(px(30.0))
+            .px_2()
+            .border_1()
+            .border_color(color("window.border"))
+            .rounded(px(5.0))
+            .bg(color("window.control"))
+            .child(div().min_w_0().truncate().child(label))
+            .child(glyph("chevron-down", color("window.mutedText").into()).size(px(12.)));
+        if !ready {
+            return button.opacity(0.52);
+        }
+        let workspace = cx.weak_entity();
+        button
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .hover(|row| row.bg(color("window.hover")))
+            .focus_visible(|row| row.border_color(color("window.accent")))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                this.show_add_group_menu(event.position(), window, cx);
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    this.show_add_group_menu(window.mouse_position(), window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, app| {
+                let _ = workspace.update(app, |this, cx| {
+                    this.show_add_group_menu(window.mouse_position(), window, cx);
+                });
+            })
+    }
+
+    fn show_add_group_menu(&self, at: Point<Pixels>, window: &Window, cx: &Context<Self>) {
+        let Some(Dialog::Add {
+            name, from_group, ..
+        }) = &self.dialog
+        else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let mut choices = Vec::new();
+        if !from_group {
+            choices.push((None, super::preferences::translate("Automatic")));
+        }
+        choices.push((
+            Some(String::new()),
+            super::preferences::translate("Ungrouped"),
+        ));
+        choices.extend(
+            self.groups
+                .keys()
+                .map(|name| (Some(name.clone()), name.clone().into())),
+        );
+        let new_group_index = choices.len();
+        choices.push((None, "New Group…".into()));
+        let items: Vec<_> = choices
+            .iter()
+            .map(|(_, label)| (label.as_ref(), true))
+            .collect();
+        let Some(selection) = macos::show_context_menu(window, at, &items) else {
+            return;
+        };
+        let name = name.clone();
+        cx.spawn(async move |workspace, cx| {
+            if let Ok(index) = selection.recv().await
+                && let Some((selected, _)) = choices.get(index)
+            {
+                let _ = workspace.update(cx, |this, cx| {
+                    if !this.busy
+                        && let Some(Dialog::Add {
+                            name: current_name,
+                            creation,
+                            group,
+                            ..
+                        }) = &mut this.dialog
+                        && *current_name == name
+                    {
+                        creation.editing_group = index == new_group_index;
+                        if !creation.editing_group {
+                            *group = selected.clone();
+                        }
+                        this.dialog_error = None;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+struct TabDrag {
+    id: u64,
+    title: SharedString,
+}
+
+fn tab_pill(active: bool) -> Div {
+    div()
+        .h(px(tab_motion::PILL_HEIGHT))
+        .flex()
+        .items_center()
+        .gap_1()
+        .pl_3()
+        .pr_1()
+        .rounded(px(number("tabs.borderRadius")))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .when(active, |pill| {
+            pill.bg(color("tabs.activeBackground"))
+                .border_color(color("tabs.activeBorder"))
+        })
+        .text_color(color(if active {
+            "tabs.activeText"
+        } else {
+            "tabs.inactiveText"
+        }))
+        .text_size(px(number("typography.tabSize")))
+}
+
+fn tab_title(title: SharedString) -> Div {
+    div().flex_1().min_w_0().truncate().child(title)
+}
+
+const TAB_CLOSE_SIZE: Pixels = px(22.);
+
+fn tab_close_glyph() -> Div {
+    div()
+        .size(TAB_CLOSE_SIZE)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .text_color(color("tabs.inactiveText"))
+        .child(inherited_glyph("close-tab").size(px(14.)))
+}
+
+const TAB_BAR_BUTTON_SIZE: Pixels = px(28.);
+
+fn tab_button_states(button: Stateful<Div>, on_selected_tab: bool) -> Stateful<Div> {
+    let highlight = |key| {
+        let mut fill = gpui::Hsla::from(color(key));
+        if on_selected_tab {
+            // Match the change in lightness against the pill instead of the strip.
+            let delta = fill.l - gpui::Hsla::from(color("tabs.background")).l;
+            fill.l = (gpui::Hsla::from(color("tabs.activeBackground")).l + delta).clamp(0., 1.);
+        }
+        fill
+    };
+    button
+        .hover(|style| {
+            style
+                .bg(highlight("tabs.hoverBackground"))
+                .text_color(color("tabs.activeText"))
+        })
+        .active(|style| style.bg(highlight("window.control")))
+}
+
+fn tab_bar_button(id: &'static str, label: &'static str, glyph: impl IntoElement) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .accessibility_id(id)
+        .aria_label(label)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(TAB_BAR_BUTTON_SIZE)
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_color(color("window.mutedText"))
+        .map(|button| tab_button_states(button, false))
+        .focus_visible(|button| button.border_color(color("window.accent")))
+        .child(glyph)
+}
+
+fn workspace_action(
+    element: Stateful<Div>,
+    activate: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Clone + 'static,
+    cx: &Context<Workspace>,
+) -> Stateful<Div> {
+    let click = activate.clone();
+    let workspace = cx.entity().downgrade();
+    element
+        .focusable()
+        .tab_stop(true)
+        .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)))
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+            let _ = workspace.update(cx, |this, cx| activate(this, window, cx));
+        })
+}
+
+fn group_choice(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    choice: GroupChoice,
+    current: &GroupChoice,
+    enabled: bool,
+    cx: &Context<Workspace>,
+) -> Stateful<Div> {
+    let selected = &choice == current;
+    let row = div()
+        .id(id)
+        .role(Role::RadioButton)
+        .aria_label(label.clone())
+        .aria_toggled(if selected {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .rounded(px(5.0))
+        .bg(color(if selected {
+            "window.selection"
+        } else {
+            "window.surface"
+        }))
+        .child(div().size(px(14.0)).flex_none().when(selected, |mark| {
+            mark.child(glyph("check", color("window.accent").into()).size_full())
+        }))
+        .child(div().min_w_0().truncate().child(label));
+    if !enabled {
+        return row.opacity(0.52);
+    }
+    let keyboard_choice = choice.clone();
+    workspace_action(
+        row.cursor_pointer()
+            .hover(|row| row.bg(color("window.hover")))
+            .focus_visible(|row| row.border_color(color("window.accent")))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "space" | "enter") {
+                    this.select_group_choice(keyboard_choice.clone(), cx);
+                    cx.stop_propagation();
+                }
+            })),
+        move |this, _, cx| this.select_group_choice(choice.clone(), cx),
+        cx,
+    )
+}
+
+fn general_icon_scroll(scroll: &ScrollHandle, cx: &Context<Workspace>) -> Div {
+    let paint_scroll = scroll.clone();
+    let indicator = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let max = f32::from(paint_scroll.max_offset().x);
+            let viewport = f32::from(paint_scroll.bounds().size.width);
+            let width = f32::from(bounds.size.width);
+            if max <= 0.0 || viewport <= 0.0 || width <= 0.0 {
+                return;
+            }
+            let thumb = (width * viewport / (viewport + max)).clamp(width.min(22.0), width);
+            let fraction = (-f32::from(paint_scroll.offset().x) / max).clamp(0.0, 1.0);
+            window.paint_quad(gpui::fill(bounds, color("controls.field")).corner_radii(px(2.5)));
+            let bounds = gpui::Bounds::new(
+                point(
+                    bounds.origin.x + px((width - thumb) * fraction),
+                    bounds.origin.y,
+                ),
+                gpui::size(px(thumb), bounds.size.height),
+            );
+            window.paint_quad(
+                gpui::fill(bounds, color("controls.scrollbarThumb")).corner_radii(px(2.5)),
+            );
+        },
+    )
+    .flex_1()
+    .h(px(5.0));
+    let arrow = |id, icon_key: &'static str, label, direction| {
+        let scroll = scroll.clone();
+        workspace_action(
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .flex_none()
+                .w(px(24.0))
+                .h(px(18.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .hover(|button| button.bg(color("controls.field")))
+                .child(glyph(icon_key, color("controls.subdued").into()).size(px(12.))),
+            move |_, window, _| {
+                let start = scroll.offset();
+                let step = (scroll.bounds().size.width - px(72.0)).max(px(108.0));
+                let next = (start.x + step * direction).clamp(-scroll.max_offset().x, px(0.0));
+                scroll.set_offset(point(next, start.y));
+                window.refresh();
+            },
+            cx,
+        )
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .pb_2()
+        .child(arrow(
+            "instances-icons-left",
+            "chevron-left",
+            "Scroll instance icons left",
+            1.0_f32,
+        ))
+        .child(indicator)
+        .child(arrow(
+            "instances-icons-right",
+            "chevron-right",
+            "Scroll instance icons right",
+            -1.0_f32,
+        ))
+}
+
+fn general_group() -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .rounded(px(12.0))
+        .bg(color("controls.card"))
+}
+
+fn general_click(
+    element: Stateful<Div>,
+    enabled: bool,
+    cx: &Context<Workspace>,
+    activate: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Clone + 'static,
+) -> Stateful<Div> {
+    if enabled {
+        workspace_action(
+            element
+                .cursor_pointer()
+                .hover(|element| element.bg(color("controls.fieldHover")))
+                .focus_visible(|element| element.border_color(color("controls.link"))),
+            activate,
+            cx,
+        )
+    } else {
+        element
+    }
+}
+
+fn section_title(label: impl Into<SharedString>) -> Div {
+    div()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(pane_units(14.))
+        .child(label.into())
+}
+
+fn form() -> Div {
+    div().flex().flex_col().gap_3()
+}
+
+fn field(label: &'static str, element: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(super::preferences::translate(label)),
+        )
+        .child(element)
+}
+
+fn separator() -> Div {
+    div()
+        .w_full()
+        .flex_none()
+        .h(px(1.0))
+        .my_1()
+        .bg(color("window.border"))
+}
+
+fn error_box(error: &str) -> Div {
+    div()
+        .mx_2()
+        .my_2()
+        .p_2()
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(color("controls.dangerBorder"))
+        .bg(color("controls.deletionBackground"))
+        .text_color(color("window.danger"))
+        .child(error.to_owned())
+}
+
+struct Button {
+    element: Stateful<Div>,
+    enabled: bool,
+}
+
+impl Button {
+    fn new(element: Stateful<Div>, enabled: bool) -> Self {
+        Self { element, enabled }
+    }
+
+    fn on_click(
+        self,
+        listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        if self.enabled {
+            self.element.cursor_pointer().on_click(listener)
+        } else {
+            self.element.opacity(0.52)
+        }
+    }
+
+    fn visual(self) -> Stateful<Div> {
+        self.element
+            .when(!self.enabled, |button| button.opacity(0.52))
+    }
+}
+
+fn toggle(id: &'static str, label: &'static str, checked: bool, enabled: bool) -> Button {
+    let element = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_none()
+                .size(px(15.0))
+                .rounded(px(3.0))
+                .border_1()
+                .border_color(color(if checked {
+                    "window.accent"
+                } else {
+                    "window.border"
+                }))
+                .bg(color(if checked {
+                    "window.accent"
+                } else {
+                    "window.surface"
+                }))
+                .when(checked, |toggle| {
+                    toggle.child(glyph("check", color("window.surface").into()).size(px(12.)))
+                }),
+        )
+        .child(super::preferences::translate(label));
+    Button::new(element, enabled)
+}
+
+#[derive(Clone, Copy)]
+enum Style {
+    Control,
+    Primary,
+    Danger,
+}
+
+fn control(id: impl Into<ElementId>, label: &'static str, enabled: bool) -> Button {
+    button(id, label, enabled, Style::Control)
+}
+
+fn button(id: impl Into<ElementId>, label: &'static str, enabled: bool, style: Style) -> Button {
+    button_with_hover(id, label, enabled, style, true)
+}
+
+fn button_with_hover(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    style: Style,
+    interactive: bool,
+) -> Button {
+    let (fill, text, border, hover) = match style {
+        Style::Control => (
+            color("window.control"),
+            color("window.text"),
+            color("window.border"),
+            color("controls.controlHover"),
+        ),
+        Style::Primary => (
+            color("window.accent"),
+            color("controls.primaryText"),
+            color("window.accent"),
+            color("controls.primaryHover"),
+        ),
+        Style::Danger => (
+            color("controls.dangerButton"),
+            color("window.danger"),
+            color("controls.dangerBorder"),
+            color("controls.dangerHover"),
+        ),
+    };
+    let element = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(pane_units(30.))
+        .px_2()
+        .rounded_full()
+        .border_1()
+        .border_color(border)
+        .bg(fill)
+        .text_color(text)
+        .when(matches!(style, Style::Control), |b| {
+            b.when_some(super::theme::role_color("ButtonText"), |b, color| {
+                b.text_color(color)
+            })
+        })
+        .when(!matches!(style, Style::Control), |button| {
+            button.font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(enabled && interactive, |button| {
+            button.hover(move |button| button.bg(hover))
+        })
+        .child(super::preferences::translate(label));
+    Button::new(element, enabled)
+}

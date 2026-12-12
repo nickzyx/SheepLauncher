@@ -1,0 +1,347 @@
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, FontWeight, Pixels, Point, Render, Role, Stateful,
+    Window, div, prelude::*,
+};
+
+use super::{pane_units, workspace_action};
+use crate::{
+    client::Instance,
+    icons::glyph,
+    macos,
+    workspace::{Workspace, preferences::translate, theme::color},
+};
+
+#[derive(Clone)]
+struct InstanceDrag {
+    id: String,
+    name: String,
+}
+
+impl Render for InstanceDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .rounded_md()
+            .border_1()
+            .border_color(color("window.accent"))
+            .bg(color("window.surface"))
+            .text_color(color("window.text"))
+            .px_3()
+            .py_1()
+            .child(self.name.clone())
+    }
+}
+
+pub(super) fn draggable_tile(tile: Stateful<Div>, instance: &Instance) -> Stateful<Div> {
+    tile.on_drag(
+        InstanceDrag {
+            id: instance.id.clone(),
+            name: instance.name.clone(),
+        },
+        |drag, _, _, cx| cx.new(|_| drag.clone()),
+    )
+}
+
+impl Workspace {
+    pub(super) fn library_groups(
+        &self,
+        pane: u64,
+        ready: bool,
+        cx: Option<&Context<Self>>,
+    ) -> Vec<AnyElement> {
+        let mut sections: BTreeMap<&str, Vec<&Instance>> = self
+            .groups
+            .keys()
+            .map(|name| (name.as_str(), Vec::new()))
+            .collect();
+        // instances() already applies the user's instance sort order.
+        for instance in &self.instances {
+            sections
+                .entry(instance.group.as_deref().unwrap_or(""))
+                .or_default()
+                .push(instance);
+        }
+        if sections.keys().all(|name| name.is_empty()) {
+            return sections
+                .remove("")
+                .map(|instances| {
+                    self.instance_grid(&instances, pane, ready, cx)
+                        .into_any_element()
+                })
+                .into_iter()
+                .collect();
+        }
+
+        // Keep an Ungrouped drop target even when all instances have a group.
+        sections.entry("").or_default();
+        let mut sections: Vec<_> = sections.into_iter().collect();
+        sections.sort_by_cached_key(|(name, _)| name.to_lowercase());
+        sections
+            .into_iter()
+            .map(|(name, instances)| {
+                self.library_group(name, &instances, pane, ready, cx)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    fn instance_grid(
+        &self,
+        instances: &[&Instance],
+        pane: u64,
+        ready: bool,
+        cx: Option<&Context<Self>>,
+    ) -> Div {
+        div().flex().flex_none().flex_wrap().gap_2().children(
+            instances
+                .iter()
+                .map(|instance| self.instance_tile(instance, pane, ready, cx)),
+        )
+    }
+
+    fn library_group(
+        &self,
+        name: &str,
+        instances: &[&Instance],
+        pane: u64,
+        ready: bool,
+        cx: Option<&Context<Self>>,
+    ) -> Stateful<Div> {
+        let title = if name.is_empty() {
+            translate("Ungrouped")
+        } else {
+            name.to_owned().into()
+        };
+        let collapsed = if name.is_empty() {
+            self.ungrouped_collapsed
+        } else {
+            self.groups.get(name).copied().unwrap_or(false)
+        };
+        let header = div()
+            .id("disclosure")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .h(pane_units(32.))
+            .rounded_md()
+            .child(
+                glyph(
+                    if collapsed {
+                        "chevron-right"
+                    } else {
+                        "chevron-down"
+                    },
+                    color("window.mutedText").into(),
+                )
+                .size(pane_units(10.)),
+            )
+            .when(!name.is_empty(), |row| {
+                row.child(
+                    glyph("viewfolder", color("window.mutedText").into()).size(pane_units(17.)),
+                )
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title.clone()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(color("window.mutedText"))
+                    .child(instances.len().to_string()),
+            );
+        let menu_anchor = Rc::new(Cell::new(Point::default()));
+        let anchor = menu_anchor.clone();
+        let menu = div()
+            .when(cx.is_some(), |menu| {
+                menu.on_children_prepainted(move |bounds, _, _| {
+                    if let Some(label) = bounds.first() {
+                        anchor.set(label.bottom_left());
+                    }
+                })
+            })
+            .id("group-menu")
+            .size(pane_units(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .child(glyph("more", color("window.mutedText").into()).size(pane_units(14.)));
+        let (header, menu) = if let Some(cx) = cx {
+            let toggle_name = name.to_owned();
+            let menu_name = name.to_owned();
+            let header = workspace_action(
+                header
+                    .role(Role::Button)
+                    .accessibility_id(format!("pane/{pane}/group/{name}"))
+                    .aria_label(title.clone())
+                    .aria_expanded(!collapsed)
+                    .focus_visible(|row| row.bg(color("window.selection")))
+                    .when(ready, |row| {
+                        row.cursor_pointer().hover(|s| s.bg(color("window.hover")))
+                    }),
+                move |this, _, cx| this.toggle_group(&toggle_name, cx),
+                cx,
+            )
+            .on_aux_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
+                if click.is_right_click() {
+                    this.group_menu(&menu_name, click.position(), window, cx);
+                }
+            }));
+            let menu_name = name.to_owned();
+            let menu = workspace_action(
+                menu.role(Role::Button)
+                    .aria_label(format!("Options for {title}"))
+                    .focus_visible(|button| button.bg(color("window.selection")))
+                    .when(ready, |button| {
+                        button
+                            .cursor_pointer()
+                            .hover(|s| s.bg(color("window.hover")))
+                    }),
+                move |this, window, cx| this.group_menu(&menu_name, menu_anchor.get(), window, cx),
+                cx,
+            );
+            (header, menu)
+        } else {
+            (header, menu)
+        };
+        let drop_name = name.to_owned();
+        div()
+            .id(format!("group-section/{name}"))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_1()
+            .rounded_md()
+            .border_color(gpui::transparent_black())
+            .when_some(cx.filter(|_| ready), |section, cx| {
+                section
+                    .drag_over::<InstanceDrag>(|style, _, _, _| {
+                        style
+                            .border_color(color("window.accent"))
+                            .bg(color("window.hover"))
+                    })
+                    .on_drop(cx.listener(move |this, drag: &InstanceDrag, _, cx| {
+                        this.move_to_group(&drag.id, &drop_name, cx);
+                    }))
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .bg(color("window.surface"))
+                    .rounded_md()
+                    .child(header)
+                    .child(menu),
+            )
+            .when(!collapsed && !instances.is_empty(), |section| {
+                section.child(self.instance_grid(instances, pane, ready, cx))
+            })
+    }
+
+    fn toggle_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.busy || self.dialog.is_some() || self.palette.is_some() {
+            return;
+        }
+        if name.is_empty() {
+            self.ungrouped_collapsed = !self.ungrouped_collapsed;
+            cx.notify();
+        } else {
+            let collapsed = !self.groups.get(name).copied().unwrap_or(false);
+            self.groups.insert(name.to_owned(), collapsed);
+        }
+        let mut collapsed: Vec<_> = self
+            .groups
+            .iter()
+            .filter(|(_, value)| **value)
+            .map(|(name, _)| name.clone())
+            .collect();
+        if self.ungrouped_collapsed {
+            collapsed.push(String::new());
+        }
+        self.settings.collapsed_groups = collapsed.iter().cloned().collect();
+        if let Some(preferences) = self.workspace_store()
+            && let Err(error) = preferences.save_collapsed_groups(&collapsed)
+        {
+            self.report_error(error.to_string(), cx);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn move_to_group(
+        &mut self,
+        id: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialog.is_some() || self.palette.is_some() {
+            return;
+        }
+        let Some(instance) = self.instances.iter().find(|instance| instance.id == id) else {
+            return;
+        };
+        if instance.group.as_deref().unwrap_or("") == name {
+            return;
+        }
+        if self.session_for(id).is_some() || instance.locked {
+            self.report_error(
+                "Stop and unlock this instance before changing its group.".into(),
+                cx,
+            );
+            return;
+        }
+        self.assign_sheep_group(id, name, cx);
+    }
+
+    fn group_menu(
+        &mut self,
+        name: &str,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || self.palette.is_some() || self.dialog.is_some() {
+            return;
+        }
+        let add = translate("Add Instance…");
+        let rename = translate("Rename Group…");
+        let remove = translate("Remove Group…");
+        let mut items = vec![(add.as_ref(), true)];
+        if !name.is_empty() {
+            items.push((rename.as_ref(), true));
+            items.push((remove.as_ref(), true));
+        }
+        let Some(reply) = macos::show_context_menu(window, at, &items) else {
+            return;
+        };
+        let name = name.to_owned();
+        cx.spawn(async move |workspace, cx| {
+            if let Ok(index) = reply.recv().await {
+                let _ = workspace.update(cx, |this, cx| {
+                    if this.busy
+                        || this.dialog.is_some()
+                        || this.palette.is_some()
+                        || (!name.is_empty() && !this.groups.contains_key(&name))
+                    {
+                        return;
+                    }
+                    match index {
+                        0 => this.open_add_in_group(&name, cx),
+                        1 if !name.is_empty() => this.open_rename_group(&name, cx),
+                        2 if !name.is_empty() => this.open_remove_group(&name, cx),
+                        _ => {}
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+}

@@ -1,0 +1,454 @@
+mod registry;
+use registry::{DefaultValue, Shade};
+pub(super) use registry::{FIELDS, Field, Kind};
+
+use gpui::{
+    App, Div, Rgba, SharedString, Window, WindowAppearance, WindowBackgroundAppearance, div,
+    prelude::*, px,
+};
+use serde_json::Value;
+use std::{cell::RefCell, collections::BTreeMap};
+
+type Palette = BTreeMap<String, u32>;
+
+thread_local! {
+    static CURRENT: RefCell<Current> = RefCell::new(Current::default());
+    static CONSOLE_FONT: RefCell<Option<(SharedString, f32)>> = const { RefCell::new(None) };
+}
+
+#[derive(Default)]
+struct Current {
+    palette: Palette,
+    launcher: Value,
+    light: bool,
+    accent: Option<u32>,
+    active: Option<Resolved>,
+    logs: Palette,
+    preview: Option<Resolved>,
+}
+
+#[derive(Default, PartialEq)]
+pub(crate) struct Resolved {
+    palette: Palette,
+    logs: Option<Palette>,
+    light: bool,
+    accent: Option<u32>,
+    colors: BTreeMap<&'static str, Rgba>,
+    overrides: BTreeMap<&'static str, Rgba>,
+    numbers: BTreeMap<&'static str, f32>,
+    toggles: BTreeMap<&'static str, bool>,
+    font: Option<SharedString>,
+}
+
+// Native colors use RGBA. Qt's eight-digit palette format uses ARGB and is
+// deliberately parsed separately in custom_theme.
+pub(super) fn parse_color(value: &str) -> Option<Rgba> {
+    let hex = value.trim().strip_prefix('#')?;
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(hex, 16).ok()?;
+    match hex.len() {
+        3 => Some(gpui::rgb(
+            ((n & 0xf00) << 8 | (n & 0xf0) << 4 | (n & 0xf)) * 17,
+        )),
+        6 => Some(gpui::rgb(n)),
+        8 => Some(gpui::rgba(n)),
+        _ => None,
+    }
+}
+
+pub(super) fn resolve(palette: &Palette, launcher: &Value, light: bool) -> Resolved {
+    resolve_with_accent(palette, launcher, light, None)
+}
+
+pub(super) fn resolve_with_accent(
+    palette: &Palette,
+    launcher: &Value,
+    light: bool,
+    accent: Option<u32>,
+) -> Resolved {
+    let mut result = Resolved {
+        palette: palette.clone(),
+        light,
+        accent,
+        ..Default::default()
+    };
+    let supported = launcher
+        .get("version")
+        .is_none_or(|v| v.as_u64() == Some(1));
+    for field in FIELDS {
+        let (group, key) = field.path.split_once('.').expect("registered theme key");
+        let input = supported.then(|| launcher.get(group)?.get(key)).flatten();
+        match field.default {
+            DefaultValue::Color(shade, parent) => {
+                let explicit = input
+                    .and_then(Value::as_str)
+                    .and_then(parse_color)
+                    .or_else(|| result.overrides.get(parent).copied());
+                let color = if let Some(color) = explicit {
+                    result.overrides.insert(field.path, color);
+                    color
+                } else {
+                    let base = result.fallback(shade);
+                    if field.path == "tabs.inactiveText" {
+                        base.blend(gpui::rgba(0x0000001a))
+                    } else {
+                        base
+                    }
+                };
+                result.colors.insert(field.path, color);
+            }
+            DefaultValue::Number(default) => {
+                let Kind::Number { min, max } = field.kind else {
+                    unreachable!()
+                };
+                let number = input
+                    .and_then(Value::as_f64)
+                    .map(|n| n as f32)
+                    .filter(|n| (min..=max).contains(n))
+                    .unwrap_or(default);
+                result.numbers.insert(field.path, number);
+            }
+            DefaultValue::Toggle(default) => {
+                result.toggles.insert(
+                    field.path,
+                    input.and_then(Value::as_bool).unwrap_or(default),
+                );
+            }
+            DefaultValue::Font => {
+                result.font = input
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+                    .map(|s| SharedString::from(s.to_owned()));
+            }
+        }
+    }
+    for &(key, parent, shade) in registry::SHADES {
+        let color = result
+            .overrides
+            .get(parent)
+            .copied()
+            .unwrap_or_else(|| result.fallback(shade));
+        result.colors.insert(key, color);
+    }
+    result
+}
+
+impl Resolved {
+    pub(super) fn is_overridden(&self, path: &str) -> bool {
+        self.overrides.contains_key(path)
+    }
+
+    pub(super) fn color(&self, path: &str) -> Rgba {
+        let mut color = self.colors[path];
+        if matches!(
+            path,
+            "window.background" | "window.settingsBackground" | "panes.background"
+        ) {
+            color.a *= self.number("window.opacity");
+        }
+        color
+    }
+
+    pub(super) fn number(&self, path: &str) -> f32 {
+        self.numbers[path]
+    }
+
+    pub(super) fn value(&self, path: &str) -> Value {
+        if let Some(&color) = self.colors.get(path) {
+            let rgba = u32::from(color);
+            return Value::String(if rgba & 0xff == 255 {
+                format!("#{:06X}", rgba >> 8)
+            } else {
+                format!("#{rgba:08X}")
+            });
+        }
+        if let Some(&number) = self.numbers.get(path) {
+            return Value::from(number);
+        }
+        if let Some(&enabled) = self.toggles.get(path) {
+            return Value::Bool(enabled);
+        }
+        debug_assert_eq!(path, "typography.fontFamily");
+        Value::String(self.font.as_deref().unwrap_or_default().to_owned())
+    }
+
+    pub(super) fn with_log_palette(mut self, colors: Palette) -> Self {
+        self.logs = Some(colors);
+        self
+    }
+
+    fn fallback(&self, shade: Shade) -> Rgba {
+        use Shade::*;
+        let palette = |role: &str| self.palette.get(role).copied();
+        let bg = palette("Window");
+        let surface = palette("Base").or(bg);
+        let fg = palette("WindowText").or_else(|| palette("Text"));
+        let highlight = self.accent.or_else(|| palette("Highlight"));
+        let default = |dark, bright| if self.light { bright } else { dark };
+        let picked = match shade {
+            Background(d, l) => bg.unwrap_or_else(|| default(d, l)),
+            Surface(d, l) => palette("Base").unwrap_or_else(|| default(d, l)),
+            Alternate(d, l) => palette("AlternateBase")
+                .or(bg)
+                .unwrap_or_else(|| default(d, l)),
+            Button(d, l) => palette("Button")
+                .or_else(|| palette("Base"))
+                .unwrap_or_else(|| default(d, l)),
+            Text(d, l) => fg.unwrap_or_else(|| default(d, l)),
+            Border(d, l) => bg
+                .zip(fg)
+                .map_or_else(|| default(d, l), |(bg, fg)| mix(bg, fg, 1, 5)),
+            Muted(d, l) => bg
+                .zip(fg)
+                .map_or_else(|| default(d, l), |(bg, fg)| mix(bg, fg, 7, 10)),
+            Selection(d, l) | Hover(d, l) => match (shade, self.accent) {
+                (Selection(..), Some(accent)) => mix(
+                    surface.unwrap_or_else(|| default(0x15131d, 0xffffff)),
+                    accent,
+                    1,
+                    3,
+                ),
+                _ => surface
+                    .zip(highlight)
+                    .map_or_else(|| default(d, l), |(base, accent)| mix(base, accent, 1, 4)),
+            },
+            Focus(d, l) | Highlight(d, l) => highlight.unwrap_or_else(|| default(d, l)),
+            OnHighlight(d, l) => palette("HighlightedText").unwrap_or_else(|| default(d, l)),
+            Link(d, l) => self
+                .accent
+                .map(|accent| mix(accent, default(0xffffff, 0), 1, 3))
+                .or_else(|| palette("Link"))
+                .or(highlight)
+                .unwrap_or_else(|| default(d, l)),
+            Alert(d, l) => palette("BrightText").unwrap_or_else(|| default(d, l)),
+            Fixed(d, l) => default(d, l),
+            Backdrop(rgba) => return gpui::rgba(rgba),
+        };
+        gpui::rgb(picked)
+    }
+}
+
+fn current<T>(f: impl FnOnce(&Resolved) -> T) -> T {
+    CURRENT.with_borrow_mut(|state| {
+        if let Some(preview) = &state.preview {
+            return f(preview);
+        }
+        let resolved = state.active.get_or_insert_with(|| {
+            resolve_with_accent(&state.palette, &state.launcher, state.light, state.accent)
+        });
+        f(resolved)
+    })
+}
+
+pub(super) fn preview(theme: Option<Resolved>, cx: &mut App) {
+    let changed = CURRENT.with_borrow_mut(|state| {
+        if state.preview == theme {
+            return false;
+        }
+        state.preview = theme;
+        true
+    });
+    if changed {
+        cx.refresh_windows();
+    }
+}
+
+pub(super) fn override_color(path: &str) -> Option<Rgba> {
+    current(|t| t.overrides.get(path).copied())
+}
+
+pub(super) fn color(path: &str) -> Rgba {
+    current(|t| t.color(path))
+}
+pub(super) fn number(path: &str) -> f32 {
+    current(|t| t.number(path))
+}
+pub(super) fn shadows() -> bool {
+    current(|t| t.toggles["window.shadows"])
+}
+pub(super) fn font_family() -> Option<SharedString> {
+    current(|t| t.font.clone())
+}
+
+pub(super) fn window_background() -> WindowBackgroundAppearance {
+    current(|t| {
+        if t.toggles["window.blur"] {
+            WindowBackgroundAppearance::Blurred
+        } else if [
+            "window.background",
+            "window.settingsBackground",
+            "panes.background",
+        ]
+        .iter()
+        .any(|path| t.color(path).a < 1.)
+        {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        }
+    })
+}
+
+pub(super) fn sync_background(window: &Window, previous: &mut Option<WindowBackgroundAppearance>) {
+    sync_appearance(window.appearance());
+    let next = window_background();
+    if previous.replace(next).unwrap_or_default() != next {
+        window.set_background_appearance(next);
+    }
+}
+
+pub(super) fn sidebar_panel() -> Div {
+    div()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(number("sidebar.borderRadius")))
+        .border_1()
+        .border_color(color("sidebar.border"))
+        .bg(color("sidebar.background"))
+        .text_color(color("sidebar.text"))
+}
+
+pub(super) fn sync_appearance(appearance: WindowAppearance) {
+    let light = matches!(
+        appearance,
+        WindowAppearance::Light | WindowAppearance::VibrantLight
+    );
+    CURRENT.with_borrow_mut(|state| {
+        if state.light != light {
+            state.light = light;
+            state.active = None;
+        }
+    });
+}
+
+pub(super) fn install(palette: Palette, logs: Palette, launcher: Value, accent: Option<u32>) {
+    CURRENT.with_borrow_mut(|state| {
+        state.palette = palette;
+        state.logs = logs;
+        state.launcher = launcher;
+        state.accent = accent;
+        state.active = None;
+    });
+}
+
+pub(super) fn accent() -> Option<u32> {
+    CURRENT.with_borrow(|state| state.accent)
+}
+
+pub(super) fn role_color(role: &str) -> Option<Rgba> {
+    current(|t| {
+        if matches!(role, "Text" | "ButtonText") && t.is_overridden("window.text") {
+            return Some(t.color("window.text"));
+        }
+        let value = t.palette.get(role).copied()?;
+        // Some Qt packs use identical tooltip colors and rely on a stylesheet
+        // for contrast. GPUI does not apply those stylesheet rules.
+        if role == "ToolTipText" && t.palette.get("ToolTipBase") == Some(&value) {
+            let fg = if is_light(value) { 0x211b28 } else { 0xeeeaf6 };
+            return Some(gpui::rgb(fg));
+        }
+        Some(gpui::rgb(value))
+    })
+}
+
+pub(super) fn settings_sidebar() -> Div {
+    sidebar_panel()
+        .flex_none()
+        .w(px(208.))
+        .ml(px(7.))
+        .my(px(7.))
+}
+
+pub(super) fn set_console_font(family: Option<String>, points: Option<f32>) {
+    let family = family
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "Menlo".to_owned());
+    let points = points
+        .filter(|points| (5. ..=16.).contains(points))
+        .unwrap_or(12.);
+    CONSOLE_FONT.set(Some((family.trim().to_owned().into(), points)));
+}
+
+pub(super) fn console_font() -> (SharedString, f32) {
+    CONSOLE_FONT.with_borrow(|font| font.clone().unwrap_or_else(|| ("Menlo".into(), 12.)))
+}
+
+pub(super) fn log_colors(line: &str) -> (Option<Rgba>, Option<Rgba>) {
+    CURRENT.with_borrow(|state| {
+        let colors = state
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.logs.as_ref())
+            .unwrap_or(&state.logs);
+        if colors.is_empty() {
+            return (None, None);
+        }
+        // Minecraft commonly prefixes messages with [time] [thread/LEVEL].
+        // Only examine these leading tags, so chat messages cannot change their severity.
+        let mut text = line.trim_start();
+        let mut level = "Message";
+        while let Some((tag, rest)) = text.strip_prefix('[').and_then(|s| s.split_once(']')) {
+            text = rest.trim_start();
+            level = match tag.rsplit('/').next().unwrap_or(tag) {
+                "FATAL" => "Fatal",
+                "ERROR" | "SEVERE" => "Error",
+                "WARN" | "WARNING" => "Warning",
+                "TRACE" | "DEBUG" => "Debug",
+                "Launcher" => "Launcher",
+                "INFO" => "Message",
+                _ => continue,
+            };
+            break;
+        }
+        let foreground = colors.get(level).copied().map(gpui::rgb);
+        let background = if level == "Fatal" {
+            colors.get("FatalHighlight").copied().map(gpui::rgb)
+        } else {
+            None
+        };
+        (foreground, background)
+    })
+}
+
+pub(super) fn appearance(palette: &Palette, launcher: &Value) -> WindowAppearance {
+    let native = launcher
+        .get("version")
+        .is_none_or(|v| v.as_u64() == Some(1))
+        .then(|| {
+            launcher
+                .get("window")?
+                .get("background")?
+                .as_str()
+                .and_then(parse_color)
+        })
+        .flatten();
+    let color = native
+        .map(|color| u32::from(color) >> 8)
+        .or_else(|| palette.get("Window").copied())
+        .unwrap_or(0x15131d);
+    if is_light(color) {
+        WindowAppearance::Light
+    } else {
+        WindowAppearance::Dark
+    }
+}
+
+fn is_light(color: u32) -> bool {
+    let lightness =
+        299 * ((color >> 16) & 0xff) + 587 * ((color >> 8) & 0xff) + 114 * (color & 0xff);
+    lightness >= 140_000
+}
+
+fn mix(base: u32, accent: u32, weight: u32, parts: u32) -> u32 {
+    let component = |shift| {
+        let base = (base >> shift) & 0xff_u32;
+        let accent = (accent >> shift) & 0xff_u32;
+        ((base * (parts - weight) + accent * weight) / parts) << shift
+    };
+    component(16) | component(8) | component(0)
+}

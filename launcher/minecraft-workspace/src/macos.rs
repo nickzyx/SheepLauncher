@@ -1,0 +1,477 @@
+mod shortcuts;
+pub use shortcuts::{GameShortcut, GameShortcuts};
+
+use std::{
+    ffi::{CString, c_void},
+    fs,
+    io::{self, Read, Write},
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant, SystemTime},
+};
+
+use async_channel::Receiver;
+use block2::{Block, RcBlock};
+use gpui::{App, Image, ImageFormat, ImageSource, Pixels, Point, RenderImage, Window};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use tempfile::TempDir;
+
+unsafe extern "C" {
+    fn mw_bind_overview_window(view: *mut c_void);
+    fn mw_set_backend_pid(pid: libc::pid_t);
+    fn mw_set_tab_preview_bounds(x: f64, y: f64, width: f64, height: f64, radius: f64);
+    fn mw_configure_settings_window(view: *mut c_void);
+    fn mw_reduce_motion() -> bool;
+    fn mw_system_accent() -> u32;
+    fn mw_system_light() -> bool;
+    fn mw_overview_window_id() -> u32;
+    fn mw_frontmost_pid() -> libc::pid_t;
+    fn mw_yield_to_game(pid: libc::pid_t);
+    fn mw_fullscreen_chrome(tab_height: f64, hover: *mut bool, inset: *mut f64) -> bool;
+    fn mw_minimize_fullscreen_window();
+    fn mw_track_overview_geometry(selection_path: *const std::ffi::c_char, top_inset: f64) -> bool;
+    fn mw_prepare_window_drag();
+    fn mw_selection_changed(behind_palette: bool);
+    fn mw_game_pane_is_visible(pid: libc::pid_t) -> bool;
+    fn mw_observe_pane_focus(callback: &Block<dyn Fn(libc::pid_t)>) -> *mut c_void;
+    fn mw_stop_observing_pane_focus(observer: *mut c_void);
+    fn mw_register_tabs_hotkey(binding: *const libc::c_char) -> bool;
+    fn mw_focus_tabs();
+    fn mw_keybindings_changed();
+    fn notify_post(name: *const libc::c_char) -> u32;
+    fn mw_show_context_menu(
+        view: *mut c_void,
+        x: f32,
+        y: f32,
+        titles: *const *const std::ffi::c_char,
+        enabled: *const bool,
+        count: usize,
+        checked: usize,
+        on_select: &Block<dyn Fn(usize)>,
+    );
+}
+
+fn native_view(window: &Window) -> Option<*mut c_void> {
+    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
+    else {
+        return None;
+    };
+    Some(handle.ns_view.as_ptr())
+}
+
+pub fn bind_overview_window(window: &Window) {
+    if let Some(view) = native_view(window) {
+        unsafe { mw_bind_overview_window(view) };
+    }
+}
+
+pub(crate) fn set_tab_preview_bounds(bounds: gpui::Bounds<Pixels>, radius: Pixels) {
+    unsafe {
+        mw_set_tab_preview_bounds(
+            bounds.left().to_f64(),
+            bounds.top().to_f64(),
+            bounds.size.width.to_f64(),
+            bounds.size.height.to_f64(),
+            radius.to_f64(),
+        )
+    }
+}
+
+pub(crate) fn clear_tab_preview() {
+    unsafe { mw_set_tab_preview_bounds(0., 0., 0., 0., 0.) }
+}
+
+pub(crate) fn configure_settings_window(window: &Window) {
+    if let Some(view) = native_view(window) {
+        unsafe { mw_configure_settings_window(view) };
+    }
+}
+
+pub(crate) fn system_accent() -> Option<u32> {
+    let color = unsafe { mw_system_accent() };
+    (color <= 0xffffff).then_some(color)
+}
+
+pub(crate) fn system_light() -> bool {
+    unsafe { mw_system_light() }
+}
+
+pub fn show_context_menu(
+    window: &Window,
+    at: Point<Pixels>,
+    items: &[(&str, bool)],
+) -> Option<Receiver<usize>> {
+    show_checked_context_menu(window, at, items, None)
+}
+
+pub(crate) fn show_checked_context_menu(
+    window: &Window,
+    at: Point<Pixels>,
+    items: &[(&str, bool)],
+    checked: Option<usize>,
+) -> Option<Receiver<usize>> {
+    let view = native_view(window)?;
+    let titles: Vec<_> = items
+        .iter()
+        .map(|(title, _)| CString::new(*title))
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let title_pointers: Vec<_> = titles.iter().map(|title| title.as_ptr()).collect();
+    let enabled: Vec<_> = items.iter().map(|(_, enabled)| *enabled).collect();
+    let (sender, selection) = async_channel::bounded(1);
+    let on_select = RcBlock::new(move |index| {
+        let _ = sender.try_send(index);
+    });
+    // The native menu copies the titles and callback before this function returns.
+    unsafe {
+        mw_show_context_menu(
+            view,
+            at.x.into(),
+            at.y.into(),
+            title_pointers.as_ptr(),
+            enabled.as_ptr(),
+            items.len(),
+            checked.unwrap_or(usize::MAX),
+            &on_select,
+        );
+    }
+    Some(selection)
+}
+
+pub fn fullscreen_chrome(tab_height: f32) -> Option<(bool, f32)> {
+    let mut hover = false;
+    let mut inset = 0.0;
+    unsafe { mw_fullscreen_chrome(tab_height.into(), &mut hover, &mut inset) }
+        .then_some((hover, inset as f32))
+}
+
+pub fn minimize_fullscreen_window() {
+    // Window control handlers run on GPUI's main thread.
+    unsafe { mw_minimize_fullscreen_window() }
+}
+
+pub fn reduce_motion() -> bool {
+    unsafe { mw_reduce_motion() }
+}
+
+pub fn overview_window_id() -> u32 {
+    // The workspace calls the AppKit bridge on GPUI's main thread.
+    unsafe { mw_overview_window_id() }
+}
+
+pub fn frontmost_pid() -> u32 {
+    unsafe { mw_frontmost_pid() as u32 }
+}
+
+pub fn yield_to_game(pid: u32) {
+    // Called on the GPUI main thread with the PID of a launched client.
+    unsafe { mw_yield_to_game(pid as libc::pid_t) }
+}
+
+pub(super) fn set_backend_pid(pid: Option<u32>) {
+    let pid = pid
+        .and_then(|pid| libc::pid_t::try_from(pid).ok())
+        .unwrap_or(0);
+    unsafe { mw_set_backend_pid(pid) };
+}
+
+pub fn track_overview_geometry(selection_path: &Path, top_inset: f32) -> bool {
+    CString::new(selection_path.as_os_str().as_bytes())
+        .is_ok_and(|path| unsafe { mw_track_overview_geometry(path.as_ptr(), top_inset.into()) })
+}
+
+pub fn prepare_window_drag() {
+    unsafe { mw_prepare_window_drag() }
+}
+
+pub fn register_tabs_hotkey(binding: Option<&str>) -> bool {
+    match binding {
+        Some(binding) => CString::new(binding)
+            .is_ok_and(|binding| unsafe { mw_register_tabs_hotkey(binding.as_ptr()) }),
+        None => unsafe { mw_register_tabs_hotkey(std::ptr::null()) },
+    }
+}
+
+pub fn focus_tabs() {
+    unsafe { mw_focus_tabs() };
+}
+
+pub struct PaneFocus {
+    observer: *mut c_void,
+    receiver: Receiver<u32>,
+}
+
+impl PaneFocus {
+    pub fn listen() -> io::Result<Self> {
+        let (sender, receiver) = async_channel::unbounded();
+        let callback = RcBlock::new(move |pid: libc::pid_t| {
+            if pid > 0 {
+                let _ = sender.try_send(pid as u32);
+            }
+        });
+        let observer = unsafe { mw_observe_pane_focus(&callback) };
+        if observer.is_null() {
+            return Err(io::Error::other("Couldn’t observe native pane focus"));
+        }
+        Ok(Self { observer, receiver })
+    }
+
+    pub async fn receive(&self) -> Option<u32> {
+        self.receiver.recv().await.ok()
+    }
+}
+
+impl Drop for PaneFocus {
+    fn drop(&mut self) {
+        unsafe { mw_stop_observing_pane_focus(self.observer) };
+    }
+}
+
+pub struct TabTarget {
+    pub window_id: u32,
+    pub top_inset: f64,
+    pub width: u32,
+    pub height: u32,
+    pub selection_path: PathBuf,
+}
+
+pub struct TabSelection {
+    directory: TempDir,
+    path: PathBuf,
+    revision: u64,
+    selected_pid: u32,
+    visible: Vec<u32>,
+    mode: PaneSelectionMode,
+    restore_deadline: Option<Instant>,
+}
+
+pub(crate) struct GamePreview {
+    path: PathBuf,
+    notification: CString,
+    next_refresh: Instant,
+    modified: Option<SystemTime>,
+    image: Option<(u64, Arc<RenderImage>)>,
+    decoding: Option<Arc<Image>>,
+}
+
+impl GamePreview {
+    pub(crate) fn image(&mut self, window: &mut Window, cx: &mut App) -> Option<ImageSource> {
+        let now = Instant::now();
+        if now >= self.next_refresh {
+            self.next_refresh = now + Duration::from_millis(180);
+            // A request only lasts long enough for one swap while the dragged
+            // tab's popover is polling for frames.
+            unsafe { notify_post(self.notification.as_ptr()) };
+            if self.decoding.is_none() {
+                self.refresh();
+            }
+        }
+        if let Some(source) = &self.decoding
+            && let Some(decoded) = source.clone().use_render_image(window, cx)
+        {
+            if let Some((_, previous)) = self.image.replace((source.id(), decoded)) {
+                cx.drop_image(previous, Some(window));
+            }
+            ImageSource::Image(source.clone()).remove_asset(cx);
+            self.decoding = None;
+        }
+        self.image
+            .as_ref()
+            .map(|(_, frame)| ImageSource::Render(frame.clone()))
+    }
+
+    pub(crate) fn release(self, cx: &mut App) {
+        if let Some((_, frame)) = self.image {
+            cx.drop_image(frame, None);
+        }
+        if let Some(source) = self.decoding {
+            ImageSource::Image(source).remove_asset(cx);
+        }
+    }
+
+    fn refresh(&mut self) -> Option<()> {
+        let file = fs::File::open(&self.path).ok()?;
+        let modified = file.metadata().ok()?.modified().ok()?;
+        if self.modified != Some(modified) {
+            let mut bytes = Vec::new();
+            file.take(1024 * 1024).read_to_end(&mut bytes).ok()?;
+            if !bytes.starts_with(&[0xff, 0xd8]) || !bytes.ends_with(&[0xff, 0xd9]) {
+                return None;
+            }
+            let image = Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes));
+            if self
+                .image
+                .as_ref()
+                .is_none_or(|(current, _)| *current != image.id())
+            {
+                self.decoding = Some(image);
+            }
+            self.modified = Some(modified);
+        }
+        Some(())
+    }
+}
+
+// Matches the native tab selection modes in live_pane.h.
+#[derive(Clone, Copy, PartialEq)]
+#[repr(u8)]
+enum PaneSelectionMode {
+    FocusGame = 0,
+    BehindPalette = 1,
+    FocusTabBar = 2,
+}
+
+impl TabSelection {
+    pub fn new() -> io::Result<Self> {
+        let directory = tempfile::Builder::new()
+            .prefix("minecraft-tabs-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        let path = directory.path().join("selection");
+        let mut selection = Self {
+            directory,
+            path,
+            revision: 0,
+            selected_pid: 0,
+            visible: Vec::new(),
+            mode: PaneSelectionMode::FocusTabBar,
+            restore_deadline: None,
+        };
+        selection.select_layout(None, &[], false, true)?;
+        Ok(selection)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn publish_keybindings(&self, config: &str) -> io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(self.directory.path())?;
+        file.write_all(config.as_bytes())?;
+        file.persist(self.path.with_extension("keybindings"))?;
+        unsafe { mw_keybindings_changed() };
+        Ok(())
+    }
+
+    pub fn behind_overlay(&self) -> bool {
+        self.mode == PaneSelectionMode::BehindPalette
+    }
+
+    pub fn pending_game_focus(&self) -> bool {
+        self.mode == PaneSelectionMode::FocusGame
+            && self.selected_pid != 0
+            && !self.presentation_confirmed(self.selected_pid)
+    }
+
+    fn presentation_confirmed(&self, pid: u32) -> bool {
+        fs::read_to_string(self.path.with_extension(format!("presented-{pid}")))
+            .ok()
+            .and_then(|report| report.split_whitespace().next()?.parse::<u64>().ok())
+            == Some(self.revision)
+    }
+
+    pub fn awaiting_front(&self, pid: u32) -> bool {
+        // A window can be visible at the correct bounds while still behind GPUI.
+        // Only the agent's report for the new selection confirms its stacking order.
+        self.restore_deadline
+            .is_some_and(|end| Instant::now() < end)
+            && self.visible.contains(&pid)
+            && !self.presentation_confirmed(pid)
+    }
+
+    pub fn has_presented_pane(&self, pid: u32) -> bool {
+        self.visible.contains(&pid)
+            && (self.presentation_confirmed(pid)
+                || unsafe { mw_game_pane_is_visible(pid as libc::pid_t) })
+    }
+
+    pub fn forget_game(&self, pid: u32) {
+        for suffix in ["live", "resumed", "presented", "thumbnail"] {
+            let _ = fs::remove_file(self.path.with_extension(format!("{suffix}-{pid}")));
+        }
+    }
+
+    pub(crate) fn game_preview(&self, pid: u32) -> GamePreview {
+        let notification = CString::new(format!(
+            "com.minecraft-workspace.thumbnail.{}.{pid}",
+            std::process::id()
+        ))
+        .expect("notification name has no NUL bytes");
+        GamePreview {
+            path: self.path.with_extension(format!("thumbnail-{pid}")),
+            notification,
+            next_refresh: Instant::now(),
+            modified: None,
+            image: None,
+            decoding: None,
+        }
+    }
+
+    pub fn select_layout(
+        &mut self,
+        focused: Option<u32>,
+        panes: &[(u32, [f32; 4])],
+        behind_palette: bool,
+        activate: bool,
+    ) -> io::Result<()> {
+        let pid = focused
+            .filter(|pid| panes.iter().any(|pane| pane.0 == *pid))
+            .unwrap_or(0);
+        let revision = self.revision.wrapping_add(1);
+        let next = self.directory.path().join("next");
+        let mode = if panes.is_empty() || (activate && !behind_palette) {
+            PaneSelectionMode::FocusGame
+        } else if behind_palette {
+            PaneSelectionMode::BehindPalette
+        } else {
+            PaneSelectionMode::FocusTabBar
+        };
+        let mut data = format!("{pid} {revision} {} {}", self.selected_pid, mode as u8);
+        if !panes.is_empty() && panes != [(pid, [0., 0., 1., 1.])] {
+            use std::fmt::Write as _;
+            let _ = write!(data, " {}", panes.len());
+            for &(pane_pid, [x, y, width, height]) in panes {
+                let _ = write!(data, "\n{pane_pid} {x} {y} {width} {height}");
+            }
+        }
+        data.push('\n');
+        fs::write(&next, data)?;
+        // A game always sees the whole previous or current selection.
+        fs::rename(next, &self.path)?;
+        self.revision = revision;
+        self.selected_pid = pid;
+        self.visible = panes.iter().map(|pane| pane.0).collect();
+        let behind_overlay = mode == PaneSelectionMode::BehindPalette;
+        if behind_overlay || panes.is_empty() {
+            self.restore_deadline = None;
+        } else if self.behind_overlay() {
+            // Bound the wait if a client stops responding during the handoff.
+            self.restore_deadline = Some(Instant::now() + Duration::from_millis(350));
+        }
+        self.mode = mode;
+        unsafe { mw_selection_changed(behind_overlay) };
+        Ok(())
+    }
+}
+
+pub fn language_name(code: &str) -> String {
+    unsafe extern "C" {
+        fn mw_language_name(code: *const std::ffi::c_char) -> *mut std::ffi::c_char;
+    }
+    let Ok(value) = CString::new(code) else {
+        return code.to_owned();
+    };
+    // AppKit returns a strdup-owned localized display name.
+    unsafe {
+        let pointer = mw_language_name(value.as_ptr());
+        if pointer.is_null() {
+            return code.to_owned();
+        }
+        let name = std::ffi::CStr::from_ptr(pointer)
+            .to_string_lossy()
+            .into_owned();
+        libc::free(pointer.cast());
+        name
+    }
+}

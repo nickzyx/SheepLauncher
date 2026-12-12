@@ -1,0 +1,601 @@
+use std::{
+    collections::{HashSet, VecDeque},
+    fs::Permissions,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use gpui::{Context, PromptLevel};
+use serde_json::json;
+
+use super::{Workspace, tabs::Direction};
+use crate::{
+    backend::{self, Backend, Event, LaunchEvent, LaunchState, Library},
+    client::{Instance, WorkspaceStore, setting},
+    launch::{self, RunningGame},
+    macos::TabTarget,
+};
+
+#[derive(Default)]
+pub(super) struct Connection {
+    backend: Option<Arc<Backend>>,
+    connecting: bool,
+    agent: Option<tempfile::TempDir>,
+    next_launch: u64,
+    discovery: u64,
+    demo_started: bool,
+    select_instance: Option<String>,
+    prompts: VecDeque<Prompt>,
+    pub(super) prompt_open: bool,
+}
+
+struct Prompt {
+    launch_id: String,
+    prompt_id: String,
+    title: String,
+    message: String,
+    choices: Vec<String>,
+}
+
+impl Connection {
+    pub(super) fn next_launch(&mut self) -> String {
+        self.next_launch += 1;
+        format!("workspace-{}", self.next_launch)
+    }
+
+    fn window_agent(&mut self) -> Result<PathBuf, String> {
+        if let Some(agent) = &self.agent {
+            return Ok(agent.path().join("libminecraft_workspace_window.dylib"));
+        }
+        let directory = tempfile::Builder::new()
+            .prefix("sheep-window-")
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+            .map_err(|error| format!("Couldn’t create a game window agent directory: {error}"))?;
+        let path = launch::prepare_window_agent(directory.path())?;
+        self.agent = Some(directory);
+        Ok(path)
+    }
+}
+
+impl Workspace {
+    pub(super) fn open_library(&mut self, cx: &mut Context<Self>) {
+        if self.sheep.connecting || self.sheep.backend.is_some() {
+            return;
+        }
+        self.launcher_error = None;
+        cx.notify();
+        let root = match WorkspaceStore::root_path() {
+            Ok(root) => root,
+            Err(error) => {
+                self.launcher_error = Some(error.to_string());
+                return;
+            }
+        };
+        let preferences = match WorkspaceStore::open_at(root.join("Sheep").join("workspace")) {
+            Ok(preferences) => preferences,
+            Err(error) => {
+                self.launcher_error =
+                    Some(format!("Couldn’t open Sheep workspace settings: {error}"));
+                return;
+            }
+        };
+        self.settings = preferences.settings().unwrap_or_default();
+        super::preferences::apply_appearance(&preferences, cx);
+        self.ungrouped_collapsed = self.settings.collapsed_groups.contains("");
+        self.launcher = Some(preferences);
+        let config = match backend::Configuration::detect(&root) {
+            Ok(config) => config,
+            Err(error) => {
+                self.launcher_error = Some(error);
+                return;
+            }
+        };
+        self.sheep.connecting = true;
+        let start = cx.background_executor().spawn(config.start());
+        cx.spawn(async move |workspace, cx| {
+            let (backend, events, pid) = match start.await {
+                Ok(connection) => connection,
+                Err(error) => {
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        workspace.sheep.connecting = false;
+                        workspace.report_error(error, cx);
+                    });
+                    return;
+                }
+            };
+            let backend = Arc::new(backend);
+            if workspace
+                .update(cx, |workspace, cx| {
+                    crate::macos::set_backend_pid(Some(pid));
+                    workspace.sheep.connecting = false;
+                    workspace.sheep.backend = Some(backend.clone());
+                    workspace.discover_sheep(cx);
+                })
+                .is_err()
+            {
+                return;
+            }
+            while let Ok(event) = events.recv().await {
+                if workspace
+                    .update(cx, |workspace, cx| workspace.sheep_event(event, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn workspace_store(&self) -> Option<&WorkspaceStore> {
+        self.launcher.as_ref()
+    }
+
+    pub(super) fn sheep_backend(&self) -> Option<&Arc<Backend>> {
+        self.sheep.backend.as_ref()
+    }
+
+    pub(super) fn discover_sheep(&mut self, cx: &mut Context<Self>) {
+        let state = &mut self.sheep;
+        let Some(backend) = state.backend.clone() else {
+            return;
+        };
+        state.discovery += 1;
+        let revision = state.discovery;
+        cx.spawn(async move |workspace, cx| {
+            let instances = backend.instances().await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                if workspace.sheep.discovery == revision {
+                    match instances {
+                        Ok(instances) => workspace.set_sheep_instances(instances, cx),
+                        Err(error) => workspace.report_error(error, cx),
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn choose_sheep_pack(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.dialog.is_some() || self.palette.is_some() {
+            return;
+        }
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose a Modrinth .mrpack file".into()),
+        });
+        cx.spawn(async move |workspace, cx| {
+            let result = prompt.await;
+            let _ = workspace.update(cx, |workspace, cx| match result {
+                Ok(Ok(Some(paths))) => {
+                    let Some(path) = paths.first() else {
+                        return;
+                    };
+                    if !path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mrpack"))
+                    {
+                        workspace.report_error("Choose a Modrinth .mrpack file.".into(), cx);
+                        return;
+                    }
+                    let (Some(path_string), Some(name)) = (
+                        path.to_str(),
+                        path.file_stem().and_then(|stem| stem.to_str()),
+                    ) else {
+                        workspace
+                            .report_error("The pack’s filename must be valid UTF-8.".into(), cx);
+                        return;
+                    };
+                    workspace.mutate_sheep(
+                        "instances.import",
+                        json!({ "path": path_string, "name": name }),
+                        true,
+                        cx,
+                    );
+                }
+                Ok(Err(error)) => workspace.report_error(error.to_string(), cx),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn mutate_sheep(
+        &mut self,
+        method: &'static str,
+        params: serde_json::Value,
+        created: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(backend) = self.sheep_backend().cloned() else {
+            self.report_error("The Sheep backend is unavailable.".into(), cx);
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        if method == "instances.import" {
+            self.notice = Some("Importing Modrinth pack…".into());
+        }
+        self.dialog_error = None;
+        self.launcher_error = None;
+        cx.notify();
+        cx.spawn(async move |workspace, cx| {
+            let result = backend.request(method, params).await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.busy = false;
+                workspace.notice = None;
+                match result {
+                    Ok(result) => {
+                        workspace.close_dialog(cx);
+                        if created {
+                            workspace.sheep.select_instance =
+                                result["id"].as_str().map(str::to_owned);
+                            workspace.notice = Some(
+                                if method == "instances.import" {
+                                    "Modrinth pack imported."
+                                } else {
+                                    "Instance created."
+                                }
+                                .into(),
+                            );
+                        }
+                        workspace.discover_sheep(cx);
+                    }
+                    Err(error) => workspace.report_error(error, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn assign_sheep_group(&mut self, id: &str, group: &str, cx: &mut Context<Self>) {
+        self.mutate_sheep(
+            "instances.group",
+            json!({ "instanceId": id, "group": group }),
+            false,
+            cx,
+        );
+    }
+
+    fn set_sheep_instances(
+        &mut self,
+        Library {
+            instances: mut records,
+            groups,
+        }: Library,
+        cx: &mut Context<Self>,
+    ) {
+        let defaults = self
+            .workspace_store()
+            .and_then(|launcher| launcher.read_preferences().ok())
+            .unwrap_or_default();
+        let recent = setting(&defaults, "InstSortMode").as_deref() == Some("LastLaunch");
+        records.sort_by_cached_key(|record| {
+            (
+                std::cmp::Reverse(if recent { record.last_launch } else { 0 }),
+                record.name.to_lowercase(),
+                record.id.clone(),
+            )
+        });
+        let state = &mut self.sheep;
+        let mut ids = HashSet::new();
+        self.instances = records
+            .into_iter()
+            .filter_map(|record| {
+                if !record.path.is_absolute() || !ids.insert(record.id.clone()) {
+                    return None;
+                }
+                let group = record.group.filter(|group| !group.is_empty());
+                let icon_key = record
+                    .icon
+                    .filter(|icon| !icon.is_empty())
+                    .unwrap_or_else(|| "grass".into());
+                Some(Instance {
+                    id: record.id,
+                    name: record.name,
+                    icon_key,
+                    path: record.path,
+                    game_root: record.game_root,
+                    locked: record.locked,
+                    max_mib: record.max_mib,
+                    min_mib: record.min_mib,
+                    last_launch: record.last_launch,
+                    play_time: record.playtime_seconds,
+                    console: record.override_console.then_some([
+                        record.show_console,
+                        record.show_console_on_error,
+                        record.auto_close_console,
+                    ]),
+                    version: record.version,
+                    group,
+                })
+            })
+            .collect();
+        self.groups = groups
+            .into_iter()
+            .chain(
+                self.instances
+                    .iter()
+                    .filter_map(|instance| instance.group.clone()),
+            )
+            .filter(|name| !name.is_empty())
+            .map(|name| {
+                let collapsed = self.settings.collapsed_groups.contains(&name);
+                (name, collapsed)
+            })
+            .collect();
+        let total = self.instances.iter().fold(0_u64, |acc, instance| {
+            acc.saturating_add(instance.play_time)
+        });
+        self.global_play_time = (total > 0
+            && setting(&defaults, "ShowGlobalGameTime").as_deref() != Some("false"))
+        .then(|| {
+            crate::client::format_duration(
+                total,
+                setting(&defaults, "ShowGameTimeHours").as_deref() == Some("true"),
+            )
+        });
+        self.selected_instances.retain(|_, id| ids.contains(id));
+        self.launcher_error = None;
+        for session in &mut self.sessions {
+            if let Some(instance) = self
+                .instances
+                .iter()
+                .find(|instance| instance.id == session.id)
+            {
+                session.name.clone_from(&instance.name);
+            }
+        }
+        let selected = state.select_instance.take();
+        let start_demo = !std::mem::replace(&mut state.demo_started, true);
+        if let Some(id) = selected
+            && let super::Tab::Library(pane) = self.tabs.selected()
+        {
+            self.select_library_instance(*pane, &id, cx);
+        }
+        cx.notify();
+        if start_demo {
+            self.open_smoke_test_panes(cx);
+        }
+    }
+
+    fn open_smoke_test_panes(&mut self, cx: &mut Context<Self>) {
+        let Ok(pair) = std::env::var("SHEEP_SPLIT_DEMO") else {
+            return;
+        };
+        let Some((left, right)) = pair.split_once(',').filter(|(left, right)| {
+            left != right
+                && [left, right]
+                    .iter()
+                    .all(|id| self.instances.iter().any(|instance| &instance.id == *id))
+        }) else {
+            self.report_error("SHEEP_SPLIT_DEMO must name two distinct installed instance IDs separated by a comma.".into(), cx);
+            return;
+        };
+        let home = self.home;
+        let left = left.to_owned();
+        let right = right.to_owned();
+        // Defer until the window and its native selection geometry have been initialized.
+        cx.defer(move |cx| {
+            let _ = home.update(cx, |workspace, window, cx| {
+                let size = window.viewport_size();
+                cx.activate(true);
+                window.activate_window();
+                let first_pane = workspace.tabs.selected().clone();
+                let second_pane = workspace.tabs.split(Direction::Right);
+                workspace.tabs.select(first_pane);
+                workspace.launch(&left, size, cx);
+                workspace.tabs.select(second_pane);
+                workspace.launch(&right, size, cx);
+            });
+        });
+    }
+
+    pub(super) fn start_sheep_game(
+        &mut self,
+        launch_id: &str,
+        instance: &str,
+        key: &Path,
+        tab: &TabTarget,
+        world: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &mut self.sheep;
+        let Some(backend) = state.backend.clone() else {
+            self.finish_start(key, Err("The Sheep backend is unavailable.".into()), cx);
+            return;
+        };
+        let agent = match state.window_agent() {
+            Ok(agent) => agent,
+            Err(error) => {
+                self.finish_start(key, Err(error), cx);
+                return;
+            }
+        };
+        let console_defaults = self
+            .workspace_store()
+            .and_then(|launcher| launcher.read_preferences().ok())
+            .unwrap_or_default();
+        launch::console::set_limits(key, &console_defaults);
+        let mut parameters = backend::launch_parameters(launch_id, instance, tab, &agent);
+        if let Some(world) = world {
+            parameters["quickPlay"] = json!({"type": "world", "value": world});
+        }
+        let launch_id = launch_id.to_owned();
+        let key = key.to_owned();
+        cx.spawn(async move |workspace, cx| {
+            if let Err(error) = backend.request("launch.start", parameters).await {
+                let _ = workspace.update(cx, |workspace, cx| {
+                    if workspace
+                        .sessions
+                        .iter()
+                        .any(|session| session.backend_id == launch_id)
+                    {
+                        workspace.finish_start(&key, Err(error), cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn sheep_event(&mut self, event: Event, cx: &mut Context<Self>) {
+        match event {
+            Event::Launch(event) => self.sheep_launch_event(event, cx),
+            Event::Disconnected(error) => {
+                crate::macos::set_backend_pid(None);
+                let state = &mut self.sheep;
+                state.backend = None;
+                state.discovery += 1;
+                self.instances.clear();
+                self.groups.clear();
+                self.global_play_time = None;
+                self.dialog = None;
+                self.palette = None;
+                state.prompts.clear();
+                let mut failed = Vec::new();
+                for session in &mut self.sessions {
+                    if let Some(game) = &mut session.game {
+                        game.backend_exited(None, Some(error.clone()));
+                    } else {
+                        failed.push(session.key.clone());
+                    }
+                }
+                for key in failed {
+                    self.finish_start(&key, Err(error.clone()), cx);
+                }
+                self.refresh(cx);
+                self.report_error(error, cx);
+            }
+        }
+    }
+
+    fn sheep_launch_event(&mut self, event: LaunchEvent, cx: &mut Context<Self>) {
+        let Some(session) = self
+            .sessions
+            .iter_mut()
+            .find(|session| session.backend_id == event.id)
+        else {
+            return;
+        };
+        match event.state {
+            LaunchState::Log { message } => launch::console::backend_line(&session.key, &message),
+            LaunchState::Progress {
+                message,
+                current,
+                total,
+            } => {
+                launch::console::report(&session.key, &message);
+                session.progress = Some(match (current, total) {
+                    (Some(current), Some(total)) if current >= 0 && total > 0 => {
+                        format!("{message} ({current}/{total})")
+                    }
+                    _ => message,
+                });
+                cx.notify();
+            }
+            LaunchState::Started { pid } if pid > 0 && session.game.is_none() => {
+                let key = session.key.clone();
+                self.finish_start(&key, Ok(RunningGame { pid, result: None }), cx);
+            }
+            LaunchState::Prompt {
+                prompt_id,
+                title,
+                message,
+                choices,
+            } => {
+                let prompt = Prompt {
+                    launch_id: event.id,
+                    prompt_id,
+                    title: title.unwrap_or_else(|| session.name.clone()),
+                    message,
+                    choices,
+                };
+                self.sheep.prompts.push_back(prompt);
+                self.next_sheep_prompt(cx);
+            }
+            LaunchState::Exited { exit_code, error } => {
+                if let Some(game) = &mut session.game {
+                    game.backend_exited(exit_code, error);
+                    self.refresh(cx);
+                } else {
+                    let key = session.key.clone();
+                    let error = error.unwrap_or_else(|| match exit_code {
+                        Some(code) => format!(
+                            "{} stopped before its game window opened (exit code {code}).",
+                            session.name
+                        ),
+                        None => format!("{} stopped before its game window opened.", session.name),
+                    });
+                    self.finish_start(&key, Err(error), cx);
+                }
+            }
+            LaunchState::Started { .. } => {}
+        }
+    }
+
+    fn next_sheep_prompt(&mut self, cx: &mut Context<Self>) {
+        let state = &mut self.sheep;
+        let Some(backend) = state.backend.clone() else {
+            return;
+        };
+        if state.prompt_open {
+            return;
+        }
+        let prompt = loop {
+            let Some(prompt) = state.prompts.pop_front() else {
+                return;
+            };
+            if !self
+                .sessions
+                .iter()
+                .any(|session| session.backend_id == prompt.launch_id)
+            {
+                continue;
+            }
+            if prompt.choices.is_empty() {
+                backend.cancel(&prompt.launch_id);
+                continue;
+            }
+            break prompt;
+        };
+        state.prompt_open = true;
+        let home = self.home;
+        cx.spawn(async move |workspace, cx| {
+            let choice = home.update(cx, |workspace, window, cx| {
+                workspace.publish_launcher_focus();
+                cx.activate(true);
+                window.activate_window();
+                let labels = prompt.choices.iter().map(|choice| match choice.as_str() {
+                    "continue" => "Continue",
+                    "cancel" => "Cancel",
+                    choice => choice,
+                }).collect::<Vec<_>>();
+                window.prompt(PromptLevel::Warning, &prompt.title, Some(&prompt.message), &labels, cx)
+            }).ok();
+            let selected = match choice {
+                Some(choice) => choice.await.ok().and_then(|index| prompt.choices.get(index)),
+                None => None,
+            };
+            if let Some(response) = selected {
+                let _ = backend.request("launch.respond", json!({ "launchId": prompt.launch_id, "promptId": prompt.prompt_id, "response": response })).await;
+            } else {
+                backend.cancel(&prompt.launch_id);
+            }
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.sheep.prompt_open = false;
+                workspace.next_sheep_prompt(cx);
+                workspace.publish_selection();
+                cx.notify();
+            });
+        }).detach();
+    }
+}

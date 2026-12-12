@@ -1,0 +1,399 @@
+use super::*;
+use crate::workspace::{instance_actions::InstanceAction, preferences::translate, theme};
+use InstanceAction::*;
+
+impl Workspace {
+    pub(in crate::workspace) fn sidebar_extent(width: f32) -> f32 {
+        (width * 0.25)
+            .round()
+            .clamp(196., 240.)
+            .min((width - 160.).max(0.))
+    }
+
+    fn has_game_tab(&self) -> bool {
+        self.tabs
+            .tab_members(self.tabs.selected())
+            .iter()
+            .any(|tab| matches!(tab, Tab::Game(_)))
+    }
+
+    pub(in crate::workspace) fn sidebar_width(&self) -> f32 {
+        // A split keeps its width when focus moves between the library and a game.
+        let open = if self.has_game_tab() {
+            self.game_sidebar_open
+        } else {
+            !self.settings.instance_sidebar_hidden
+        };
+        if open {
+            Self::sidebar_extent(self.pane_size[0])
+        } else {
+            0.
+        }
+    }
+
+    pub(in crate::workspace) fn content_size(&self) -> [f32; 2] {
+        let [width, height] = self.pane_size;
+        [width - self.sidebar_width(), height]
+    }
+
+    pub(super) fn library_selection(&self, pane: u64) -> Option<&str> {
+        self.selected_instances
+            .get(&pane)
+            .map(String::as_str)
+            .or_else(|| self.instances.first().map(|instance| instance.id.as_str()))
+    }
+
+    pub(in crate::workspace) fn sidebar_instance(&self) -> Option<&Instance> {
+        let id = match self.tabs.selected() {
+            Tab::Library(pane) => self.library_selection(*pane)?,
+            game => &self.pane_session(game)?.id,
+        };
+        self.instances.iter().find(|instance| instance.id == id)
+    }
+
+    pub(in crate::workspace) fn select_library_instance(
+        &mut self,
+        pane: u64,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.busy
+            || self.dialog.is_some()
+            || self.palette.is_some()
+            || !self.instances.iter().any(|instance| instance.id == id)
+            || !self.tabs.select(Tab::Library(pane))
+        {
+            return false;
+        }
+        if self.library_selection(pane) != Some(id) {
+            self.sidebar_scroll.set_offset(Point::default());
+        }
+        self.selected_instances.insert(pane, id.to_owned());
+        cx.notify();
+        true
+    }
+
+    fn toggle_instance_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.dialog.is_some() || self.palette.is_some() {
+            return;
+        }
+        if self.has_game_tab() {
+            self.game_sidebar_open = !self.game_sidebar_open;
+            self.publish_game_layout(false);
+        } else {
+            let hidden = !self.settings.instance_sidebar_hidden;
+            self.settings.instance_sidebar_hidden = hidden;
+            if let Some(launcher) = self.workspace_store()
+                && let Err(error) = launcher.save_sidebar_hidden(hidden)
+            {
+                self.report_error(format!("Couldn’t save sidebar visibility: {error}"), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn sidebar_toggle(&self, cx: &Context<Self>) -> Div {
+        let open = self.sidebar_width() > 0.;
+        let label = if open {
+            "Hide Instance Sidebar"
+        } else {
+            "Show Instance Sidebar"
+        };
+        let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
+        let anchor = bounds.clone();
+        div()
+            .flex_none()
+            .on_children_prepainted(move |children, _, _| anchor.set(children[0]))
+            .child(workspace_action(
+                tab_bar_button(
+                    "toggle-instance-sidebar",
+                    label,
+                    inherited_glyph("sidebar-toggle").size(px(16.)),
+                )
+                .aria_expanded(open)
+                .when(open, |button| button.text_color(color("window.accent")))
+                .tooltip(tab_tooltip(label, bounds, cx)),
+                |this, _, cx| this.toggle_instance_sidebar(cx),
+                cx,
+            ))
+    }
+
+    pub(super) fn instance_sidebar(&self, cx: &Context<Self>) -> Option<Div> {
+        let width = self.sidebar_width();
+        if width == 0. {
+            return None;
+        }
+        let panel = theme::sidebar_panel()
+            .flex_1()
+            .min_h_0()
+            .mr(px(7.))
+            .my(px(7.))
+            .text_color(
+                theme::override_color("sidebar.text").unwrap_or_else(|| color("window.text")),
+            );
+        let panel = match self.sidebar_instance() {
+            Some(instance) => panel.child(with_scrollbar(
+                "instance-sidebar-scrollbar",
+                &self.sidebar_scroll,
+                self.sidebar_contents(instance, cx)
+                    .id("instance-sidebar-actions")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.sidebar_scroll),
+            )),
+            None => panel.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .p_4()
+                    .gap_2()
+                    .text_center()
+                    .child(icon("instances/grass").size(px(44.)).opacity(0.65))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(translate("No instance selected")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(
+                                theme::override_color("sidebar.mutedText")
+                                    .unwrap_or_else(|| color("window.mutedText")),
+                            )
+                            .child(translate("Select an instance to manage it here.")),
+                    ),
+            ),
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .h_full()
+                .w(px(width))
+                .bg(color("window.background"))
+                .child(
+                    div()
+                        .id("instance-sidebar")
+                        .accessibility_id("instance-sidebar")
+                        .role(Role::Group)
+                        .aria_label(translate("Instance Sidebar"))
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .child(panel),
+                ),
+        )
+    }
+
+    fn sidebar_contents(&self, instance: &Instance, cx: &Context<Self>) -> Div {
+        let id = instance.id.as_str();
+        let info = instance
+            .version
+            .as_deref()
+            .into_iter()
+            .chain(instance.group.as_deref())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let icon = self.sidebar_action(
+            instance,
+            ChangeIcon,
+            "sidebar-change-icon",
+            div()
+                .size(px(50.))
+                .rounded(px(number("sidebar.rowRadius")))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(library_icon(self.launcher.as_ref(), &instance.icon_key).size(px(42.))),
+            cx,
+        );
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .text_size(px(13.))
+            .p_2()
+            .pr(px(12.))
+            .gap(px(1.))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .items_center()
+                    .py_1()
+                    .child(icon)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(15.))
+                                    .line_clamp(2)
+                                    .child(instance.name.clone()),
+                            )
+                            .when(!info.is_empty(), |column| {
+                                column.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(
+                                            theme::override_color("sidebar.mutedText")
+                                                .unwrap_or_else(|| color("window.mutedText")),
+                                        )
+                                        .truncate()
+                                        .child(info),
+                                )
+                            })
+                            .when_some(self.session_for(id), |column, session| {
+                                column.child(
+                                    div().text_xs().text_color(color("window.accent")).child(
+                                        translate(if session.game.is_some() {
+                                            "Running"
+                                        } else {
+                                            "Starting…"
+                                        }),
+                                    ),
+                                )
+                            }),
+                    ),
+            );
+        for (action, key) in [
+            (Launch, "sidebar-launch"),
+            (Stop, "sidebar-stop"),
+            (Edit, "sidebar-overview"),
+            (Content, "sidebar-content"),
+            (Notes, "sidebar-notes"),
+            (Memory, "sidebar-memory"),
+            (Worlds, "sidebar-worlds"),
+            (Screenshots, "sidebar-screenshots"),
+            (Logs, "sidebar-logs"),
+            (MinecraftFolder, "sidebar-minecraft-folder"),
+            (InstanceFolder, "sidebar-instance-folder"),
+            (ModsFolder, "sidebar-mods-folder"),
+            (ConfigFolder, "sidebar-config-folder"),
+            (Rename, "sidebar-rename"),
+            (ChangeGroup, "sidebar-group"),
+            (Copy, "sidebar-copy"),
+            (Delete, "sidebar-delete"),
+        ] {
+            if !self.instance_action_enabled(instance, action) {
+                continue;
+            }
+            if matches!(action, Edit | MinecraftFolder | Rename) {
+                body = body.child(
+                    div()
+                        .mx_2()
+                        .my(px(3.))
+                        .flex_none()
+                        .h(px(1.))
+                        .bg(color("window.border")),
+                );
+            }
+            let label = translate(self.instance_action_label(id, action));
+            let row = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .h(px(27.))
+                .px_2()
+                .rounded(px(number("sidebar.rowRadius")));
+            let row = match action {
+                Launch => row
+                    .h(px(33.))
+                    .justify_center()
+                    .bg(color("window.accent"))
+                    .text_color(color("sidebar.launchText"))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(glyph("play", color("sidebar.launchText").into()).size(px(14.))),
+                Stop => row.justify_center().bg(color("window.control")),
+                Delete => row.text_color(color("window.danger")),
+                _ => row.when_some(sidebar_icon(action), |row, icon| row.child(icon)),
+            };
+            let row = row.child(div().min_w_0().truncate().child(label));
+            body = body.child(self.sidebar_action(instance, action, key, row, cx));
+        }
+        body
+    }
+
+    fn sidebar_action(
+        &self,
+        instance: &Instance,
+        action: InstanceAction,
+        key: &'static str,
+        content: Div,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let id = &instance.id;
+        let enabled = self.instance_action_enabled(instance, action);
+        let button = content
+            .id(key)
+            .accessibility_id(key)
+            .role(Role::Button)
+            .aria_label(translate(self.instance_action_label(id, action)));
+        if !enabled {
+            return button.opacity(0.45);
+        }
+        let id = id.to_owned();
+        workspace_action(
+            button
+                .cursor_pointer()
+                .hover(move |button| {
+                    if action == Launch {
+                        button.opacity(0.88)
+                    } else {
+                        button.bg(color("window.hover"))
+                    }
+                })
+                .active(|button| button.opacity(0.75))
+                .focus_visible(|button| {
+                    button
+                        .underline()
+                        .bg(theme::override_color("sidebar.selection")
+                            .unwrap_or_else(|| color("window.selection")))
+                        .text_color(
+                            theme::override_color("sidebar.text")
+                                .unwrap_or_else(|| color("window.text")),
+                        )
+                }),
+            move |this, window, cx| this.run_instance_action(&id, action, window, cx),
+            cx,
+        )
+    }
+}
+
+fn sidebar_icon(action: InstanceAction) -> Option<AnyElement> {
+    let key = match action {
+        Edit => "instances",
+        Memory => "instances",
+        Notes => "notes",
+        Content => "mods",
+        Worlds => "worlds",
+        Screenshots => "screenshots",
+        Logs => "logs",
+        MinecraftFolder | InstanceFolder | ModsFolder | ConfigFolder => {
+            return Some(
+                glyph(
+                    "viewfolder",
+                    theme::override_color("sidebar.mutedText")
+                        .unwrap_or_else(|| color("window.mutedText"))
+                        .into(),
+                )
+                .size(px(18.))
+                .into_any_element(),
+            );
+        }
+        _ => return None,
+    };
+    Some(crate::icons::settings_icon(key).into_any_element())
+}

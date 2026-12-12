@@ -1,0 +1,71 @@
+{
+  "name": "Cypress",
+  "colors": {
+    "Window": "#16241F",
+    "WindowText": "#F0FFFA",
+    "Base": "#1D362E",
+    "AlternateBase": "#1F392F",
+    "Text": "#F0FFFA",
+    "Button": "#284439",
+    "ButtonText": "#E8FFF6",
+    "Highlight": "#71E1AF",
+    "HighlightedText": "#0F271E",
+    "Link": "#81E7BD",
+    "BrightText": "#FFABAB",
+    "ToolTipBase": "#284439",
+    "ToolTipText": "#F0FFFA"
+  },
+  "logColors": {
+    "Launcher": "#71E1AF",
+    "Message": "#EAFEF8",
+    "Debug": "#9AB9AE",
+    "Warning": "#FED188",
+    "Error": "#FFABAB",
+    "Fatal": "#FFFFFF",
+    "FatalHighlight": "#943846"
+  },
+  "launcher": {
+    "version": 1,
+    "window": {
+      "background": "#122F28",
+      "settingsBackground": "#16241F",
+      "surface": "#284439",
+      "control": "#20372F",
+      "selection": "#32624D",
+      "mutedText": "#ACC9BF",
+      "accent": "#71E1AF",
+      "accentText": "#CCF5E4",
+      "opacity": 1,
+      "blur": false,
+      "shadows": true
+    },
+    "tabs": {
+      "background": "#244938",
+      "activeBackground": "#357053",
+      "activeBorder": "#548F76",
+      "inactiveText": "#B3D0C3",
+      "borderRadius": 4
+    },
+    "panes": {
+      "background": "#193B30",
+      "activeBorder": "#71E1AF",
+      "divider": "#426C59"
+    },
+    "sidebar": {
+      "background": "#1F392F",
+      "selection": "#32624D",
+      "rowRadius": 4
+    },
+    "commandPalette": {
+      "background": "#204A39",
+      "input": "#18382E",
+      "selection": "#7EE8B2",
+      "borderRadius": 8,
+      "backdrop": "#081B1599"
+    },
+    "typography": {
+      "fontFamily": "Menlo",
+      "tabSize": 13
+    }
+  }
+}

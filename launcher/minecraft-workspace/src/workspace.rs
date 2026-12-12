@@ -1,0 +1,1360 @@
+mod account_window;
+mod creation;
+mod editor;
+mod input;
+mod instance_actions;
+mod palette;
+mod panes;
+mod preferences;
+mod scrollbar;
+mod sheep;
+pub use preferences::OpenLauncherSettings;
+mod tabs;
+mod theme;
+mod version_list;
+mod view;
+
+pub use palette::{CloseTab, NewTab, NextTab, OpenCommandPalette, PreviousTab, RenameTab};
+
+gpui::actions!(launcher, [FocusTabBar]);
+
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    io,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
+};
+
+use gpui::{
+    AppContext, Context, Entity, FocusHandle, Keystroke, Pixels, PromptLevel, ScrollHandle, Size,
+    Subscription, Task, Window, WindowHandle,
+};
+
+use crate::{
+    client::{Instance, LauncherSettings, WorkspaceStore},
+    keybindings::{TabBinding, TabCommand, TabKeybindings},
+    launch::{self, RunningGame},
+    macos::{self, TabSelection, TabTarget},
+};
+
+use input::TextInput;
+use tabs::{Tab, Tabs};
+
+const TAB_BAR_HEIGHT: f32 = 44.0;
+
+struct Session {
+    id: String,
+    key: PathBuf,
+    name: String,
+    game: Option<RunningGame>,
+    backend_id: String,
+    progress: Option<String>,
+    replaced_tab: Option<Tab>,
+    console: ConsoleBehavior,
+}
+
+#[derive(Clone, Copy)]
+struct ConsoleBehavior {
+    show_on_launch: bool,
+    show_on_error: bool,
+    close_on_exit: bool,
+}
+
+impl ConsoleBehavior {
+    fn load(launcher: &WorkspaceStore, instance: &Instance) -> Self {
+        let [show_on_launch, show_on_error, close_on_exit] =
+            instance.console.unwrap_or_else(|| {
+                let defaults = launcher.read_preferences().unwrap_or_default();
+                let flag = |name, fallback| {
+                    crate::client::setting(&defaults, name).map_or(fallback, |value| {
+                        value.eq_ignore_ascii_case("true") || value == "1"
+                    })
+                };
+                [
+                    flag("ShowConsole", false),
+                    flag("ShowConsoleOnError", true),
+                    flag("AutoCloseConsole", false),
+                ]
+            });
+        Self {
+            show_on_launch,
+            show_on_error,
+            close_on_exit,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum NameAction {
+    Rename,
+    Copy,
+}
+
+impl NameAction {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Rename => "Rename Instance",
+            Self::Copy => "Copy Instance",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum GroupChoice {
+    Ungrouped,
+    Existing(String),
+    New,
+}
+
+enum Dialog {
+    RenameTab {
+        tab: u64,
+        name: Entity<TextInput>,
+    },
+    Add {
+        creation: Box<creation::Creation>,
+        name: Entity<TextInput>,
+        group: Option<String>,
+        from_group: bool,
+        versions: Vec<crate::backend::Release>,
+        version: Option<String>,
+        loading: bool,
+    },
+    Icon {
+        instance: Instance,
+        scroll: ScrollHandle,
+    },
+    Edit {
+        instance: Instance,
+        minimum: Entity<TextInput>,
+        maximum: Entity<TextInput>,
+        override_memory: bool,
+    },
+    Name {
+        action: NameAction,
+        id: String,
+        value: Entity<TextInput>,
+    },
+    Remove {
+        id: String,
+        name: String,
+    },
+    CreateGroup {
+        name: Entity<TextInput>,
+    },
+    RenameGroup {
+        old_name: String,
+        name: Entity<TextInput>,
+    },
+    ChangeGroup {
+        id: String,
+        choice: GroupChoice,
+        name: Entity<TextInput>,
+    },
+    RemoveGroup {
+        name: String,
+    },
+}
+
+impl Dialog {
+    fn input(&self) -> Option<&Entity<TextInput>> {
+        Some(match self {
+            Self::Add { name, .. }
+            | Self::RenameTab { name, .. }
+            | Self::CreateGroup { name }
+            | Self::RenameGroup { name, .. }
+            | Self::ChangeGroup {
+                choice: GroupChoice::New,
+                name,
+                ..
+            } => name,
+            Self::Name { value, .. } => value,
+            Self::Edit { minimum, .. } => minimum,
+            _ => return None,
+        })
+    }
+
+    fn input_focus(&self, cx: &Context<Workspace>) -> Option<FocusHandle> {
+        self.input().map(|input| input.read(cx).focus_handle())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TabStripDrag {
+    outside: bool,
+    over_pane: bool,
+    source: u64,
+    target: u64,
+    grab: gpui::Point<Pixels>,
+    width: Pixels,
+}
+
+pub struct Workspace {
+    accounts_window: Option<WindowHandle<account_window::AccountsWindow>>,
+    opening_accounts: bool,
+    preferences: Option<WindowHandle<preferences::Preferences>>,
+    opening_preferences: bool,
+    editors: std::collections::HashMap<String, Option<gpui::WindowHandle<editor::Editor>>>,
+    console_window_requests: std::collections::HashMap<String, editor::ConsoleWindowRequest>,
+    home: WindowHandle<Self>,
+    focus: FocusHandle,
+    tab_bar_focus: FocusHandle,
+    palette: Option<palette::CommandPalette>,
+    window_background: Option<gpui::WindowBackgroundAppearance>,
+    presented_backdrops: Vec<u32>,
+    fullscreen_chrome: Option<(bool, f32)>,
+    native_titlebar_hidden: bool,
+    focus_dialog: bool,
+    selection: io::Result<TabSelection>,
+    sessions: Vec<Session>,
+    tabs: Tabs,
+    hovered_tab: Option<u64>,
+    tooltip: Option<view::Tooltip>,
+    tab_press: Option<(u64, gpui::Point<Pixels>)>,
+    tab_drag: Option<TabStripDrag>,
+    tab_preview: Option<(u64, Entity<view::DraggedTabPill>)>,
+    tab_landing: Option<(u64, gpui::Point<Pixels>)>,
+    tab_close_pending: bool,
+    pane_size: [f32; 2],
+    dragging_divider: Option<u64>,
+    _pane_focus: Option<Task<()>>,
+    tab_scroll_handle: ScrollHandle,
+    selected_instances: HashMap<u64, String>,
+    sidebar_scroll: ScrollHandle,
+    game_sidebar_open: bool,
+    library_scrolls: RefCell<HashMap<u64, ScrollHandle>>,
+    notice: Option<String>,
+    launcher: Option<WorkspaceStore>,
+    sheep: sheep::Connection,
+    instances: Vec<Instance>,
+    groups: std::collections::BTreeMap<String, bool>,
+    ungrouped_collapsed: bool,
+    global_play_time: Option<String>,
+    launcher_error: Option<String>,
+    settings: LauncherSettings,
+    busy: bool,
+    dialog: Option<Dialog>,
+    dialog_error: Option<String>,
+    _refresh: Task<()>,
+    _game_shortcuts: Option<Task<()>>,
+    _shortcut_recorder: Subscription,
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        if let Some(backend) = self.sheep_backend() {
+            backend.disconnect();
+        }
+        macos::register_tabs_hotkey(None);
+    }
+}
+
+impl Workspace {
+    pub fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+        macos::bind_overview_window(window);
+        let refresh = cx.spawn(async move |workspace, cx| {
+            let mut last_session_check = Instant::now();
+            let mut interval = Duration::from_millis(400);
+            loop {
+                cx.background_executor().timer(interval).await;
+                let Ok(next_interval) = workspace.update(cx, |workspace, cx| {
+                    let chrome = macos::fullscreen_chrome(TAB_BAR_HEIGHT);
+                    if chrome != workspace.fullscreen_chrome {
+                        workspace.fullscreen_chrome = chrome;
+                        cx.notify();
+                    }
+                    if last_session_check.elapsed() >= Duration::from_millis(400) {
+                        last_session_check = Instant::now();
+                        workspace.refresh(cx);
+                    }
+                    Duration::from_millis(if chrome.is_some() { 30 } else { 400 })
+                }) else {
+                    break;
+                };
+                interval = next_interval;
+            }
+        });
+
+        let pane_focus = macos::PaneFocus::listen().ok().map(|events| {
+            cx.spawn(async move |workspace, cx| {
+                while let Some(pid) = events.receive().await {
+                    if workspace
+                        .update(cx, |workspace, cx| {
+                            if macos::frontmost_pid() == pid {
+                                workspace.reflect_game_focus(pid, cx);
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+        });
+        let (game_shortcuts, shortcut_error) = match macos::GameShortcuts::listen() {
+            Ok(shortcuts) => {
+                let task = cx.spawn_in(window, async move |workspace, cx| {
+                    while let Some(shortcut) = shortcuts.receive().await {
+                        let updated = cx.update(|window, app| {
+                            workspace.update(app, |workspace, cx| {
+                                workspace.game_shortcut(shortcut, window, cx)
+                            })
+                        });
+                        if !matches!(updated, Ok(Ok(()))) {
+                            break;
+                        }
+                    }
+                });
+                (Some(task), None)
+            }
+            Err(error) => (None, Some(format!("Game shortcuts unavailable: {error}"))),
+        };
+        let root = cx.weak_entity();
+        let host = window.window_handle();
+        let shortcut_recorder = cx.intercept_keystrokes(move |event, window, app| {
+            if window.window_handle() != host {
+                return;
+            }
+            if let Some(root) = root.upgrade()
+                && root.read(app).handles_palette_shortcut(&event.keystroke)
+            {
+                root.update(app, |workspace, cx| {
+                    workspace.intercept_palette_shortcut(&event.keystroke, window, cx)
+                });
+            }
+        });
+        let root = cx.weak_entity();
+        gpui::App::on_action(cx, move |_: &OpenLauncherSettings, app| {
+            let root = root.clone();
+            app.defer(move |app| {
+                let _ = root.update(app, |workspace, cx| workspace.open_preferences(cx));
+            });
+        });
+        let mut workspace = Self {
+            accounts_window: None,
+            opening_accounts: false,
+            preferences: None,
+            opening_preferences: false,
+            editors: Default::default(),
+            console_window_requests: Default::default(),
+            home: host.downcast::<Self>().expect("library window"),
+            focus: cx.focus_handle(),
+            tab_bar_focus: cx.focus_handle(),
+            palette: None,
+            window_background: None,
+            presented_backdrops: Vec::new(),
+            fullscreen_chrome: None,
+            native_titlebar_hidden: false,
+            focus_dialog: false,
+            selection: TabSelection::new(),
+            sessions: Vec::new(),
+            tabs: Tabs::new(),
+            hovered_tab: None,
+            tooltip: None,
+            tab_press: None,
+            tab_drag: None,
+            tab_preview: None,
+            tab_landing: None,
+            tab_close_pending: false,
+            pane_size: [1., 1.],
+            dragging_divider: None,
+            _pane_focus: pane_focus,
+            tab_scroll_handle: ScrollHandle::new(),
+            selected_instances: HashMap::new(),
+            sidebar_scroll: ScrollHandle::new(),
+            game_sidebar_open: false,
+            library_scrolls: RefCell::default(),
+            notice: shortcut_error,
+            launcher: None,
+            sheep: sheep::Connection::default(),
+            instances: Vec::new(),
+            groups: Default::default(),
+            ungrouped_collapsed: false,
+            global_play_time: None,
+            launcher_error: None,
+            settings: LauncherSettings::default(),
+            busy: false,
+            dialog: None,
+            dialog_error: None,
+            _refresh: refresh,
+            _game_shortcuts: game_shortcuts,
+            _shortcut_recorder: shortcut_recorder,
+        };
+        workspace.open_library(cx);
+        workspace.apply_shortcuts(cx);
+        workspace
+    }
+
+    fn game_shortcut(
+        &mut self,
+        shortcut: macos::GameShortcut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tab_close_pending {
+            return;
+        }
+        if matches!(shortcut, macos::GameShortcut::FocusTabBar) {
+            if self.editing_palette_shortcut()
+                && let Some(binding) = self.settings.keybindings.binding(TabCommand::FocusTabBar)
+            {
+                self.record_global_palette_shortcut(&binding.keystroke(), window, cx);
+            } else if self.dialog.is_none() {
+                self.run_command(TabCommand::FocusTabBar, window, cx);
+            }
+            return;
+        }
+        self.reflect_game_focus(macos::frontmost_pid(), cx);
+        let game = self
+            .selected_session()
+            .and_then(|session| session.game.as_ref());
+        if self.palette.is_some()
+            || self.dialog.is_some()
+            || game.map(RunningGame::id) != Some(macos::frontmost_pid())
+        {
+            return;
+        }
+        self.handle_shortcut(shortcut, window, cx);
+        // The launcher owns keyboard focus for group workflows and the command palette.
+        if self.game_overlay_open()
+            || self
+                .selected_session()
+                .is_none_or(|session| session.game.is_none())
+        {
+            cx.activate(true);
+            window.activate_window();
+        }
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        // A tab can open the palette while the JVM is still creating its first window.
+        if self.game_overlay_open() && self.presented_backdrops != self.game_backdrops() {
+            cx.notify();
+        }
+        let mut exited = Vec::new();
+        let mut consoles = Vec::new();
+        self.sessions.retain_mut(|session| {
+            let Some(game) = &mut session.game else {
+                return true;
+            };
+            let (message, failed) = match game.result.take() {
+                None => return true,
+                Some(Ok(0)) => (format!("{} closed.", session.name), false),
+                Some(Ok(code)) if code < 0 => (
+                    format!(
+                        "{} stopped by signal {}. Check its logs.",
+                        session.name,
+                        code.unsigned_abs()
+                    ),
+                    true,
+                ),
+                Some(Ok(code)) => (
+                    format!("{} exited with code {code}. Check its logs.", session.name),
+                    true,
+                ),
+                Some(Err(error)) => (format!("{} stopped. {error}", session.name), true),
+            };
+            launch::console::report(&session.key, &message);
+            self.notice = Some(message);
+            consoles.push((session.id.clone(), session.console, failed));
+            if let Ok(selection) = &self.selection {
+                selection.forget_game(game.id());
+            }
+            exited.push(Tab::Game(session.key.clone()));
+            false
+        });
+        if exited.is_empty() {
+            return;
+        }
+        self.discover_sheep(cx);
+        let previous = self.tabs.selected().clone();
+        let visible_exit = exited
+            .iter()
+            .any(|tab| self.tabs.tab_id(tab) == self.tabs.tab_id(&previous));
+        for tab in exited {
+            self.tabs.remove(&tab);
+        }
+        if visible_exit {
+            self.publish_selection_with_activation(self.tabs.selected() != &previous);
+        }
+        for (id, behavior, failed) in consoles {
+            if failed && behavior.show_on_error {
+                self.open_instance_console(&id, cx);
+            } else if !failed && behavior.close_on_exit {
+                self.close_instance_console(&id, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn selected_session(&self) -> Option<&Session> {
+        self.pane_session(self.tabs.selected())
+    }
+
+    fn game_backdrops(&self) -> Vec<u32> {
+        let Ok(selection) = &self.selection else {
+            return Vec::new();
+        };
+        if !self.game_overlay_open() {
+            return self
+                .presented_backdrops
+                .iter()
+                .copied()
+                .filter(|pid| selection.awaiting_front(*pid))
+                .collect();
+        }
+        self.visible_games()
+            .into_iter()
+            .map(|(pid, _)| pid)
+            // Divider drags publish new geometry faster than a JVM can acknowledge it.
+            // Keep an already-presented game visible while its window moves.
+            .filter(|pid| {
+                self.presented_backdrops.contains(pid) || selection.has_presented_pane(*pid)
+            })
+            .collect()
+    }
+
+    fn tab_title(&self, tab: &Tab) -> &str {
+        match tab {
+            Tab::Library(_) => "Library",
+            Tab::Game(key) => self
+                .sessions
+                .iter()
+                .find(|session| &session.key == key)
+                .map_or("Minecraft", |session| &session.name),
+        }
+    }
+
+    fn display_tab_title(&self, tab: &Tab) -> String {
+        self.tabs
+            .custom_title(tab)
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                self.tabs
+                    .tab_members(tab)
+                    .into_iter()
+                    .map(|pane| self.tab_title(pane))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            })
+    }
+
+    fn open_tab_rename(&mut self, cx: &mut Context<Self>) {
+        let selected = self.tabs.selected();
+        let tab = self
+            .tabs
+            .tab_id(selected)
+            .expect("selected tab is in the tab strip");
+        let title = self.display_tab_title(selected);
+        let name = cx.new(|cx| TextInput::new("", title, cx).verbatim_placeholder());
+        self.show_dialog(Dialog::RenameTab { tab, name }, cx);
+    }
+
+    fn publish_selection(&mut self) {
+        self.publish_selection_with_activation(true);
+    }
+
+    fn publish_launcher_focus(&mut self) {
+        self.publish_selection_with_activation(false);
+    }
+
+    fn publish_selection_with_activation(&mut self, activate_game: bool) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab == self.tabs.selected()) {
+            self.tab_scroll_handle.scroll_to_item(index);
+        }
+        self.publish_game_layout(activate_game);
+    }
+
+    fn publish_game_layout(&mut self, activate_game: bool) {
+        let pid = self
+            .selected_session()
+            .and_then(|session| session.game.as_ref())
+            .map(RunningGame::id);
+        // A fading tooltip must never delay handing focus to a newly selected game.
+        if activate_game && pid.is_some() {
+            self.tooltip = None;
+        }
+        let panes = self.visible_games();
+        let overlay = self.game_overlay_open();
+        let result = self
+            .selection
+            .as_mut()
+            .map_err(|error| error.to_string())
+            .and_then(|selection| {
+                selection
+                    .select_layout(pid, &panes, overlay, activate_game)
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = result {
+            self.notice = Some(format!("Couldn’t switch the game tab: {error}"));
+        } else if let Some(pid) = pid
+            && !overlay
+            && activate_game
+        {
+            macos::yield_to_game(pid);
+        }
+    }
+
+    fn focus_tab_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.publish_launcher_focus();
+        macos::focus_tabs();
+        window.focus(&self.tab_bar_focus, cx);
+        cx.notify();
+    }
+
+    fn select_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.tabs.select(tab) {
+            self.tab_selected(cx);
+        }
+    }
+
+    fn tab_selected(&mut self, cx: &mut Context<Self>) {
+        self.hovered_tab = None;
+        match self.tabs.selected() {
+            Tab::Library(_) if !self.busy => self.load_library(cx),
+            Tab::Game(_) => self.notice = None,
+            _ => {}
+        }
+        if self.tab_drag.is_some() {
+            // Switch panes without scrolling the grab point or handing the drag to Minecraft.
+            self.publish_game_layout(false);
+        } else {
+            self.publish_selection();
+        }
+        cx.notify();
+    }
+
+    fn open_library_tab(&mut self, cx: &mut Context<Self>) {
+        let tab = self.tabs.add_library();
+        self.select_tab(tab, cx);
+    }
+
+    fn next_tab(&mut self, cx: &mut Context<Self>) {
+        self.tabs.cycle(true);
+        self.tab_selected(cx);
+    }
+
+    fn previous_tab(&mut self, cx: &mut Context<Self>) {
+        self.tabs.cycle(false);
+        self.tab_selected(cx);
+    }
+
+    fn remove_workspace_tab(&mut self, id: u64) -> bool {
+        let Some(tab) = self.tabs.tab_by_id(id).cloned() else {
+            return false;
+        };
+        for member in self
+            .tabs
+            .tab_members(&tab)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            self.detach_session(&member);
+        }
+        self.tabs.remove_tab(&tab)
+    }
+
+    fn detach_session(&mut self, pane: &Tab) {
+        let Tab::Game(key) = pane else {
+            return;
+        };
+        let Some(session) = self.sessions.iter_mut().find(|session| &session.key == key) else {
+            return;
+        };
+        session.replaced_tab = None;
+        if session.game.is_none() {
+            let id = session.backend_id.clone();
+            self.cancel_sheep_launch(&id);
+        }
+    }
+
+    fn cancel_sheep_launch(&self, launch_id: &str) {
+        if let Some(backend) = self.sheep_backend() {
+            backend.cancel(launch_id);
+        }
+    }
+
+    fn request_close_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_close_pending {
+            return;
+        }
+        let Some(tab) = self.tabs.tab_by_id(id) else {
+            return;
+        };
+        if !self
+            .tabs
+            .tab_members(tab)
+            .iter()
+            .any(|pane| matches!(pane, Tab::Game(_)))
+        {
+            if self.remove_workspace_tab(id) {
+                self.publish_selection();
+            }
+            cx.notify();
+            return;
+        }
+
+        let title = format!("Close tab “{}”?", self.display_tab_title(tab));
+        let detail = if self.tabs.tab_members(tab).iter().any(|pane| {
+            self.pane_session(pane)
+                .is_some_and(|session| session.game.is_none())
+        }) {
+            "Pending launches will be cancelled. Running Minecraft sessions will continue in the background."
+        } else {
+            "Minecraft sessions in this tab will keep running in the background."
+        };
+        let resume_game = self
+            .selected_session()
+            .and_then(|session| session.game.as_ref())
+            .is_some_and(|game| game.id() == macos::frontmost_pid());
+        self.tab_close_pending = true;
+        self.publish_launcher_focus();
+        cx.activate(true);
+        window.activate_window();
+        let reply = window.prompt(
+            PromptLevel::Warning,
+            &title,
+            Some(detail),
+            &["Cancel", "Close Tab"],
+            cx,
+        );
+        cx.spawn(async move |workspace, cx| {
+            let confirmed = reply.await == Ok(1);
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.tab_close_pending = false;
+                let selection_changed = confirmed && workspace.remove_workspace_tab(id);
+                workspace.publish_selection_with_activation(selection_changed || resume_game);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn launch(&mut self, id: &str, viewport: Size<Pixels>, cx: &mut Context<Self>) {
+        self.launch_target(id, None, viewport, cx);
+    }
+
+    fn launch_world(
+        &mut self,
+        id: &str,
+        world_name: String,
+        viewport: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.launch_target(id, Some(world_name), viewport, cx);
+    }
+
+    fn launch_target(
+        &mut self,
+        id: &str,
+        world: Option<String>,
+        viewport: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        if self.sheep_backend().is_none() {
+            self.report_error("The Prism backend is unavailable.".into(), cx);
+            return;
+        }
+        let Some(launcher) = self.launcher.clone() else {
+            return;
+        };
+        let Some(instance) = self.instances.iter().find(|instance| instance.id == id) else {
+            return;
+        };
+        let key = instance.path.clone();
+        let game_tab = Tab::Game(key.clone());
+        if let Some(session) = self.sessions.iter_mut().find(|session| session.key == key) {
+            if let Some(library) = self.tabs.open_game(game_tab)
+                && session.game.is_none()
+            {
+                session.replaced_tab = Some(library);
+            }
+            self.tab_selected(cx);
+            return;
+        }
+        let window_id = macos::overview_window_id();
+        let Ok(selection) = &self.selection else {
+            self.launcher_error = Some("Couldn’t initialize the game tab controls.".into());
+            cx.notify();
+            return;
+        };
+        if window_id == 0 || !macos::track_overview_geometry(selection.path(), TAB_BAR_HEIGHT) {
+            self.launcher_error = Some("Couldn’t track the launcher’s native window.".into());
+            cx.notify();
+            return;
+        }
+
+        let [mut width, height] = Self::pane_area(
+            viewport,
+            self.fullscreen_chrome.map_or(0., |(_, inset)| inset),
+        );
+        if self.game_sidebar_open {
+            width -= Self::sidebar_extent(width);
+        }
+        let rect = self
+            .tabs
+            .layout(width, height)
+            .rect(self.tabs.selected())
+            .expect("the focused pane is visible");
+        let tab = TabTarget {
+            window_id,
+            top_inset: f64::from(TAB_BAR_HEIGHT),
+            width: (width * rect.width).max(64.) as u32,
+            height: (height * rect.height).max(64.) as u32,
+            selection_path: selection.path().to_owned(),
+        };
+        let id = id.to_owned();
+        let name = instance.name.clone();
+        let console = ConsoleBehavior::load(&launcher, instance);
+        let backend_id = self.sheep.next_launch();
+        self.launcher_error = None;
+        let replaced_tab = self.tabs.open_game(game_tab.clone());
+        self.sessions.push(Session {
+            id: id.clone(),
+            key: key.clone(),
+            name,
+            game: None,
+            backend_id: backend_id.clone(),
+            progress: None,
+            replaced_tab,
+            console,
+        });
+        self.tab_selected(cx);
+        launch::console::begin(&key);
+        if console.show_on_launch {
+            let id = id.clone();
+            cx.spawn(async move |workspace, cx| {
+                _ = workspace.update(cx, |workspace, cx| {
+                    if workspace.session_for(&id).is_some() {
+                        workspace.open_instance_console(&id, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+
+        self.start_sheep_game(&backend_id, &id, &key, &tab, world, cx);
+    }
+
+    fn finish_start(
+        &mut self,
+        key: &Path,
+        result: Result<RunningGame, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.sessions.iter().position(|session| session.key == key) else {
+            return;
+        };
+        let game_tab = Tab::Game(key.to_owned());
+        let selected = self.tabs.selected() == &game_tab;
+        match result {
+            Ok(game) => {
+                let session = &mut self.sessions[index];
+                session.game = Some(game);
+                session.progress = None;
+                session.replaced_tab = None;
+                if let Some(launcher) = self.workspace_store()
+                    && let Ok(defaults) = launcher.read_preferences()
+                    && crate::client::setting(&defaults, "InstSortMode").as_deref()
+                        == Some("LastLaunch")
+                {
+                    self.discover_sheep(cx);
+                }
+            }
+            Err(error) => {
+                let session = self.sessions.remove(index);
+                launch::console::report(&session.key, &error);
+                self.tabs.launch_failed(&game_tab, session.replaced_tab);
+                if selected && matches!(self.tabs.selected(), Tab::Library(_)) {
+                    self.launcher_error = Some(error);
+                } else {
+                    self.notice = Some(error);
+                }
+                if session.console.show_on_error {
+                    self.open_instance_console(&session.id, cx);
+                }
+            }
+        }
+        // A second JVM can start before the selected pane has a native window.
+        // Keep the outstanding focus request until its agent confirms presentation.
+        let pending = self
+            .selection
+            .as_ref()
+            .is_ok_and(|selection| selection.pending_game_focus())
+            && macos::frontmost_pid() == std::process::id();
+        self.publish_selection_with_activation(selected || pending);
+        cx.notify();
+    }
+
+    fn apply_shortcuts(&mut self, cx: &mut Context<Self>) {
+        let bindings = &self.settings.keybindings;
+        if let Err(error) = crate::configure_shortcuts(bindings, cx) {
+            self.notice = Some(error);
+        }
+        if let Ok(selection) = &self.selection
+            && let Err(error) = selection.publish_keybindings(&bindings.native_config())
+        {
+            self.notice = Some(format!("Couldn’t update game shortcuts: {error}"));
+        }
+    }
+
+    fn load_library(&mut self, cx: &mut Context<Self>) {
+        self.discover_sheep(cx);
+    }
+
+    fn session_for(&self, id: &str) -> Option<&Session> {
+        self.sessions.iter().find(|session| session.id == id)
+    }
+
+    fn show_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.dialog = Some(dialog);
+        if self.game_overlay_open() {
+            self.publish_launcher_focus();
+        }
+        self.focus_dialog = true;
+        self.dialog_error = None;
+        cx.notify();
+    }
+
+    fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if !self.busy {
+            let was_overlay = self.game_overlay_open();
+            let finished_palette = self.has_palette_form();
+            if finished_palette {
+                self.palette = None;
+            }
+            self.dialog = None;
+            if finished_palette {
+                self.publish_selection();
+            } else if was_overlay {
+                self.publish_launcher_focus();
+            }
+            self.focus_dialog = true;
+            self.dialog_error = None;
+            cx.notify();
+        }
+    }
+
+    fn open_add(&mut self, cx: &mut Context<Self>) {
+        self.open_add_to_group(None, cx);
+    }
+
+    fn open_add_in_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.open_add_to_group(Some(name.to_owned()), cx);
+    }
+
+    fn open_add_to_group(&mut self, group: Option<String>, cx: &mut Context<Self>) {
+        if self.busy || self.sheep_backend().is_none() {
+            return;
+        }
+        let name = cx.new(|cx| TextInput::new("", "Instance name", cx));
+        let creation = Box::new(creation::Creation::new(cx));
+        self.show_dialog(
+            Dialog::Add {
+                creation,
+                name,
+                from_group: group.is_some(),
+                group,
+                versions: Vec::new(),
+                version: None,
+                loading: false,
+            },
+            cx,
+        );
+        self.load_instance_versions(false, cx);
+    }
+
+    fn load_instance_versions(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        let Some(backend) = self.sheep_backend().cloned() else {
+            self.report_error("The Prism backend is unavailable.".into(), cx);
+            return;
+        };
+        let Some(Dialog::Add { name, loading, .. }) = self.dialog.as_mut() else {
+            return;
+        };
+        if *loading || self.busy {
+            return;
+        }
+        let name = name.clone();
+        *loading = true;
+        self.dialog_error = None;
+        cx.notify();
+        cx.spawn(async move |workspace, cx| {
+            let result = backend.versions(refresh).await;
+            _ = workspace.update(cx, |this, cx| {
+                let Some(Dialog::Add {
+                    versions,
+                    version,
+                    loading,
+                    name: current_name,
+                    creation,
+                    ..
+                }) = &mut this.dialog
+                else {
+                    return;
+                };
+                if !*loading || *current_name != name {
+                    return;
+                }
+                *loading = false;
+                match result {
+                    Ok(available) => {
+                        creation.correct_version(&available, version);
+                        *versions = available;
+                    }
+                    Err(error) => this.dialog_error = Some(error.to_string()),
+                }
+                this.update_creation_name(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_edit(&mut self, instance: Instance, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let minimum =
+            cx.new(|cx| TextInput::new(instance.min_mib.unwrap_or(512).to_string(), "", cx));
+        let maximum =
+            cx.new(|cx| TextInput::new(instance.max_mib.unwrap_or(4096).to_string(), "", cx));
+        self.show_dialog(
+            Dialog::Edit {
+                override_memory: instance.max_mib.is_some(),
+                instance,
+                minimum,
+                maximum,
+            },
+            cx,
+        );
+    }
+
+    fn open_instance_rename(&mut self, instance: Instance, cx: &mut Context<Self>) {
+        self.open_name(NameAction::Rename, instance, cx);
+    }
+
+    fn open_name(&mut self, action: NameAction, instance: Instance, cx: &mut Context<Self>) {
+        if self.busy
+            || matches!(action, NameAction::Copy) && self.session_for(&instance.id).is_some()
+        {
+            return;
+        }
+        let initial = match action {
+            NameAction::Copy => format!("{} - Copy", instance.name),
+            NameAction::Rename => instance.name,
+        };
+        let value = cx.new(|cx| TextInput::new(initial, "Name", cx));
+        self.show_dialog(
+            Dialog::Name {
+                action,
+                id: instance.id,
+                value,
+            },
+            cx,
+        );
+    }
+
+    fn open_instance_delete(&mut self, instance: Instance, cx: &mut Context<Self>) {
+        if self.session_for(&instance.id).is_some() {
+            return;
+        }
+        self.show_dialog(
+            Dialog::Remove {
+                id: instance.id,
+                name: instance.name,
+            },
+            cx,
+        );
+    }
+
+    fn open_create_group(&mut self, cx: &mut Context<Self>) {
+        let name = cx.new(|cx| TextInput::new("", "Group name", cx).accessible_label("Group name"));
+        self.show_dialog(Dialog::CreateGroup { name }, cx);
+    }
+
+    fn open_rename_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        if name.is_empty() || !self.groups.contains_key(name) {
+            return;
+        }
+        let old_name = name.to_owned();
+        let name =
+            cx.new(|cx| TextInput::new(name, "Group name", cx).accessible_label("Group name"));
+        self.show_dialog(Dialog::RenameGroup { old_name, name }, cx);
+    }
+
+    fn open_group_picker(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(instance) = self.instances.iter().find(|instance| instance.id == id) else {
+            return;
+        };
+        let choice = instance
+            .group
+            .clone()
+            .map_or(GroupChoice::Ungrouped, GroupChoice::Existing);
+        let name =
+            cx.new(|cx| TextInput::new("", "Group name", cx).accessible_label("New group name"));
+        self.show_dialog(
+            Dialog::ChangeGroup {
+                id: id.to_owned(),
+                choice,
+                name,
+            },
+            cx,
+        );
+    }
+
+    fn open_remove_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.show_dialog(
+            Dialog::RemoveGroup {
+                name: name.to_owned(),
+            },
+            cx,
+        );
+    }
+
+    fn select_group_choice(&mut self, selection: GroupChoice, cx: &mut Context<Self>) {
+        if !self.busy
+            && let Some(Dialog::ChangeGroup { choice, .. }) = &mut self.dialog
+        {
+            self.focus_dialog = selection == GroupChoice::New;
+            *choice = selection;
+            self.dialog_error = None;
+            cx.notify();
+        }
+    }
+
+    fn submit_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        match &self.dialog {
+            Some(Dialog::RenameTab { tab, name }) => {
+                let title = name.read(cx).value().trim();
+                self.tabs
+                    .set_title(*tab, (!title.is_empty()).then(|| title.to_owned()));
+                self.close_dialog(cx);
+            }
+            Some(Dialog::Add { .. }) => self.submit_creation(cx),
+            Some(Dialog::Edit {
+                instance,
+                minimum,
+                maximum,
+                override_memory,
+            }) => {
+                let id = instance.id.clone();
+                let memory = if *override_memory {
+                    match (
+                        minimum.read(cx).value().trim().parse::<u32>(),
+                        maximum.read(cx).value().trim().parse::<u32>(),
+                    ) {
+                        (Ok(minimum), Ok(maximum)) => Some((minimum, maximum)),
+                        _ => {
+                            self.report_error("Enter memory limits in whole megabytes.".into(), cx);
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+                self.mutate_sheep("instances.memory", serde_json::json!({
+                    "instanceId": id, "minMiB": memory.map(|v| v.0), "maxMiB": memory.map(|v| v.1)
+                }), false, cx);
+            }
+            Some(Dialog::Name {
+                action, id, value, ..
+            }) => {
+                let copy = matches!(action, NameAction::Copy);
+                self.mutate_sheep(
+                    if copy {
+                        "instances.copy"
+                    } else {
+                        "instances.rename"
+                    },
+                    serde_json::json!({ "instanceId": id, "name": value.read(cx).value().trim() }),
+                    copy,
+                    cx,
+                );
+            }
+            Some(Dialog::CreateGroup { name }) => {
+                self.mutate_sheep(
+                    "groups.create",
+                    serde_json::json!({"name": name.read(cx).value().trim()}),
+                    false,
+                    cx,
+                );
+            }
+            Some(Dialog::RenameGroup { old_name, name }) => {
+                self.mutate_sheep(
+                    "groups.rename",
+                    serde_json::json!({"name": old_name, "newName": name.read(cx).value().trim()}),
+                    false,
+                    cx,
+                );
+            }
+            Some(Dialog::ChangeGroup {
+                id, choice, name, ..
+            }) => {
+                let id = id.clone();
+                let group = match choice {
+                    GroupChoice::Ungrouped => String::new(),
+                    GroupChoice::Existing(name) => name.clone(),
+                    GroupChoice::New => {
+                        let name = name.read(cx).value();
+                        if name.trim().is_empty() {
+                            self.report_error("Enter a group name.".into(), cx);
+                            return;
+                        }
+                        name.to_owned()
+                    }
+                };
+                self.assign_sheep_group(&id, group.trim(), cx);
+            }
+            Some(Dialog::RemoveGroup { name }) => {
+                self.mutate_sheep(
+                    "groups.remove",
+                    serde_json::json!({"name": name}),
+                    false,
+                    cx,
+                );
+            }
+            Some(Dialog::Remove { id, .. }) => {
+                if self.session_for(id).is_some() {
+                    self.report_error(
+                        "Stop the instance before moving it to the Trash.".into(),
+                        cx,
+                    );
+                    return;
+                }
+                self.mutate_sheep(
+                    "instances.remove",
+                    serde_json::json!({"instanceId": id}),
+                    false,
+                    cx,
+                );
+            }
+            Some(Dialog::Icon { .. }) => self.close_dialog(cx),
+            None => {}
+        }
+    }
+
+    fn report_error(&mut self, error: String, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            self.dialog_error = Some(error);
+        } else {
+            self.launcher_error = Some(error);
+        }
+        cx.notify();
+    }
+
+    fn change_tab_keybinding(
+        &mut self,
+        command: TabCommand,
+        stroke: Option<&Keystroke>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut bindings = self.settings.keybindings.clone();
+        bindings.set(command, stroke.map(TabBinding::from_keystroke).transpose()?)?;
+        self.save_tab_keybindings(bindings, cx)
+    }
+
+    fn reset_tab_keybinding(
+        &mut self,
+        command: TabCommand,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut bindings = self.settings.keybindings.clone();
+        bindings.reset(command)?;
+        self.save_tab_keybindings(bindings, cx)
+    }
+
+    fn save_tab_keybindings(
+        &mut self,
+        bindings: TabKeybindings,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let launcher = self
+            .workspace_store()
+            .ok_or("Launcher settings are unavailable.")?;
+        let focus_changed = self.settings.keybindings.binding(TabCommand::FocusTabBar)
+            != bindings.binding(TabCommand::FocusTabBar);
+        if focus_changed {
+            crate::configure_focus_shortcut(&bindings)?;
+        }
+        if let Err(error) = launcher.save_keybindings(&bindings) {
+            if focus_changed
+                && let Err(restore_error) =
+                    crate::configure_focus_shortcut(&self.settings.keybindings)
+            {
+                macos::register_tabs_hotkey(None);
+                return Err(format!("Couldn’t save shortcuts: {error}. {restore_error}"));
+            }
+            return Err(format!("Couldn’t save shortcuts: {error}"));
+        }
+        crate::configure_launcher_shortcuts(&bindings, cx);
+        self.settings.keybindings = bindings;
+        if let Ok(selection) = &self.selection {
+            selection
+                .publish_keybindings(&self.settings.keybindings.native_config())
+                .map_err(|error| {
+                    format!("Saved shortcuts, but couldn’t update the running games: {error}")
+                })?;
+        }
+        Ok(())
+    }
+
+    fn open_instance_folder(&mut self, id: &str, part: Option<&str>, cx: &mut Context<Self>) {
+        let path = self
+            .instances
+            .iter()
+            .find(|instance| instance.id == id)
+            .map(|instance| match part {
+                None => instance.path.clone(),
+                Some(part) => instance.game_root.join(part),
+            })
+            .filter(|path| path.is_absolute())
+            .ok_or("This instance folder is unavailable.");
+        match path {
+            Ok(path) => self.open_folder(&path, cx),
+            Err(error) => self.report_error(error.to_string(), cx),
+        }
+    }
+
+    fn open_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if !path.is_dir() {
+            self.report_error(
+                format!("This folder doesn’t exist yet: {}", path.display()),
+                cx,
+            );
+            return;
+        }
+        let path = path.to_owned();
+        let task = cx.background_executor().spawn(async move {
+            let output = Command::new("/usr/bin/open").arg(&path).output();
+            match output {
+                Ok(output) if output.status.success() => Ok(()),
+                Ok(output) => Err(format!(
+                    "Couldn’t open {}: {}",
+                    path.display(),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )),
+                Err(error) => Err(format!("Couldn’t open {}: {error}", path.display())),
+            }
+        });
+        cx.spawn(async move |workspace, cx| {
+            if let Err(error) = task.await {
+                _ = workspace.update(cx, |this, cx| this.report_error(error, cx));
+            }
+        })
+        .detach();
+    }
+}
