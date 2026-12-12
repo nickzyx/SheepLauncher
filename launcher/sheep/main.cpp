@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QLockFile>
+#include <QTimer>
+
+#include <pthread.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "Application.h"
+#include "InstanceList.h"
+#include "LaunchSession.h"
+#include "Library.h"
+
+namespace {
+constexpr int protocolVersion = 1;
+constexpr int maxRequest = 1024 * 1024;
+
+// One frontend owns the process and all its launch sessions. The socket lives
+// in a private, randomly named directory created by that frontend.
+class Server final : public QObject {
+   public:
+    bool listen(const QString& path)
+    {
+        listener.setSocketOptions(QLocalServer::UserAccessOption);
+        connect(&listener, &QLocalServer::newConnection, this, [this] {
+            peer = listener.nextPendingConnection();
+            listener.close();
+            peer->setReadBufferSize(maxRequest + 1);
+            connect(peer, &QLocalSocket::readyRead, this, &Server::readRequests);
+            connect(peer, &QLocalSocket::disconnected, this, [this] {
+                closing = true;
+                for (auto* session : sessions.values())
+                    session->frontendDisconnected();
+                if (sessions.isEmpty())
+                    QCoreApplication::quit();
+            });
+            readRequests();
+        });
+        QTimer::singleShot(15000, this, [this] {
+            if (!ready)
+                QCoreApplication::exit(1);
+        });
+        if (!listener.listen(path)) {
+            qCritical() << listener.errorString();
+            return false;
+        }
+        return true;
+    }
+
+   private:
+    void send(QJsonObject message)
+    {
+        if (closing)
+            return;
+        message.insert("jsonrpc", "2.0");
+        peer->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+    }
+
+    void error(QJsonValue id, int code, const QString& message)
+    {
+        send({ { "id", id }, { "error", QJsonObject{ { "code", code }, { "message", message } } } });
+    }
+
+    void readRequests()
+    {
+        while (!closing && peer->canReadLine()) {
+            QJsonParseError parse;
+            auto doc = QJsonDocument::fromJson(peer->readLine(), &parse);
+            if (parse.error != QJsonParseError::NoError)
+                error(QJsonValue::Null, -32700, "Invalid JSON");
+            else
+                dispatch(doc.object());
+        }
+        if (peer->bytesAvailable() > maxRequest)
+            peer->abort();
+    }
+
+    void dispatch(const QJsonObject& request)
+    {
+        auto id = request.value("id");
+        auto method = request.value("method").toString();
+        auto params = request.value("params").toObject();
+        if (request.value("jsonrpc") != "2.0" || method.isEmpty() || (!id.isString() && !id.isDouble()))
+            return error(QJsonValue::Null, -32600, "Invalid JSON-RPC request");
+        if (request.contains("params") && !request.value("params").isObject())
+            return error(id, -32602, "Expected an object for params");
+
+        const auto reply = [this, id](QJsonObject result, const QString& failure) {
+            if (!failure.isEmpty())
+                return error(id, -32005, failure);
+            send({ { "id", id }, { "result", result } });
+        };
+        QJsonObject result;
+        if (method == "hello") {
+            if (params.value("version").toInt() != protocolVersion)
+                return error(id, -32001, "Unsupported Sheep protocol version");
+            ready = true;
+            result.insert("version", protocolVersion);
+        } else if (!ready) {
+            return error(id, -32001, "Send hello first");
+        } else if (method == "instances.list") {
+            result.insert("instances", library.instances());
+        } else if (method == "versions.list") {
+            return library.catalog.versions(reply);
+        } else if (method == "java.list") {
+            return library.catalog.javaList(reply);
+        } else if (method == "java.select") {
+            if (!params.value("path").isString())
+                return error(id, -32602, "Specify a Java path or an empty string for automatic selection");
+            if (!sessions.isEmpty())
+                return error(id, -32002, "Stop active instances before changing Java");
+            return library.catalog.selectJava(params.value("path").toString(), reply);
+        } else if (method == "instances.create" || method == "instances.import") {
+            return library.create(params, method == "instances.import", reply);
+        } else if (method == "instances.rename" || method == "instances.group") {
+            const auto instanceId = params.value("instanceId").toString();
+            if (active.contains(instanceId))
+                return error(id, -32002, "Stop the instance before editing it");
+            return reply({}, library.edit(instanceId, params, method == "instances.rename"));
+        } else if (method == "launch.start") {
+            auto key = params.value("launchId").toString();
+            auto instanceId = params.value("instanceId").toString();
+            auto* instance = APPLICATION->instances()->getInstanceById(instanceId);
+            if (key.isEmpty() || key.size() > 128 || !instance || instance->id() != instanceId)
+                return error(id, -32602, "Invalid launch ID or unknown instance");
+            if (sessions.contains(key) || active.contains(instanceId) || instance->isRunning())
+                return error(id, -32002, "Launch ID or instance already active");
+
+            auto* session = new Sheep::LaunchSession(instance, params, this);
+            sessions.insert(key, session);
+            active.insert(instanceId);
+            connect(session, &Sheep::LaunchSession::launchEvent, this, [this, key](QJsonObject event) {
+                event.insert("launchId", key);
+                send({ { "method", "launch.event" }, { "params", event } });
+            });
+            connect(session, &Sheep::LaunchSession::finished, this, [this, session, key, instanceId] {
+                sessions.remove(key);
+                active.remove(instanceId);
+                session->deleteLater();
+                if (closing && sessions.isEmpty())
+                    QCoreApplication::quit();
+            });
+            if (auto failure = session->start(); !failure.isEmpty()) {
+                sessions.remove(key);
+                active.remove(instanceId);
+                session->deleteLater();
+                return error(id, -32003, failure);
+            }
+            result.insert("launchId", key);
+        } else if (method == "launch.cancel" || method == "launch.respond") {
+            auto* session = sessions.value(params.value("launchId").toString());
+            if (!session)
+                return error(id, -32602, "Unknown launch ID");
+            if (method == "launch.cancel") {
+                if (!session->cancel())
+                    return error(id, -32004, "Unable to cancel this launch");
+            } else if (!session->respond(params.value("promptId").toString(), params.value("response"))) {
+                return error(id, -32602, "Invalid prompt or response");
+            }
+        } else {
+            return error(id, -32601, "Unknown method");
+        }
+        send({ { "id", id }, { "result", result } });
+    }
+
+    QLocalServer listener;
+    Sheep::Library library;
+    QLocalSocket* peer = nullptr;
+    QHash<QString, Sheep::LaunchSession*> sessions;
+    QSet<QString> active;
+    bool ready = false;
+    bool closing = false;
+};
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    // GPUI spawns us from a dispatch worker. Its blocked signal mask survives
+    // exec, but Qt needs SIGCHLD to reap JavaCheck and the game processes.
+    sigset_t signalsToUnblock;
+    sigemptyset(&signalsToUnblock);
+    sigaddset(&signalsToUnblock, SIGCHLD);
+    pthread_sigmask(SIG_UNBLOCK, &signalsToUnblock, nullptr);
+
+    if (argc != 5 || QByteArray(argv[1]) != "--socket" || QByteArray(argv[3]) != "--data") {
+        qCritical("Usage: sheep-backend --socket /private/directory/rpc --data /absolute/data/root");
+        return 2;
+    }
+    const QFileInfo socket(QFile::decodeName(argv[2]));
+    const QDir data(QFile::decodeName(argv[4]));
+    struct stat info {};
+    if (!socket.isAbsolute() || ::lstat(QFile::encodeName(socket.absolutePath()).constData(), &info) != 0 ||
+        !S_ISDIR(info.st_mode) || info.st_uid != ::geteuid() || (info.st_mode & 0077)) {
+        qCritical("The socket requires a private directory owned by the current user.");
+        return 2;
+    }
+    ::umask(0077);
+    if (!data.isAbsolute() || !data.mkpath(".") || data.exists("prismlauncher.cfg") || data.exists("multimc.cfg") ||
+        data.exists("polymc.cfg") || QFileInfo(data.filePath("instances")).isSymLink()) {
+        qCritical("An isolated SheepLauncher data directory is required.");
+        return 2;
+    }
+    QLockFile lock(data.filePath(".sheep.lock"));
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock()) {
+        qCritical("Cannot lock the SheepLauncher data directory. Another backend may be running.");
+        return 1;
+    }
+
+    // Only the GPUI process should own desktop windows, menus and Dock integration.
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    char dirOption[] = "--dir";
+    char* appArgs[] = { argv[0], dirOption, argv[4], nullptr };
+    int appArgc = 3;
+    Application app(appArgc, appArgs, Application::Mode::Backend);
+    if (app.status() != Application::Initialized)
+        return 1;
+    Server server;
+    if (!server.listen(socket.absoluteFilePath()))
+        return 1;
+    return app.exec();
+}

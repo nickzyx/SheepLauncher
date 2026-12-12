@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+#include "LaunchSession.h"
+
+#include <QCoreApplication>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QRegularExpression>
+#include <QTimer>
+#include <QUuid>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+#include "LaunchController.h"
+#include "launch/LaunchTask.h"
+#include "minecraft/MinecraftInstance.h"
+
+namespace Sheep {
+
+LaunchSession::LaunchSession(MinecraftInstance* instance, const QJsonObject& options, QObject* parent)
+    : QObject(parent), m_instance(instance), m_options(options)
+{}
+
+QString LaunchSession::start()
+{
+    if (m_controller || m_finished) {
+        return tr("This launch request has already started.");
+    }
+    if (!m_instance || !m_instance->canLaunch()) {
+        return tr("The requested Minecraft instance is unavailable or already running.");
+    }
+
+    QString username = m_options.value("username").toString("SheepDemo");
+    static const QRegularExpression usernamePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
+    if ((m_options.contains("username") && !m_options.value("username").isString()) || !usernamePattern.match(username).hasMatch()) {
+        return tr("The demo username must contain one to sixteen letters, digits, or underscores.");
+    }
+
+    MinecraftLaunchOptions options;
+    options.headless = true;
+
+    if (m_options.contains("javaPath")) {
+        options.javaPath = m_options.value("javaPath").toString();
+        const QFileInfo java(options.javaPath);
+        if (!java.isAbsolute() || !java.isFile() || !java.isExecutable()) {
+            return tr("javaPath must point to an executable Java binary.");
+        }
+    }
+
+    if (m_options.contains("agentPath")) {
+        const auto agentPath = m_options.value("agentPath").toString();
+        const QFileInfo agent(agentPath);
+        if (!agent.isAbsolute() || !agent.isFile() || !agent.isReadable() || agentPath.contains('=') || agentPath.contains(QChar::Null)) {
+            return tr("agentPath must point to a readable native agent file.");
+        }
+        const auto windowId = m_options.value("windowId").toInteger(-1);
+        const auto frontendPid = m_options.value("frontendPid").toInteger(-1);
+        const auto topInset = m_options.value("topInset").toDouble(-1);
+        constexpr auto maxUInt32 = std::numeric_limits<quint32>::max();
+        if (windowId <= 0 || windowId > maxUInt32 || frontendPid <= 0 || frontendPid > maxUInt32 || topInset < 0 || !std::isfinite(topInset)) {
+            return tr("A native window agent requires windowId, frontendPid, and topInset.");
+        }
+
+        options.javaArguments = {
+            QStringLiteral("-Duser.language=en"),
+            QStringLiteral("-Dapple.awt.UIElement=true"),
+            QStringLiteral("-agentpath:%1=%2,%3,%4")
+                .arg(agentPath, QString::number(windowId), QString::number(frontendPid), QString::number(topInset, 'f', 6)),
+        };
+    }
+
+    if (m_options.contains("width") || m_options.contains("height")) {
+        const auto width = m_options.value("width").toInt();
+        const auto height = m_options.value("height").toInt();
+        if (width <= 0 || height <= 0) {
+            return tr("width and height must both be positive integers.");
+        }
+        options.windowSize = QSize(width, height);
+    }
+
+    const auto environment = m_options.value("env");
+    if (!environment.isUndefined() && !environment.isObject()) {
+        return tr("env must be an object containing string values.");
+    }
+    const auto envObject = environment.toObject();
+    for (auto iter = envObject.constBegin(); iter != envObject.constEnd(); ++iter) {
+        const auto key = iter.key();
+        const auto value = iter.value().toString();
+        if (key != "MINECRAFT_WORKSPACE_TAB_SELECTION" || !iter.value().isString() || value.contains(QChar::Null)) {
+            return tr("Invalid environment variable in the launch request.");
+        }
+        options.environment.insert(key, value);
+    }
+
+    if (m_options.contains("agentPath")) {
+        options.environment.insert("MINECRAFT_WORKSPACE_BACKEND_PID", QString::number(QCoreApplication::applicationPid()));
+    }
+
+    MinecraftTarget::Ptr quickPlay;
+    if (m_options.contains("quickPlay")) {
+        const auto target = m_options.value("quickPlay").toObject();
+        const auto type = target.value("type").toString();
+        const auto value = target.value("value").toString();
+        if ((type != "server" && type != "world") || value.trimmed().isEmpty() || value.contains('\r') || value.contains('\n') ||
+            value.contains(QChar::Null)) {
+            return tr("quickPlay requires a server address or a world name.");
+        }
+        quickPlay = std::make_shared<MinecraftTarget>(MinecraftTarget::parse(value, type == "world"));
+    }
+
+    m_controller = new LaunchController;
+    m_controller->setParent(this);
+    m_controller->setInstance(m_instance);
+    m_controller->setLaunchMode(LaunchMode::Demo);
+    m_controller->setOfflineName(username);
+    m_controller->setLaunchOptions(std::move(options));
+    m_controller->setTargetToJoin(std::move(quickPlay));
+    connect(m_controller, &LaunchController::launchTaskCreated, this, &LaunchSession::observeLaunch);
+    connect(m_controller, &Task::finished, this, [this] {
+        finish(m_controller->failReason());
+    });
+
+    // Let the caller register the request and send its acknowledgement before any events.
+    QMetaObject::invokeMethod(this, [this] {
+        if (m_finished) {
+            return;
+        }
+        if (!m_instance || !m_instance->canLaunch()) {
+            finish(tr("The requested Minecraft instance is unavailable or already running."));
+            return;
+        }
+        m_controller->start();
+    }, Qt::QueuedConnection);
+    return {};
+}
+
+void LaunchSession::frontendDisconnected()
+{
+    if (m_launch && m_launch->pid() > 0 && m_options.contains("agentPath")) {
+        // The native agent observes the frontend's exit and asks Minecraft to
+        // close normally so it can save. Bound the wait for a stalled JVM.
+        QTimer::singleShot(20000, this, [this] { cancel(); });
+    } else {
+        cancel();
+    }
+}
+
+bool LaunchSession::cancel()
+{
+    if (!m_controller || m_finished) {
+        return false;
+    }
+    if (m_controller->getState() == Task::State::Inactive) {
+        finish(tr("Aborted"));
+        return true;
+    }
+    return m_controller->abort();
+}
+
+bool LaunchSession::respond(const QString& promptId, const QJsonValue& response)
+{
+    const auto choice = response.toString();
+    if (!m_promptReply || promptId != m_promptId || (choice != "continue" && choice != "cancel")) {
+        return false;
+    }
+    if (choice == "cancel") {
+        return cancel();
+    }
+    auto reply = std::exchange(m_promptReply, {});
+    m_promptId.clear();
+    reply(true);
+    return true;
+}
+
+void LaunchSession::observeLaunch(LaunchTask* launch)
+{
+    m_launch = launch;
+    launch->setConfirmationHandler([session = QPointer(this)](const QString& title, const QString& message, std::function<void(bool)> reply) {
+        if (session) {
+            session->requestConfirmation(title, message, std::move(reply));
+        } else {
+            reply(false);
+        }
+    });
+    connect(launch, &LaunchTask::stepStarted, this, &LaunchSession::observeStep);
+    connect(launch, &LaunchTask::processStarted, this, [this](qint64 pid) {
+        emit launchEvent({{"type", "started"}, {"pid", pid}});
+    });
+    connect(launch, &LaunchTask::logMessage, this, [this](const QString& line, MessageLevel level) {
+        emit launchEvent({{"type", "log"}, {"message", line}, {"level", level.toString()}});
+    });
+    emit launchEvent({{"type", "progress"}, {"message", tr("Preparing Minecraft")}, {"current", 0}, {"total", -1}});
+}
+
+void LaunchSession::observeStep(Task* step)
+{
+    const auto report = [this, step] {
+        auto status = step->getStatus();
+        const auto details = step->getDetails();
+        if (!details.isEmpty()) {
+            status += status.isEmpty() ? details : QStringLiteral("\n") + details;
+        }
+        if (!status.isEmpty()) {
+            emit launchEvent({{"type", "progress"}, {"message", status}, {"current", step->getProgress()}, {"total", step->getTotalProgress()}});
+        }
+    };
+    connect(step, &Task::status, this, report);
+    connect(step, &Task::details, this, report);
+    connect(step, &Task::progress, this, report);
+}
+
+void LaunchSession::requestConfirmation(const QString& title, const QString& message, std::function<void(bool)> reply)
+{
+    m_promptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_promptReply = std::move(reply);
+    emit launchEvent({{"type", "prompt"},
+                {"promptId", m_promptId},
+                {"title", title},
+                {"message", message},
+                {"choices", QJsonArray{"continue", "cancel"}}});
+}
+
+void LaunchSession::finish(QString error)
+{
+    if (m_finished) {
+        return;
+    }
+    m_finished = true;
+    m_promptReply = {};
+    m_promptId.clear();
+    const int exitCode = m_launch ? m_launch->processExitCode() : -1;
+    QJsonObject payload{{"type", "exited"}, {"exitCode", exitCode}};
+    if (!error.isEmpty()) {
+        payload.insert("error", std::move(error));
+    }
+    emit launchEvent(payload);
+    emit finished();
+}
+
+}

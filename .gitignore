@@ -28,6 +28,17 @@ compile_commands.json
 build
 /build-*
 
+# Local SheepLauncher scripts, GPUI build output and comparison suite
+/scripts/
+/launcher/minecraft-workspace/target/
+/launcher/minecraft-workspace/parity/
+
+# Local environment and Python caches
+.env
+.env.local
+__pycache__/
+*.pyc
+
 # Install dirs
 install
 /install-*

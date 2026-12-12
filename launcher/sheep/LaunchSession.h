@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+#pragma once
+
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QObject>
+#include <QPointer>
+#include <functional>
+
+class LaunchController;
+class LaunchTask;
+class MinecraftInstance;
+class Task;
+
+namespace Sheep {
+
+class LaunchSession : public QObject {
+    Q_OBJECT
+
+   public:
+    explicit LaunchSession(MinecraftInstance* instance, const QJsonObject& options, QObject* parent = nullptr);
+
+    QString start();
+    bool cancel();
+    void frontendDisconnected();
+    bool respond(const QString& promptId, const QJsonValue& response);
+
+   signals:
+    void launchEvent(const QJsonObject& payload);
+    void finished();
+
+   private:
+    void observeLaunch(LaunchTask* launch);
+    void observeStep(Task* step);
+    void requestConfirmation(const QString& title, const QString& message, std::function<void(bool)> reply);
+    void finish(QString error = {});
+
+    QPointer<MinecraftInstance> m_instance;
+    QJsonObject m_options;
+    LaunchController* m_controller = nullptr;
+    QPointer<LaunchTask> m_launch;
+    QString m_promptId;
+    std::function<void(bool)> m_promptReply;
+    bool m_finished = false;
+};
+
+}
