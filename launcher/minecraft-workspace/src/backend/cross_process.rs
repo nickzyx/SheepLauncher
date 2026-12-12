@@ -281,8 +281,97 @@ fn rust_rpc_client_manages_a_local_library_and_shuts_down() {
         "source data"
     );
 
+    verify_editor(&backend, &source);
     backend.disconnect();
     companion.verify_stopped();
     assert!(!lock.exists());
     assert!(!data.join("accounts.json").exists());
+}
+
+// Exercise the editor against a real companion, without network requests or game launches.
+fn verify_editor(backend: &Backend, source: &Path) {
+    let params = json!({"instanceId":"Seed"});
+    let settings = request(backend, "instances.settings", params.clone());
+    assert_eq!(settings["values"]["OverrideMemory"], false);
+    assert_eq!(settings["values"]["ShowConsole"], true);
+    assert_eq!(settings["capabilities"]["paneWindowManaged"], true);
+    let updated = request(
+        backend,
+        "instances.settings.update",
+        json!({
+            "instanceId":"Seed", "changes":{"OverrideMemory":true,"MinMemAlloc":512,"MaxMemAlloc":3072,
+            "OverrideEnv":true,"Env":{"EDITOR_TEST":"test value"},"OverrideGameTime":true,"CountGameTime":false,
+            "ShowConsole":false}
+        }),
+    );
+    assert_eq!(updated["values"]["Env"]["EDITOR_TEST"], "test value");
+    let view = complete(backend.instances()).unwrap();
+    let saved = instance(&view, "Seed");
+    assert_eq!(saved.max_mib, Some(3072));
+    assert_eq!(saved.count_game_time, Some(false));
+    assert!(!saved.show_console);
+    for method in ["instances.settings", "instances.settings.update"] {
+        assert!(
+            complete(backend.request(
+                method,
+                json!({"instanceId":"Seed",
+            "changes":{"MaxMemAlloc":4096,"Env":[]}})
+            ))
+            .is_err()
+        );
+    }
+    assert_eq!(
+        request(backend, "instances.settings", params.clone())["values"]["MaxMemAlloc"],
+        3072
+    );
+    let reset = request(
+        backend,
+        "instances.settings.update",
+        json!({"instanceId":"Seed","changes":{"OverrideMemory":false}}),
+    );
+    assert_eq!(
+        reset["values"]["MaxMemAlloc"],
+        settings["defaults"]["MaxMemAlloc"]
+    );
+    let profile = request(backend, "instances.versions", params);
+    assert_eq!(profile["components"][0]["uid"], "net.minecraft");
+    assert_eq!(profile["components"][0]["version"], "1.21.1");
+
+    let mods = source.join(".minecraft/mods");
+    fs::create_dir_all(&mods).unwrap();
+    fs::write(mods.join("test.jar"), "fixture").unwrap();
+    let edit = json!({"instanceId":"Seed","section":"mods","action":"enable","enabled":false,"ids":["test.jar"]});
+    assert!(complete(backend.request("instances.content", edit.clone())).is_err());
+    assert!(mods.join("test.jar").is_file());
+    request(backend, "instances.content.update", edit);
+    let listed = request(
+        backend,
+        "instances.content",
+        json!({"instanceId":"Seed","section":"mods"}),
+    );
+    assert_eq!(listed["items"][0]["enabled"], false);
+    assert_eq!(
+        fs::read_to_string(mods.join("test.jar.disabled")).unwrap(),
+        "fixture"
+    );
+    assert!(
+        complete(backend.request(
+            "instances.content.update",
+            json!({"instanceId":"Seed","section":"mods",
+        "action":"enable","ids":["../instance.cfg"],"enabled":true})
+        ))
+        .is_err()
+    );
+    request(
+        backend,
+        "instances.content.update",
+        json!({"instanceId":"Seed","section":"servers",
+        "action":"add","name":"Test server","address":"example.invalid","resourcePolicy":"never"}),
+    );
+    let servers = request(
+        backend,
+        "instances.content",
+        json!({"instanceId":"Seed","section":"servers"}),
+    );
+    assert_eq!(servers["items"][0]["resourcePolicy"], "never");
 }

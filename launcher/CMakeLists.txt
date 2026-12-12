@@ -1342,6 +1342,10 @@ if(SHEEP_BACKEND)
     add_executable(sheep-backend
         sheep/main.cpp
         sheep/Library.cpp sheep/Library.h
+        sheep/InstanceContent.cpp sheep/InstanceContent.h
+        sheep/InstanceDownloads.cpp sheep/InstanceDownloads.h
+        sheep/InstanceSettings.cpp sheep/InstanceSettings.h
+        sheep/InstanceVersions.cpp sheep/InstanceVersions.h
         sheep/LaunchSession.cpp sheep/LaunchSession.h
         sheep/RuntimeCatalog.cpp sheep/RuntimeCatalog.h
     )

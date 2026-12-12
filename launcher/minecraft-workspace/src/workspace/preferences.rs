@@ -1,21 +1,20 @@
 mod launcher;
 mod runtime;
+pub(in crate::workspace) mod shell;
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    Render, Role, ScrollHandle, TitlebarOptions, Toggled, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
+    AnyElement, Bounds, Context, Div, Entity, FocusHandle, Render, ScrollHandle, WeakEntity,
+    Window, WindowBackgroundAppearance, div, prelude::*, px, size,
 };
 
 use super::{
     Workspace, editor,
     input::TextInput,
-    palette,
     theme::{self, color},
 };
-use crate::{CloseAuxiliaryWindow, client::WorkspaceStore, icons::settings_icon, macos};
+use crate::{CloseAuxiliaryWindow, client::WorkspaceStore, macos};
 
 pub(super) use launcher::translate;
 
@@ -136,18 +135,7 @@ impl Workspace {
         self.opening_preferences = true;
         let bounds = Bounds::centered(None, size(px(900.), px(620.)), cx);
         let pending = cx.open_window(
-            WindowOptions {
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Launcher Settings".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(20.), px(19.))),
-                }),
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(640.), px(420.))),
-                is_minimizable: false,
-                app_owns_titlebar_drag: true,
-                ..Default::default()
-            },
+            shell::options("Launcher Settings", bounds, size(px(640.), px(420.))),
             move |window, app| {
                 macos::configure_settings_window(window);
                 app.new(|cx| {
@@ -460,13 +448,7 @@ impl Preferences {
             label.to_lowercase().contains(&query)
                 || translate(label).to_lowercase().contains(&query)
         };
-        let mut navigation = div()
-            .id("preferences-navigation")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.navigation)
-            .p_2();
+        let mut navigation = shell::navigation("preferences-navigation", &self.navigation);
         let mut count = 0;
         for page in pages() {
             let page_match = matches(page.label)
@@ -485,69 +467,18 @@ impl Preferences {
             let label = translate(page.label);
             let index = count;
             count += 1;
-            let row = div()
-                .id(page.label)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .aria_selected(active)
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .text_color(theme::color(if active {
-                    "sidebar.text"
-                } else {
-                    "sidebar.mutedText"
-                }))
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .focus_visible(|d| d.border_color(color("controls.focus")))
-                .h(px(32.))
-                .px_2()
-                .rounded(px(theme::number("sidebar.rowRadius")))
-                .flex()
-                .items_center()
-                .gap_2()
-                .when(active, |d| {
-                    d.bg(theme::color("sidebar.selection"))
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .child(settings_icon(page.icon))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
+            let row = shell::row(page.label, label, page.icon, active).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.select(page, matching_section, cx);
                     this.navigation.scroll_to_item(index);
-                }));
+                },
+            ));
             navigation = navigation.child(row);
         }
         if count == 0 {
             navigation = navigation.child(div().p_2().child("No matching settings"));
         }
-        theme::settings_sidebar()
-            .child(
-                div()
-                    .h(px(50.))
-                    .flex_none()
-                    .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
-            )
-            .child(
-                div()
-                    .mx(px(10.))
-                    .h(px(28.))
-                    .flex_none()
-                    .px(px(10.))
-                    .rounded_full()
-                    .bg(color("controls.search"))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(palette::search_icon())
-                    .child(self.search.clone()),
-            )
-            .child(super::scrollbar::with_scrollbar(
-                "preferences-navigation-scrollbar",
-                &self.navigation,
-                navigation,
-            ))
+        shell::sidebar(self.search.clone(), &self.navigation, navigation)
     }
 
     fn control(&self, field: Field, cx: &Context<Self>) -> AnyElement {
@@ -571,32 +502,7 @@ impl Preferences {
             Field::Toggle(key, _, _) => {
                 let value = self.get(key, cx);
                 let on = value.eq_ignore_ascii_case("true") || value == "1";
-                div()
-                    .id(key)
-                    .role(Role::Switch)
-                    .aria_label(label)
-                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                    .focusable()
-                    .tab_stop(true)
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .w(px(35.))
-                    .h(px(18.))
-                    .px(px(2.))
-                    .rounded_full()
-                    .bg(color(if on {
-                        "controls.switchActive"
-                    } else {
-                        "controls.switchTrack"
-                    }))
-                    .when(on, |d| d.justify_end())
-                    .child(
-                        div()
-                            .size(px(14.))
-                            .rounded_full()
-                            .bg(color("controls.switchKnob")),
-                    )
+                shell::toggle(key, translate(label), on)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set(key, if on { "false" } else { "true" }, cx)
                     }))
@@ -635,12 +541,7 @@ impl Preferences {
                     .into_any_element()
             }
         };
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .min_h(px(35.))
-            .gap_3()
+        shell::setting_row()
             .child(div().min_w_0().child(translate(label)))
             .child(control)
             .into_any_element()
@@ -668,22 +569,13 @@ impl Render for Preferences {
                 if let [Field::ThemeGallery] = group.fields {
                     return section.child(self.control(Field::ThemeGallery, cx));
                 }
-                section.child(
-                    div()
-                        .rounded(px(10.))
-                        .bg(color("controls.card"))
-                        .px_3()
-                        .children(group.fields.iter().enumerate().map(|(idx, &field)| {
-                            div()
-                                .id(("preference-control", idx))
-                                .pb(px(5.))
-                                .pt(px(5.))
-                                .when(idx > 0, |d| {
-                                    d.border_t_1().border_color(color("controls.divider"))
-                                })
-                                .child(self.control(field, cx))
-                        })),
-                )
+                section.child(shell::card().children(group.fields.iter().enumerate().map(
+                    |(idx, &field)| {
+                        shell::card_row(idx > 0)
+                            .id(("preference-control", idx))
+                            .child(self.control(field, cx))
+                    },
+                )))
             }),
         );
         let body = super::scrollbar::with_scrollbar(
@@ -691,86 +583,50 @@ impl Render for Preferences {
             &self.scroll.handle,
             body,
         );
-        div()
-            .size_full()
-            .track_focus(&self.focus)
-            .key_context("AuxiliaryWindow")
-            .flex()
-            .bg(theme::color("window.settingsBackground"))
-            .text_color(theme::color("window.text"))
-            .text_size(px(13.))
-            .when_some(theme::font_family(), |view, family| {
-                view.font_family(family)
-            })
-            .on_action(cx.listener(|this, _: &super::CloseTab, w, cx| this.close(w, cx)))
-            .on_action(cx.listener(|this, _: &CloseAuxiliaryWindow, w, cx| this.close(w, cx)))
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
-                if e.keystroke.modifiers.platform {
-                    match e.keystroke.key.as_str() {
-                        "f" => w.focus(&this.search.read(cx).focus_handle(), cx),
-                        "[" => this.navigate_history(false, w, cx),
-                        "]" => this.navigate_history(true, w, cx),
-                        _ => return,
-                    }
-                    cx.stop_propagation();
-                }
+        shell::shortcuts(
+            shell::root(&self.focus),
+            cx,
+            self.search.clone(),
+            Self::navigate_history,
+        )
+        .on_action(cx.listener(|this, _: &super::CloseTab, w, cx| this.close(w, cx)))
+        .on_action(cx.listener(|this, _: &CloseAuxiliaryWindow, w, cx| this.close(w, cx)))
+        .when(self.page.label == launcher::THEMES_PAGE, |view| {
+            view.on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                this.drop_theme(paths.paths(), cx)
             }))
-            .when(self.page.label == launcher::THEMES_PAGE, |view| {
-                view.on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                    this.drop_theme(paths.paths(), cx)
-                }))
-            })
-            .child(self.sidebar(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .h(px(42.))
-                            .flex_none()
-                            .px_4()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(editor::history_buttons(
-                                !self.back.is_empty(),
-                                !self.forward.is_empty(),
-                                cx,
-                                Self::navigate_history,
-                            ))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_size(px(15.))
-                                    .child(translate(self.page.label)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .h_full()
-                                    .on_mouse_down(MouseButton::Left, |_, w, _| {
-                                        w.start_window_move()
-                                    }),
-                            ),
-                    )
-                    .child(body)
-                    .when_some(
-                        self.save_error.clone().or_else(|| self.notice.clone()),
-                        |view, text| {
-                            view.child(
-                                div()
-                                    .flex_none()
-                                    .px_4()
-                                    .py_2()
-                                    .text_size(px(12.))
-                                    .child(text),
-                            )
-                        },
+        })
+        .child(self.sidebar(cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(shell::header(
+                    translate(self.page.label),
+                    editor::history_buttons(
+                        !self.back.is_empty(),
+                        !self.forward.is_empty(),
+                        cx,
+                        Self::navigate_history,
                     ),
-            )
+                ))
+                .child(body)
+                .when_some(
+                    self.save_error.clone().or_else(|| self.notice.clone()),
+                    |view, text| {
+                        view.child(
+                            div()
+                                .flex_none()
+                                .px_4()
+                                .py_2()
+                                .text_size(px(12.))
+                                .child(text),
+                        )
+                    },
+                ),
+        )
     }
 }

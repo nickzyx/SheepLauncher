@@ -14,6 +14,10 @@
 #include "Application.h"
 #include "FileSystem.h"
 #include "InstanceCopyTask.h"
+#include "InstanceContent.h"
+#include "InstanceDownloads.h"
+#include "InstanceSettings.h"
+#include "InstanceVersions.h"
 #include "InstanceImportTask.h"
 #include "InstanceList.h"
 #include "NullInstance.h"
@@ -183,6 +187,8 @@ QJsonArray Library::instances() const
             { "group", list->getInstanceGroup(instance->id()) },
             { "lastLaunch", qMax<qint64>(0, instance->lastLaunch()) },
             { "version", profile->storedComponentVersion("net.minecraft") }, { "icon", instance->iconKey() },
+            { "showGameTime", settings->get("ShowGameTime").toBool() },
+            { "countGameTime", settings->get("CountGameTime").toBool() },
             { "playtimeSeconds", qMax<qint64>(0, instance->totalTimePlayed()) },
             { "lastPlaytimeSeconds", qMax<qint64>(0, instance->lastTimePlayed()) },
             { "maxMiB", memoryValue("MaxMemAlloc") }, { "minMiB", memoryValue("MinMemAlloc") },
@@ -256,6 +262,51 @@ QJsonObject Library::details(const QString& id, QString& error) const
         {"screenshots", screenshots},
         {"latestLog", latestLog(gamePath)},
     };
+}
+
+void Library::editor(const QString& method, const QJsonObject& params, Reply reply)
+{
+    const auto id = params.value("instanceId").toString();
+    auto* instance = APPLICATION->instances()->getInstanceById(id);
+    if (!instance || instance->id() != id || ownedGamePath(*instance).isEmpty())
+        return reply({}, tr("Unknown instance or unsafe game directory."));
+
+    if (method == "java.test")
+        return testInstanceJava(instance, params, this, std::move(reply));
+
+    const bool write = method.endsWith(".update");
+    const bool settings = method.startsWith("instances.settings");
+    if (params.contains(settings ? "changes" : "action") != write ||
+        (write && (settings ? !params.value("changes").isObject() : params.value("action").toString().isEmpty())))
+        return reply({}, tr("Invalid instance editor request."));
+
+    if (method == "instances.versions.catalog")
+        return loadInstanceVersionCatalog(instance, params, std::move(reply));
+
+    QString error;
+    std::shared_ptr<InstanceLock> lock;
+    if (write) {
+        lock = lockInstance(id, error);
+        if (!lock)
+            return reply({}, error);
+    }
+    if (method.startsWith("instances.downloads")) {
+        // Network requests outlive this dispatch. Retain the exclusive instance
+        // lock through publication, then release it before the client refreshes.
+        return instanceDownloads(instance, params, this,
+                                 [reply = std::move(reply), lock = std::move(lock)](QJsonObject result, QString failure) mutable {
+                                     lock.reset();
+                                     reply(result, failure);
+                                 });
+    }
+    QJsonObject result;
+    if (settings)
+        result = instanceSettings(instance, params, error);
+    else if (method.startsWith("instances.content"))
+        result = instanceContent(instance, params, error);
+    else
+        result = instanceVersions(instance, params, error);
+    reply(result, error);
 }
 
 QString Library::edit(const QString& id, const QJsonObject& params, const QString& method)

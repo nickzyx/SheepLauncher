@@ -68,7 +68,9 @@ void AutoInstallJava::executeTask()
 
     const auto autoSwitch = APPLICATION->settings()->get("AutomaticJavaSwitch").toBool();
     const auto autoDownload = APPLICATION->settings()->get("AutomaticJavaDownload").toBool();
-    const auto alreadyHasJava = settings->get("OverrideJavaLocation").toBool() && QFileInfo::exists(settings->get("JavaPath").toString());
+    const auto javaPath = settings->get("JavaPath").toString();
+    const auto hasJavaPath = m_parent->options().headless ? QFileInfo(FS::ResolveExecutable(javaPath)).isFile() : QFileInfo::exists(javaPath);
+    const auto alreadyHasJava = settings->get("OverrideJavaLocation").toBool() && hasJavaPath;
     // Only auto-update if:
     const auto autoUpdate = APPLICATION->settings()->get("AutomaticJavaUpdate").toBool() &&  // It has been explicitly enabled
                             autoDownload &&                                                  // We are allowed to download Java

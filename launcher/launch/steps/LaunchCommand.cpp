@@ -42,13 +42,15 @@ LaunchCommand::LaunchCommand(LaunchTask* parent, QString command, QString phaseN
     : LaunchStep(parent), m_command(std::move(command)), m_phaseName(std::move(phaseName))
 {
     auto* instance = m_parent->instance();
-    m_process.setProcessEnvironment(instance->createEnvironment());
-    connect(&m_process, &LoggedProcess::log, this, &LaunchCommand::logLines);
+    if (!m_parent->options().headless || instance->settings()->get("LogPrePostOutput").toBool()) {
+        connect(&m_process, &LoggedProcess::log, this, &LaunchCommand::logLines);
+    }
     connect(&m_process, &LoggedProcess::stateChanged, this, &LaunchCommand::onState);
 }
 
 void LaunchCommand::executeTask()
 {
+    m_process.setProcessEnvironment(m_parent->instance()->createEnvironment());
     auto args = m_parent->substituteVariables(m_command);
     emit logLine(tr("Running %1 command: %2").arg(m_phaseName, args.join(' ')), MessageLevel::Launcher);
     if (args.isEmpty()) {

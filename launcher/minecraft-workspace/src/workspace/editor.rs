@@ -1,4 +1,10 @@
+mod content;
 mod details;
+mod downloads;
+mod navigation;
+mod settings;
+mod versions;
+use content::Section;
 
 use std::{
     cell::Cell,
@@ -10,10 +16,9 @@ use std::{
 };
 
 use gpui::{
-    Bounds, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, FontWeight, MouseButton,
-    Pixels, PromptLevel, Render, Role, ScrollHandle, SharedString, Stateful, Task, TitlebarOptions,
-    UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
-    uniform_list,
+    Bounds, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, FontWeight, Pixels,
+    PromptLevel, Render, Role, ScrollHandle, SharedString, Stateful, Task, UniformListScrollHandle,
+    Window, div, prelude::*, px, size, uniform_list,
 };
 
 use crate::{
@@ -28,7 +33,7 @@ use crate::{
 use super::{
     Workspace,
     input::TextInput,
-    preferences::translate,
+    preferences::{shell, translate},
     scrollbar::with_scrollbar,
     theme::{self, color},
 };
@@ -37,6 +42,15 @@ pub(super) fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
+) -> Stateful<Div> {
+    styled_button(id, label, enabled, "controls.buttonHover")
+}
+
+fn styled_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    hover: &'static str,
 ) -> Stateful<Div> {
     let label = super::preferences::translate(&label.into());
     div()
@@ -60,7 +74,7 @@ pub(super) fn button(
             b.focusable()
                 .tab_stop(true)
                 .cursor_pointer()
-                .hover(|s| s.bg(color("controls.buttonHover")))
+                .hover(|s| s.bg(color(hover)))
                 .focus_visible(|s| s.border_color(color("controls.link")))
         })
         .when(!enabled, |b| {
@@ -70,6 +84,16 @@ pub(super) fn button(
         })
         .child(label)
 }
+fn primary(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> Stateful<Div> {
+    styled_button(id, label, enabled, "controls.primaryHover")
+        .bg(color("window.accent"))
+        .text_color(color("controls.primaryText"))
+}
+
 #[derive(Clone, Default)]
 pub(super) struct SectionScroll {
     pub(super) handle: ScrollHandle,
@@ -262,8 +286,16 @@ pub(in crate::workspace) fn history_buttons<V: 'static>(
 pub(super) enum Page {
     Overview,
     Notes,
-    Content,
+    Files(Section),
+    Downloads,
+    Version,
+    Settings(settings::Tab),
     Logs,
+}
+
+impl Page {
+    const JAVA: Self = Self::Settings(settings::Tab::Java);
+    pub(super) const MODS: Self = Self::Files(Section::Mods);
 }
 
 pub(super) enum ConsoleWindowRequest {
@@ -277,6 +309,14 @@ pub(super) struct Editor {
     instance: Instance,
     backend: Option<Arc<Backend>>,
     details: details::DetailsView,
+    versions: versions::Versions,
+    content: content::Content,
+    downloads: downloads::Downloads,
+    settings: settings::Settings,
+    search: Entity<TextInput>,
+    navigation: ScrollHandle,
+    back: Vec<Page>,
+    forward: Vec<Page>,
     home: gpui::WindowHandle<Workspace>,
     directory: PathBuf,
     page: Page,
@@ -306,7 +346,7 @@ impl Workspace {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_editor(id, Some(Page::Overview), cx);
+        self.open_editor(id, Some(Page::JAVA), cx);
     }
 
     pub(super) fn open_instance_console(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -322,7 +362,7 @@ impl Workspace {
         match self.editors.get(id) {
             Some(Some(handle)) => {
                 _ = handle.update(cx, |editor, window, cx| {
-                    if editor.page == Page::Logs && !editor.details.dirty(cx) {
+                    if editor.page == Page::Logs && !editor.has_drafts(cx) {
                         window.remove_window();
                     }
                 });
@@ -372,22 +412,12 @@ impl Workspace {
         let backend = self.sheep_backend().cloned();
         let owner = cx.entity();
         let home = self.home;
-        let title = instance.name.clone();
+        let title = format!("Edit Instance — {}", instance.name);
         let page = page.unwrap_or(Page::Overview);
         self.editors.insert(id.to_owned(), None);
-        let bounds = Bounds::centered(None, size(px(900.), px(620.)), cx);
+        let bounds = Bounds::centered(None, size(px(1010.), px(720.)), cx);
         let pending = cx.open_window(
-            WindowOptions {
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(20.), px(19.))),
-                }),
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(550.), px(360.))),
-                app_owns_titlebar_drag: true,
-                ..Default::default()
-            },
+            shell::options(title, bounds, size(px(832.), px(510.))),
             move |window, app| {
                 macos::configure_settings_window(window);
                 app.new(|cx| {
@@ -400,7 +430,7 @@ impl Workspace {
                             .find(|instance| instance.id == editor.instance.id)
                         else {
                             editor.available = false;
-                            if workspace.sheep_backend().is_some() && !editor.details.dirty(cx) {
+                            if workspace.sheep_backend().is_some() && !editor.has_drafts(cx) {
                                 window.remove_window();
                             } else {
                                 cx.notify();
@@ -409,7 +439,7 @@ impl Workspace {
                         };
                         editor.available = workspace.sheep_backend().is_some();
                         if current.name != editor.instance.name {
-                            window.set_window_title(&current.name);
+                            window.set_window_title(&format!("Edit Instance — {}", current.name));
                         }
                         editor.instance = current.clone();
                         editor.running = workspace.session_for(&editor.instance.id).is_some();
@@ -425,6 +455,16 @@ impl Workspace {
                         weak.update(app, |editor: &mut Editor, cx| editor.try_close(window, cx))
                             .unwrap_or(true)
                     });
+                    let navigation_search = cx.new(|cx| {
+                        TextInput::new("", "Search Settings", cx)
+                            .inline()
+                            .accessible_label("Search instance settings")
+                    });
+                    cx.observe(&navigation_search, |editor: &mut Editor, _, cx| {
+                        editor.navigation.scroll_to_item(0);
+                        cx.notify();
+                    })
+                    .detach();
                     let notes = cx.new(|cx| {
                         TextInput::new("", "Add notes for this instance…", cx)
                             .visible_rows(11.)
@@ -451,6 +491,8 @@ impl Workspace {
                                 .update(cx, |editor, cx| {
                                     if editor.page == Page::Logs {
                                         editor.refresh_log(cx);
+                                    } else if editor.page == Page::Files(Section::Logs) {
+                                        editor.poll_archived_log(cx);
                                     }
                                 })
                                 .is_err()
@@ -466,6 +508,14 @@ impl Workspace {
                         available: backend.is_some(),
                         backend,
                         details: details::DetailsView::new(notes),
+                        versions: versions::Versions::new(cx),
+                        settings: settings::Settings::new(cx),
+                        content: content::Content::new(cx),
+                        downloads: downloads::Downloads::new(cx),
+                        search: navigation_search,
+                        navigation: ScrollHandle::new(),
+                        back: Vec::new(),
+                        forward: Vec::new(),
                         home,
                         directory,
                         page,
@@ -484,6 +534,7 @@ impl Workspace {
                         background: None,
                         _refresh: refresh,
                     };
+                    editor.reveal_page(cx);
                     editor.select(page, cx);
                     editor
                 })
@@ -548,10 +599,52 @@ fn last_launch_label(timestamp: u64) -> Option<String> {
 }
 
 impl Editor {
+    fn editable(&self) -> bool {
+        self.available && self.backend.is_some() && !self.running && !self.instance.locked
+    }
+
+    fn has_drafts(&self, cx: &Context<Self>) -> bool {
+        self.details.dirty(cx) || self.settings.dirty(cx) || self.content.dirty(cx)
+    }
+
+    fn rediscover(&self, cx: &mut Context<Self>) {
+        let home = self.home;
+        cx.defer(move |cx| {
+            let _ = home.update(cx, |workspace, _, cx| workspace.discover_sheep(cx));
+        });
+    }
+
     fn select(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page {
+            // A new Modrinth search replaces the previous browser session.
+            if page == Page::Downloads {
+                self.back.retain(|p| *p != Page::Downloads);
+            }
+            self.back.push(self.page);
+            self.forward.clear();
+        }
+        self.show_page(page, cx);
+    }
+
+    fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        let previous = self.page;
+        let changed = previous != page;
         self.page = page;
+        if changed {
+            self.reveal_page(cx);
+        }
         match page {
-            Page::Notes | Page::Content => self.refresh_details(cx),
+            Page::Notes => self.refresh_details(cx),
+            Page::Version => self.load_versions(cx),
+            Page::Settings(_) => {
+                if changed {
+                    self.reset_settings_scroll();
+                }
+                if !changed || !matches!(previous, Page::Settings(_)) {
+                    self.load_settings(cx);
+                }
+            }
+            Page::Files(section) => self.load_content(section, changed, cx),
             Page::Logs => {
                 self.refresh_log(cx);
                 if !self.log.live {
@@ -559,7 +652,7 @@ impl Editor {
                     self.refresh_details(cx);
                 }
             }
-            Page::Overview => {}
+            Page::Overview | Page::Downloads => {}
         }
         cx.notify();
     }
@@ -665,88 +758,6 @@ impl Editor {
         .detach();
     }
 
-    fn overview(&self, cx: &Context<Self>) -> Div {
-        let rows = [
-            ("Minecraft version", self.instance.version.clone()),
-            ("Group", self.instance.group.clone()),
-            (
-                "Java memory",
-                self.instance
-                    .max_mib
-                    .map(|max| match self.instance.min_mib {
-                        Some(min) if min != max => format!("{min}–{max} MiB"),
-                        _ => format!("{max} MiB"),
-                    }),
-            ),
-            (
-                "Played",
-                (self.instance.play_time > 0).then(|| session_duration(self.instance.play_time)),
-            ),
-            (
-                "Last launched",
-                last_launch_label(self.instance.last_launch),
-            ),
-        ];
-        div()
-            .p_5()
-            .gap_4()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(library_icon(None, &self.instance.icon_key).size(px(48.)))
-            .child(
-                div()
-                    .text_size(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.instance.name.clone()),
-            )
-            .children(rows.into_iter().filter_map(|(label, value)| {
-                value.filter(|value| !value.is_empty()).map(|value| {
-                    div()
-                        .flex()
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            div()
-                                .w(px(160.))
-                                .text_color(color("window.mutedText"))
-                                .child(translate(label)),
-                        )
-                        .child(value)
-                })
-            }))
-            .child(
-                div()
-                    .mt_2()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        button(
-                            "launch-from-overview",
-                            if self.running { "Show Game" } else { "Launch" },
-                            true,
-                        )
-                        .on_click(cx.listener(|editor, _, _, cx| {
-                            let home = editor.home;
-                            let id = editor.instance.id.clone();
-                            cx.defer(move |cx| {
-                                let _ = home.update(cx, |workspace, window, cx| {
-                                    window.activate_window();
-                                    workspace.launch(&id, window.viewport_size(), cx);
-                                });
-                            });
-                        })),
-                    )
-                    .child(
-                        button("open-overview-folder", "Open Instance Folder", true).on_click(
-                            cx.listener(|editor, _, _, cx| cx.open_with_system(&editor.directory)),
-                        ),
-                    ),
-            )
-    }
-
     fn log_panel(&self, cx: &Context<Self>) -> Div {
         let ready = !self.log.text.is_empty();
         let (font, points) = theme::console_font();
@@ -784,7 +795,8 @@ impl Editor {
         .text_size(px(points))
         .font_family(font);
         div()
-            .p_3()
+            .px_5()
+            .py_3()
             .flex_1()
             .min_h_0()
             .flex()
@@ -849,6 +861,8 @@ impl Editor {
                     .min_h_0()
                     .rounded(px(6.))
                     .overflow_hidden()
+                    .flex()
+                    .flex_col()
                     .bg(color("controls.logBackground"))
                     .when_else(
                         ready,
@@ -876,61 +890,45 @@ impl Editor {
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::sync_background(window, &mut self.background);
-        let pages = [
-            (Page::Overview, "overview-page", "Overview"),
-            (Page::Notes, "notes-page", "Notes"),
-            (Page::Content, "content-page", "Content"),
-            (Page::Logs, "console-page", "Console"),
-        ];
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .track_focus(&self.focus)
-            .key_context("AuxiliaryWindow")
-            .bg(color("window.settingsBackground"))
-            .text_color(color("window.text"))
-            .text_size(px(13.))
-            .when_some(theme::font_family(), |root, font| root.font_family(font))
-            .on_action(cx.listener(|editor, _: &super::CloseTab, window, cx| {
-                if editor.try_close(window, cx) {
-                    window.remove_window();
-                }
-            }))
-            .on_action(cx.listener(|editor, _: &CloseAuxiliaryWindow, window, cx| {
-                if editor.try_close(window, cx) {
-                    window.remove_window();
-                }
-            }))
-            .child(
-                div()
-                    .pt(px(38.))
-                    .pb_2()
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
-                    .children(pages.map(|(page, id, label)| {
-                        button(id, label, true)
-                            .aria_selected(page == self.page)
-                            .when(page == self.page, |button| {
-                                button.bg(color("window.selection"))
-                            })
-                            .on_click(cx.listener(move |editor, _, _, cx| editor.select(page, cx)))
-                    }))
-                    .child(
-                        div()
-                            .ml_auto()
-                            .text_color(color("window.mutedText"))
-                            .child(if self.running { "Active" } else { "Stopped" }),
+        shell::shortcuts(
+            shell::root(&self.focus),
+            cx,
+            self.search.clone(),
+            Self::navigate_history,
+        )
+        .on_action(cx.listener(|editor, _: &super::CloseTab, window, cx| {
+            if editor.try_close(window, cx) {
+                window.remove_window();
+            }
+        }))
+        .on_action(cx.listener(|editor, _: &CloseAuxiliaryWindow, window, cx| {
+            if editor.try_close(window, cx) {
+                window.remove_window();
+            }
+        }))
+        .child(self.sidebar(cx))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .overflow_hidden()
+                .child(self.page_bar(cx))
+                .child(match self.page {
+                    Page::Overview => self.overview(cx),
+                    Page::Notes => self.notes_panel(cx),
+                    Page::Version => self.version_panel(cx),
+                    Page::Settings(tab) => self.settings_panel(tab, cx),
+                    Page::Downloads => self.download_panel(cx),
+                    Page::Files(section) => self.content_panel(
+                        section,
+                        f32::from(window.viewport_size().width) - 276.,
+                        cx,
                     ),
-            )
-            .child(match self.page {
-                Page::Overview => self.overview(cx),
-                Page::Notes => self.notes_panel(cx),
-                Page::Content => self.content_panel(cx),
-                Page::Logs => self.log_panel(cx),
-            })
+                    Page::Logs => self.log_panel(cx),
+                }),
+        )
     }
 }

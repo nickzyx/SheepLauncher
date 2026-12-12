@@ -61,6 +61,7 @@ enum Symbol {
     LoaderMods,
     CoreMods,
     ResourcePacks,
+    DataPacks,
     TexturePacks,
     ShaderPacks,
     Notes,
@@ -91,6 +92,7 @@ impl Symbol {
             "loader-mods" | "mods" => Self::LoaderMods,
             "core-mods" => Self::CoreMods,
             "resource-packs" => Self::ResourcePacks,
+            "data-packs" => Self::DataPacks,
             "texture-packs" => Self::TexturePacks,
             "shader-packs" => Self::ShaderPacks,
             "notes" => Self::Notes,
@@ -119,6 +121,7 @@ impl Symbol {
             Self::LoaderMods => (0xa689c6, 0x76569e),
             Self::CoreMods => (0x8889c3, 0x575d96),
             Self::ResourcePacks => (0xc5966e, 0x946247),
+            Self::DataPacks => (0x69a8ad, 0x326775),
             Self::TexturePacks => (0xcc7f84, 0x9b505d),
             Self::ShaderPacks => (0xb383bc, 0x86538f),
             Self::Notes => (0xcda467, 0x9b703f),
@@ -193,6 +196,15 @@ impl Symbol {
                 mark.line(&[(4.2, 6.7), (10.0, 9.7), (15.8, 6.7)]);
                 mark.line(&[(10.0, 9.7), (10.0, 16.2)]);
                 mark.line(&[(7.0, 5.3), (12.9, 8.2)]);
+            }
+            Self::DataPacks => {
+                mark.ellipse(10., 6., 5.4, 2.);
+                for x in [4.6, 15.4] {
+                    mark.line(&[(x, 6.), (x, 14.)]);
+                }
+                for y in [10., 14.] {
+                    mark.curve((4.6, y), (15.4, y), (10., y + 3.8));
+                }
             }
             Self::TexturePacks => {
                 mark.rect(4.6, 4.6, 15.4, 15.4, 1.0);

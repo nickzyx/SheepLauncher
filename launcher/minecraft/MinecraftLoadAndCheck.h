@@ -32,6 +32,7 @@ class MinecraftLoadAndCheck : public Task {
     bool abort() override;
 
    private:
+    void loadComponents();
     void finishLoad();
 
     MinecraftInstance* m_inst = nullptr;

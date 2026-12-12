@@ -1168,14 +1168,19 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
         process->appendStep(makeShared<CreateGameFolders>(pptr));
     }
 
-    if (!options.headless && !targetToJoin && settings()->get("JoinServerOnLaunch").toBool()) {
-        QString fullAddress = settings()->get("JoinServerOnLaunchAddress").toString();
-        if (!fullAddress.isEmpty()) {
-            targetToJoin.reset(new MinecraftTarget(MinecraftTarget::parse(fullAddress, false)));
+    if (!targetToJoin && settings()->get("JoinServerOnLaunch").toBool()) {
+        const auto validTarget = [&options](const QString& value) {
+            return !value.isEmpty() &&
+                   (!options.headless || (!value.contains(u'\r') && !value.contains(u'\n') && !value.contains(QChar::Null)));
+        };
+        const auto address = settings()->get("JoinServerOnLaunchAddress").toString();
+        if (validTarget(address)) {
+            targetToJoin = std::make_shared<MinecraftTarget>(MinecraftTarget::parse(address, false));
         } else {
-            QString world = settings()->get("JoinWorldOnLaunch").toString();
-            if (!world.isEmpty()) {
-                targetToJoin.reset(new MinecraftTarget(MinecraftTarget::parse(world, true)));
+            const auto world = settings()->get("JoinWorldOnLaunch").toString();
+            if (validTarget(world) &&
+                (!options.headless || (world != "." && world != ".." && !world.contains(u'/') && !world.contains(u'\\')))) {
+                targetToJoin = std::make_shared<MinecraftTarget>(MinecraftTarget::parse(world, true));
             }
         }
     }

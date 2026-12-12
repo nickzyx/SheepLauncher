@@ -1,0 +1,1265 @@
+use std::{ops::Range, path::PathBuf};
+
+use gpui::{
+    Context, Div, Entity, FontWeight, PathPromptOptions, PromptLevel, ScrollHandle,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Editor, button, color, primary, with_scrollbar};
+use crate::workspace::input::TextInput;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Component {
+    uid: String,
+    name: String,
+    version: String,
+    enabled: bool,
+    custom: bool,
+    changeable: bool,
+    removable: bool,
+    toggleable: bool,
+    customizable: bool,
+    revertible: bool,
+    move_up: bool,
+    move_down: bool,
+    override_path: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct Loader {
+    uid: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct ManagedPack {
+    name: String,
+    version: String,
+    #[serde(rename = "type")]
+    platform: String,
+    homepage: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Profile {
+    components: Vec<Component>,
+    loaders: Vec<Loader>,
+    pack: Option<ManagedPack>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Choice {
+    version: String,
+    #[serde(rename = "type")]
+    kind: String,
+    recommended: bool,
+}
+
+#[derive(Deserialize)]
+struct Catalog {
+    choices: Vec<Choice>,
+}
+
+struct Picker {
+    uid: String,
+    name: String,
+    install: bool,
+    choices: Vec<Choice>,
+    selected: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum LocalVersionAction {
+    Empty,
+    Json,
+    JarMod,
+    Replacement,
+    Agent,
+}
+
+impl LocalVersionAction {
+    const ALL: [Self; 5] = [
+        Self::Empty,
+        Self::Json,
+        Self::JarMod,
+        Self::Replacement,
+        Self::Agent,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Empty => "Add Empty Component…",
+            Self::Json => "Import Component JSON…",
+            Self::JarMod => "Add to Minecraft JAR…",
+            Self::Replacement => "Replace Minecraft JAR…",
+            Self::Agent => "Add Java Agent…",
+        }
+    }
+
+    fn rpc(self) -> &'static str {
+        match self {
+            Self::Empty => "add-empty",
+            Self::Json => "import-json",
+            Self::JarMod => "add-jar-mod",
+            Self::Replacement => "replace-jar",
+            Self::Agent => "add-agent",
+        }
+    }
+
+    fn file_prompt(self) -> &'static str {
+        match self {
+            Self::Empty => unreachable!("empty components are created without a file"),
+            Self::Json => "Choose a local Prism component JSON file",
+            Self::JarMod => "Choose a local JAR mod",
+            Self::Replacement => "Choose a replacement Minecraft JAR",
+            Self::Agent => "Choose a local Java agent JAR",
+        }
+    }
+
+    fn effect(self) -> &'static str {
+        match self {
+            Self::Empty => unreachable!("empty components are created without a file"),
+            Self::Json => {
+                "This component can change how Minecraft starts. Import it only if you trust its source."
+            }
+            Self::JarMod => {
+                "This JAR can change the code that runs in Minecraft. Add it only if you trust its source."
+            }
+            Self::Replacement => {
+                "This JAR will run in place of the Minecraft client. Use it only if you trust its source."
+            }
+            Self::Agent => {
+                "This Java agent runs before Minecraft starts and can modify it. Add it only if you trust its source."
+            }
+        }
+    }
+}
+
+pub(super) struct Versions {
+    profile: Option<Profile>,
+    selected: Option<String>,
+    picker: Option<Picker>,
+    search: Entity<TextInput>,
+    empty_form: bool,
+    empty_name: Entity<TextInput>,
+    empty_uid: Entity<TextInput>,
+    scroll: ScrollHandle,
+    catalog_scroll: UniformListScrollHandle,
+    busy: bool,
+    notice: Option<String>,
+}
+
+impl Versions {
+    pub(super) fn new(cx: &mut Context<Editor>) -> Self {
+        let search = cx.new(|cx| {
+            TextInput::new("", "Search versions", cx)
+                .inline()
+                .accessible_label("Search versions")
+        });
+        cx.observe(&search, |editor, _, cx| {
+            if editor.versions.search.read(cx).is_composing() {
+                return;
+            }
+            editor
+                .versions
+                .catalog_scroll
+                .scroll_to_item(0, gpui::ScrollStrategy::Top);
+            cx.notify();
+        })
+        .detach();
+        let empty_name = cx
+            .new(|cx| TextInput::new("", "Component name", cx).accessible_label("Component name"));
+        let empty_uid = cx.new(|cx| {
+            TextInput::new("", "Component ID (optional)", cx).accessible_label("Component ID")
+        });
+        cx.observe(&empty_name, |_, _, cx| cx.notify()).detach();
+        cx.observe(&empty_uid, |_, _, cx| cx.notify()).detach();
+        Self {
+            profile: None,
+            selected: None,
+            picker: None,
+            search,
+            empty_form: false,
+            empty_name,
+            empty_uid,
+            scroll: ScrollHandle::new(),
+            catalog_scroll: UniformListScrollHandle::new(),
+            busy: false,
+            notice: None,
+        }
+    }
+
+    fn set_profile(&mut self, profile: Profile) {
+        if !self.selected.as_ref().is_some_and(|uid| {
+            profile
+                .components
+                .iter()
+                .any(|component| &component.uid == uid)
+        }) {
+            self.selected = profile
+                .components
+                .iter()
+                .find(|component| component.uid == "net.minecraft")
+                .or_else(|| profile.components.first())
+                .map(|component| component.uid.clone());
+        }
+        self.profile = Some(profile);
+    }
+}
+
+impl Editor {
+    pub(super) fn load_versions(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            self.versions.notice = Some("The Prism backend is unavailable.".into());
+            cx.notify();
+            return;
+        };
+        if self.versions.busy {
+            return;
+        }
+        let id = self.instance.id.clone();
+        self.versions.busy = true;
+        self.versions.notice = None;
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request("instances.versions", json!({ "instanceId": id }))
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<Profile>(value).map_err(|error| error.to_string())
+                });
+            let _ = editor.update(cx, |editor, cx| {
+                editor.versions.busy = false;
+                match result {
+                    Ok(profile) => editor.versions.set_profile(profile),
+                    Err(error) => editor.versions.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_version_picker(
+        &mut self,
+        uid: String,
+        name: String,
+        install: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editable() || self.versions.busy {
+            return;
+        }
+        self.versions
+            .search
+            .update(cx, |input, cx| input.set_value(String::new(), cx));
+        self.versions.picker = Some(Picker {
+            uid,
+            name,
+            install,
+            choices: Vec::new(),
+            selected: None,
+        });
+        self.fetch_version_catalog(false, cx);
+    }
+
+    fn fetch_version_catalog(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        let (Some(backend), Some(picker)) = (self.backend.clone(), self.versions.picker.as_ref())
+        else {
+            return;
+        };
+        if self.versions.busy {
+            return;
+        }
+        let id = self.instance.id.clone();
+        let uid = picker.uid.clone();
+        self.versions.busy = true;
+        self.versions.notice = None;
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request(
+                    "instances.versions.catalog",
+                    json!({ "instanceId": id, "uid": uid, "refresh": refresh }),
+                )
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<Catalog>(value).map_err(|error| error.to_string())
+                });
+            let _ = editor.update(cx, |editor, cx| {
+                editor.versions.busy = false;
+                match result {
+                    Ok(catalog) => {
+                        if let Some(picker) = &mut editor.versions.picker {
+                            picker.selected = catalog
+                                .choices
+                                .iter()
+                                .find(|choice| choice.recommended)
+                                .or_else(|| catalog.choices.first())
+                                .map(|choice| choice.version.clone());
+                            picker.choices = catalog.choices;
+                            editor
+                                .versions
+                                .catalog_scroll
+                                .scroll_to_item(0, gpui::ScrollStrategy::Top);
+                        }
+                    }
+                    Err(error) => editor.versions.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn submit_version_choice(&mut self, cx: &mut Context<Self>) {
+        let Some(picker) = &self.versions.picker else {
+            return;
+        };
+        let Some(version) = picker.selected.as_ref() else {
+            return;
+        };
+        let params = json!({ "action": "set", "uid": picker.uid, "version": version });
+        self.change_component(params, cx);
+    }
+
+    fn change_component(&mut self, mut params: Value, cx: &mut Context<Self>) {
+        if !self.editable() || self.versions.busy {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        params["instanceId"] = json!(self.instance.id);
+        let uid = params["uid"].as_str().map(str::to_owned);
+        self.versions.busy = true;
+        self.versions.notice = None;
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request("instances.versions.update", params)
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<Profile>(value).map_err(|error| error.to_string())
+                });
+            let _ = editor.update(cx, |editor, cx| {
+                editor.versions.busy = false;
+                match result {
+                    Ok(profile) => {
+                        editor.versions.selected = uid;
+                        editor.versions.picker = None;
+                        editor.versions.empty_form = false;
+                        editor.versions.set_profile(profile);
+                        editor.rediscover(cx);
+                    }
+                    Err(error) => editor.versions.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_component_change(
+        &mut self,
+        action: &'static str,
+        uid: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (title, detail, confirm) = if action == "revert" {
+            (
+                format!("Revert “{name}”?"),
+                "Prism will discard this component’s local override.",
+                "Revert",
+            )
+        } else {
+            (
+                format!("Remove “{name}”?"),
+                "Prism will remove this component from the instance.",
+                "Remove",
+            )
+        };
+        let reply = window.prompt(
+            PromptLevel::Warning,
+            &title,
+            Some(detail),
+            &["Cancel", confirm],
+            cx,
+        );
+        cx.spawn(async move |editor, cx| {
+            if reply.await == Ok(1) {
+                let _ = editor.update(cx, |editor, cx| {
+                    editor.change_component(json!({ "action": action, "uid": uid }), cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn choose_local_component(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editable() || self.versions.busy {
+            return;
+        }
+        let entries = LocalVersionAction::ALL.map(|action| (action.label(), true));
+        let Some(reply) = crate::macos::show_context_menu(window, at, &entries) else {
+            return;
+        };
+        cx.spawn_in(window, async move |editor, cx| {
+            if let Ok(index) = reply.recv().await
+                && let Some(&action) = LocalVersionAction::ALL.get(index)
+            {
+                let _ = cx.update(|window, app| {
+                    editor.update(app, |editor, cx| {
+                        editor.start_local_component(action, window, cx)
+                    })
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn start_local_component(
+        &mut self,
+        action: LocalVersionAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editable() || self.versions.busy {
+            return;
+        }
+        if matches!(action, LocalVersionAction::Empty) {
+            self.versions
+                .empty_name
+                .update(cx, |input, cx| input.set_value(String::new(), cx));
+            self.versions
+                .empty_uid
+                .update(cx, |input, cx| input.set_value(String::new(), cx));
+            self.versions.empty_form = true;
+            self.versions.notice = None;
+            window.focus(&self.versions.empty_name.read(cx).focus_handle(), cx);
+            cx.notify();
+            return;
+        }
+        let path = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(action.file_prompt().into()),
+        });
+        cx.spawn_in(window, async move |editor, cx| {
+            let Ok(Ok(Some(paths))) = path.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let Some(path) = path.to_str().map(str::to_owned) else {
+                let _ = cx.update(|_, app| {
+                    editor.update(app, |editor, cx| {
+                        editor.versions.notice =
+                            Some("The selected path must be valid UTF-8.".into());
+                        cx.notify();
+                    })
+                });
+                return;
+            };
+            let confirmation = cx.update(|window, app| {
+                window.prompt(
+                    PromptLevel::Warning,
+                    action.label().trim_end_matches('…'),
+                    Some(action.effect()),
+                    &["Cancel", "Add Component"],
+                    app,
+                )
+            });
+            if let Ok(confirmation) = confirmation
+                && confirmation.await == Ok(1)
+            {
+                let _ = cx.update(|_, app| {
+                    editor.update(app, |editor, cx| {
+                        editor
+                            .change_component(json!({ "action": action.rpc(), "path": path }), cx);
+                    })
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn submit_empty_component(&mut self, cx: &mut Context<Self>) {
+        let name = self.versions.empty_name.read(cx).value().trim().to_owned();
+        let typed_uid = self.versions.empty_uid.read(cx).value().trim();
+        let uid = if typed_uid.is_empty() {
+            let mut stem = name
+                .chars()
+                .filter(|character| {
+                    character.is_ascii_alphanumeric() || character.is_ascii_whitespace()
+                })
+                .map(|character| character.to_ascii_lowercase())
+                .collect::<String>()
+                .split_ascii_whitespace()
+                .collect::<Vec<_>>()
+                .join("-");
+            stem.truncate(128);
+            format!(
+                "custom.{}",
+                if stem.is_empty() {
+                    "component"
+                } else {
+                    stem.as_str()
+                }
+            )
+        } else {
+            typed_uid.to_owned()
+        };
+        if name.is_empty() {
+            return;
+        }
+        self.change_component(
+            json!({ "action": LocalVersionAction::Empty.rpc(), "name": name, "uid": uid }),
+            cx,
+        );
+    }
+
+    fn empty_component_panel(&self, cx: &Context<Self>) -> Div {
+        let ready = self.editable() && !self.versions.busy;
+        let filled = !self.versions.empty_name.read(cx).value().trim().is_empty();
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Add Empty Component"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().child("Name"))
+                    .child(self.versions.empty_name.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().child("Component ID"))
+                    .child(self.versions.empty_uid.clone()),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(color("window.mutedText"))
+                    .child("Leave the component ID empty to generate one from the name."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        button("cancel-empty-component", "Back", !self.versions.busy).on_click(
+                            cx.listener(|editor, _, _, cx| {
+                                if !editor.versions.busy {
+                                    editor.versions.empty_form = false;
+                                    editor.versions.notice = None;
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                    )
+                    .child(
+                        primary("add-empty-component", "Add Component", ready && filled).on_click(
+                            cx.listener(|editor, _, _, cx| editor.submit_empty_component(cx)),
+                        ),
+                    ),
+            )
+    }
+
+    pub(super) fn version_panel(&self, cx: &Context<Self>) -> Div {
+        let body = if self.versions.empty_form {
+            self.empty_component_panel(cx)
+        } else if let Some(picker) = &self.versions.picker {
+            self.version_picker(picker, cx)
+        } else if let Some(profile) = &self.versions.profile {
+            self.version_components(profile, cx)
+        } else {
+            div().p_3().child(if self.versions.busy {
+                "Loading components…"
+            } else {
+                "No component data available."
+            })
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when_some(self.versions.notice.clone(), |panel, error| {
+                panel.child(
+                    div()
+                        .px_3()
+                        .text_color(color("window.warning"))
+                        .child(error),
+                )
+            })
+            .child(body)
+    }
+
+    fn managed_pack_panel(&self, pack: &ManagedPack, cx: &Context<Self>) -> Div {
+        let provider = match pack.platform.as_str() {
+            "modrinth" => "Modrinth",
+            "flame" => "CurseForge",
+            value => value,
+        };
+        let metadata = [provider, pack.version.as_str()]
+            .into_iter()
+            .filter(|value| !value.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let enabled = self.available && self.backend.is_some() && !self.versions.busy;
+        div()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .rounded_md()
+            .border_1()
+            .border_color(color("controls.divider"))
+            .bg(color("controls.card"))
+            .px_3()
+            .py_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color("window.mutedText"))
+                            .child("Managed Pack"),
+                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(
+                        if pack.name.is_empty() {
+                            "Modpack".into()
+                        } else {
+                            pack.name.clone()
+                        },
+                    ))
+                    .when(!metadata.is_empty(), |column| {
+                        column.child(
+                            div()
+                                .text_xs()
+                                .text_color(color("window.mutedText"))
+                                .truncate()
+                                .child(metadata),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .when_some(pack.homepage.clone(), |row, homepage| {
+                        row.child(
+                            button("managed-pack-homepage", "Project Page", true)
+                                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&homepage))),
+                        )
+                    })
+                    .when(pack.platform == "modrinth", |row| {
+                        row.child(
+                            button("managed-pack-import", "Import Separate Copy…", enabled)
+                                .on_click(cx.listener(|editor, _, window, cx| {
+                                    editor.choose_managed_pack(window, cx)
+                                })),
+                        )
+                    }),
+            )
+    }
+
+    fn choose_managed_pack(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.available || self.backend.is_none() || self.versions.busy {
+            return;
+        }
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose a local Modrinth .mrpack file".into()),
+        });
+        cx.spawn_in(window, async move |editor, cx| {
+            let path = match selection.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Err(error)) => {
+                    let _ = cx.update(|_, app| editor.update(app, |editor, cx| {
+                        editor.versions.notice = Some(error.to_string());
+                        cx.notify();
+                    }));
+                    return;
+                }
+                _ => return,
+            };
+            let Some(path) = path else { return; };
+            if !path.extension().and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("mrpack"))
+            {
+                let _ = cx.update(|_, app| editor.update(app, |editor, cx| {
+                    editor.versions.notice = Some("Choose a local Modrinth .mrpack file.".into());
+                    cx.notify();
+                }));
+                return;
+            }
+            let confirmation = cx.update(|window, app| window.prompt(
+                PromptLevel::Warning,
+                "Import as a separate instance?",
+                Some("The selected pack will create its own instance. Your current instance and saves stay in place."),
+                &["Cancel", "Import Separate Copy"],
+                app,
+            ));
+            if let Ok(confirmation) = confirmation && confirmation.await == Ok(1) {
+                let _ = cx.update(|_, app| editor.update(app, |editor, cx| editor.import_managed_pack(path, cx)));
+            }
+        }).detach();
+    }
+
+    fn import_managed_pack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.available || self.versions.busy {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let Some(path_string) = path.to_str() else {
+            self.versions.notice = Some("The selected filename must be valid UTF-8.".into());
+            cx.notify();
+            return;
+        };
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default();
+        let name = stem
+            .chars()
+            .filter(|character| !character.is_control())
+            .take(96)
+            .collect::<String>();
+        let name = match name.trim() {
+            "" | "." | ".." => "Imported Modrinth Pack",
+            name => name,
+        };
+        let mut params = json!({ "path": path_string, "name": name });
+        if let Some(group) = &self.instance.group {
+            params["group"] = json!(group);
+        }
+        self.versions.busy = true;
+        self.versions.notice = Some("Importing the pack as a separate instance…".into());
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend.request("instances.import", params).await;
+            let _ = editor.update(cx, |editor, cx| {
+                editor.versions.busy = false;
+                editor.versions.notice = Some(match result {
+                    Ok(_) => {
+                        editor.rediscover(cx);
+                        "Imported the pack as a separate instance.".into()
+                    }
+                    Err(error) => error,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn version_components(&self, profile: &Profile, cx: &Context<Self>) -> Div {
+        let selected = profile
+            .components
+            .iter()
+            .find(|component| Some(&component.uid) == self.versions.selected.as_ref());
+        let editable = self.editable() && !self.versions.busy;
+        let rows = profile
+            .components
+            .iter()
+            .enumerate()
+            .map(|(index, component)| {
+                let uid = component.uid.clone();
+                let selected = self.versions.selected.as_ref() == Some(&component.uid);
+                div()
+                    .id(("version-component", index))
+                    .role(gpui::Role::Button)
+                    .aria_selected(selected)
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .min_h(px(42.))
+                    .px_3()
+                    .border_b_1()
+                    .border_color(color("controls.divider"))
+                    .when(selected, |row| row.bg(color("window.selection")))
+                    .when(!selected, |row| {
+                        row.hover(|row| row.bg(color("window.hover")))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(component.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_color(color("window.mutedText"))
+                                    .child(component.uid.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(128.))
+                            .truncate()
+                            .child(component.version.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(69.))
+                            .text_size(px(11.))
+                            .text_color(color("window.mutedText"))
+                            .child(if !component.enabled {
+                                "Disabled"
+                            } else if component.custom {
+                                "Custom"
+                            } else {
+                                ""
+                            }),
+                    )
+                    .on_click(cx.listener(move |editor, _, _, cx| {
+                        editor.versions.selected = Some(uid.clone());
+                        cx.notify();
+                    }))
+            });
+        let list = div()
+            .id("instance-version-components")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.versions.scroll)
+            .children(rows);
+        let loaders: Vec<_> = profile
+            .loaders
+            .iter()
+            .map(|loader| (loader.uid.clone(), loader.name.clone()))
+            .collect();
+        div()
+            .min_h_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .px_5()
+            .py_3()
+            .when_some(profile.pack.as_ref(), |panel, pack| {
+                panel.child(self.managed_pack_panel(pack, cx))
+            })
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Installed Components"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(color("controls.divider"))
+                    .bg(color("controls.card"))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .px_3()
+                            .py_2()
+                            .text_xs()
+                            .text_color(color("window.mutedText"))
+                            .border_b_1()
+                            .border_color(color("controls.divider"))
+                            .child(div().flex_1().child("Component"))
+                            .child(div().w(px(128.)).child("Version"))
+                            .child(div().w(px(69.)).child("Status")),
+                    )
+                    .child(
+                        with_scrollbar("version-components-scrollbar", &self.versions.scroll, list)
+                            .flex_1()
+                            .min_h_0(),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        button("local-version-component", "Add Local Component…", editable)
+                            .on_click(cx.listener(
+                                |editor, event: &gpui::ClickEvent, window, cx| {
+                                    editor.choose_local_component(event.position(), window, cx);
+                                },
+                            )),
+                    )
+                    .when(!loaders.is_empty(), |bar| {
+                        bar.child(
+                            primary("install-component-loader", "Install Loader…", editable)
+                                .on_click(cx.listener(
+                                    move |editor, event: &gpui::ClickEvent, window, cx| {
+                                        if !editor.editable() || editor.versions.busy {
+                                            return;
+                                        }
+                                        let entries = loaders
+                                            .iter()
+                                            .map(|(_, name)| (name.as_str(), true))
+                                            .collect::<Vec<_>>();
+                                        let Some(menu) = crate::macos::show_context_menu(
+                                            window,
+                                            event.position(),
+                                            &entries,
+                                        ) else {
+                                            return;
+                                        };
+                                        let loaders = loaders.clone();
+                                        cx.spawn(async move |editor, cx| {
+                                            if let Ok(index) = menu.recv().await
+                                                && let Some((uid, name)) = loaders.get(index)
+                                            {
+                                                let _ = editor.update(cx, |editor, cx| {
+                                                    editor.open_version_picker(
+                                                        uid.clone(),
+                                                        name.clone(),
+                                                        true,
+                                                        cx,
+                                                    )
+                                                });
+                                            }
+                                        })
+                                        .detach();
+                                    },
+                                )),
+                        )
+                    })
+                    .when_some(selected, |bar, component| {
+                        let uid = component.uid.clone();
+                        let name = component.name.clone();
+                        bar.when(component.changeable && !component.custom, |bar| {
+                            let uid = uid.clone();
+                            let name = name.clone();
+                            bar.child(
+                                button("change-component-version", "Change Version…", editable)
+                                    .on_click(cx.listener(move |editor, _, _, cx| {
+                                        editor.open_version_picker(
+                                            uid.clone(),
+                                            name.clone(),
+                                            false,
+                                            cx,
+                                        )
+                                    })),
+                            )
+                        })
+                        .when(component.toggleable, |bar| {
+                            bar.child(self.component_button(
+                                if component.enabled {
+                                    "Disable"
+                                } else {
+                                    "Enable"
+                                },
+                                if component.enabled {
+                                    "disable"
+                                } else {
+                                    "enable"
+                                },
+                                &uid,
+                                editable,
+                                cx,
+                            ))
+                        })
+                        .when(component.move_up || component.move_down, |bar| {
+                            bar.child(self.component_button(
+                                "Move Up",
+                                "up",
+                                &uid,
+                                editable && component.move_up,
+                                cx,
+                            ))
+                            .child(self.component_button(
+                                "Move Down",
+                                "down",
+                                &uid,
+                                editable && component.move_down,
+                                cx,
+                            ))
+                        })
+                        .when(component.customizable, |bar| {
+                            bar.child(self.component_button(
+                                "Customize",
+                                "customize",
+                                &uid,
+                                editable,
+                                cx,
+                            ))
+                        })
+                        .when_some(component.override_path.clone(), |bar, path| {
+                            bar.child(
+                                button("open-component-override", "Open Override", editable)
+                                    .on_click(cx.listener(move |editor, _, _, cx| {
+                                        if editor.editable() {
+                                            cx.open_with_system(&path);
+                                        }
+                                    })),
+                            )
+                        })
+                        .when(component.revertible, |bar| {
+                            bar.child(self.destructive_component_button(
+                                "Revert…",
+                                "revert",
+                                &uid,
+                                &name,
+                                editable,
+                                cx,
+                            ))
+                        })
+                        .when(component.removable, |bar| {
+                            bar.child(self.destructive_component_button(
+                                "Remove…",
+                                "remove",
+                                &uid,
+                                &name,
+                                editable,
+                                cx,
+                            ))
+                        })
+                    }),
+            )
+    }
+
+    fn component_button(
+        &self,
+        label: &'static str,
+        action: &'static str,
+        uid: &str,
+        enabled: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let uid = uid.to_owned();
+        button(action, label, enabled).on_click(cx.listener(move |editor, _, _, cx| {
+            editor.change_component(json!({ "action": action, "uid": uid }), cx);
+        }))
+    }
+
+    fn destructive_component_button(
+        &self,
+        label: &'static str,
+        action: &'static str,
+        uid: &str,
+        name: &str,
+        enabled: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let uid = uid.to_owned();
+        let name = name.to_owned();
+        button(action, label, enabled).on_click(cx.listener(move |editor, _, window, cx| {
+            editor.confirm_component_change(action, uid.clone(), name.clone(), window, cx)
+        }))
+    }
+
+    fn version_picker(&self, picker: &Picker, cx: &Context<Self>) -> Div {
+        let query = self
+            .versions
+            .search
+            .read(cx)
+            .value()
+            .trim()
+            .to_ascii_lowercase();
+        let choices = picker
+            .choices
+            .iter()
+            .enumerate()
+            .filter_map(|(index, choice)| {
+                let matches = choice.version.to_ascii_lowercase().contains(&query)
+                    || choice.kind.to_ascii_lowercase().contains(&query);
+                matches.then_some(index)
+            })
+            .collect::<Vec<_>>();
+        let count = choices.len();
+        let visible_selection = picker.selected.as_ref().is_some_and(|selected| {
+            choices
+                .iter()
+                .any(|&index| &picker.choices[index].version == selected)
+        });
+        let rows = uniform_list(
+            "component-catalog-rows",
+            count,
+            cx.processor(move |editor, range: Range<usize>, _, cx| {
+                let Some(picker) = &editor.versions.picker else {
+                    return Vec::new();
+                };
+                range
+                    .filter_map(|index| {
+                        let choice = picker.choices.get(*choices.get(index)?)?;
+                        let selected = picker.selected.as_ref() == Some(&choice.version);
+                        let version = choice.version.clone();
+                        Some(
+                            div()
+                                .id(("component-catalog-choice", index))
+                                .role(gpui::Role::Button)
+                                .aria_selected(selected)
+                                .focusable()
+                                .tab_stop(true)
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .h(px(32.))
+                                .px_3()
+                                .gap_3()
+                                .when(selected, |row| row.bg(color("window.selection")))
+                                .when(!selected, |row| {
+                                    row.hover(|row| row.bg(color("window.hover")))
+                                })
+                                .child(div().flex_1().child(version.clone()))
+                                .when(choice.recommended, |row| {
+                                    row.child(div().text_xs().child("Recommended"))
+                                })
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(color("window.mutedText"))
+                                        .child(choice.kind.clone()),
+                                )
+                                .on_click(cx.listener(move |editor, _, _, cx| {
+                                    if let Some(picker) = &mut editor.versions.picker {
+                                        picker.selected = Some(version.clone());
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                    })
+                    .collect()
+            }),
+        )
+        .size_full()
+        .track_scroll(&self.versions.catalog_scroll);
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .px_3()
+            .pb_3()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(picker.name.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(self.versions.search.clone()))
+                    .child(
+                        button("refresh-component-catalog", "Refresh", !self.versions.busy)
+                            .on_click(cx.listener(|editor, _, _, cx| {
+                                editor.fetch_version_catalog(true, cx)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .rounded_md()
+                    .bg(color("controls.card"))
+                    .overflow_hidden()
+                    .when(count > 0, |panel| {
+                        panel.child(with_scrollbar(
+                            "component-catalog-scrollbar",
+                            &self.versions.catalog_scroll.0.borrow().base_handle,
+                            rows,
+                        ))
+                    })
+                    .when(count == 0, |panel| {
+                        panel.child(div().p_3().child(if self.versions.busy {
+                            "Loading versions…"
+                        } else {
+                            "No matching versions."
+                        }))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        button("cancel-component-version", "Back", !self.versions.busy).on_click(
+                            cx.listener(|editor, _, _, cx| {
+                                if !editor.versions.busy {
+                                    editor.versions.picker = None;
+                                    editor.versions.notice = None;
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                    )
+                    .child(
+                        primary(
+                            "apply-component-version",
+                            if picker.install {
+                                "Install"
+                            } else {
+                                "Change Version"
+                            },
+                            self.editable() && !self.versions.busy && visible_selection,
+                        )
+                        .on_click(cx.listener(|editor, _, _, cx| editor.submit_version_choice(cx))),
+                    ),
+            )
+    }
+}

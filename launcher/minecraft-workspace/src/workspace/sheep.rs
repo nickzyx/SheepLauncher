@@ -309,6 +309,8 @@ impl Workspace {
                     min_mib: record.min_mib,
                     last_launch: record.last_launch,
                     play_time: record.playtime_seconds,
+                    show_time: record.show_game_time.unwrap_or(true),
+                    count_time: record.count_game_time.unwrap_or(true),
                     console: record.override_console.then_some([
                         record.show_console,
                         record.show_console_on_error,
@@ -332,9 +334,13 @@ impl Workspace {
                 (name, collapsed)
             })
             .collect();
-        let total = self.instances.iter().fold(0_u64, |acc, instance| {
-            acc.saturating_add(instance.play_time)
-        });
+        let total = self
+            .instances
+            .iter()
+            .filter(|i| i.count_time)
+            .fold(0_u64, |acc, instance| {
+                acc.saturating_add(instance.play_time)
+            });
         self.global_play_time = (total > 0
             && setting(&defaults, "ShowGlobalGameTime").as_deref() != Some("false"))
         .then(|| {
@@ -405,7 +411,7 @@ impl Workspace {
         instance: &str,
         key: &Path,
         tab: &TabTarget,
-        world: Option<String>,
+        target: Option<super::QuickPlay>,
         cx: &mut Context<Self>,
     ) {
         let state = &mut self.sheep;
@@ -426,8 +432,12 @@ impl Workspace {
             .unwrap_or_default();
         launch::console::set_limits(key, &console_defaults);
         let mut parameters = backend::launch_parameters(launch_id, instance, tab, &agent);
-        if let Some(world) = world {
-            parameters["quickPlay"] = json!({"type": "world", "value": world});
+        if let Some(target) = target {
+            let (kind, value) = match target {
+                super::QuickPlay::World(name) => ("world", name),
+                super::QuickPlay::Server(address) => ("server", address),
+            };
+            parameters["quickPlay"] = json!({"type":kind, "value":value});
         }
         let launch_id = launch_id.to_owned();
         let key = key.to_owned();

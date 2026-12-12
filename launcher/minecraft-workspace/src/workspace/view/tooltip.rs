@@ -54,7 +54,7 @@ pub(super) fn instance_tooltip(
                 let seconds = workspace
                     .instances
                     .iter()
-                    .find(|item| item.id == id)?
+                    .find(|item| item.id == id && item.show_time)?
                     .play_time;
                 (seconds > 0).then(|| crate::client::format_duration(seconds, false))
             })

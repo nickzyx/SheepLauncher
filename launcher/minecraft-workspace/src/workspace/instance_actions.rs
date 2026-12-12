@@ -37,9 +37,9 @@ impl Workspace {
                 "Cancel Launch"
             }
             Stop => "Stop Game",
-            Edit => "Instance Overview",
+            Edit => "Edit Instance",
             Memory => "Java Memory",
-            Content => "Instance Content",
+            Content => "Manage Mods",
             Notes => "Notes",
             Worlds => "Worlds Folder",
             Screenshots => "Screenshots Folder",
@@ -97,7 +97,7 @@ impl Workspace {
                 }
             }
             Edit => self.open_instance_editor(id, window, cx),
-            Content => self.open_editor(id, Some(Page::Content), cx),
+            Content => self.open_editor(id, Some(Page::MODS), cx),
             Notes => self.open_editor(id, Some(Page::Notes), cx),
             Memory => self.open_edit(instance.clone(), cx),
             Worlds => self.open_instance_folder(id, Some("saves"), cx),

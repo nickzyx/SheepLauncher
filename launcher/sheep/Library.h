@@ -20,6 +20,7 @@ class Library : public QObject {
     QJsonArray instances() const;
     QJsonArray groups() const;
     QJsonObject details(const QString& id, QString& error) const;
+    void editor(const QString& method, const QJsonObject& params, Reply reply);
     std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error) const;
     void create(const QJsonObject& params, bool importPack, Reply reply);
     void copy(const QString& id, const QJsonObject& params, Reply reply);

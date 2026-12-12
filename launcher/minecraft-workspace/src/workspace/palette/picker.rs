@@ -71,7 +71,7 @@ impl InstanceCommand {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Inspect => "View Instance",
+            Self::Inspect => "Edit Instance",
             Self::Copy => "Copy Instance",
             Self::Memory => "Set Instance Memory",
         }
@@ -87,7 +87,7 @@ impl InstanceCommand {
 
     pub(super) fn keywords(self) -> &'static str {
         match self {
-            Self::Inspect => "overview edit settings logs console inspect",
+            Self::Inspect => "view overview edit settings logs console inspect",
             Self::Copy => "duplicate clone",
             Self::Memory => "java ram heap settings",
         }

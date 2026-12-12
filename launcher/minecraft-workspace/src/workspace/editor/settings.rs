@@ -1,0 +1,1112 @@
+use super::navigation::muted;
+use super::shell::{card_row, setting_row};
+use super::*;
+use gpui::relative;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+
+type Key = &'static str;
+type Object = Map<String, Value>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::workspace) enum Tab {
+    #[default]
+    Java,
+    Game,
+    Launch,
+    Advanced,
+}
+use Tab::*;
+
+impl Tab {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Java => "Java",
+            Game => "Minecraft",
+            Launch => "Launch",
+            Advanced => "Advanced",
+        }
+    }
+
+    pub(super) fn matches(self, query: &str) -> bool {
+        matches_label(self.title(), query)
+            || GROUPS
+                .iter()
+                .any(|group| group.tab == self && group.matches(query))
+    }
+}
+
+fn matches_label(label: &str, query: &str) -> bool {
+    label.to_lowercase().contains(query) || translate(label).to_lowercase().contains(query)
+}
+
+struct Group {
+    tab: Tab,
+    key: Key,
+    name: Key,
+    hint: Key,
+    fields: &'static [(Key, Key)],
+}
+
+impl Group {
+    fn toggle_label(&self) -> Key {
+        match self.key {
+            "JoinServerOnLaunch" => "Enable Quick Play",
+            "UseLatestMinecraftVersion" => "Update Minecraft on launch",
+            "GlobalDataPacksEnabled" => "Enable global data packs",
+            _ => "Override launcher settings",
+        }
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        let aliases = match self.key {
+            "OverrideJavaLocation" => "detect browse test java java test",
+            "OverrideMemory" => "ram mib low memory warning",
+            "JoinServerOnLaunch" => "destination multiplayer singleplayer",
+            "UseLatestMinecraftVersion" => "releases include snapshots",
+            "OverrideConsole" => "logging",
+            "OverrideCommands" => "pre-load pre-launch post-exit",
+            "GlobalDataPacksEnabled" => "datapacks",
+            _ => "",
+        };
+        aliases.contains(query)
+            || matches_label(self.name, query)
+            || matches_label(self.toggle_label(), query)
+            || self
+                .fields
+                .iter()
+                .any(|&(_, label)| matches_label(label, query))
+    }
+}
+
+const GROUPS: &[Group] = &[
+    Group {
+        tab: Java,
+        key: "OverrideJavaLocation",
+        name: "Java Runtime",
+        hint: "Choose a Java executable for this instance.",
+        fields: &[
+            ("JavaPath", "Java executable"),
+            ("IgnoreJavaCompatibility", "Skip Java compatibility checks"),
+        ],
+    },
+    Group {
+        tab: Java,
+        key: "OverrideMemory",
+        name: "Memory",
+        hint: "Allocate memory for this instance in MiB.",
+        fields: &[
+            ("MinMemAlloc", "Minimum"),
+            ("MaxMemAlloc", "Maximum"),
+            ("LowMemWarning", "Warn when free memory is low"),
+        ],
+    },
+    Group {
+        tab: Java,
+        key: "OverrideJavaArgs",
+        name: "JVM Arguments",
+        hint: "Memory limits are configured separately above.",
+        fields: &[("JvmArgs", "Additional arguments")],
+    },
+    Group {
+        tab: Game,
+        key: "JoinServerOnLaunch",
+        name: "Quick Play",
+        hint: "Open a world or connect to a server when the game starts.",
+        fields: &[
+            ("JoinServerOnLaunchAddress", "Server address"),
+            ("JoinWorldOnLaunch", "World folder"),
+        ],
+    },
+    Group {
+        tab: Game,
+        key: "UseLatestMinecraftVersion",
+        name: "Minecraft Updates",
+        hint: "Updates can make existing worlds and mods incompatible.",
+        fields: &[("UseLatestMinecraftVersionType", "Channel")],
+    },
+    Group {
+        tab: Game,
+        key: "OverrideWindow",
+        name: "Game Window",
+        hint: "Live panes control window size and keep the launcher open. Prism stores these preferences for standalone play.",
+        fields: &[
+            ("LaunchMaximized", "Start maximized"),
+            ("MinecraftWinWidth", "Width in pixels"),
+            ("MinecraftWinHeight", "Height in pixels"),
+            ("CloseAfterLaunch", "Close launcher after launch"),
+            ("QuitAfterGameStop", "Quit when the game stops"),
+        ],
+    },
+    Group {
+        tab: Game,
+        key: "OverrideGameTime",
+        name: "Play Time",
+        hint: "",
+        fields: &[
+            ("RecordGameTime", "Record play time"),
+            ("ShowGameTime", "Show play time"),
+            ("CountGameTime", "Include in total play time"),
+        ],
+    },
+    Group {
+        tab: Launch,
+        key: "OverrideConsole",
+        name: "Console",
+        hint: "",
+        fields: &[
+            ("ShowConsole", "Open the console on launch"),
+            ("AutoCloseConsole", "Close the console when the game exits"),
+            ("ShowConsoleOnError", "Show the console on error"),
+            ("LogPrePostOutput", "Log command output"),
+        ],
+    },
+    Group {
+        tab: Launch,
+        key: "OverrideCommands",
+        name: "Custom Commands",
+        hint: "Only use commands you trust. They run with your permissions.",
+        fields: &[
+            ("PreLoadCommand", "Before loading"),
+            ("PreLaunchCommand", "Before launch"),
+            ("WrapperCommand", "Wrapper command"),
+            ("PostExitCommand", "After exit"),
+        ],
+    },
+    Group {
+        tab: Launch,
+        key: "OverrideEnv",
+        name: "Environment Variables",
+        hint: "These values are stored in the instance configuration.",
+        fields: &[("Env", "Variables")],
+    },
+    Group {
+        tab: Advanced,
+        key: "OverrideModDownloadLoaders",
+        name: "Mod Download Filters",
+        hint: "Choose which loaders to include when filtering mods.",
+        fields: &[("ModDownloadLoaders", "Loaders")],
+    },
+    Group {
+        tab: Advanced,
+        key: "GlobalDataPacksEnabled",
+        name: "Global Data Packs",
+        hint: "Use a folder inside this instance’s game directory. Leave empty for datapacks.",
+        fields: &[("GlobalDataPacksPath", "Data pack directory")],
+    },
+    Group {
+        tab: Advanced,
+        key: "OverrideNativeWorkarounds",
+        name: "Native Libraries",
+        hint: "Leave the path empty to use the system library.",
+        fields: &[
+            ("UseNativeGLFW", "Use system GLFW"),
+            ("CustomGLFWPath", "GLFW path"),
+            ("UseNativeOpenAL", "Use system OpenAL"),
+            ("CustomOpenALPath", "OpenAL path"),
+            ("UseNativeSDL", "Use system SDL"),
+            ("CustomSDLPath", "SDL path"),
+        ],
+    },
+    Group {
+        tab: Advanced,
+        key: "OverridePerformance",
+        name: "Performance",
+        hint: "",
+        fields: &[
+            ("EnableFeralGamemode", "Feral GameMode"),
+            ("EnableMangoHud", "MangoHud"),
+            ("UseDiscreteGpu", "Use discrete GPU"),
+            ("UseZink", "Use Zink"),
+        ],
+    },
+    Group {
+        tab: Advanced,
+        key: "OverrideLegacySettings",
+        name: "Legacy Versions",
+        hint: "",
+        fields: &[("OnlineFixes", "Enable online fixes")],
+    },
+];
+
+#[derive(Deserialize)]
+struct Loader {
+    id: String,
+    label: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct Snapshot {
+    values: Object,
+    defaults: Object,
+    mod_loaders: Vec<Loader>,
+    capabilities: Value,
+}
+
+fn input(label: Key, text: &str, placeholder: &str, cx: &mut Context<Editor>) -> Entity<TextInput> {
+    let input = cx.new(|cx| {
+        TextInput::new(text, placeholder, cx)
+            .inset()
+            .accessible_label(label)
+    });
+    cx.observe(&input, |_, _, cx| cx.notify()).detach();
+    input
+}
+
+#[derive(Default)]
+pub(super) struct Settings {
+    data: Snapshot,
+    draft: Object,
+    inputs: HashMap<Key, Entity<TextInput>>,
+    env: Vec<(Entity<TextInput>, Entity<TextInput>)>,
+    world: bool,
+    java: Vec<String>,
+    picking_java: bool,
+    destinations: Vec<(String, String)>,
+    loading: bool,
+    pub(super) saving: bool,
+    testing: bool,
+    notice: Option<String>,
+    error: bool,
+    scroll: SectionScroll,
+    pending_reveal: Option<(Tab, String)>,
+}
+
+impl Settings {
+    pub(super) fn new(_: &mut Context<Editor>) -> Self {
+        Self::default()
+    }
+
+    fn install(&mut self, data: Snapshot, cx: &mut Context<Editor>) {
+        self.draft = data.values.clone();
+        self.world = self
+            .draft
+            .get("JoinWorldOnLaunch")
+            .and_then(Value::as_str)
+            .is_some_and(|w| !w.is_empty());
+        self.inputs.clear();
+        self.destinations.clear();
+        for g in GROUPS {
+            for &(key, label) in g.fields {
+                if let Some(value) = self.draft.get(key)
+                    && (value.is_number() || value.is_string())
+                    && key != "UseLatestMinecraftVersionType"
+                {
+                    let text = value
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| value.to_string());
+                    self.inputs.insert(key, input(label, &text, "", cx));
+                }
+            }
+        }
+        self.env.clear();
+        if let Some(env) = self.draft.get("Env").and_then(Value::as_object) {
+            for (key, value) in env {
+                self.env.push((
+                    input("Name", key, "Name", cx),
+                    input("Value", value.as_str().unwrap_or(""), "Value", cx),
+                ));
+            }
+        }
+        self.data = data;
+        self.picking_java = false;
+        if let Some((tab, query)) = self.pending_reveal.take() {
+            self.reveal(tab, &query);
+        }
+    }
+
+    fn visible_groups(&self, tab: Tab) -> impl Iterator<Item = &'static Group> {
+        GROUPS.iter().filter(move |g| {
+            g.tab == tab
+                && (g.key != "OverridePerformance" || self.data.capabilities["performance"] == true)
+        })
+    }
+
+    fn reveal(&mut self, tab: Tab, query: &str) {
+        let section = self
+            .visible_groups(tab)
+            .position(|group| group.matches(query));
+        if let Some(index) = section {
+            self.scroll.jump_to(index);
+        }
+    }
+
+    fn enabled(&self, key: Key) -> bool {
+        self.draft.get(key).and_then(Value::as_bool) == Some(true)
+    }
+
+    fn value(&self, key: Key, label: Key, cx: &Context<Editor>) -> Result<Value, String> {
+        if key == "Env" {
+            let mut map = Object::new();
+            for (name, value) in &self.env {
+                let k = name.read(cx).value().trim();
+                let v = value.read(cx).value();
+                if k.is_empty() && v.is_empty() {
+                    continue;
+                }
+                if k.is_empty() || k.contains('=') || map.insert(k.into(), json!(v)).is_some() {
+                    return Err("Each environment variable needs a unique name without '='.".into());
+                }
+            }
+            return Ok(Value::Object(map));
+        }
+        if (key == "JoinWorldOnLaunch" && !self.world)
+            || (key == "JoinServerOnLaunchAddress" && self.world)
+        {
+            return Ok(json!(""));
+        }
+        if let Some(field) = self.inputs.get(key) {
+            let text = field.read(cx).value();
+            if self.data.values[key].is_number() {
+                return text
+                    .trim()
+                    .parse::<u32>()
+                    .map(|n| json!(n))
+                    .map_err(|_| format!("{label} must be a whole number."));
+            }
+            return Ok(json!(text));
+        }
+        Ok(self.draft[key].clone())
+    }
+
+    fn changes(&self, tab: Option<Tab>, cx: &Context<Editor>) -> Result<Object, String> {
+        let mut delta = Object::new();
+        for g in GROUPS.iter().filter(|g| tab.is_none_or(|tab| g.tab == tab)) {
+            let Some(flag) = self.draft.get(g.key) else {
+                continue;
+            };
+            let toggled = flag != &self.data.values[g.key];
+            if toggled {
+                delta.insert(g.key.into(), flag.clone());
+            }
+            if !self.enabled(g.key) {
+                continue;
+            }
+            for &(key, label) in g.fields {
+                if !self.data.values.contains_key(key) {
+                    continue;
+                }
+                let value = self.value(key, label, cx)?;
+                if toggled || value != self.data.values[key] {
+                    delta.insert(key.into(), value);
+                }
+            }
+        }
+        Ok(delta)
+    }
+
+    pub(super) fn dirty(&self, cx: &Context<Editor>) -> bool {
+        !self
+            .changes(None, cx)
+            .is_ok_and(|changes| changes.is_empty())
+    }
+
+    pub(super) fn tab_dirty(&self, tab: Tab, cx: &Context<Editor>) -> bool {
+        !self
+            .changes(Some(tab), cx)
+            .is_ok_and(|changes| changes.is_empty())
+    }
+
+    fn message(&mut self, msg: impl Into<String>, error: bool) {
+        self.notice = Some(msg.into());
+        self.error = error;
+    }
+}
+
+impl Editor {
+    pub(super) fn reset_settings_scroll(&mut self) {
+        self.settings.scroll = SectionScroll::default();
+        self.settings.pending_reveal = None;
+    }
+
+    pub(super) fn reveal_setting(&mut self, tab: Tab, query: &str) {
+        self.reset_settings_scroll();
+        if matches_label(tab.title(), query) {
+            return;
+        }
+        if self.settings.loading || self.settings.data.values.is_empty() {
+            self.settings.pending_reveal = Some((tab, query.to_owned()));
+        }
+        if !self.settings.data.values.is_empty() {
+            self.settings.reveal(tab, query);
+        }
+    }
+
+    pub(super) fn load_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.loading || self.settings.saving || self.settings.dirty(cx) {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        self.settings.loading = true;
+        self.settings.notice = None;
+        let id = self.instance.id.clone();
+        cx.spawn(async move |view, cx| {
+            let result = backend
+                .request("instances.settings", json!({"instanceId":id}))
+                .await
+                .and_then(|v| serde_json::from_value::<Snapshot>(v).map_err(|e| e.to_string()));
+            let _ = view.update(cx, |e, cx| {
+                e.settings.loading = false;
+                if e.backend.as_ref().is_some_and(|b| Arc::ptr_eq(b, &backend)) {
+                    match result {
+                        Ok(data) => e.settings.install(data, cx),
+                        Err(error) => e.settings.message(error, true),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn apply_settings(&mut self, test: bool, cx: &mut Context<Self>) {
+        if !self.editable()
+            || self.settings.loading
+            || self.settings.saving
+            || self.settings.testing
+        {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let changes = match self.settings.changes(None, cx) {
+            Ok(changes) => changes,
+            Err(error) => {
+                self.settings.message(error, true);
+                cx.notify();
+                return;
+            }
+        };
+        if !test && changes.is_empty() {
+            return;
+        }
+        if changes.contains_key("JoinServerOnLaunch")
+            || changes.contains_key("JoinWorldOnLaunch")
+            || changes.contains_key("JoinServerOnLaunchAddress")
+        {
+            let key = if self.settings.world {
+                "JoinWorldOnLaunch"
+            } else {
+                "JoinServerOnLaunchAddress"
+            };
+            if self.settings.enabled("JoinServerOnLaunch")
+                && self.settings.inputs[key].read(cx).value().trim().is_empty()
+            {
+                self.settings.message(
+                    "Enter a world folder or server address for Quick Play.",
+                    true,
+                );
+                cx.notify();
+                return;
+            }
+        }
+        let id = self.instance.id.clone();
+        self.settings.saving = !test;
+        self.settings.testing = test;
+        self.settings.notice = None;
+        let method = if test {
+            "java.test"
+        } else {
+            "instances.settings.update"
+        };
+        cx.spawn(async move |view, cx| {
+            let result = backend
+                .request(method, json!({"instanceId":id,"changes":changes}))
+                .await;
+            let _ = view.update(cx, |e, cx| {
+                e.settings.saving = false;
+                e.settings.testing = false;
+                match result {
+                    Ok(data) if test => {
+                        let text = ["vendor", "version", "architecture", "warnings"]
+                            .iter()
+                            .filter_map(|k| data[*k].as_str())
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        e.settings
+                            .message(format!("Java test passed · {text}"), false);
+                    }
+                    Ok(data) => match serde_json::from_value::<Snapshot>(data) {
+                        Ok(data) => {
+                            e.settings.install(data, cx);
+                            e.settings.message("Instance settings saved.", false);
+                            e.rediscover(cx);
+                        }
+                        Err(error) => e.settings.message(error.to_string(), true),
+                    },
+                    Err(error) => e.settings.message(error, true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn pick_setting_path(&self, key: Key, cx: &mut Context<Self>) {
+        let folder = key == "GlobalDataPacksPath";
+        let request = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: !folder,
+            directories: folder,
+            multiple: false,
+            prompt: Some("Select".into()),
+        });
+        cx.spawn(async move |e, cx| {
+            let result = request.await;
+            let _ = e.update(cx, |e, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first()
+                            && let Some(input) = e.settings.inputs.get(key)
+                        {
+                            let path=if folder {
+                                match path.strip_prefix(&e.instance.game_root) {
+                                    Ok(relative) if relative.components().next().is_some()=>relative,
+                                    _=>{
+                                        e.settings.message("Choose a folder inside this instance’s game directory.",true);
+                                        cx.notify();
+                                        return;
+                                    }
+                                }
+                            }else{path.as_path()};
+                            input.update(cx, |i, cx| i.set_value(path.display().to_string(), cx));
+                        }
+                    }
+                    Ok(Err(error)) => e.settings.message(error.to_string(), true),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn pick_destination(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.destinations.is_empty() {
+            self.settings.destinations.clear();
+            cx.notify();
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let world = self.settings.world;
+        let id = self.instance.id.clone();
+        let section = if world { "worlds" } else { "servers" };
+        cx.spawn(async move |view, cx| {
+            let result = backend
+                .request(
+                    "instances.content",
+                    json!({"instanceId":id,"section":section}),
+                )
+                .await;
+            let _ = view.update(cx, |e, cx| {
+                if e.settings.world != world {
+                    return;
+                }
+                match result {
+                    Ok(data) => {
+                        e.settings.destinations = data["items"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|entry| {
+                                let name = entry["name"].as_str()?;
+                                let value = entry[if world { "id" } else { "address" }].as_str()?;
+                                Some((name.into(), value.into()))
+                            })
+                            .collect();
+                        if e.settings.destinations.is_empty() {
+                            e.settings
+                                .message(format!("No saved {section} in this instance."), true);
+                        }
+                    }
+                    Err(error) => e.settings.message(error, true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn detect_java(&mut self, cx: &mut Context<Self>) {
+        if self.settings.picking_java {
+            self.settings.picking_java = false;
+            cx.notify();
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        cx.spawn(async move |e, cx| {
+            let result = backend.java().await;
+            let _ = e.update(cx, |e, cx| {
+                match result {
+                    Ok(info) if info.paths.is_empty() => {
+                        e.settings.message("No Java installations found.", true)
+                    }
+                    Ok(info) => {
+                        e.settings.java = info.paths;
+                        e.settings.picking_java = true;
+                    }
+                    Err(error) => e.settings.message(error, true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn setting_switch(&self, key: Key, label: Key, cx: &Context<Self>) -> Stateful<Div> {
+        let on = self.settings.enabled(key);
+        shell::toggle(key, translate(label), on).on_click(cx.listener(move |e, _, _, cx| {
+            e.settings.draft.insert(key.into(), json!(!on));
+            e.settings.notice = None;
+            cx.notify();
+        }))
+    }
+
+    fn setting_choice(
+        &self,
+        id: Key,
+        current: Key,
+        options: &'static [(Key, Key)],
+        select: fn(&mut Self, Key),
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = options.iter().position(|&(value, _)| value == current);
+        let label = selected.map_or(current, |index| options[index].1);
+        button(id, label, true).on_click(cx.listener(
+            move |_, event: &gpui::ClickEvent, window, cx| {
+                let labels: Vec<_> = options.iter().map(|&(_, label)| translate(label)).collect();
+                let items: Vec<_> = labels.iter().map(|label| (label.as_ref(), true)).collect();
+                if let Some(reply) =
+                    macos::show_checked_context_menu(window, event.position(), &items, selected)
+                {
+                    cx.spawn(async move |editor, cx| {
+                        if let Ok(index) = reply.recv().await
+                            && let Some(&(value, _)) = options.get(index)
+                        {
+                            let _ = editor.update(cx, |editor, cx| {
+                                select(editor, value);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
+                }
+            },
+        ))
+    }
+
+    fn env_rows(&self, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
+            .children(self.settings.env.iter().enumerate().map(|(i, (k, v))| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(k.clone()))
+                    .child(div().flex_1().min_w_0().child(v.clone()))
+                    .child(
+                        button(("remove-env", i), "Remove", true).on_click(cx.listener(
+                            move |e, _, _, cx| {
+                                e.settings.env.remove(i);
+                                cx.notify();
+                            },
+                        )),
+                    )
+            }))
+            .child(
+                div().flex().child(
+                    button("env-add", "Add Variable", true).on_click(cx.listener(
+                        |e, _, window, cx| {
+                            let k = input("Name", "", "Name", cx);
+                            window.focus(&k.read(cx).focus_handle(), cx);
+                            e.settings.env.push((k, input("Value", "", "Value", cx)));
+                            cx.notify();
+                        },
+                    )),
+                ),
+            )
+    }
+
+    fn setting_field(&self, key: Key, label: Key, cx: &Context<Self>) -> Div {
+        let s = &self.settings;
+        let row = setting_row().child(div().min_w_0().child(translate(label)));
+        match key {
+            "Env" => self.env_rows(cx),
+            "ModDownloadLoaders" => div().flex().flex_wrap().gap_2().children(
+                s.data.mod_loaders.iter().enumerate().map(|(index, l)| {
+                    let id = l.id.clone();
+                    let selected = s.draft[key]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|v| v == &id));
+                    button(("loader-filter", index), l.label.clone(), true)
+                        .aria_selected(selected)
+                        .when(selected, |b| {
+                            b.bg(color("window.selection"))
+                                .border_color(color("window.accent"))
+                        })
+                        .on_click(cx.listener(move |e, _, _, cx| {
+                            if let Some(choices) =
+                                e.settings.draft.get_mut(key).and_then(Value::as_array_mut)
+                            {
+                                if selected {
+                                    choices.retain(|v| v != &id)
+                                } else {
+                                    choices.push(json!(id))
+                                }
+                            }
+                            cx.notify();
+                        }))
+                }),
+            ),
+            "UseLatestMinecraftVersionType" => row.child(self.setting_choice(
+                key,
+                if s.draft[key] == "release" {
+                    "release"
+                } else {
+                    "any"
+                },
+                &[("release", "Releases"), ("any", "Include snapshots")],
+                |editor, value| {
+                    editor
+                        .settings
+                        .draft
+                        .insert("UseLatestMinecraftVersionType".into(), json!(value));
+                },
+                cx,
+            )),
+            _ if s.draft[key].is_boolean() => row.child(self.setting_switch(key, label, cx)),
+            _ => {
+                let Some(field) = s.inputs.get(key) else {
+                    return div();
+                };
+                let browse = key.ends_with("Path");
+                let runtime = key == "JavaPath";
+                let target = matches!(key, "JoinWorldOnLaunch" | "JoinServerOnLaunchAddress");
+                let control = div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w(relative(0.60))
+                    .min_w_0()
+                    .child(div().min_w_0().flex_1().child(field.clone()))
+                    .when(runtime, |r| {
+                        r.child(
+                            button("java-detect", "Detect", true)
+                                .on_click(cx.listener(|e, _, _, cx| e.detect_java(cx))),
+                        )
+                    })
+                    .when(target, |r| {
+                        r.child(
+                            button("quick-play-choose", "Choose…", true)
+                                .on_click(cx.listener(|e, _, _, cx| e.pick_destination(cx))),
+                        )
+                    })
+                    .when(browse, |r| {
+                        r.child(
+                            button(SharedString::from(format!("pick-{key}")), "Browse…", true)
+                                .on_click(
+                                    cx.listener(move |e, _, _, cx| e.pick_setting_path(key, cx)),
+                                ),
+                        )
+                    });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(row.child(control))
+                    .when(target && !s.destinations.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .id("quick-play-destinations")
+                                .max_h(px(168.))
+                                .overflow_y_scroll()
+                                .children(s.destinations.iter().enumerate().map(
+                                    |(index, (name, destination))| {
+                                        let destination = destination.clone();
+                                        div()
+                                            .id(("destination", index))
+                                            .cursor_pointer()
+                                            .rounded_md()
+                                            .p_2()
+                                            .truncate()
+                                            .hover(|r| r.bg(color("controls.rowHover")))
+                                            .child(if *name == destination {
+                                                name.clone()
+                                            } else {
+                                                format!("{name} · {destination}")
+                                            })
+                                            .on_click(cx.listener(move |e, _, _, cx| {
+                                                e.settings.inputs[key].update(cx, |input, cx| {
+                                                    input.set_value(destination.clone(), cx)
+                                                });
+                                                e.settings.destinations.clear();
+                                                e.settings.notice = None;
+                                                cx.notify();
+                                            }))
+                                    },
+                                )),
+                        )
+                    })
+                    .when(runtime && s.picking_java, |d| {
+                        d.children(s.java.iter().enumerate().map(|(i, path)| {
+                            let path = path.clone();
+                            div()
+                                .id(("java-choice", i))
+                                .cursor_pointer()
+                                .rounded_md()
+                                .p_2()
+                                .truncate()
+                                .hover(|r| r.bg(color("controls.rowHover")))
+                                .child(path.clone())
+                                .on_click(cx.listener(move |e, _, _, cx| {
+                                    e.settings.inputs["JavaPath"]
+                                        .update(cx, |input, cx| input.set_value(path.clone(), cx));
+                                    e.settings.picking_java = false;
+                                    cx.notify();
+                                }))
+                        }))
+                    })
+            }
+        }
+    }
+
+    fn settings_group(&self, g: &'static Group, cx: &Context<Self>) -> Div {
+        let s = &self.settings;
+        let on = s.enabled(g.key);
+        let toggle = s.data.values.contains_key(g.key);
+        let def = |k: &str| s.data.defaults.get(k);
+        let summary = match g.key {
+            "OverrideMemory" => format!(
+                "{}–{} MiB",
+                s.data.defaults["MinMemAlloc"], s.data.defaults["MaxMemAlloc"]
+            ),
+            "OverrideJavaLocation" => def("JavaPath")
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+                .unwrap_or("Automatic selection")
+                .to_owned(),
+            _ => String::new(),
+        };
+        let info = if !on && g.key.starts_with("Override") {
+            if summary.is_empty() {
+                "Using launcher defaults".into()
+            } else {
+                format!("Launcher default · {summary}")
+            }
+        } else {
+            g.hint.to_owned()
+        };
+        let label = g.toggle_label();
+        let rows = shell::card()
+            .child(
+                card_row(false).child(
+                    setting_row()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(translate(label))
+                                .when(!info.is_empty(), |d| d.child(muted(info))),
+                        )
+                        .when(toggle, |row| {
+                            row.child(self.setting_switch(g.key, label, cx))
+                        }),
+                ),
+            )
+            .when(on, |card| {
+                card.when(g.key == "JoinServerOnLaunch", |card| {
+                    card.child(
+                        card_row(true).child(setting_row().child(translate("Destination")).child(
+                            self.setting_choice(
+                                "quick-play-kind",
+                                if s.world { "world" } else { "server" },
+                                &[("server", "Server"), ("world", "World")],
+                                |editor, value| {
+                                    editor.settings.destinations.clear();
+                                    editor.settings.world = value == "world";
+                                },
+                                cx,
+                            ),
+                        )),
+                    )
+                })
+                .children(g.fields.iter().filter_map(|&(key, label)| {
+                    let cap = &s.data.capabilities;
+                    let visible = match key {
+                        "JoinWorldOnLaunch" => s.world,
+                        "JoinServerOnLaunchAddress" => !s.world,
+                        "EnableFeralGamemode" => cap["gameMode"] == true,
+                        "EnableMangoHud" => cap["mangoHud"] == true,
+                        "CustomGLFWPath" => s.enabled("UseNativeGLFW"),
+                        "CustomOpenALPath" => s.enabled("UseNativeOpenAL"),
+                        "CustomSDLPath" => s.enabled("UseNativeSDL"),
+                        _ => true,
+                    };
+                    (visible && s.draft.contains_key(key))
+                        .then(|| card_row(true).child(self.setting_field(key, label, cx)))
+                }))
+            });
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(section_title(g.name))
+            .child(rows)
+    }
+
+    pub(super) fn settings_panel(&self, tab: Tab, cx: &Context<Self>) -> Div {
+        let s = &self.settings;
+        let dirty = s.dirty(cx);
+        let busy = s.loading || s.saving || s.testing;
+        let loaded = !s.data.values.is_empty();
+        let can_apply = loaded && self.editable() && !busy;
+        let content = section_scroll("instance-settings-sections", &s.scroll)
+            .when(!loaded, |d| {
+                d.child(muted(if s.loading {
+                    "Loading instance settings…"
+                } else {
+                    "Settings unavailable"
+                }))
+            })
+            .when(loaded, |d| {
+                d.children(
+                    s.visible_groups(tab)
+                        .map(|group| self.settings_group(group, cx)),
+                )
+            })
+            .when(busy, |d| {
+                d.opacity(0.65)
+                    .capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            });
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(with_scrollbar(
+                "instance-settings-scrollbar",
+                &s.scroll.handle,
+                content,
+            ))
+            .when_some(s.notice.as_ref(), |d, text| {
+                d.child(
+                    div()
+                        .id("settings-feedback")
+                        .max_h(px(72.))
+                        .overflow_y_scroll()
+                        .px_4()
+                        .py_2()
+                        .text_size(px(12.))
+                        .text_color(color(if s.error {
+                            "window.danger"
+                        } else {
+                            "window.success"
+                        }))
+                        .child(text.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(color("controls.divider"))
+                    .px_5()
+                    .py_3()
+                    .when(tab == Java, |d| {
+                        d.child(
+                            button(
+                                "test-java",
+                                if s.testing { "Testing…" } else { "Test Java" },
+                                can_apply,
+                            )
+                            .on_click(cx.listener(
+                                |e, _, window, cx| {
+                                    window.focus(&e.focus, cx);
+                                    e.apply_settings(true, cx)
+                                },
+                            )),
+                        )
+                    })
+                    .when(dirty, |d| d.child(muted("Unsaved changes")))
+                    .child(
+                        button(
+                            "revert-settings",
+                            if dirty { "Revert" } else { "Reload" },
+                            !busy,
+                        )
+                        .ml_auto()
+                        .on_click(cx.listener(|e, _, window, cx| {
+                            if e.settings.loading || e.settings.saving || e.settings.testing {
+                                return;
+                            }
+                            window.focus(&e.focus, cx);
+                            if e.settings.dirty(cx) {
+                                let snapshot = std::mem::take(&mut e.settings.data);
+                                e.settings.install(snapshot, cx);
+                                e.settings.notice = None;
+                                cx.notify();
+                            } else {
+                                e.load_settings(cx);
+                            }
+                        })),
+                    )
+                    .child(
+                        primary(
+                            "save-settings",
+                            if s.saving {
+                                "Saving…"
+                            } else {
+                                "Save Changes"
+                            },
+                            dirty && can_apply,
+                        )
+                        .on_click(cx.listener(|e, _, window, cx| {
+                            window.focus(&e.focus, cx);
+                            e.apply_settings(false, cx)
+                        })),
+                    ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_reveals_a_field_even_when_platform_sections_are_hidden() {
+        let mut settings = Settings::default();
+        for performance in [false, true] {
+            settings.data.capabilities = json!({ "performance": performance });
+            settings.reveal(Advanced, "online fixes");
+            let index = active_section_index(&settings.scroll);
+            assert_eq!(
+                settings.visible_groups(Advanced).nth(index).unwrap().key,
+                "OverrideLegacySettings"
+            );
+        }
+    }
+}

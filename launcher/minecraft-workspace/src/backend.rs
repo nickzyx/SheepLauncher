@@ -377,6 +377,8 @@ pub struct InstanceRecord {
     pub min_mib: Option<u64>,
     #[serde(default)]
     pub playtime_seconds: u64,
+    pub show_game_time: Option<bool>,
+    pub count_game_time: Option<bool>,
     #[serde(default)]
     pub locked: bool,
     #[serde(default)]

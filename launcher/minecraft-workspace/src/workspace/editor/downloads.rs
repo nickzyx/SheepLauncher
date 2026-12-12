@@ -1,0 +1,732 @@
+use gpui::{Context, Div, Entity, PromptLevel, ScrollHandle, Window, div, prelude::*, px};
+use serde::Deserialize;
+use serde_json::json;
+
+use super::{Editor, Page, Section, button, color, primary, with_scrollbar};
+use crate::workspace::input::TextInput;
+
+#[derive(Clone, Deserialize)]
+struct Project {
+    id: String,
+    name: String,
+    description: String,
+    author: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Projects {
+    projects: Vec<Project>,
+    next_offset: Option<i32>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Version {
+    id: String,
+    name: String,
+    filename: String,
+    release_type: String,
+    required_dependencies: usize,
+    dependencies: Vec<Dependency>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Dependency {
+    project_id: String,
+    version_id: String,
+}
+
+#[derive(Deserialize)]
+struct Versions {
+    versions: Vec<Version>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Installed {
+    filename: String,
+    backup_path: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Identified {
+    filename: String,
+    sha512: String,
+    project_id: String,
+    current_version_id: String,
+    current_version: String,
+    homepage: String,
+    dependencies: Vec<Dependency>,
+}
+
+pub(super) struct Downloads {
+    section: &'static str,
+    search: Entity<TextInput>,
+    scroll: ScrollHandle,
+    projects: Vec<Project>,
+    query: String,
+    offset: i32,
+    next_offset: Option<i32>,
+    selected: Option<Project>,
+    identified: Option<Identified>,
+    versions_requested: bool,
+    versions: Vec<Version>,
+    busy: bool,
+    installing: bool,
+    generation: u64,
+    notice: Option<String>,
+}
+
+impl Downloads {
+    pub(super) fn new(cx: &mut Context<Editor>) -> Self {
+        let search = cx.new(|cx| {
+            TextInput::new("", "Search Modrinth", cx)
+                .inline()
+                .accessible_label("Search Modrinth")
+        });
+        Self {
+            section: "mods",
+            search,
+            scroll: ScrollHandle::new(),
+            projects: Vec::new(),
+            query: String::new(),
+            offset: 0,
+            next_offset: None,
+            selected: None,
+            identified: None,
+            versions_requested: false,
+            versions: Vec::new(),
+            busy: false,
+            installing: false,
+            generation: 0,
+            notice: None,
+        }
+    }
+
+    pub(super) fn section(&self) -> Section {
+        match self.section {
+            "resourcepacks" => Section::ResourcePacks,
+            "shaderpacks" => Section::ShaderPacks,
+            "datapacks" => Section::DataPacks,
+            _ => Section::Mods,
+        }
+    }
+
+    pub(super) fn title(&self) -> &'static str {
+        match self.section {
+            "resourcepacks" => "Download Resource Packs",
+            "shaderpacks" => "Download Shader Packs",
+            "datapacks" => "Download Data Packs",
+            _ => "Download Mods",
+        }
+    }
+}
+
+impl Editor {
+    pub(super) fn browse_downloads(&mut self, section: &'static str, cx: &mut Context<Self>) {
+        if !self.editable() || self.downloads.installing {
+            return;
+        }
+        self.downloads.section = section;
+        self.downloads
+            .search
+            .update(cx, |input, cx| input.set_value(String::new(), cx));
+        self.downloads.projects.clear();
+        self.downloads.busy = false;
+        self.select(Page::Downloads, cx);
+        self.search_downloads(String::new(), 0, cx);
+    }
+
+    pub(super) fn check_download(
+        &mut self,
+        section: &'static str,
+        filename: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.available || self.downloads.installing {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let id = self.instance.id.clone();
+        self.downloads.section = section;
+        self.downloads.generation = self.downloads.generation.wrapping_add(1);
+        let generation = self.downloads.generation;
+        self.downloads.selected = None;
+        self.downloads.identified = None;
+        self.downloads.versions_requested = false;
+        self.downloads.versions.clear();
+        self.downloads.projects.clear();
+        self.downloads.offset = 0;
+        self.downloads.next_offset = None;
+        self.downloads.scroll = ScrollHandle::new();
+        self.downloads.busy = true;
+        self.downloads.notice = None;
+        self.select(Page::Downloads, cx);
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request(
+                    "instances.downloads",
+                    json!({"instanceId": id, "section": section, "fileId": filename}),
+                )
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<Identified>(value).map_err(|error| error.to_string())
+                });
+            let _ = editor.update(cx, |editor, cx| {
+                let downloads = &mut editor.downloads;
+                if downloads.generation != generation {
+                    return;
+                }
+                downloads.busy = false;
+                match result {
+                    Ok(identified) => {
+                        downloads.selected = Some(Project {
+                            id: identified.project_id.clone(),
+                            name: identified.filename.clone(),
+                            description: format!(
+                                "Installed version: {}",
+                                identified.current_version
+                            ),
+                            author: String::new(),
+                        });
+                        downloads.identified = Some(identified);
+                    }
+                    Err(error) => downloads.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn search_downloads(&mut self, query: String, offset: i32, cx: &mut Context<Self>) {
+        if self.downloads.busy || !self.available {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            self.downloads.notice = Some("The Sheep backend is unavailable.".into());
+            cx.notify();
+            return;
+        };
+        let id = self.instance.id.clone();
+        let section = self.downloads.section;
+        self.downloads.generation = self.downloads.generation.wrapping_add(1);
+        let generation = self.downloads.generation;
+        self.downloads.busy = true;
+        self.downloads.selected = None;
+        self.downloads.identified = None;
+        self.downloads.versions_requested = false;
+        self.downloads.notice = None;
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request(
+                    "instances.downloads",
+                    json!({"instanceId": id, "section": section, "query": query, "offset": offset}),
+                )
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<Projects>(value).map_err(|error| error.to_string())
+                });
+            let _ = editor.update(cx, |editor, cx| {
+                let downloads = &mut editor.downloads;
+                if generation != downloads.generation {
+                    return;
+                }
+                downloads.busy = false;
+                match result {
+                    Ok(data) => {
+                        downloads.projects = data.projects;
+                        downloads.offset = offset;
+                        downloads.next_offset = data.next_offset;
+                        downloads.query = query;
+                        downloads.scroll = ScrollHandle::new();
+                    }
+                    Err(error) => downloads.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn select_download_project(&mut self, project: Project, cx: &mut Context<Self>) {
+        if self.downloads.busy {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let id = self.instance.id.clone();
+        let section = self.downloads.section;
+        let project_id = project.id.clone();
+        let generation = self.downloads.generation;
+        self.downloads.selected = Some(project);
+        self.downloads.versions_requested = true;
+        self.downloads.versions.clear();
+        self.downloads.scroll = ScrollHandle::new();
+        self.downloads.busy = true;
+        self.downloads.notice = None;
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request(
+                    "instances.downloads",
+                    json!({"instanceId": id, "section": section, "projectId": project_id}),
+                )
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<Versions>(value).map_err(|error| error.to_string())
+                });
+            let _ = editor.update(cx, |editor, cx| {
+                let downloads = &mut editor.downloads;
+                if generation != downloads.generation {
+                    return;
+                }
+                downloads.busy = false;
+                match result {
+                    Ok(data) => downloads.versions = data.versions,
+                    Err(error) => downloads.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_download(
+        &mut self,
+        project: String,
+        version: Version,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editable() || self.downloads.busy {
+            return;
+        }
+        let replacement = self.downloads.identified.is_some();
+        if version.required_dependencies == 0 && !replacement {
+            self.install_download(project, version.id, false, cx);
+            return;
+        }
+
+        let mut details = if replacement {
+            "The installed file will keep its name and enabled state. Its current contents will be preserved in an instance-local backup.".to_owned()
+        } else {
+            String::new()
+        };
+        if version.required_dependencies > 0 {
+            if !details.is_empty() {
+                details.push_str("\n\n");
+            }
+            details.push_str(&format!(
+                "This version has {} required dependencies. Install or check them separately before launching.",
+                version.required_dependencies
+            ));
+            let references = dependency_references(&version.dependencies);
+            if !references.is_empty() {
+                details.push_str(&format!("\n\nModrinth references: {references}"));
+            }
+        }
+        let title = if replacement {
+            "Replace the installed version?"
+        } else {
+            "Install only the selected file?"
+        };
+        let confirm = if replacement {
+            "Replace Version"
+        } else {
+            "Install Selected File"
+        };
+        let prompt = window.prompt(
+            PromptLevel::Warning,
+            title,
+            Some(&details),
+            &[confirm, "Cancel"],
+            cx,
+        );
+        let generation = self.downloads.generation;
+        cx.spawn(async move |editor, cx| {
+            if prompt.await == Ok(0) {
+                let _ = editor.update(cx, |editor, cx| {
+                    if editor.page == Page::Downloads
+                        && editor.downloads.generation == generation
+                        && editor
+                            .downloads
+                            .selected
+                            .as_ref()
+                            .is_some_and(|item| item.id == project)
+                    {
+                        editor.install_download(project, version.id, true, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn install_download(
+        &mut self,
+        project: String,
+        version: String,
+        acknowledge: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editable() || self.downloads.busy {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let id = self.instance.id.clone();
+        let section = self.downloads.section;
+        let replacement = self.downloads.identified.clone();
+        let mut params = json!({
+            "instanceId": id, "section": section,
+            "action": if replacement.is_some() { "replace" } else { "install" },
+            "projectId": project, "versionId": version, "acknowledgeDependencies": acknowledge,
+        });
+        if let Some(source) = &replacement {
+            params["source"] = json!({"filename": source.filename, "sha512": source.sha512});
+        }
+        self.downloads.busy = true;
+        self.downloads.installing = true;
+        self.downloads.notice = None;
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request("instances.downloads.update", params)
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<Installed>(value).map_err(|error| error.to_string())
+                });
+            let _ = editor.update(cx, |editor, cx| {
+                editor.downloads.busy = false;
+                editor.downloads.installing = false;
+                match result {
+                    Ok(installed) => {
+                        let section = editor.downloads.section();
+                        let notice = if let Some(backup) = installed.backup_path {
+                            editor.downloads.identified = None;
+                            editor.downloads.selected = None;
+                            editor.downloads.versions.clear();
+                            format!("Replaced {}. Backup: {backup}", installed.filename)
+                        } else {
+                            format!("Installed {}.", installed.filename)
+                        };
+                        editor.downloads.notice = Some(notice);
+                        editor.rediscover(cx);
+                        if editor.page == Page::Files(section) {
+                            editor.select(Page::Files(section), cx);
+                        }
+                    }
+                    Err(error) => editor.downloads.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn download_panel(&self, cx: &Context<Self>) -> Div {
+        let state = &self.downloads;
+        let can_search = !state.busy && self.available && self.backend.is_some();
+        let toolbar = if let (Some(project), Some(identified)) =
+            (&state.selected, &state.identified)
+        {
+            let project = project.clone();
+            let url = identified.homepage.clone();
+            let enabled = !state.busy;
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    primary("check-modrinth-versions", "Check Versions", enabled).when(
+                        enabled,
+                        |b| {
+                            b.on_click(cx.listener(move |editor, _, _, cx| {
+                                editor.select_download_project(project.clone(), cx);
+                            }))
+                        },
+                    ),
+                )
+                .child(
+                    button(
+                        "open-modrinth-project",
+                        "Modrinth Homepage",
+                        url.starts_with("https://modrinth.com/"),
+                    )
+                    .when(url.starts_with("https://modrinth.com/"), |b| {
+                        b.on_click(move |_, _, cx| cx.open_url(&url))
+                    }),
+                )
+        } else if state.selected.is_some() {
+            div().flex().items_center().gap_3().child(
+                button("download-projects", "Search Results", !state.busy).when(!state.busy, |b| {
+                    b.on_click(cx.listener(|editor, _, _, cx| {
+                        editor.downloads.selected = None;
+                        editor.downloads.notice = None;
+                        editor.downloads.scroll = ScrollHandle::new();
+                        cx.notify();
+                    }))
+                }),
+            )
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(state.search.clone()))
+                .child(
+                    primary("download-search", "Search", can_search).when(can_search, |b| {
+                        b.on_click(cx.listener(|editor, _, _, cx| {
+                            let input = editor.downloads.search.read(cx);
+                            if !input.is_composing() {
+                                let query = input.value().trim().to_owned();
+                                editor.search_downloads(query, 0, cx);
+                            }
+                        }))
+                    }),
+                )
+        };
+
+        let mut entries = div()
+            .id("download-entries")
+            .track_scroll(&state.scroll)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .pr_4();
+
+        if let Some(project) = &state.selected {
+            entries = entries.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .pb_2()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(project.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(color("controls.subdued"))
+                            .child(project.description.clone()),
+                    ),
+            );
+            if let Some(identified) = &state.identified {
+                let references = dependency_references(&identified.dependencies);
+                if !references.is_empty() {
+                    entries = entries.child(download_hint(format!(
+                        "Required Modrinth references: {references}"
+                    )));
+                }
+            }
+            let can_install = self.editable() && !state.busy;
+            for version in &state.versions {
+                let project_id = project.id.clone();
+                let selected = version.clone();
+                let current = state
+                    .identified
+                    .as_ref()
+                    .is_some_and(|resource| resource.current_version_id == version.id);
+                let label = if current {
+                    "Installed"
+                } else if state.identified.is_some() {
+                    "Replace"
+                } else {
+                    "Install"
+                };
+                let install_enabled = can_install && !current;
+                let description = if version.required_dependencies == 0 {
+                    format!("{} · {}", version.filename, version.release_type)
+                } else {
+                    format!(
+                        "{} · {} · {} required dependencies",
+                        version.filename, version.release_type, version.required_dependencies
+                    )
+                };
+                entries = entries.child(
+                    download_row(version.name.clone(), description).child(
+                        primary(
+                            format!("modrinth-install/{}", version.id),
+                            label,
+                            install_enabled,
+                        )
+                        .when(install_enabled, |b| {
+                            b.on_click(cx.listener(move |editor, _, window, cx| {
+                                editor.confirm_download(
+                                    project_id.clone(),
+                                    selected.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }))
+                        }),
+                    ),
+                );
+            }
+            if !state.busy
+                && state.versions_requested
+                && state.versions.is_empty()
+                && state.notice.is_none()
+            {
+                entries = entries.child(download_hint(
+                    "No compatible downloadable versions are available.",
+                ));
+            }
+        } else {
+            for project in &state.projects {
+                let selected = project.clone();
+                let name = if project.author.is_empty() {
+                    project.name.clone()
+                } else {
+                    format!("{} · {}", project.name, project.author)
+                };
+                entries = entries.child(
+                    download_row(name, project.description.clone()).child(
+                        button(
+                            format!("modrinth-versions/{}", project.id),
+                            "Versions",
+                            !state.busy,
+                        )
+                        .when(!state.busy, |b| {
+                            b.on_click(cx.listener(move |editor, _, _, cx| {
+                                editor.select_download_project(selected.clone(), cx);
+                            }))
+                        }),
+                    ),
+                );
+            }
+            if !state.busy && state.projects.is_empty() && state.notice.is_none() {
+                entries =
+                    entries.child(download_hint("No compatible projects matched this search."));
+            }
+        }
+
+        let footer = div().flex().items_center().gap_2().when(
+            state.selected.is_none() && (state.offset > 0 || state.next_offset.is_some()),
+            |footer| {
+                footer
+                    .child(
+                        button(
+                            "download-previous",
+                            "Previous",
+                            can_search && state.offset > 0,
+                        )
+                        .when(can_search && state.offset > 0, |b| {
+                            b.on_click(cx.listener(|editor, _, _, cx| {
+                                let previous = (editor.downloads.offset - 25).max(0);
+                                editor.search_downloads(
+                                    editor.downloads.query.clone(),
+                                    previous,
+                                    cx,
+                                );
+                            }))
+                        }),
+                    )
+                    .child(
+                        button(
+                            "download-next",
+                            "Next",
+                            can_search && state.next_offset.is_some(),
+                        )
+                        .when_some(
+                            state.next_offset.filter(|_| can_search),
+                            |b, offset| {
+                                b.on_click(cx.listener(move |editor, _, _, cx| {
+                                    editor.search_downloads(
+                                        editor.downloads.query.clone(),
+                                        offset,
+                                        cx,
+                                    );
+                                }))
+                            },
+                        ),
+                    )
+            },
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_3()
+            .child(toolbar)
+            .when(state.busy, |view| {
+                view.child(download_hint(if state.installing {
+                    "Downloading…"
+                } else {
+                    "Loading Modrinth…"
+                }))
+            })
+            .when_some(state.notice.clone(), |view, notice| {
+                view.child(download_hint(notice))
+            })
+            .child(with_scrollbar(
+                "downloads-scrollbar",
+                &state.scroll,
+                entries,
+            ))
+            .child(footer)
+    }
+}
+
+fn dependency_references(dependencies: &[Dependency]) -> String {
+    dependencies
+        .iter()
+        .filter_map(|dependency| {
+            if !dependency.project_id.is_empty() {
+                Some(dependency.project_id.as_str())
+            } else if !dependency.version_id.is_empty() {
+                Some(dependency.version_id.as_str())
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn download_row(title: String, description: String) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .p_3()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(color("controls.divider"))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                .child(download_hint(description)),
+        )
+}
+
+fn download_hint(text: impl Into<gpui::SharedString>) -> Div {
+    div()
+        .text_sm()
+        .text_color(color("controls.subdued"))
+        .child(text.into())
+}

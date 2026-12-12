@@ -1,0 +1,238 @@
+use gpui::{
+    Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    Pixels, Role, ScrollHandle, SharedString, Size, Stateful, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, point, prelude::*, px,
+};
+
+use crate::{
+    icons::settings_icon,
+    workspace::{
+        input::TextInput,
+        palette, scrollbar,
+        theme::{self, color},
+    },
+};
+
+pub(in crate::workspace) fn options(
+    title: impl Into<SharedString>,
+    bounds: Bounds<Pixels>,
+    min: Size<Pixels>,
+) -> WindowOptions {
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(20.), px(19.))),
+        }),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(min),
+        is_minimizable: false,
+        app_owns_titlebar_drag: true,
+        ..Default::default()
+    }
+}
+
+pub(in crate::workspace) fn root(focus: &FocusHandle) -> Div {
+    div()
+        .size_full()
+        .track_focus(focus)
+        .key_context("AuxiliaryWindow")
+        .flex()
+        .bg(color("window.settingsBackground"))
+        .text_color(color("window.text"))
+        .text_size(px(13.))
+        .when_some(theme::font_family(), |view, family| {
+            view.font_family(family)
+        })
+}
+
+pub(in crate::workspace) fn shortcuts<V: 'static>(
+    root: Div,
+    cx: &Context<V>,
+    search: Entity<TextInput>,
+    navigate: fn(&mut V, bool, &mut Window, &mut Context<V>),
+) -> Div {
+    root.on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+        if event.keystroke.modifiers.platform {
+            match event.keystroke.key.as_str() {
+                "f" => window.focus(&search.read(cx).focus_handle(), cx),
+                "[" => navigate(view, false, window, cx),
+                "]" => navigate(view, true, window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+        }
+    }))
+}
+
+pub(in crate::workspace) fn navigation(
+    id: impl Into<ElementId>,
+    scroll: &ScrollHandle,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .p_2()
+}
+
+pub(in crate::workspace) fn sidebar(
+    search: Entity<TextInput>,
+    scroll: &ScrollHandle,
+    navigation: impl IntoElement,
+) -> Div {
+    theme::settings_sidebar()
+        .child(
+            div()
+                .h(px(50.))
+                .flex_none()
+                .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
+        )
+        .child(
+            div()
+                .mx(px(10.))
+                .h(px(28.))
+                .flex_none()
+                .px(px(10.))
+                .rounded_full()
+                .bg(color("controls.search"))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(palette::search_icon())
+                .child(search),
+        )
+        .child(scrollbar::with_scrollbar(
+            "preferences-navigation-scrollbar",
+            scroll,
+            navigation,
+        ))
+}
+
+pub(in crate::workspace) fn row(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    icon: &'static str,
+    active: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .aria_selected(active)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .text_color(color(if active {
+            "sidebar.text"
+        } else {
+            "sidebar.mutedText"
+        }))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focus_visible(|d| d.border_color(color("controls.focus")))
+        .h(px(32.))
+        .px_2()
+        .rounded(px(theme::number("sidebar.rowRadius")))
+        .flex()
+        .items_center()
+        .gap_2()
+        .when(active, |d| {
+            d.bg(color("sidebar.selection"))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .child(settings_icon(icon))
+        .child(label)
+}
+
+pub(in crate::workspace) fn header(
+    title: impl Into<SharedString>,
+    history: impl IntoElement,
+) -> Div {
+    div()
+        .h(px(42.))
+        .flex_none()
+        .px_4()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(history)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(15.))
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
+        )
+}
+
+pub(in crate::workspace) fn card() -> Div {
+    div().rounded(px(10.)).bg(color("controls.card")).px_3()
+}
+
+pub(in crate::workspace) fn card_row(divided: bool) -> Div {
+    div().py(px(5.)).when(divided, |row| {
+        row.border_t_1().border_color(color("controls.divider"))
+    })
+}
+
+pub(in crate::workspace) fn setting_row() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .min_h(px(35.))
+        .gap_3()
+}
+
+pub(in crate::workspace) fn toggle(
+    key: &'static str,
+    label: SharedString,
+    on: bool,
+) -> Stateful<Div> {
+    div()
+        .id(key)
+        .role(Role::Switch)
+        .aria_label(label)
+        .aria_toggled(if on {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .flex_none()
+        .flex()
+        .items_center()
+        .w(px(35.))
+        .h(px(18.))
+        .px(px(2.))
+        .rounded_full()
+        .focus_visible(|s| {
+            s.border_1()
+                .border_color(color("controls.focus"))
+                .px(px(1.))
+        })
+        .bg(color(if on {
+            "controls.switchActive"
+        } else {
+            "controls.switchTrack"
+        }))
+        .when(on, |d| d.justify_end())
+        .child(
+            div()
+                .size(px(14.))
+                .rounded_full()
+                .bg(color("controls.switchKnob")),
+        )
+}

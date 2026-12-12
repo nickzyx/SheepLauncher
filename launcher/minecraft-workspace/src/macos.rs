@@ -19,6 +19,7 @@ use tempfile::TempDir;
 
 unsafe extern "C" {
     fn mw_bind_overview_window(view: *mut c_void);
+    fn mw_copy_screenshots(paths: *const *const libc::c_char, count: usize, image: bool) -> bool;
     fn mw_set_backend_pid(pid: libc::pid_t);
     fn mw_set_tab_preview_bounds(x: f64, y: f64, width: f64, height: f64, radius: f64);
     fn mw_configure_settings_window(view: *mut c_void);
@@ -58,6 +59,18 @@ fn native_view(window: &Window) -> Option<*mut c_void> {
         return None;
     };
     Some(handle.ns_view.as_ptr())
+}
+
+pub fn copy_screenshots(paths: &[PathBuf], image: bool) -> bool {
+    let Ok(strings) = paths
+        .iter()
+        .map(|path| CString::new(path.as_os_str().as_bytes()))
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return false;
+    };
+    let pointers = strings.iter().map(|path| path.as_ptr()).collect::<Vec<_>>();
+    unsafe { mw_copy_screenshots(pointers.as_ptr(), pointers.len(), image) }
 }
 
 pub fn bind_overview_window(window: &Window) {

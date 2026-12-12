@@ -58,6 +58,7 @@ registry! {
     "loader-mods" => "package", ["loadermods", "mods"];
     "core-mods" => "package-open", ["coremods"];
     "resource-packs" => "layers", ["resourcepacks"];
+    "data-packs" => "layers", ["datapacks"];
     "texture-packs" => "images", ["texturepacks", "resourcepacks"];
     "shader-packs" => "sun", ["shaderpacks"];
     "worlds" => "earth";

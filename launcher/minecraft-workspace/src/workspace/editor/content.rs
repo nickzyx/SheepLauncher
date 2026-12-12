@@ -1,0 +1,1009 @@
+use super::super::QuickPlay;
+use super::navigation::{card, muted};
+use super::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::workspace) enum Section {
+    #[default]
+    Mods,
+    CoreMods,
+    NilMods,
+    ResourcePacks,
+    TexturePacks,
+    ShaderPacks,
+    DataPacks,
+    Worlds,
+    Screenshots,
+    Servers,
+    Logs,
+}
+use Section::*;
+
+impl Section {
+    pub(super) fn info(self) -> (&'static str, &'static str) {
+        match self {
+            Mods => ("Mods", "mods"),
+            CoreMods => ("Core Mods", "core-mods"),
+            NilMods => ("Nil Mods", "mods"),
+            ResourcePacks => ("Resource Packs", "resource-packs"),
+            TexturePacks => ("Texture Packs", "texture-packs"),
+            ShaderPacks => ("Shader Packs", "shader-packs"),
+            DataPacks => ("Data Packs", "data-packs"),
+            Worlds => ("Worlds", "worlds"),
+            Screenshots => ("Screenshots", "screenshots"),
+            Servers => ("Servers", "servers"),
+            Logs => ("Other Logs", "logs"),
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            Mods => "mods",
+            CoreMods => "coremods",
+            NilMods => "nilmods",
+            ResourcePacks => "resourcepacks",
+            TexturePacks => "texturepacks",
+            ShaderPacks => "shaderpacks",
+            DataPacks => "datapacks",
+            Worlds => "worlds",
+            Screenshots => "screenshots",
+            Servers => "servers",
+            Logs => "logs",
+        }
+    }
+    pub(super) fn is_mod(self) -> bool {
+        matches!(self, Mods | CoreMods | NilMods)
+    }
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Item {
+    id: String,
+    name: String,
+    path: Option<PathBuf>,
+    detail: Option<String>,
+    address: Option<String>,
+    resource_policy: Option<String>,
+    icon_path: Option<PathBuf>,
+    seed: Option<String>,
+    size: Option<u64>,
+    last_played: Option<u64>,
+    kind: String,
+    #[serde(default)]
+    can_toggle: bool,
+    enabled: bool,
+}
+
+#[derive(Deserialize, Default)]
+struct Listing {
+    directory: PathBuf,
+    #[serde(rename = "configDirectory")]
+    config_directory: Option<PathBuf>,
+    items: Vec<Item>,
+}
+
+struct Draft {
+    section: Section,
+    action: &'static str,
+    id: Option<String>,
+    name: Entity<TextInput>,
+    address: Entity<TextInput>,
+    policy: String,
+    original: [String; 3],
+}
+
+mod logs;
+use logs::LogFile;
+
+pub(super) struct Content {
+    section: Section,
+    listing: Listing,
+    query: Entity<TextInput>,
+    selected: BTreeSet<usize>,
+    anchor: Option<usize>,
+    world: Option<(String, String)>,
+    draft: Option<Draft>,
+    log: Option<LogFile>,
+    notice: Option<String>,
+    loading: bool,
+    pub(super) saving: bool,
+    generation: u64,
+    scroll: UniformListScrollHandle,
+}
+
+impl Content {
+    pub(super) fn new(cx: &mut Context<Editor>) -> Self {
+        let query = cx.new(|cx| {
+            TextInput::new("", "Filter items", cx)
+                .inline()
+                .accessible_label("Filter items")
+        });
+        cx.observe(&query, |e, _, cx| {
+            e.content.selected.clear();
+            e.content.anchor = None;
+            e.content
+                .scroll
+                .scroll_to_item(0, gpui::ScrollStrategy::Top);
+            cx.notify();
+        })
+        .detach();
+        Self {
+            section: Mods,
+            listing: Listing::default(),
+            query,
+            selected: BTreeSet::new(),
+            anchor: None,
+            world: None,
+            draft: None,
+            log: None,
+            notice: None,
+            loading: false,
+            saving: false,
+            generation: 0,
+            scroll: Default::default(),
+        }
+    }
+
+    pub(super) fn draft_section(&self) -> Option<Section> {
+        self.draft.as_ref().map(|d| d.section)
+    }
+    pub(super) fn dirty(&self, cx: &Context<Editor>) -> bool {
+        self.draft.as_ref().is_some_and(|d| {
+            d.name.read(cx).value() != d.original[0]
+                || d.address.read(cx).value() != d.original[1]
+                || d.policy != d.original[2]
+        })
+    }
+
+    fn selection(&self) -> impl Iterator<Item = &Item> {
+        self.selected
+            .iter()
+            .filter_map(|&i| self.listing.items.get(i))
+    }
+    fn params(&self, id: &str) -> Value {
+        let mut p = json!({"instanceId":id,"section":self.section.key()});
+        if self.section == DataPacks
+            && let Some((id, _)) = &self.world
+        {
+            p["world"] = json!(id);
+        }
+        p
+    }
+    fn visible(&self, cx: &Context<Editor>) -> Vec<usize> {
+        let q = self.query.read(cx).value().trim().to_lowercase();
+        self.listing
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| {
+                (q.is_empty()
+                    || [
+                        item.name.as_str(),
+                        item.id.as_str(),
+                        item.detail.as_deref().unwrap_or_default(),
+                    ]
+                    .iter()
+                    .any(|v| v.to_lowercase().contains(&q)))
+                .then_some(i)
+            })
+            .collect()
+    }
+}
+
+impl Editor {
+    pub(super) fn load_content(&mut self, section: Section, changed: bool, cx: &mut Context<Self>) {
+        if section == Logs
+            && !changed
+            && let Some(log) = self.content.log.as_ref()
+        {
+            self.read_log_file(log.name.clone(), cx);
+            return;
+        }
+        let c = &mut self.content;
+        c.generation += 1;
+        let generation = c.generation;
+        if changed || section != c.section {
+            c.query.update(cx, |q, cx| q.set_value(String::new(), cx));
+            c.listing = Listing::default();
+            c.scroll = Default::default();
+            if section != DataPacks {
+                c.world = None;
+            }
+        }
+        c.section = section;
+        c.notice = None;
+        c.selected.clear();
+        c.anchor = None;
+        c.log = None;
+        c.loading = false;
+        let Some(backend) = self.backend.clone() else {
+            cx.notify();
+            return;
+        };
+        let params = c.params(&self.instance.id);
+        c.loading = true;
+        cx.spawn(async move |view, cx| {
+            let result = backend
+                .request("instances.content", params)
+                .await
+                .and_then(|v| serde_json::from_value::<Listing>(v).map_err(|e| e.to_string()));
+            let _ = view.update(cx, |e, cx| {
+                let c = &mut e.content;
+                if generation != c.generation {
+                    return;
+                }
+                c.loading = false;
+                match result {
+                    Ok(listing) => c.listing = listing,
+                    Err(error) => {
+                        c.listing = Listing::default();
+                        c.notice = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn change_files(&mut self, patch: Value, cx: &mut Context<Self>) {
+        if !self.editable() || self.content.saving || self.content.loading {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let mut params = self.content.params(&self.instance.id);
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let section = self.content.section;
+        self.content.saving = true;
+        self.content.notice = None;
+        cx.spawn(async move |view, cx| {
+            let result = backend.request("instances.content.update", params).await;
+            let _ = view.update(cx, |e, cx| {
+                e.content.saving = false;
+                match result {
+                    Ok(result) => {
+                        if let Some(path) = result.get("path").and_then(Value::as_str) {
+                            cx.reveal_path(std::path::Path::new(path));
+                        }
+                        if e.content.draft_section() == Some(section) && patch.get("name").is_some()
+                        {
+                            e.content.draft = None;
+                        }
+                        if e.content.section == section {
+                            e.load_content(section, false, cx);
+                        }
+                    }
+                    Err(error) => e.content.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn add_files(&mut self, cx: &mut Context<Self>) {
+        let section = self.content.section;
+        let generation = self.content.generation;
+        let pick = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: section != Screenshots,
+            multiple: true,
+            prompt: Some(
+                if section == Worlds {
+                    "Import worlds or ZIP files"
+                } else {
+                    "Add to instance"
+                }
+                .into(),
+            ),
+        });
+        cx.spawn(async move |view, cx| {
+            let result = pick.await;
+            let _ = view.update(cx, |e, cx| {
+                if e.content.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        e.change_files(json!({"action":"add","paths":paths}), cx)
+                    }
+                    Ok(Err(error)) => e.content.notice = Some(error.to_string()),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn trash_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let c = &self.content;
+        let generation = c.generation;
+        let ids = c.selection().map(|i| i.id.clone()).collect::<Vec<_>>();
+        if ids.is_empty() {
+            return;
+        }
+        let title = if ids.len() == 1 {
+            format!("“{}”", c.selection().next().unwrap().name)
+        } else {
+            format!("{} items", ids.len())
+        };
+        let (question, confirm) = if c.section == Servers {
+            (format!("Remove {title} from the server list?"), "Remove")
+        } else {
+            (format!("Move {title} to the Trash?"), "Move to Trash")
+        };
+        let prompt = window.prompt(
+            PromptLevel::Warning,
+            &question,
+            (c.section == Worlds)
+                .then_some("This includes all saves and player data in the selected worlds."),
+            &["Cancel", confirm],
+            cx,
+        );
+        cx.spawn(async move |view, cx| {
+            if prompt.await == Ok(1) {
+                let _ = view.update(cx, |e, cx| {
+                    if generation == e.content.generation {
+                        e.change_files(json!({"action":"trash","ids":ids}), cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn edit_file(&mut self, action: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.content.dirty(cx) {
+            if let Some(section) = self.content.draft_section() {
+                self.select(Page::Files(section), cx);
+            }
+            return;
+        }
+        let section = self.content.section;
+        let item = self.content.selection().next().cloned();
+        let policy = if action == "edit" {
+            item.as_ref()
+                .and_then(|i| i.resource_policy.clone())
+                .unwrap_or_else(|| "ask".into())
+        } else {
+            "ask".into()
+        };
+        let (id, old, addr) = if action == "add" {
+            (None, String::new(), String::new())
+        } else if let Some(item) = item {
+            (
+                Some(item.id),
+                if action == "copy" {
+                    format!("{} Copy", item.name)
+                } else {
+                    item.name
+                },
+                item.address.unwrap_or_default(),
+            )
+        } else {
+            return;
+        };
+        let name = cx.new(|cx| TextInput::new(&old, "Name", cx).accessible_label("Name"));
+        let address = cx.new(|cx| {
+            TextInput::new(&addr, "Server address", cx).accessible_label("Server address")
+        });
+        cx.observe(&name, |_, _, cx| cx.notify()).detach();
+        cx.observe(&address, |_, _, cx| cx.notify()).detach();
+        window.focus(&name.read(cx).focus_handle(), cx);
+        self.content.draft = Some(Draft {
+            section,
+            id,
+            name,
+            address,
+            action,
+            policy: policy.clone(),
+            original: [old, addr, policy],
+        });
+        cx.notify();
+    }
+
+    fn file_form(&self, d: &Draft, cx: &Context<Self>) -> Div {
+        let title = match d.action {
+            "add" => "Add Server",
+            "edit" => "Edit Server",
+            "rename" if d.section == Screenshots => "Rename Screenshot",
+            "rename" => "Rename World",
+            _ => "Copy World",
+        };
+        let can_save = self.editable()
+            && !self.content.saving
+            && !self.content.loading
+            && !d.name.read(cx).value().trim().is_empty()
+            && (d.section != Servers || !d.address.read(cx).value().trim().is_empty());
+        card().p_4().gap_3().child(section_title(title)).child("Name").child(d.name.clone())
+            .when(d.section==Servers,|col|col.child("Server address").child(d.address.clone())
+                .child(div().flex().items_center().gap_2().child("Resource packs")
+                    .children([("ask","Ask"),("always","Always download"),("never","Never download")].map(|(key,label)|{
+                        button(key,label,true).aria_selected(d.policy==key)
+                            .when(d.policy==key,|b|b.bg(color("window.selection")).border_color(color("window.accent")))
+                            .on_click(cx.listener(move|e,_,_,cx|{
+                                if let Some(draft)=&mut e.content.draft {draft.policy=key.into();cx.notify();}
+                            }))
+                    }))))
+            .when(d.section==Worlds,|col|col.child(muted("This name is also used for the world folder.")))
+            .child(div().flex().gap_2().justify_end()
+                .child(button("cancel-file-edit","Cancel",!self.content.saving)
+                    .on_click(cx.listener(|e,_,_,cx|{e.content.draft=None;e.content.notice=None;cx.notify();})))
+                .child(primary("save-file-edit",title,can_save)
+                    .on_click(cx.listener(|e,_,_,cx|{
+                        if let Some(d)=&e.content.draft {
+                            let patch=json!({"action":d.action,"id":d.id,"name":d.name.read(cx).value(),"address":d.address.read(cx).value(),"resourcePolicy":d.policy});
+                            e.change_files(patch,cx);
+                        }
+                    }))))
+    }
+
+    fn file_row(&self, index: usize, cx: &Context<Self>) -> Stateful<Div> {
+        let c = &self.content;
+        let item = &c.listing.items[index];
+        let selected = c.selected.contains(&index);
+        let subtitle = match c.section {
+            Worlds => Some(
+                [
+                    Some(item.id.clone()),
+                    item.detail.clone(),
+                    item.last_played.and_then(last_launch_label),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · "),
+            ),
+            Servers | Logs => item.detail.clone(),
+            _ if item.kind == "directory" => Some("Folder".into()),
+            _ => item.size.map(|bytes| {
+                if bytes >= 1024 * 1024 {
+                    format!("{:.1} MiB", bytes as f64 / (1024. * 1024.))
+                } else {
+                    format!("{} KiB", bytes.div_ceil(1024))
+                }
+            }),
+        };
+        let row = div()
+            .id(("file-row", index))
+            .w_full()
+            .role(Role::Button)
+            .aria_label(item.name.clone())
+            .aria_selected(selected)
+            .flex()
+            .items_center()
+            .h(px(if c.section == Screenshots { 78. } else { 54. }))
+            .px_3()
+            .gap_3()
+            .cursor_pointer()
+            .border_b_1()
+            .border_color(color("controls.divider"))
+            .when(selected, |row| row.bg(color("window.selection")))
+            .when(!selected, |row| {
+                row.hover(|s| s.bg(color("controls.rowHover")))
+            })
+            .on_click(cx.listener(move |e, event: &gpui::ClickEvent, _, cx| {
+                let mods = event.modifiers();
+                let c = &mut e.content;
+                if mods.shift
+                    && let Some(start) = c.anchor
+                {
+                    let visible = c.visible(cx);
+                    c.selected = visible
+                        .into_iter()
+                        .filter(|i| (start.min(index)..=start.max(index)).contains(i))
+                        .collect();
+                } else {
+                    if !mods.platform {
+                        c.selected.clear();
+                    }
+                    if !c.selected.insert(index) {
+                        c.selected.remove(&index);
+                    }
+                    c.anchor = Some(index);
+                }
+                cx.notify();
+            }));
+        let row = if c.section == Screenshots
+            && let Some(path) = &item.path
+        {
+            row.child(
+                gpui::img(path.clone())
+                    .w(px(104.))
+                    .h(px(59.))
+                    .rounded_md()
+                    .object_fit(gpui::ObjectFit::Contain),
+            )
+        } else if let Some(icon) = &item.icon_path {
+            row.child(gpui::img(icon.clone()).size(px(34.)).rounded_md())
+        } else {
+            row.child(
+                glyph(
+                    if item.kind == "directory" && c.section != Worlds {
+                        "folder"
+                    } else {
+                        c.section.info().1
+                    },
+                    color(if selected {
+                        "window.accent"
+                    } else {
+                        "window.mutedText"
+                    })
+                    .into(),
+                )
+                .size(px(17.)),
+            )
+        };
+        row.child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .truncate()
+                        .when(!item.enabled, |r| r.text_color(color("window.mutedText")))
+                        .child(item.name.clone()),
+                )
+                .when_some(subtitle, |d, v| d.child(muted(v).truncate())),
+        )
+        .when(item.can_toggle, |d| {
+            d.child(
+                muted(if item.enabled { "Enabled" } else { "Disabled" })
+                    .when(item.enabled, |r| r.text_color(color("window.success"))),
+            )
+        })
+    }
+
+    fn copy_pictures(&mut self, image: bool, cx: &mut Context<Self>) {
+        let paths = self
+            .content
+            .selection()
+            .filter_map(|item| item.path.clone())
+            .collect::<Vec<_>>();
+        self.content.notice = (!macos::copy_screenshots(&paths, image))
+            .then(|| "Couldn’t copy the selected screenshots.".to_string());
+        cx.notify();
+    }
+
+    fn content_actions(&self, section: Section, cx: &Context<Self>) -> Div {
+        let c = &self.content;
+        let can_change = self.editable() && !c.loading && !c.saving;
+        let ids = c
+            .selection()
+            .map(|item| item.id.clone())
+            .collect::<Vec<_>>();
+        let mut row = div().flex().flex_none().flex_wrap().gap_2().items_center();
+        if ids.is_empty() {
+            return row.child(muted(if c.listing.items.is_empty() {
+                String::new()
+            } else if c.listing.items.len() == 1 {
+                "1 item".into()
+            } else {
+                format!(
+                    "{} items  ·  Use ⌘ or ⇧ to select multiple items",
+                    c.listing.items.len()
+                )
+            }));
+        }
+        if ids.len() == 1
+            && let Some(item) = c.selection().next()
+        {
+            if section == Worlds {
+                let world = item.id.clone();
+                row = row.child(
+                    primary("play-world", "Play", can_change).on_click(cx.listener(
+                        move |e, _, _, cx| e.play(Some(QuickPlay::World(world.clone())), cx),
+                    )),
+                );
+                for (action, label) in [("rename", "Rename"), ("copy", "Copy")] {
+                    row = row.child(
+                        button(action, label, can_change)
+                            .on_click(cx.listener(move |e, _, w, cx| e.edit_file(action, w, cx))),
+                    );
+                }
+                let id = item.id.clone();
+                row = row.child(button("world-export", "Export ZIP", can_change).on_click(
+                    cx.listener(move |e, _, _, cx| {
+                        e.change_files(json!({"action":"export","id":id}), cx);
+                    }),
+                ));
+                let target = (item.id.clone(), item.name.clone());
+                row = row.child(
+                    button("world-packs", "Data Packs", true).on_click(cx.listener(
+                        move |e, _, _, cx| {
+                            e.content.world = Some(target.clone());
+                            e.select(Page::Files(DataPacks), cx);
+                        },
+                    )),
+                );
+                if item.icon_path.is_some() {
+                    let id = item.id.clone();
+                    let revision = c.generation;
+                    row = row.child(button("reset-icon", "Reset Icon", can_change).on_click(
+                        cx.listener(move |_, _, w, cx| {
+                            let reply = w.prompt(
+                                PromptLevel::Warning,
+                                "Move the world icon to the Trash?",
+                                Some("Minecraft will create a new icon when you play."),
+                                &["Cancel", "Reset Icon"],
+                                cx,
+                            );
+                            let id = id.clone();
+                            cx.spawn(async move |view, cx| {
+                                if reply.await == Ok(1) {
+                                    let _ = view.update(cx, |e, cx| {
+                                        if e.content.generation == revision {
+                                            e.change_files(
+                                                json!({"action":"resetIcon","id":id}),
+                                                cx,
+                                            )
+                                        }
+                                    });
+                                }
+                            })
+                            .detach();
+                        }),
+                    ));
+                }
+                if let Some(seed) = item.seed.clone() {
+                    row = row.child(
+                        button("world-seed", "Copy Seed", true).on_click(cx.listener(
+                            move |_, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(seed.clone()));
+                            },
+                        )),
+                    );
+                }
+            } else if section == Servers {
+                let address = item.address.clone().unwrap_or_default();
+                row = row
+                    .child(
+                        primary("join-server", "Join", can_change && !address.is_empty()).on_click(
+                            cx.listener(move |e, _, _, cx| {
+                                e.play(Some(QuickPlay::Server(address.clone())), cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        button("edit-server", "Edit", can_change)
+                            .on_click(cx.listener(|e, _, w, cx| e.edit_file("edit", w, cx))),
+                    );
+                let pos = c.selected.first().copied().unwrap_or_default();
+                for (dir, label, ok) in [
+                    ("up", "Move Up", pos > 0),
+                    ("down", "Move Down", pos + 1 < c.listing.items.len()),
+                ] {
+                    let id = item.id.clone();
+                    row = row.child(button(dir, label, can_change && ok).on_click(cx.listener(
+                        move |e, _, _, cx| {
+                            e.change_files(json!({"action":"move","id":id,"direction":dir}), cx)
+                        },
+                    )));
+                }
+            } else if section == Logs {
+                let id = item.id.clone();
+                row = row.child(
+                    primary("view-log", "View Log", self.available && !c.loading).on_click(
+                        cx.listener(move |e, _, _, cx| {
+                            e.read_log_file(id.clone(), cx);
+                        }),
+                    ),
+                );
+            } else if section == Screenshots
+                && let Some(path) = item.path.clone()
+            {
+                row = row.child(
+                    primary("open-image", "Open Image", true)
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&path))),
+                );
+            }
+            if section == Screenshots {
+                row = row
+                    .child(
+                        button("rename-image", "Rename", can_change)
+                            .on_click(cx.listener(|e, _, w, cx| e.edit_file("rename", w, cx))),
+                    )
+                    .child(
+                        button("copy-image", "Copy Image", true)
+                            .on_click(cx.listener(|e, _, _, cx| e.copy_pictures(true, cx))),
+                    );
+            }
+            if item.can_toggle
+                && c.world.is_none()
+                && matches!(section, Mods | ResourcePacks | ShaderPacks | DataPacks)
+            {
+                let id = item.id.clone();
+                row = row.child(
+                    button("check-resource", "Check Version…", can_change).on_click(cx.listener(
+                        move |_, _, w, cx| {
+                            let request = w.prompt(
+                                PromptLevel::Info,
+                                "Look up this file on Modrinth?",
+                                Some(
+                                    "Only the file’s SHA-512 hash is sent to identify the project.",
+                                ),
+                                &["Cancel", "Check Version"],
+                                cx,
+                            );
+                            let id = id.clone();
+                            cx.spawn(async move |view, cx| {
+                                if request.await == Ok(1) {
+                                    let _ = view.update(cx, |e, cx| {
+                                        e.check_download(section.key(), id, cx)
+                                    });
+                                }
+                            })
+                            .detach();
+                        },
+                    )),
+                );
+            }
+            if let Some(path) = item.path.clone() {
+                row = row.child(
+                    button("reveal-item", "Reveal", true)
+                        .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path))),
+                );
+            }
+        } else {
+            row = row.child(muted(format!("{} selected", ids.len())));
+        }
+        if section == Screenshots {
+            row = row.child(
+                button("copy-images", "Copy Files", true)
+                    .on_click(cx.listener(|e, _, _, cx| e.copy_pictures(false, cx))),
+            );
+        }
+        if c.selection().all(|item| item.can_toggle) {
+            for (enabled, label) in [(true, "Enable"), (false, "Disable")] {
+                let changed = c
+                    .selection()
+                    .filter(|item| item.enabled != enabled)
+                    .map(|item| item.id.clone())
+                    .collect::<Vec<_>>();
+                row = row.child(
+                    button(label, label, can_change && !changed.is_empty()).on_click(cx.listener(
+                        move |e, _, _, cx| {
+                            e.change_files(
+                                json!({"action":"enable","ids":changed,"enabled":enabled}),
+                                cx,
+                            );
+                        },
+                    )),
+                );
+            }
+        }
+        row.child(
+            button(
+                "remove-files",
+                if section == Servers {
+                    "Remove"
+                } else {
+                    "Move to Trash"
+                },
+                can_change,
+            )
+            .text_color(color("window.danger"))
+            .on_click(cx.listener(|e, _, w, cx| e.trash_selected(w, cx))),
+        )
+    }
+
+    pub(super) fn content_panel(&self, section: Section, width: f32, cx: &Context<Self>) -> Div {
+        let c = &self.content;
+        let change = self.editable() && !c.loading && !c.saving;
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .min_w_0()
+            .flex_1()
+            .gap_3()
+            .px_5()
+            .pt_2()
+            .pb_4();
+        if let Some(message) = &c.notice {
+            panel = panel.child(
+                div()
+                    .text_color(color("window.danger"))
+                    .child(message.clone()),
+            );
+        }
+        if let Some(d) = &c.draft
+            && d.section == section
+        {
+            return panel.child(self.file_form(d, cx));
+        }
+        if let Some(log) = &c.log
+            && section == Logs
+        {
+            return panel.child(self.archived_log(log, width, cx));
+        }
+        if section.is_mod() {
+            panel = panel.child(div().flex().gap_1().children([Mods, CoreMods, NilMods].map(
+                |tab| {
+                    let title = tab.info().0;
+                    button(title, title, true)
+                        .aria_selected(section == tab)
+                        .when(section == tab, |b| {
+                            b.bg(color("window.selection"))
+                                .border_color(color("window.accent"))
+                        })
+                        .on_click(cx.listener(move |e, _, _, cx| e.select(Page::Files(tab), cx)))
+                },
+            )));
+        }
+        if section == DataPacks {
+            panel=panel.child(if let Some((_,name))=&c.world {
+                div().flex().gap_2().items_center().child(muted(format!("World · {name}")))
+                    .child(button("all-data-packs","Global Packs",true).on_click(cx.listener(|e,_,_,cx|{
+                        e.content.world=None;e.load_content(DataPacks,true,cx);
+                    })))
+            }else{muted("Global packs · To edit one world’s packs, select it in Worlds and choose Data Packs.")});
+        }
+        let can_download =
+            matches!(section, Mods | ResourcePacks | ShaderPacks | DataPacks) && c.world.is_none();
+        let bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_1()
+                    .min_w_0()
+                    .px_3()
+                    .h(px(30.))
+                    .rounded_md()
+                    .bg(color("controls.search"))
+                    .gap_2()
+                    .child(glyph("search", color("controls.searchIcon").into()).size(px(14.)))
+                    .child(c.query.clone()),
+            )
+            .when(section != Servers, |r| {
+                r.child(
+                    button(
+                        "open-dir",
+                        "Folder",
+                        !c.listing.directory.as_os_str().is_empty(),
+                    )
+                    .on_click(cx.listener(|e, _, _, cx| {
+                        let path = &e.content.listing.directory;
+                        if path.is_dir() {
+                            cx.open_with_system(path);
+                        } else if !path.as_os_str().is_empty() {
+                            e.content.notice = Some("Add an item to create this folder.".into());
+                            cx.notify();
+                        }
+                    })),
+                )
+            })
+            .when_some(c.listing.config_directory.clone(), |r, dir| {
+                r.child(
+                    button("config-folder", "Configs", true)
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&dir))),
+                )
+            })
+            .when(section != Logs, |r| {
+                r.child(
+                    button(
+                        "add-file",
+                        match section {
+                            Worlds => "Import…",
+                            Servers => "Add Server",
+                            _ => "Add Local…",
+                        },
+                        change,
+                    )
+                    .on_click(cx.listener(move |e, _, window, cx| {
+                        if section == Servers {
+                            e.edit_file("add", window, cx);
+                        } else {
+                            e.add_files(cx);
+                        }
+                    })),
+                )
+            })
+            .when(
+                !c.listing.items.is_empty()
+                    && !matches!(section, Screenshots | Servers | Worlds | Logs),
+                |r| {
+                    r.child(
+                        button("copy-items", "Copy List", true).on_click(cx.listener(
+                            |e, _, _, cx| {
+                                let names = e
+                                    .content
+                                    .listing
+                                    .items
+                                    .iter()
+                                    .map(|i| {
+                                        format!(
+                                            "{}{}",
+                                            i.name,
+                                            if i.enabled { "" } else { " (disabled)" }
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                cx.write_to_clipboard(ClipboardItem::new_string(names));
+                            },
+                        )),
+                    )
+                },
+            )
+            .when(section == Logs && !c.listing.items.is_empty(), |r| {
+                r.child(
+                    button("all-log-files", "Select All", true).on_click(cx.listener(
+                        |e, _, _, cx| {
+                            e.content.selected = e.content.visible(cx).into_iter().collect();
+                            cx.notify();
+                        },
+                    )),
+                )
+            })
+            .when(can_download, |r| {
+                r.child(primary("browse-downloads", "Download…", change).on_click(
+                    cx.listener(move |e, _, _, cx| e.browse_downloads(section.key(), cx)),
+                ))
+            });
+        let visible = c.visible(cx);
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(color("controls.divider"))
+            .rounded(px(9.))
+            .bg(color("controls.card"))
+            .overflow_hidden();
+        let body = if visible.is_empty() || c.loading || c.saving {
+            let text = if c.saving {
+                "Saving changes…".into()
+            } else if c.loading {
+                "Loading…".into()
+            } else if !c.listing.items.is_empty() {
+                "No matching items".into()
+            } else {
+                format!("No {}", section.info().0.to_lowercase())
+            };
+            body.items_center()
+                .justify_center()
+                .gap_3()
+                .child(glyph(section.info().1, color("window.mutedText").into()).size(px(29.)))
+                .child(muted(text))
+        } else {
+            let rows = uniform_list(
+                "instance-files",
+                visible.len(),
+                cx.processor(move |e, range: Range<usize>, _, cx| {
+                    range
+                        .filter_map(|i| visible.get(i))
+                        .filter(|&&i| i < e.content.listing.items.len())
+                        .map(|&i| e.file_row(i, cx))
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&c.scroll)
+            .size_full();
+            body.child(rows)
+        };
+        panel
+            .child(bar)
+            .child(body)
+            .child(self.content_actions(section, cx))
+    }
+}

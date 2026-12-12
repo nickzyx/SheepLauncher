@@ -1,10 +1,8 @@
-use gpui::{
-    ClipboardItem, Context, Div, Entity, PromptLevel, ScrollHandle, Window, div, prelude::*,
-};
+use gpui::{ClipboardItem, Context, Div, Entity, PromptLevel, Window, div, prelude::*};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Editor, Page, button, color, section_title, with_scrollbar};
+use super::{Editor, Page, button, color, primary};
 use crate::workspace::input::TextInput;
 
 const NOTES_LIMIT: usize = 64 * 1024;
@@ -13,42 +11,7 @@ const NOTES_LIMIT: usize = 64 * 1024;
 #[serde(rename_all = "camelCase")]
 pub(super) struct InstanceDetails {
     notes: String,
-    mods: Vec<ModRecord>,
-    worlds: Vec<String>,
-    screenshots: Vec<String>,
     pub(super) latest_log: String,
-}
-
-#[derive(Deserialize)]
-struct ModRecord {
-    name: String,
-    enabled: bool,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum ContentPage {
-    #[default]
-    Mods,
-    Worlds,
-    Screenshots,
-}
-
-impl ContentPage {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Mods => "Mods",
-            Self::Worlds => "Worlds",
-            Self::Screenshots => "Screenshots",
-        }
-    }
-
-    fn folder(self) -> &'static str {
-        match self {
-            Self::Mods => "mods",
-            Self::Worlds => "saves",
-            Self::Screenshots => "screenshots",
-        }
-    }
 }
 
 pub(super) struct DetailsView {
@@ -57,8 +20,6 @@ pub(super) struct DetailsView {
     pub(super) loading: bool,
     saving: bool,
     notice: Option<String>,
-    content: ContentPage,
-    scroll: ScrollHandle,
 }
 
 impl DetailsView {
@@ -69,8 +30,6 @@ impl DetailsView {
             loading: false,
             saving: false,
             notice: None,
-            content: ContentPage::default(),
-            scroll: ScrollHandle::new(),
         }
     }
 
@@ -182,17 +141,21 @@ impl Editor {
     }
 
     pub(super) fn try_close(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.details.dirty(cx) && !self.details.saving {
+        if !self.has_drafts(cx)
+            && !self.details.saving
+            && !self.settings.saving
+            && !self.content.saving
+        {
             return true;
         }
-        if self.details.saving {
+        if self.details.saving || self.settings.saving || self.content.saving {
             return false;
         }
         let reply = window.prompt(
             PromptLevel::Warning,
-            "Discard unsaved notes?",
-            Some("Your changes to the instance notes will be lost."),
-            &["Keep Editing", "Discard Notes"],
+            "Discard unsaved changes?",
+            Some("Changes in this instance editor will be lost."),
+            &["Keep Editing", "Discard Changes"],
             cx,
         );
         cx.spawn_in(window, async move |_, cx| {
@@ -234,7 +197,6 @@ impl Editor {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(section_title("Instance Notes"))
                 .when(can_edit, |panel| panel.child(self.details.notes.clone()))
                 .when(!can_edit && !input.value().is_empty(), |panel| {
                     panel.child(
@@ -252,7 +214,7 @@ impl Editor {
                         .flex_wrap()
                         .gap_2()
                         .child(
-                            button("save-instance-notes", "Save Notes", can_save)
+                            primary("save-instance-notes", "Save Notes", can_save)
                                 .on_click(cx.listener(|editor, _, _, cx| editor.save_notes(cx))),
                         )
                         .child(
@@ -283,166 +245,5 @@ impl Editor {
                     panel.child(notice)
                 }),
         )
-    }
-
-    pub(super) fn content_panel(&self, cx: &Context<Self>) -> Div {
-        let content = self.details.content;
-        let entries: Vec<(&str, Option<bool>)> =
-            self.details
-                .data
-                .as_ref()
-                .map_or_else(Vec::new, |details| match content {
-                    ContentPage::Mods => details
-                        .mods
-                        .iter()
-                        .map(|entry| (entry.name.as_str(), Some(entry.enabled)))
-                        .collect(),
-                    ContentPage::Worlds => details
-                        .worlds
-                        .iter()
-                        .map(|entry| (entry.as_str(), None))
-                        .collect(),
-                    ContentPage::Screenshots => details
-                        .screenshots
-                        .iter()
-                        .map(|entry| (entry.as_str(), None))
-                        .collect(),
-                });
-        let list = div()
-            .id("instance-content-entries")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.details.scroll)
-            .when(entries.is_empty(), |list| {
-                list.child(div().p_3().text_color(color("window.mutedText")).child(
-                    if self.details.loading {
-                        "Loading content…"
-                    } else {
-                        "No entries."
-                    },
-                ))
-            })
-            .children(
-                entries
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (name, enabled))| {
-                        let play = content == ContentPage::Worlds
-                            && self.available
-                            && !self.running
-                            && !self.instance.locked;
-                        let world = name.to_owned();
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .px_3()
-                            .py_2()
-                            .border_b_1()
-                            .border_color(color("window.border"))
-                            .child(div().min_w_0().truncate().child(world.clone()))
-                            .when_some(enabled, |row, enabled| {
-                                row.child(
-                                    div()
-                                        .text_color(color("window.mutedText"))
-                                        .child(if enabled { "Enabled" } else { "Disabled" }),
-                                )
-                            })
-                            .when(content == ContentPage::Worlds, |row| {
-                                row.child(button(("play-world", index), "Play", play).on_click(
-                                    cx.listener(move |editor, _, _, cx| {
-                                        if !editor.available
-                                            || editor.running
-                                            || editor.instance.locked
-                                        {
-                                            return;
-                                        }
-                                        let home = editor.home;
-                                        let id = editor.instance.id.clone();
-                                        let world = world.clone();
-                                        cx.defer(move |cx| {
-                                            let _ = home.update(cx, |workspace, window, cx| {
-                                                window.activate_window();
-                                                workspace.launch_world(
-                                                    &id,
-                                                    world,
-                                                    window.viewport_size(),
-                                                    cx,
-                                                );
-                                            });
-                                        });
-                                    }),
-                                ))
-                            })
-                    }),
-            );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .p_3()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .children(
-                        [
-                            ContentPage::Mods,
-                            ContentPage::Worlds,
-                            ContentPage::Screenshots,
-                        ]
-                        .into_iter()
-                        .map(|page| {
-                            button(page.label(), page.label(), true)
-                                .aria_selected(content == page)
-                                .when(content == page, |tab| tab.bg(color("window.selection")))
-                                .on_click(cx.listener(move |editor, _, _, cx| {
-                                    editor.details.content = page;
-                                    editor.details.scroll.set_offset(gpui::Point::default());
-                                    cx.notify();
-                                }))
-                        }),
-                    )
-                    .child(
-                        button("open-instance-content-folder", "Open Folder", true).on_click(
-                            cx.listener(move |editor, _, _, cx| {
-                                let home = editor.home;
-                                let id = editor.instance.id.clone();
-                                cx.defer(move |cx| {
-                                    let _ = home.update(cx, |workspace, _, cx| {
-                                        workspace.open_instance_folder(
-                                            &id,
-                                            Some(content.folder()),
-                                            cx,
-                                        );
-                                    });
-                                });
-                            }),
-                        ),
-                    )
-                    .child(
-                        button(
-                            "refresh-instance-content",
-                            "Refresh",
-                            !self.details.loading && !self.details.saving,
-                        )
-                        .on_click(cx.listener(|editor, _, _, cx| editor.refresh_details(cx))),
-                    ),
-            )
-            .when_some(self.details.notice.clone(), |panel, notice| {
-                panel.child(notice)
-            })
-            .child(
-                with_scrollbar("instance-content-scrollbar", &self.details.scroll, list)
-                    .flex_1()
-                    .min_h_0()
-                    .rounded_md()
-                    .bg(color("controls.card")),
-            )
     }
 }

@@ -9,6 +9,33 @@
 #include "live_pane.h"
 #include "shortcut_keys.h"
 
+// AppKit writes native file URLs so Paste in Finder copies the screenshots.
+bool mw_copy_screenshots(const char *const *paths, size_t count, bool image) {
+    if (count == 0 || (image && count != 1)) {
+        return false;
+    }
+    NSMutableArray<id<NSPasteboardWriting>> *items = [NSMutableArray array];
+    for (size_t index = 0; index < count; ++index) {
+        NSString *path = [NSString stringWithUTF8String:paths[index]];
+        if (!path || ![[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileType isEqual:NSFileTypeRegular]) {
+            return false;
+        }
+        NSURL *url = [NSURL fileURLWithPath:path];
+        if (image) {
+            NSImage *picture = [[NSImage alloc] initWithContentsOfURL:url];
+            if (!picture.isValid) {
+                return false;
+            }
+            [items addObject:picture];
+        } else {
+            [items addObject:url];
+        }
+    }
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    [board clearContents];
+    return [board writeObjects:items];
+}
+
 bool mw_reduce_motion(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }

@@ -121,6 +121,14 @@ class Server final : public QObject {
             QString failure;
             const auto details = library.details(params.value("instanceId").toString(), failure);
             return reply(details, failure);
+        } else if (method == "instances.settings" || method == "instances.settings.update" ||
+                   method == "instances.content" || method == "instances.content.update" ||
+                   method == "instances.downloads" || method == "instances.downloads.update" ||
+                   method == "instances.versions" || method == "instances.versions.update" ||
+                   method == "instances.versions.catalog" || method == "java.test") {
+            if (method.endsWith(".update") && active.contains(params.value("instanceId").toString()))
+                return error(id, -32002, "Stop the instance before editing it");
+            return library.editor(method, params, reply);
         } else if (method == "versions.list") {
             if (params.contains("refresh") && !params.value("refresh").isBool())
                 return error(id, -32602, "Specify a boolean refresh value");

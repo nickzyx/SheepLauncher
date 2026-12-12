@@ -12,6 +12,11 @@ pub use preferences::OpenLauncherSettings;
 mod tabs;
 mod theme;
 mod version_list;
+
+enum QuickPlay {
+    World(String),
+    Server(String),
+}
 mod view;
 
 pub use palette::{CloseTab, NewTab, NextTab, OpenCommandPalette, PreviousTab, RenameTab};
@@ -738,20 +743,10 @@ impl Workspace {
         self.launch_target(id, None, viewport, cx);
     }
 
-    fn launch_world(
-        &mut self,
-        id: &str,
-        world_name: String,
-        viewport: Size<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        self.launch_target(id, Some(world_name), viewport, cx);
-    }
-
     fn launch_target(
         &mut self,
         id: &str,
-        world: Option<String>,
+        target: Option<QuickPlay>,
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) {
@@ -840,7 +835,7 @@ impl Workspace {
             .detach();
         }
 
-        self.start_sheep_game(&backend_id, &id, &key, &tab, world, cx);
+        self.start_sheep_game(&backend_id, &id, &key, &tab, target, cx);
     }
 
     fn finish_start(
