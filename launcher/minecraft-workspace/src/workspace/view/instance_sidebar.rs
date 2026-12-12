@@ -125,7 +125,7 @@ impl Workspace {
         }
         let panel = instance_panel()
             .mr(pane_units(INSTANCE_PANEL_INSET))
-            .my(pane_units(INSTANCE_PANEL_INSET))
+            .mt(pane_units(INSTANCE_PANEL_TOP_INSET))
             .mb(pane_units(INSTANCE_PANEL_INSET + 1.));
         let panel = match self.sidebar_instance() {
             Some(instance) => panel.child(with_scrollbar(
@@ -211,12 +211,10 @@ impl Workspace {
                 .child(library_icon(self.launcher.as_ref(), &instance.icon_key).size(px(42.))),
             cx,
         );
-        let mut body = div()
+        let mut body = instance_panel_content()
             .flex()
             .flex_col()
             .text_size(px(13.))
-            .p_2()
-            .pr(px(12.))
             .gap(px(1.))
             .child(
                 div()

@@ -337,11 +337,10 @@ pub(super) fn launcher_background() -> WindowBackgroundAppearance {
     }
 }
 
-pub(super) fn launcher_color(path: &str) -> Rgba {
-    debug_assert!(matches!(path, "window.background" | "tabs.background"));
+pub(super) fn launcher_color() -> Rgba {
     let (glass, neutral) = CURRENT.with_borrow(|state| (state.glass, state.neutral));
     current(|theme| {
-        let mut fill = theme.color(path);
+        let mut fill = theme.color("window.background");
         if neutral {
             let gray = if theme.light { 0.94 } else { 0.095 };
             fill.r = gray;
@@ -494,14 +493,13 @@ mod tests {
                 .map(|f| current(|t| t.value(f.path)))
                 .collect::<Vec<_>>();
             assert_eq!(launcher_background(), WindowBackgroundAppearance::Opaque);
+            assert_eq!(launcher_color(), color("window.background"));
             let (dark, light) = modes();
             install(dark, light, true, true);
             assert_eq!(launcher_background(), WindowBackgroundAppearance::Blurred);
             assert_eq!(window_background(), WindowBackgroundAppearance::Opaque);
-            for path in ["window.background", "tabs.background"] {
-                assert!(launcher_color(path).a < 1.);
-                assert_eq!(launcher_color(path).alpha(1.), color(path));
-            }
+            assert!(launcher_color().a < 1.);
+            assert_eq!(launcher_color().alpha(1.), color("window.background"));
             for (f, value) in FIELDS.iter().zip(before) {
                 assert_eq!(current(|t| t.value(f.path)), value, "{}", f.path);
             }

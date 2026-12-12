@@ -11,8 +11,7 @@ use gpui::{
 };
 
 use super::{
-    INSTANCE_PANEL_INSET, LIBRARY_MAX_WIDTH, Tab, Workspace, color, library_pane, number,
-    pane_units,
+    Tab, Workspace, color, library_pane, number, pane_units,
     tab_motion::{PILL_HEIGHT, tab_pull},
     tab_pill, tab_title, theme,
 };
@@ -330,16 +329,14 @@ impl TabPreview {
                         .tabs
                         .layout_for_tab(self.tab_id, source_width, source_height)?;
                 let split = layout.panes.len() > 1;
-                // A lone library is a centered, width-limited column. Fit that
-                // column to the thumbnail without scaling down the empty margins.
+                let width_scale = f32::from(width) / source_width;
+                // A lone library fills the thumbnail. Preserve the viewport's proportions
+                // for split and game previews.
                 let (scale, content_width, content_height) =
                     if !split && matches!(focused, Tab::Library(_)) {
-                        let column = pane_units(LIBRARY_MAX_WIDTH + INSTANCE_PANEL_INSET * 2.)
-                            .to_pixels(window.rem_size());
-                        (width / column.min(px(source_width)), width, height)
+                        (width_scale, width, height)
                     } else {
-                        let scale = (f32::from(width) / source_width)
-                            .min(f32::from(height) / source_height);
+                        let scale = width_scale.min(f32::from(height) / source_height);
                         (scale, px(source_width * scale), px(source_height * scale))
                     };
                 let mut content = div()

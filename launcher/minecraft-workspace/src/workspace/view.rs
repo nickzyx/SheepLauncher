@@ -33,8 +33,10 @@ use super::{
 
 const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
 const TAB_WIDTH: f32 = 160.;
-const LIBRARY_MAX_WIDTH: f32 = 760.;
 const INSTANCE_PANEL_INSET: f32 = 7.;
+// Match the side gap, which includes the workspace's 1 px transparent border.
+const INSTANCE_PANEL_TOP_INSET: f32 =
+    INSTANCE_PANEL_INSET + 1. - (TAB_BAR_HEIGHT - tab_motion::PILL_HEIGHT) / 2.;
 const WINDOW_CONTROLS_GROUP: &str = "fullscreen-window-controls";
 
 fn pane_units(pixels: f32) -> gpui::Rems {
@@ -51,6 +53,10 @@ fn instance_panel() -> Div {
         .text_color(theme::override_color("sidebar.text").unwrap_or_else(|| color("window.text")))
 }
 
+fn instance_panel_content() -> Div {
+    div().p_2().pr(pane_units(12.))
+}
+
 pub(super) fn library_pane(
     rect: super::tabs::PaneRect,
     active_split: bool,
@@ -60,6 +66,9 @@ pub(super) fn library_pane(
         .overflow_hidden()
         .flex()
         .p(pane_units(INSTANCE_PANEL_INSET))
+        .when(rect.y == 0., |pane| {
+            pane.pt(pane_units(INSTANCE_PANEL_TOP_INSET))
+        })
         .child(
             instance_panel()
                 .when(active_split, |pane| {
@@ -139,7 +148,7 @@ impl Render for Workspace {
                         .right_0()
                         .top_0()
                         .h(px(fullscreen_inset))
-                        .bg(theme::launcher_color("window.background")),
+                        .bg(theme::launcher_color()),
                 )
             })
             .when_some(theme::font_family(), |root, font| root.font_family(font))
@@ -218,9 +227,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .when(!show_game_backdrop, |row| {
-                        row.bg(theme::launcher_color("window.background"))
-                    })
+                    .when(!show_game_backdrop, |row| row.bg(theme::launcher_color()))
                     .child(self.workspace_panes(cx))
                     .children(self.instance_sidebar(cx)),
             )
@@ -381,7 +388,7 @@ impl Workspace {
             .gap_2()
             .pl(px(88.0))
             .pr_3()
-            .bg(theme::launcher_color("tabs.background"))
+            .bg(theme::launcher_color())
             .when(show_window_controls, |bar| {
                 bar.child(fullscreen_window_controls())
             })
@@ -713,8 +720,6 @@ impl Workspace {
                 .track_scroll(&scroll),
         )
         .size_full()
-        .max_w(pane_units(LIBRARY_MAX_WIDTH))
-        .mx_auto()
     }
 
     pub(super) fn library_preview(&self, pane: u64, scale: f32) -> Div {
@@ -730,8 +735,6 @@ impl Workspace {
                 .track_scroll(&scroll),
         )
         .size_full()
-        .max_w(pane_units(LIBRARY_MAX_WIDTH))
-        .mx_auto()
     }
 
     fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {
@@ -791,11 +794,9 @@ impl Workspace {
                 settings.visual(),
             ]
         };
-        div()
+        instance_panel_content()
             .id("instance-picker")
             .size_full()
-            .p(pane_units(8.))
-            .pr(pane_units(12.))
             .flex()
             .flex_col()
             .gap_2()
@@ -1710,7 +1711,7 @@ fn tab_button_states(button: Stateful<Div>, on_selected_tab: bool) -> Stateful<D
         let mut fill = gpui::Hsla::from(color(key));
         if on_selected_tab {
             // Match the change in lightness against the pill instead of the strip.
-            let delta = fill.l - gpui::Hsla::from(color("tabs.background")).l;
+            let delta = fill.l - gpui::Hsla::from(theme::launcher_color()).l;
             fill.l = (gpui::Hsla::from(color("tabs.activeBackground")).l + delta).clamp(0., 1.);
         }
         fill

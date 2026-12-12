@@ -595,7 +595,7 @@ fn tabs(style: &theme::Resolved) -> Div {
         .gap_1()
         .p_1()
         .rounded(radius)
-        .bg(color("tabs.background"))
+        .bg(color("window.background"))
         .text_size(px(style.number("typography.tabSize")))
         .child(
             sample_label("Library")

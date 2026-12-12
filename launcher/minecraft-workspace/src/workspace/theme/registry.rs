@@ -141,7 +141,7 @@ pub(crate) const FIELDS: &[Field] = &[
     },
     color(
         "tabs.background",
-        "Tab bar",
+        "Tab tooltip background",
         Surface(0x201d2b, 0xffffff),
         "window.surface",
     ),
