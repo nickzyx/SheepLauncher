@@ -85,6 +85,10 @@ impl Workspace {
             }
         };
         self.settings = preferences.settings().unwrap_or_default();
+        let icon_root = std::env::var_os("SHEEP_TAB_ICONS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| preferences.root.join("tab-icons"));
+        self.tab_icons.load_local(&icon_root);
         super::preferences::apply_appearance(&preferences, cx);
         self.ungrouped_collapsed = self.settings.collapsed_groups.contains("");
         self.launcher = Some(preferences);
@@ -346,6 +350,9 @@ impl Workspace {
                     id: record.id,
                     name: record.name,
                     icon_key,
+                    loaders: record.loaders,
+                    pack_platform: record.pack_platform,
+                    pack_id: record.pack_id,
                     path: record.path,
                     game_root: record.game_root,
                     locked: record.locked,

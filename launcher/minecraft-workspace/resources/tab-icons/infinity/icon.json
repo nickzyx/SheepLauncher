@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "infinity",
+  "name": "Infinity",
+  "author": "SheepIcons contributors",
+  "license": "MIT",
+  "matches": {
+    "instanceIcons": [
+      "infinity"
+    ]
+  }
+}

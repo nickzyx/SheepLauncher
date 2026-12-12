@@ -524,6 +524,12 @@ pub struct InstanceRecord {
     pub auto_close_console: bool,
     pub version: Option<String>,
     pub icon: Option<String>,
+    #[serde(default)]
+    pub loaders: Vec<String>,
+    #[serde(default)]
+    pub pack_platform: String,
+    #[serde(default)]
+    pub pack_id: String,
 }
 
 pub enum Event {

@@ -384,7 +384,16 @@ add_subdirectory(program_info)
 
 option(SHEEP_BACKEND "Build the private GPUI backend with SheepLauncher settings" OFF)
 if(SHEEP_BACKEND)
-    set(Launcher_MSA_CLIENT_ID "$ENV{LAUNCHER_MSA_CLIENT_ID}")
+    # CMake can regenerate the build from a shell without the original environment.
+    # Keep the public registration in this build tree until explicitly changed.
+    if(DEFINED ENV{LAUNCHER_MSA_CLIENT_ID})
+        set(Launcher_MSA_CLIENT_ID "$ENV{LAUNCHER_MSA_CLIENT_ID}" CACHE STRING "Microsoft application client ID" FORCE)
+    endif()
+    # A consent-screen label only applies to the registration that supplied it.
+    if(DEFINED ENV{SHEEP_MSA_APP_NAME} OR NOT "${SHEEP_MSA_LABEL_CLIENT_ID}" STREQUAL "${Launcher_MSA_CLIENT_ID}")
+        set(SHEEP_MSA_APP_NAME "$ENV{SHEEP_MSA_APP_NAME}" CACHE INTERNAL "Microsoft consent screen application name")
+        set(SHEEP_MSA_LABEL_CLIENT_ID "${Launcher_MSA_CLIENT_ID}" CACHE INTERNAL "Registration for the consent screen label")
+    endif()
     set(Launcher_CURSEFORGE_API_KEY "$ENV{SHEEP_CURSEFORGE_API_KEY}")
     set(Launcher_IMGUR_CLIENT_ID "$ENV{SHEEP_IMGUR_CLIENT_ID}")
     set(Launcher_UserAgent "SheepLauncher/${Launcher_VERSION_NAME}")

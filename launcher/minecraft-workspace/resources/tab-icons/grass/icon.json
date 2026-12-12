@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "grass",
+  "name": "Grass block",
+  "author": "SheepIcons contributors",
+  "license": "MIT",
+  "matches": {
+    "instanceIcons": [
+      "grass",
+      "grass_legacy"
+    ]
+  }
+}

@@ -18,6 +18,9 @@ pub struct Instance {
     pub id: String,
     pub name: String,
     pub icon_key: String,
+    pub loaders: Vec<String>,
+    pub pack_platform: String,
+    pub pack_id: String,
     pub path: PathBuf,
     pub game_root: PathBuf,
     pub locked: bool,
@@ -37,6 +40,7 @@ pub struct Instance {
 pub struct LauncherSettings {
     pub collapsed_groups: std::collections::BTreeSet<String>,
     pub instance_sidebar_hidden: bool,
+    pub tab_icons: std::collections::BTreeMap<String, String>,
     pub keybindings: TabKeybindings,
 }
 
@@ -90,6 +94,13 @@ impl WorkspaceStore {
 
     pub fn save_sidebar_hidden(&self, hidden: bool) -> io::Result<()> {
         self.save_setting("instance_sidebar_hidden", hidden)
+    }
+
+    pub fn save_tab_icons(
+        &self,
+        icons: &std::collections::BTreeMap<String, String>,
+    ) -> io::Result<()> {
+        self.save_setting("tab_icons", icons)
     }
 
     fn save_setting(&self, key: &str, value: impl Serialize) -> io::Result<()> {

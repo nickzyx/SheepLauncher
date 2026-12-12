@@ -298,7 +298,7 @@ fn rust_rpc_client_manages_a_local_library_and_shuts_down() {
     assert!(!data.join("accounts.json").exists());
 }
 
-fn account_backend(executable: &Path, root: &Path) -> (Companion, Backend, Receiver<Event>) {
+fn fixture_backend(executable: &Path, root: &Path) -> (Companion, Backend, Receiver<Event>) {
     let socket = root.join("rpc");
     let mut companion = Companion {
         child: Command::new(executable)
@@ -321,6 +321,54 @@ fn account_backend(executable: &Path, root: &Path) -> (Companion, Backend, Recei
         json!({"version": 1})
     );
     (companion, backend, events)
+}
+
+#[test]
+fn library_reports_tab_icon_matches_without_launching() {
+    let Some(executable) = env::var_os("SHEEP_TEST_BACKEND") else {
+        eprintln!("Set SHEEP_TEST_BACKEND to run the tab icon metadata test");
+        return;
+    };
+    let fixture = tempfile::Builder::new()
+        .prefix("sheep-icons-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let data = root.join("data");
+    for path in [root.join("home"), data.clone()] {
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    }
+    let source = data.join("instances/Seed");
+    fs::create_dir_all(source.join(".minecraft")).unwrap();
+    fs::write(
+        source.join("instance.cfg"),
+        "InstanceType=OneSix\nname=Custom name\nManagedPack=true\nManagedPackType=modrinth\nManagedPackID=Demo123\n",
+    ).unwrap();
+    fs::write(
+        source.join("mmc-pack.json"),
+        json!({"formatVersion":1,"components":[
+            {"uid":"net.minecraft", "version":"1.21.1","important":true},
+            {"uid":"net.fabricmc.fabric-loader","version":"0.16.0"}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        data.join("sheeplauncher.cfg"),
+        "MetaURLOverride=http://127.0.0.1:1\n",
+    )
+    .unwrap();
+
+    let (mut companion, backend, _events) =
+        fixture_backend(&PathBuf::from(executable).canonicalize().unwrap(), &root);
+    let library = complete(backend.instances()).unwrap();
+    let seed = instance(&library, "Seed");
+    assert_eq!(seed.loaders, ["fabric"]);
+    assert_eq!(seed.pack_platform, "modrinth");
+    assert_eq!(seed.pack_id, "Demo123");
+    backend.disconnect();
+    companion.verify_stopped();
 }
 
 #[test]
@@ -407,7 +455,7 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
     .unwrap();
     drop(account_file);
 
-    let (mut companion, backend, _) = account_backend(&executable, &root);
+    let (mut companion, backend, _) = fixture_backend(&executable, &root);
     let listed = complete(backend.accounts("accounts.list", json!({}))).unwrap();
     for (method, params) in [
         ("accounts.login", json!({"loginId": ""})),
@@ -452,7 +500,7 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
     backend.disconnect();
     companion.verify_stopped();
 
-    let (mut companion, backend, events) = account_backend(&executable, &root);
+    let (mut companion, backend, events) = fixture_backend(&executable, &root);
     let saved = complete(backend.accounts("accounts.list", json!({}))).unwrap();
     assert_eq!(saved.active().unwrap().id, GUEST);
     assert!(complete(backend.accounts("accounts.refresh", json!({"accountId": GUEST}))).is_err());
@@ -507,7 +555,7 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
     backend.disconnect();
     companion.verify_stopped();
 
-    let (mut companion, backend, _) = account_backend(&executable, &root);
+    let (mut companion, backend, _) = fixture_backend(&executable, &root);
     let saved = complete(backend.accounts("accounts.list", json!({}))).unwrap();
     assert!(saved.active_id.is_empty());
     assert_eq!(saved.accounts.len(), 1);
@@ -521,7 +569,7 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
 
     // A damaged store must never be overwritten or mistaken for a demo selection.
     fs::write(&store, b"broken").unwrap();
-    let (mut companion, backend, _) = account_backend(&executable, &root);
+    let (mut companion, backend, _) = fixture_backend(&executable, &root);
     assert!(complete(backend.accounts("accounts.list", json!({}))).is_err());
     assert!(
         complete(backend.request(

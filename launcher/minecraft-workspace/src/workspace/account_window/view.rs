@@ -135,7 +135,7 @@ impl AccountsWindow {
         };
         let color_key = match status {
             "Signed In" => "controls.signedIn",
-            "Expired" | "Sign In Required" => "window.warning",
+            "Expired" | "Sign In Required" | "Sign In Unavailable" => "window.warning",
             _ => "window.mutedText",
         };
         div()
@@ -250,7 +250,23 @@ impl AccountsWindow {
             main.child(self.login_page(cx))
         } else if let Some(profile) = selected {
             main.when(
-                matches!(profile.status.as_deref(), Some("Expired" | "Sign In Required")),
+                profile.status.as_deref() == Some("Sign In Unavailable"),
+                |main| {
+                    main.child(
+                        div()
+                            .text_color(color("window.warning"))
+                            .text_size(px(12.))
+                            .child(translate(
+                                "Microsoft sign-in requires a configured app registration.",
+                            )),
+                    )
+                },
+            )
+            .when(
+                matches!(
+                    profile.status.as_deref(),
+                    Some("Expired" | "Sign In Required")
+                ),
                 |main| {
                     let enabled = self.session.can_sign_in();
                     main.child(
@@ -265,12 +281,15 @@ impl AccountsWindow {
                                     .text_color(color("window.mutedText"))
                                     .text_size(px(12.))
                                     .child(translate(
-                                        "Your session expired. Refresh the account or sign in again.",
+                                        "Sign in again to use this Microsoft account.",
                                     )),
                             )
-                            .child(button("reauthenticate", "Sign In", enabled).when(enabled, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx)))
-                            })),
+                            .child(button("reauthenticate", "Sign In", enabled).when(
+                                enabled,
+                                |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx)))
+                                },
+                            )),
                     )
                 },
             )
@@ -359,6 +378,7 @@ impl AccountsWindow {
                     }),
             )
             .when_some(selected_id, |row, id| {
+                let can_refresh = enabled && self.session.can_sign_in();
                 row.child(
                     div()
                         .flex()
@@ -370,9 +390,9 @@ impl AccountsWindow {
                                 "Refresh Account",
                                 Symbol::Refresh,
                                 true,
-                                enabled,
+                                can_refresh,
                             )
-                            .when(enabled, |b| {
+                            .when(can_refresh, |b| {
                                 b.on_click(cx.listener(move |this, _, _, cx| {
                                     this.refresh_account(&id, cx);
                                 }))

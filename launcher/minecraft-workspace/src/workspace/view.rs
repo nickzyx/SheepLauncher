@@ -70,6 +70,7 @@ impl Render for Workspace {
             self.hovered_tab = None;
         }
         theme::sync_appearance(window.appearance());
+        self.tab_icons.scale = window.scale_factor();
         if std::mem::take(&mut self.focus_dialog) || window.focused(cx).is_none() {
             let focus = self
                 .palette_focus(cx)
@@ -638,22 +639,44 @@ impl Workspace {
         .child(tab)
     }
 
-    fn pane_artwork(&self, pane: &Tab) -> PaneIcon {
+    pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
         match pane {
-            Tab::Library(_) => PaneIcon::Library,
+            Tab::Library(_) => inherited_glyph("instances").size(size),
             Tab::Game(path) => {
                 let key = self
                     .instances
                     .iter()
-                    .find(|instance| &instance.path == path)
-                    .map_or("grass", |instance| instance.icon_key.as_str());
-                PaneIcon::Game(library_icon_source(self.launcher.as_ref(), key))
+                    .find(|i| &i.path == path)
+                    .map_or("grass", |i| &i.icon_key);
+                div().size(size).flex_none().child(
+                    library_icon(self.launcher.as_ref(), key)
+                        .size_full()
+                        .rounded(px(3.)),
+                )
             }
         }
     }
 
-    pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
-        self.pane_artwork(pane).render(size)
+    fn tab_artwork(&self, pane: &Tab) -> ImageSource {
+        let icons = &self.tab_icons;
+        let card = match pane {
+            Tab::Library(_) => &icons.cards["launcher"],
+            Tab::Game(path) => {
+                let Some(instance) = self.instances.iter().find(|i| &i.path == path) else {
+                    return icons.cards["grass"].image(theme::light_mode(), icons.scale);
+                };
+                let selected = self
+                    .settings
+                    .tab_icons
+                    .get(&instance.id)
+                    .and_then(|id| icons.cards.get(id));
+                let Some(card) = selected.or_else(|| icons.automatic(instance)) else {
+                    return library_icon_source(self.launcher.as_ref(), &instance.icon_key);
+                };
+                card
+            }
+        };
+        card.image(theme::light_mode(), icons.scale)
     }
 
     fn tab_label(&self, pane: &Tab) -> TabLabel {
@@ -664,7 +687,7 @@ impl Workspace {
             .filter(|member| *member != pane)
             .take(2)
             .chain(std::iter::once(pane))
-            .map(|member| self.pane_artwork(member))
+            .map(|member| self.tab_artwork(member))
             .collect();
         TabLabel {
             title: self.display_tab_title(pane).into(),
@@ -1131,6 +1154,103 @@ impl Workspace {
         );
     }
 
+    fn tab_icon_strip(
+        &self,
+        instance: &Instance,
+        enabled: bool,
+        scroll: &ScrollHandle,
+        cx: &Context<Self>,
+    ) -> Div {
+        let icons = &self.tab_icons;
+        let selected = self
+            .settings
+            .tab_icons
+            .get(&instance.id)
+            .filter(|id| icons.cards.contains_key(*id));
+        let automatic = icons.automatic(instance);
+        let choices = std::iter::once((None, "Automatic", automatic)).chain(
+            icons
+                .cards
+                .iter()
+                .map(|(id, card)| (Some(id), card.name(), Some(card))),
+        );
+        let count = icons.cards.len() + 1;
+        let tiles = choices.enumerate().map(|(index, (key, label, card))| {
+            let current = selected == key;
+            if current && scroll.bounds().size.width == px(0.) {
+                scroll.scroll_to_item(index);
+            }
+            let source = card
+                .map(|card| card.image(theme::light_mode(), self.tab_icons.scale * 2.))
+                .unwrap_or_else(|| library_icon_source(self.launcher.as_ref(), &instance.icon_key));
+            let button = div()
+                .id(("tab-icon", index))
+                .role(Role::Button)
+                .aria_label(if current {
+                    format!("Tab icon {label}, selected")
+                } else {
+                    format!("Tab icon {label}")
+                })
+                .aria_selected(current)
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .w(px(88.))
+                .py_2()
+                .rounded(px(10.))
+                .border_2()
+                .border_color(if current {
+                    color("controls.link")
+                } else {
+                    gpui::transparent_black().into()
+                })
+                .child(img(source).size(px(super::tab_icons::SIDE as f32 * 2.)))
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_center()
+                        .text_size(px(11.))
+                        .child(label.to_owned()),
+                );
+            let instance_id = instance.id.clone();
+            let key = key.cloned();
+            let button = general_click(button, enabled, cx, move |this, _, cx| {
+                let mut choices = this.settings.tab_icons.clone();
+                if let Some(key) = &key {
+                    choices.insert(instance_id.clone(), key.clone());
+                } else {
+                    choices.remove(&instance_id);
+                }
+                let Some(store) = &this.launcher else { return };
+                if let Err(err) = store.save_tab_icons(&choices) {
+                    this.report_error(err.to_string(), cx);
+                    return;
+                }
+                this.settings.tab_icons = choices;
+                this.dialog_error = None;
+                cx.notify();
+            });
+            icon_navigation(button, scroll, index, count, enabled)
+        });
+        general_group()
+            .child(
+                div()
+                    .id("tab-icon-strip")
+                    .w_full()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .track_scroll(scroll)
+                    .flex()
+                    .gap_1()
+                    .p_2()
+                    .children(tiles),
+            )
+            .child(general_icon_scroll("tab", scroll, cx))
+    }
+
     fn instance_icon_strip(
         &self,
         instance: &Instance,
@@ -1207,8 +1327,7 @@ impl Workspace {
                             })
                             .child(label),
                     );
-                let keyboard_scroll = scroll.clone();
-                general_click(tile, enabled, cx, move |this, _, cx| {
+                let tile = general_click(tile, enabled, cx, move |this, _, cx| {
                     if active && !this.busy && this.session_for(&id).is_none() {
                         let id = id.clone();
                         let icon_key = icon_key.clone();
@@ -1219,25 +1338,8 @@ impl Workspace {
                             cx,
                         );
                     }
-                })
-                .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    if !enabled || event.keystroke.modifiers.modified() {
-                        return;
-                    }
-                    match event.keystroke.key.as_str() {
-                        "left" if index > 0 => {
-                            keyboard_scroll.scroll_to_item(index - 1);
-                            window.focus_prev(cx);
-                        }
-                        "right" if index + 1 < count => {
-                            keyboard_scroll.scroll_to_item(index + 1);
-                            window.focus_next(cx);
-                        }
-                        _ => return,
-                    }
-                    window.refresh();
-                    cx.stop_propagation();
-                })
+                });
+                icon_navigation(tile, scroll, index, count, enabled)
             });
         general_group()
             .child(
@@ -1255,7 +1357,7 @@ impl Workspace {
                     .pb_2()
                     .children(tiles),
             )
-            .child(general_icon_scroll(scroll, cx))
+            .child(general_icon_scroll("instance", scroll, cx))
     }
 
     pub(super) fn dialog(&self, dialog: &Dialog, cx: &Context<Self>) -> AnyElement {
@@ -1266,8 +1368,16 @@ impl Workspace {
                 "New Instance", self.creation_body(cx).into_any_element(),
                 Some(("Create Instance", ready && creation.ready(version.as_deref(),cx), false)),
             ),
-            Dialog::Icon { instance, scroll } => (
-                "Change Icon", self.instance_icon_strip(instance, ready, scroll, cx).into_any_element(), None),
+            Dialog::Icon { instance, scroll, tab_scroll } => (
+                "Change Icon",
+                form()
+                    .child(section_title("Instance icon"))
+                    .child(self.instance_icon_strip(instance, ready && !instance.locked && self.session_for(&instance.id).is_none(), scroll, cx))
+                    .child(section_title("Tab icon"))
+                    .child(self.tab_icon_strip(instance, ready, tab_scroll, cx))
+                    .into_any_element(),
+                None,
+            ),
             Dialog::Edit { instance, minimum, maximum, override_memory } => {
                 (
                     "Java Memory",
@@ -1704,68 +1814,31 @@ fn tab_pill(active: bool) -> Div {
 }
 
 #[derive(Clone)]
-enum PaneIcon {
-    Library,
-    Game(ImageSource),
-}
-
-impl PaneIcon {
-    fn render(&self, size: Pixels) -> Div {
-        match self {
-            Self::Library => inherited_glyph("instances").size(size),
-            Self::Game(source) => div().size(size).flex_none().child(
-                img(source.clone())
-                    .size_full()
-                    .rounded(px(3.))
-                    .with_fallback(|| img("instances/grass").size_full().into_any_element()),
-            ),
-        }
-    }
-}
-
-#[derive(Clone)]
 struct TabLabel {
     title: SharedString,
-    icons: Vec<PaneIcon>,
+    icons: Vec<ImageSource>,
 }
 
 impl TabLabel {
     fn render(&self) -> Div {
         const STEP: Pixels = px(6.);
-        const TILE_WIDTH: Pixels = px(22.);
+        const SIDE: Pixels = px(super::tab_icons::SIDE as f32);
         let front = self.icons.len() - 1;
-        let split = front > 0;
-        let tilt_overhang = if split { px(2.) } else { px(0.) };
         let stack = div()
             .relative()
-            .w(TILE_WIDTH + STEP * front as f32 + tilt_overhang)
+            .w(SIDE + STEP * front as f32)
             .h(px(22.))
             .flex_none()
             .children(self.icons.iter().enumerate().map(|(index, icon)| {
-                let tilted = split && index == front;
-                div()
+                let depth = (front - index) as f32;
+                // Studio bakes the complete card, including the transparent padding.
+                // Match the Composer default of square cards at a 6 pt offset.
+                img(icon.clone())
                     .absolute()
-                    .top(px(if tilted { 2. } else { 3. }))
-                    .left(STEP * (front - index) as f32 + tilt_overhang / 2.)
-                    .w(TILE_WIDTH)
-                    .h(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(tilted, |tile| {
-                        tile.text_color(color("window.background").alpha(1.))
-                            .child(tilted_tab_tile())
-                    })
-                    .when(!tilted, |tile| {
-                        tile.rounded(px(4.))
-                            .border_1()
-                            .border_color(color("window.border"))
-                            .bg(color("window.surface").alpha(1.))
-                    })
-                    .when(split && !tilted, |tile| {
-                        tile.text_color(color("window.mutedText"))
-                    })
-                    .child(icon.render(px(if split { 12. } else { 13. })))
+                    .top(px(2.))
+                    .left(STEP * depth)
+                    .size(SIDE)
+                    .with_fallback(|| img("instances/grass").size_full().into_any_element())
             }));
         div()
             .flex()
@@ -1782,35 +1855,6 @@ impl TabLabel {
                     .child(self.title.clone()),
             )
     }
-}
-
-fn tilted_tab_tile() -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let x = bounds.size.width / 2.;
-            let y = bounds.size.height / 2.;
-            let r = px(4.);
-            let mut path = PathBuilder::fill();
-            path.move_to(point(-x + r, -y));
-            path.line_to(point(x - r, -y));
-            path.curve_to(point(x, -y + r), point(x, -y));
-            path.line_to(point(x, y - r));
-            path.curve_to(point(x - r, y), point(x, y));
-            path.line_to(point(-x + r, y));
-            path.curve_to(point(-x, y - r), point(-x, y));
-            path.line_to(point(-x, -y + r));
-            path.curve_to(point(-x + r, -y), point(-x, -y));
-            path.close();
-            path.rotate(-7.);
-            path.translate(bounds.center());
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color("window.text").alpha(1.));
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
 }
 
 const TAB_CLOSE_SIZE: Pixels = px(22.);
@@ -1939,7 +1983,35 @@ fn group_choice(
     )
 }
 
-fn general_icon_scroll(scroll: &ScrollHandle, cx: &Context<Workspace>) -> Div {
+fn icon_navigation(
+    tile: Stateful<Div>,
+    scroll: &ScrollHandle,
+    index: usize,
+    count: usize,
+    enabled: bool,
+) -> Stateful<Div> {
+    let scroll = scroll.clone();
+    tile.on_key_down(move |event: &KeyDownEvent, window, cx| {
+        if !enabled || event.keystroke.modifiers.modified() {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "left" if index > 0 => {
+                scroll.scroll_to_item(index - 1);
+                window.focus_prev(cx);
+            }
+            "right" if index + 1 < count => {
+                scroll.scroll_to_item(index + 1);
+                window.focus_next(cx);
+            }
+            _ => return,
+        }
+        window.refresh();
+        cx.stop_propagation();
+    })
+}
+
+fn general_icon_scroll(kind: &'static str, scroll: &ScrollHandle, cx: &Context<Workspace>) -> Div {
     let paint_scroll = scroll.clone();
     let indicator = canvas(
         |_, _, _| (),
@@ -2001,16 +2073,16 @@ fn general_icon_scroll(scroll: &ScrollHandle, cx: &Context<Workspace>) -> Div {
         .px_3()
         .pb_2()
         .child(arrow(
-            "instances-icons-left",
+            format!("{kind}-icons-left"),
             "chevron-left",
-            "Scroll instance icons left",
+            format!("Scroll {kind} icons left"),
             1.0_f32,
         ))
         .child(indicator)
         .child(arrow(
-            "instances-icons-right",
+            format!("{kind}-icons-right"),
             "chevron-right",
-            "Scroll instance icons right",
+            format!("Scroll {kind} icons right"),
             -1.0_f32,
         ))
 }

@@ -24,6 +24,7 @@
 #include "icons/IconList.h"
 #include "meta/Index.h"
 #include "meta/VersionList.h"
+#include "minecraft/ModLoaderType.h"
 #include "minecraft/PackProfile.h"
 #include "minecraft/VanillaInstanceCreationTask.h"
 #include "settings/INISettingsObject.h"
@@ -181,12 +182,23 @@ QJsonArray Library::instances() const
         };
         QString lockError;
         const bool locked = !lockInstance(instance->id(), lockError);
+        // Reading the stored version loads the local component index without resolving downloads.
+        const auto version = profile->storedComponentVersion("net.minecraft");
+        const auto installed = profile->getModLoaders();
+        QJsonArray loaders;
+        for (const auto loader : ModLoaderType::all()) {
+            if (installed.contains(loader))
+                loaders.append(loader.toString());
+        }
         result.append(QJsonObject{
             { "id", instance->id() }, { "name", instance->name() },
             { "path", QDir(instance->instanceRoot()).absolutePath() }, { "gameRoot", ownedGamePath(*instance) },
             { "group", list->getInstanceGroup(instance->id()) },
             { "lastLaunch", qMax<qint64>(0, instance->lastLaunch()) },
-            { "version", profile->storedComponentVersion("net.minecraft") }, { "icon", instance->iconKey() },
+            { "version", version }, { "icon", instance->iconKey() },
+            { "loaders", loaders },
+            { "packPlatform", instance->isManagedPack() ? instance->getManagedPackType() : QString() },
+            { "packId", instance->isManagedPack() ? instance->getManagedPackID() : QString() },
             { "showGameTime", settings->get("ShowGameTime").toBool() },
             { "countGameTime", settings->get("CountGameTime").toBool() },
             { "playtimeSeconds", qMax<qint64>(0, instance->totalTimePlayed()) },

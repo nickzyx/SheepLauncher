@@ -8,6 +8,7 @@ mod panes;
 mod preferences;
 mod scrollbar;
 mod sheep;
+mod tab_icons;
 pub use preferences::OpenLauncherSettings;
 mod tabs;
 mod theme;
@@ -131,6 +132,7 @@ enum Dialog {
     Icon {
         instance: Instance,
         scroll: ScrollHandle,
+        tab_scroll: ScrollHandle,
     },
     Edit {
         instance: Instance,
@@ -216,6 +218,7 @@ pub struct Workspace {
     selection: io::Result<TabSelection>,
     sessions: Vec<Session>,
     tabs: Tabs,
+    tab_icons: tab_icons::Catalogue,
     hovered_tab: Option<u64>,
     tooltip: Option<view::Tooltip>,
     tab_press: Option<(u64, gpui::Point<Pixels>)>,
@@ -394,6 +397,7 @@ impl Workspace {
             library_scrolls: RefCell::default(),
             notice: shortcut_error,
             launcher: None,
+            tab_icons: tab_icons::Catalogue::bundled(),
             sheep: sheep::Connection::default(),
             instances: Vec::new(),
             groups: Default::default(),

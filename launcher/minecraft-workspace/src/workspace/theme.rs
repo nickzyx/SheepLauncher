@@ -241,6 +241,10 @@ fn current<T>(f: impl FnOnce(&Resolved) -> T) -> T {
     })
 }
 
+pub(super) fn light_mode() -> bool {
+    current(|theme| theme.light)
+}
+
 pub(super) fn preview(theme: Option<Resolved>, cx: &mut App) {
     let changed = CURRENT.with_borrow_mut(|state| {
         if state.preview == theme {

@@ -1,3 +1,7 @@
+# SheepIcons
+
+The finished tab artwork in [tab-icons](tab-icons) is copyright 2026 SheepIcons contributors and distributed under the [MIT License](tab-icons/LICENSE). Sheep Icon Studio generates both appearances at three pixel densities from editable projects in the SheepIcons catalogue.
+
 # MultiMC
 
 Portions are licensed under Apache 2.0 License:

@@ -1,4 +1,27 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{env, fs, path::PathBuf, process::Command};
+
+// Embed a release snapshot. Building the launcher never requires a Studio checkout.
+fn bundle_tab_icons() {
+    let root = PathBuf::from("resources/tab-icons");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let mut names = Vec::new();
+    for entry in fs::read_dir(root).expect("tab icon catalogue") {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            names.push(entry.file_name().into_string().unwrap());
+        }
+    }
+    names.sort();
+    let entries = names
+        .iter()
+        .map(|name| format!("bundled_icon!({name:?}),\n"))
+        .collect::<String>();
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tab_icons.rs"),
+        format!("&[{entries}]"),
+    )
+    .unwrap();
+}
 
 fn main() {
     println!("cargo:rerun-if-changed=src/macos.m");
@@ -10,6 +33,7 @@ fn main() {
         return;
     }
 
+    bundle_tab_icons();
     cc::Build::new()
         .file("src/macos.m")
         .flag("-fobjc-arc")

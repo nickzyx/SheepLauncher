@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "gear",
+  "name": "Gear",
+  "author": "SheepIcons contributors",
+  "license": "MIT",
+  "matches": {
+    "instanceIcons": [
+      "gear",
+      "gear_legacy"
+    ]
+  }
+}

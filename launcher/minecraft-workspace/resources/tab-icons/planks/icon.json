@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "planks",
+  "name": "Planks",
+  "author": "SheepIcons contributors",
+  "license": "MIT",
+  "matches": {
+    "instanceIcons": [
+      "planks",
+      "planks_legacy"
+    ]
+  }
+}

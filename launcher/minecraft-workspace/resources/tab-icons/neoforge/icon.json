@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "neoforge",
+  "name": "NeoForge",
+  "author": "SheepIcons contributors",
+  "license": "MIT",
+  "matches": {
+    "instanceIcons": [
+      "neoforge",
+      "neoforged"
+    ],
+    "loaders": [
+      "neoforge"
+    ]
+  }
+}

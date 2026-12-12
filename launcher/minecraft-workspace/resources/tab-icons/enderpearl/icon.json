@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "enderpearl",
+  "name": "Ender pearl",
+  "author": "SheepIcons contributors",
+  "license": "MIT",
+  "matches": {
+    "instanceIcons": [
+      "enderpearl",
+      "enderpearl_legacy"
+    ]
+  }
+}

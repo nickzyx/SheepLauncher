@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "stone",
+  "name": "Stone",
+  "author": "SheepIcons contributors",
+  "license": "MIT",
+  "matches": {
+    "instanceIcons": [
+      "stone",
+      "stone_legacy"
+    ]
+  }
+}

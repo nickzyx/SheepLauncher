@@ -67,12 +67,14 @@ constexpr auto saveError = "Could not save accounts.json in the SheepLauncher da
 
 QString accountStatus(const MinecraftAccountPtr& account, const QString& clientId)
 {
+    if (clientId.trimmed().isEmpty())
+        return "Sign In Unavailable";
     if (account->isActive())
         return "Refreshing";
     const auto* data = account->accountData();
     if (data->accountState == AccountState::Expired || data->accountState == AccountState::Gone || data->msaToken.refresh_token.isEmpty())
         return "Expired";
-    if (data->accountState == AccountState::Disabled || (!clientId.isEmpty() && data->msaClientID != clientId))
+    if (data->accountState == AccountState::Disabled || data->msaClientID != clientId)
         return "Sign In Required";
     if (data->accountState == AccountState::Offline)
         return "Offline";

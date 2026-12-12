@@ -69,8 +69,8 @@ impl Workspace {
         match action {
             Stop => session && self.sheep_backend().is_some(),
             Launch => self.sheep_backend().is_some() && (session || !instance.locked),
-            Edit | Content | Notes | Logs | MinecraftFolder | ModsFolder | ConfigFolder
-            | InstanceFolder | Worlds | Screenshots => true,
+            ChangeIcon | Edit | Content | Notes | Logs | MinecraftFolder | ModsFolder
+            | ConfigFolder | InstanceFolder | Worlds | Screenshots => true,
             _ => self.sheep_backend().is_some() && !instance.locked && !session,
         }
     }
@@ -108,6 +108,7 @@ impl Workspace {
                 super::Dialog::Icon {
                     instance: instance.clone(),
                     scroll: gpui::ScrollHandle::new(),
+                    tab_scroll: gpui::ScrollHandle::new(),
                 },
                 cx,
             ),

@@ -125,10 +125,15 @@ void LaunchController::loginHeadless()
         return;
     }
 
+    const auto clientId = APPLICATION->getMSAClientID();
+    if (clientId.trimmed().isEmpty()) {
+        emitFailed(tr("Microsoft sign-in is unavailable. Configure a Microsoft application client ID for SheepLauncher."));
+        return;
+    }
     auto refresh = m_accountToUse->currentTask();
     if (!refresh) {
         const auto state = m_accountToUse->accountState();
-        if (state == AccountState::Online && !m_accountToUse->shouldRefresh() &&
+        if (state == AccountState::Online && m_accountToUse->accountData()->msaClientID == clientId && !m_accountToUse->shouldRefresh() &&
             hasCurrentMinecraftToken(m_accountToUse->accountData()->yggdrasilToken)) {
             completeHeadlessLogin(true);
             return;

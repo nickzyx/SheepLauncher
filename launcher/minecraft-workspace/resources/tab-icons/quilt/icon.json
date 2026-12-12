@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "quilt",
+  "name": "Quilt",
+  "author": "SheepIcons contributors",
+  "license": "MIT",
+  "matches": {
+    "instanceIcons": [
+      "quilt",
+      "quiltmc"
+    ],
+    "loaders": [
+      "quilt"
+    ]
+  }
+}
