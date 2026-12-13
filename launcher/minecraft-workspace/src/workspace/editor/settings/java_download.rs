@@ -1,14 +1,18 @@
 use super::*;
-use crate::workspace::java_catalog::{self, Catalog, CatalogAction, MOJANG};
+use crate::workspace::java_catalog::{self, Catalog, CatalogAction, InstallOperation, MOJANG};
 
 #[derive(Default)]
 pub(super) struct InstanceJavaDownload {
     catalog: Option<Catalog>,
     request: Option<Task<()>>,
-    pub(super) installing: bool,
+    operation: Option<InstallOperation>,
 }
 
 impl InstanceJavaDownload {
+    pub(super) fn installing(&self) -> bool {
+        self.operation.is_some()
+    }
+
     pub(super) fn active(&self) -> bool {
         self.catalog.is_some()
     }
@@ -30,22 +34,16 @@ impl Editor {
             .when_some(download.catalog.as_ref(), |panel, catalog| {
                 panel.child(catalog.render(ready, Self::instance_catalog_action, cx))
             })
-            .when(download.installing, |panel| {
-                let label = translate("Downloading and installing Java…");
-                panel.child(
-                    muted(label.clone())
-                        .id("instance-java-installing")
-                        .accessibility_id("instance-java-installing")
-                        .role(Role::Status)
-                        .aria_label(label)
-                        .a11y_synthetic_children(|tree| {
-                            tree.parent_node().set_live(accesskit::Live::Polite)
-                        }),
-                )
+            .when_some(download.operation.as_ref(), |panel, operation| {
+                panel.child(operation.render(Self::instance_catalog_action, cx))
             })
     }
 
     fn instance_catalog_action(&mut self, action: CatalogAction, cx: &mut Context<Self>) {
+        if matches!(action, CatalogAction::Abort) {
+            self.abort_instance_download(cx);
+            return;
+        }
         if self.settings_locked()
             || !self.settings.enabled("OverrideJavaLocation")
             || self.settings.java_detection.active()
@@ -63,7 +61,7 @@ impl Editor {
         };
         let (provider, major) = (catalog.provider, catalog.major);
         match action {
-            CatalogAction::Open => {}
+            CatalogAction::Open | CatalogAction::Abort => {}
             CatalogAction::Provider(provider) => {
                 self.load_instance_catalog(provider, None, false, cx)
             }
@@ -131,25 +129,42 @@ impl Editor {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        self.settings.java_download.installing = true;
+        let operation = InstallOperation::new();
+        let operation_id = operation.id.clone();
+        self.settings.java_download.operation = Some(operation);
+        if let Some(catalog) = self.settings.java_download.catalog.as_mut() {
+            catalog.set_install_notice(None);
+        }
         self.settings.notice = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = backend
                 .request(
                     "settings.java.download",
-                    json!({"provider": provider, "major": major, "id": id, "includeInstallations": false}),
+                    json!({"provider": provider, "major": major, "id": id, "includeInstallations": false, "operationId": operation_id}),
                 )
                 .await
                 .and_then(|value| {
-                    value["installedPath"].as_str().filter(|path| !path.is_empty()).map(str::to_owned)
+                    if value["canceled"] == true {
+                        return Ok(None);
+                    }
+                    value["installedPath"].as_str().filter(|path| !path.is_empty()).map(|path| Some(path.to_owned()))
                         .ok_or_else(|| "The installed Java path was not returned.".to_owned())
                 });
             let _ = view.update(cx, |editor, cx| {
-                editor.settings.java_download.installing = false;
+                if !editor.settings.java_download.operation.as_ref().is_some_and(|active| active.id == operation_id) {
+                    return;
+                }
+                editor.settings.java_download.operation = None;
                 if editor.backend.as_ref().is_some_and(|current| Arc::ptr_eq(current, &backend)) {
                     match result {
-                        Ok(path) => {
+                        Ok(None) => {
+                            editor.settings.notice = None;
+                            if let Some(catalog) = editor.settings.java_download.catalog.as_mut() {
+                                catalog.set_install_notice(Some("Java download canceled."));
+                            }
+                        }
+                        Ok(Some(path)) => {
                             editor.settings.java_download.catalog = None;
                             editor.settings.java_detection = JavaDetection::default();
                             if let Some(field) = editor.settings.inputs.get("JavaPath") {
@@ -166,5 +181,37 @@ impl Editor {
                 cx.notify();
             });
         }).detach();
+    }
+    fn abort_instance_download(&mut self, cx: &mut Context<Self>) {
+        let (Some(backend), Some(operation)) = (
+            self.backend.clone(),
+            self.settings.java_download.operation.as_mut(),
+        ) else {
+            return;
+        };
+        let Some(id) = operation.begin_cancel() else {
+            return;
+        };
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = backend
+                .request("settings.java.download.cancel", json!({"operationId": id}))
+                .await;
+            if let Err(error) = result {
+                let _ = view.update(cx, |editor, cx| {
+                    if editor
+                        .settings
+                        .java_download
+                        .operation
+                        .as_mut()
+                        .is_some_and(|operation| operation.cancel_failed(&id))
+                    {
+                        editor.settings.message(error, true);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 }

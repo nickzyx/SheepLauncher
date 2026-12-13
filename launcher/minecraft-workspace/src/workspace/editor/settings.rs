@@ -596,7 +596,7 @@ impl Editor {
     pub(super) fn load_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings.loading
             || self.settings.saving
-            || self.settings.java_download.installing
+            || self.settings.java_download.installing()
             || self.settings.dirty(cx)
         {
             return;
@@ -796,7 +796,7 @@ impl Editor {
     }
 
     pub(super) fn installing_instance_java(&self) -> bool {
-        self.settings.java_download.installing
+        self.settings.java_download.installing()
     }
 
     fn settings_locked(&self) -> bool {
@@ -804,7 +804,7 @@ impl Editor {
             || self.settings.loading
             || self.settings.saving
             || self.settings.testing
-            || self.settings.java_download.installing
+            || self.settings.java_download.installing()
     }
 
     fn setting_switch(&self, key: Key, label: Key, cx: &Context<Self>) -> Stateful<Div> {
@@ -856,7 +856,7 @@ impl Editor {
         if self.settings.loading
             || self.settings.saving
             || self.settings.testing
-            || self.settings.java_download.installing
+            || self.settings.java_download.installing()
         {
             return;
         }
@@ -1440,7 +1440,7 @@ impl Editor {
     pub(super) fn settings_panel(&self, tab: Tab, cx: &Context<Self>) -> Div {
         let s = &self.settings;
         let dirty = s.dirty(cx);
-        let busy = s.loading || s.saving || s.testing || s.java_download.installing;
+        let busy = s.loading || s.saving || s.testing || s.java_download.installing();
         let loaded = !s.data.values.is_empty();
         let can_apply = loaded && self.editable() && !busy;
         let can_save = dirty && can_apply;
@@ -1529,12 +1529,22 @@ impl Editor {
                                 if s.testing { "Testing…" } else { "Test Java" },
                                 can_apply,
                             )
-                            .on_click(cx.listener(
-                                |e, _, window, cx| {
-                                    window.focus(&e.focus, cx);
-                                    e.apply_settings(true, cx)
-                                },
-                            )),
+                            .accessibility_id("test-java")
+                            .when(!can_apply, crate::workspace::view::disabled_control)
+                            .when(can_apply, |button| {
+                                let editor = cx.weak_entity();
+                                button
+                                    .on_click(cx.listener(|e, _, window, cx| {
+                                        window.focus(&e.focus, cx);
+                                        e.apply_settings(true, cx);
+                                    }))
+                                    .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                                        let _ = editor.update(cx, |e, cx| {
+                                            window.focus(&e.focus, cx);
+                                            e.apply_settings(true, cx);
+                                        });
+                                    })
+                            }),
                         )
                     })
                     .when(dirty, |d| d.child(muted("Unsaved changes")))

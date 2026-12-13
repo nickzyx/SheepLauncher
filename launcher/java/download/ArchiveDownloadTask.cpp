@@ -79,6 +79,7 @@ void ArchiveDownloadTask::extractJava(QString input)
     }
     auto firstFolderParts = files[0].split('/', Qt::SkipEmptyParts);
     m_task = makeShared<MMCZip::ExtractZipTask>(input, m_final_path, firstFolderParts.value(0));
+    m_task->setAbortable(true);
 
     auto progressStep = std::make_shared<TaskStepProgress>();
     connect(m_task.get(), &Task::finished, this, [this, progressStep] {
@@ -109,9 +110,7 @@ void ArchiveDownloadTask::extractJava(QString input)
 
 bool ArchiveDownloadTask::abort()
 {
-    auto aborted = canAbort();
-    if (m_task)
-        aborted = m_task->abort();
-    return aborted;
+    const auto task = m_task;
+    return task && task->isRunning() && task->canAbort() && task->abort();
 };
 }  // namespace Java

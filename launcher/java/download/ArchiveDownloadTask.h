@@ -28,7 +28,7 @@ class ArchiveDownloadTask : public Task {
     ArchiveDownloadTask(QUrl url, QString final_path, QString checksumType = "", QString checksumHash = "");
     virtual ~ArchiveDownloadTask() = default;
 
-    bool canAbort() const override { return true; }
+    bool canAbort() const override { return m_task && m_task->canAbort(); }
     void executeTask() override;
     virtual bool abort() override;
 

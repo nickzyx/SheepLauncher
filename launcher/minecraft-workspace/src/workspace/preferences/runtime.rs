@@ -8,7 +8,7 @@ use crate::{
     macos,
 };
 
-use crate::workspace::java_catalog::{self, Catalog, CatalogAction, MOJANG};
+use crate::workspace::java_catalog::{self, Catalog, CatalogAction, InstallOperation, MOJANG};
 
 use super::{
     Edits, Field, Group, PageSpec, Preferences, TextInput, color, editor, shell, translate,
@@ -209,6 +209,7 @@ pub(super) struct RuntimePreferences {
     managed: Option<Vec<JavaInstallation>>,
     catalog: Option<Catalog>,
     catalog_generation: u64,
+    java_install: Option<InstallOperation>,
     busy: bool,
 }
 
@@ -224,8 +225,13 @@ impl RuntimePreferences {
             managed: None,
             catalog: None,
             catalog_generation: 0,
+            java_install: None,
             busy: false,
         }
+    }
+
+    pub(super) fn installing_java(&self) -> bool {
+        self.java_install.is_some()
     }
 
     pub(super) fn reset_backend(&mut self) {
@@ -234,6 +240,7 @@ impl RuntimePreferences {
         self.detected = None;
         self.managed = None;
         self.catalog = None;
+        self.java_install = None;
     }
 }
 
@@ -926,12 +933,19 @@ impl Preferences {
                             )
                     }))
             })
+            .when_some(self.runtime.java_install.as_ref(), |panel, operation| {
+                panel.child(operation.render(Self::catalog_action, cx))
+            })
             .when_some(self.runtime.catalog.as_ref(), |panel, catalog| {
                 panel.child(catalog.render(ready, Self::catalog_action, cx))
             })
     }
 
     fn catalog_action(&mut self, action: CatalogAction, cx: &mut Context<Self>) {
+        if matches!(action, CatalogAction::Abort) {
+            self.abort_managed_download(cx);
+            return;
+        }
         if !self.runtime_ready() {
             return;
         }
@@ -945,7 +959,7 @@ impl Preferences {
         };
         let (provider, major) = (catalog.provider, catalog.major);
         match action {
-            CatalogAction::Open => {}
+            CatalogAction::Open | CatalogAction::Abort => {}
             CatalogAction::Provider(provider) => {
                 self.load_download_catalog(provider, None, false, cx)
             }
@@ -1071,18 +1085,90 @@ impl Preferences {
         id: &str,
         cx: &mut Context<Self>,
     ) {
-        self.runtime_request(
-            "settings.java.download",
-            json!({"provider": provider, "major": major, "id": id}),
-            "Downloading and installing Java…",
-            |this, data| {
-                this.runtime.managed = Some(decode::<JavaInstallations>(data)?.installations);
-                this.runtime.catalog = None;
-                this.java_runtimes = None;
-                Ok(Some("Java installation completed.".into()))
-            },
-            cx,
-        );
+        let Some(backend) = self.sheep.clone() else {
+            return;
+        };
+        let operation = InstallOperation::new();
+        let params =
+            json!({"provider": provider, "major": major, "id": id, "operationId": operation.id});
+        let operation_id = operation.id.clone();
+        self.runtime.java_install = Some(operation);
+        self.runtime.busy = true;
+        self.notice = None;
+        if let Some(catalog) = self.runtime.catalog.as_mut() {
+            catalog.set_install_notice(None);
+        }
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = backend.request("settings.java.download", params).await;
+            let _ = view.update(cx, |this, cx| {
+                if !this
+                    .sheep
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &backend))
+                {
+                    return;
+                }
+                if !this
+                    .runtime
+                    .java_install
+                    .as_ref()
+                    .is_some_and(|active| active.id == operation_id)
+                {
+                    return;
+                }
+                this.runtime.busy = false;
+                this.runtime.java_install = None;
+                this.notice = match result.and_then(|data| {
+                    if data["canceled"] == true {
+                        if let Some(catalog) = this.runtime.catalog.as_mut() {
+                            catalog.set_install_notice(Some("Java download canceled."));
+                        }
+                        return Ok(None);
+                    }
+                    this.runtime.managed = Some(decode::<JavaInstallations>(data)?.installations);
+                    this.runtime.catalog = None;
+                    this.java_runtimes = None;
+                    Ok(Some("Java installation completed.".into()))
+                }) {
+                    Ok(notice) => notice,
+                    Err(error) => Some(error),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn abort_managed_download(&mut self, cx: &mut Context<Self>) {
+        let (Some(backend), Some(operation)) =
+            (self.sheep.clone(), self.runtime.java_install.as_mut())
+        else {
+            return;
+        };
+        let Some(id) = operation.begin_cancel() else {
+            return;
+        };
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = backend
+                .request("settings.java.download.cancel", json!({"operationId": id}))
+                .await;
+            if let Err(error) = result {
+                let _ = view.update(cx, |this, cx| {
+                    if this
+                        .runtime
+                        .java_install
+                        .as_mut()
+                        .is_some_and(|operation| operation.cancel_failed(&id))
+                    {
+                        this.notice = Some(error);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn runtime_request(

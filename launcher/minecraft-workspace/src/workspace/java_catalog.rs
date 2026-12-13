@@ -1,6 +1,7 @@
 use gpui::{AccessibleAction, Context, Div, Role, SharedString, Stateful, div, prelude::*, px};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::backend::Backend;
 
@@ -47,6 +48,7 @@ pub(super) enum CatalogAction {
     Refresh,
     Recommended,
     Install(String),
+    Abort,
     Close,
 }
 
@@ -63,6 +65,7 @@ pub(super) struct Catalog {
     recommended_only: bool,
     data: CatalogData,
     error: Option<String>,
+    install_notice: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -81,6 +84,7 @@ impl Default for Catalog {
             recommended_only: true,
             data: CatalogData::default(),
             error: None,
+            install_notice: None,
         }
     }
 }
@@ -101,6 +105,7 @@ impl Catalog {
         self.major = major;
         self.loading = true;
         self.error = None;
+        self.install_notice = None;
         CatalogQuery {
             provider,
             major,
@@ -122,6 +127,10 @@ impl Catalog {
     pub(super) fn toggle_recommended(&mut self) {
         self.recommended_only = !self.recommended_only;
         self.clear_hidden_major();
+    }
+
+    pub(super) fn set_install_notice(&mut self, notice: Option<&'static str>) {
+        self.install_notice = notice;
     }
 
     fn clear_hidden_major(&mut self) {
@@ -225,9 +234,69 @@ impl Catalog {
                         ).aria_label(format!("{} {} · {}", translate("Install"), download.name, details)))
                 }))
             })
+            .when_some(self.install_notice, |d, message| {
+                d.child(catalog_notice("java-catalog-operation-result", translate(message), false))
+            })
             .child(div().flex().gap_2()
                 .child(action_button("java-catalog-refresh", "Refresh", ready, CatalogAction::Refresh, activate, cx))
                 .child(action_button("java-catalog-close", "Cancel", ready, CatalogAction::Close, activate, cx)))
+    }
+}
+
+pub(super) struct InstallOperation {
+    pub(super) id: String,
+    canceling: bool,
+}
+
+impl InstallOperation {
+    pub(super) fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed).to_string(),
+            canceling: false,
+        }
+    }
+
+    pub(super) fn begin_cancel(&mut self) -> Option<String> {
+        if self.canceling {
+            return None;
+        }
+        self.canceling = true;
+        Some(self.id.clone())
+    }
+
+    pub(super) fn cancel_failed(&mut self, id: &str) -> bool {
+        if self.id != id {
+            return false;
+        }
+        self.canceling = false;
+        true
+    }
+
+    pub(super) fn render<T: 'static>(
+        &self,
+        activate: fn(&mut T, CatalogAction, &mut Context<T>),
+        cx: &Context<T>,
+    ) -> Div {
+        let label = if self.canceling {
+            "Canceling Java download…"
+        } else {
+            "Downloading and installing Java…"
+        };
+        shell::setting_row()
+            .child(catalog_notice(
+                "java-catalog-transfer-status",
+                translate(label),
+                false,
+            ))
+            .child(action_button(
+                "java-catalog-abort",
+                "Cancel Download",
+                !self.canceling,
+                CatalogAction::Abort,
+                activate,
+                cx,
+            ))
     }
 }
 

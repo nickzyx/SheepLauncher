@@ -469,7 +469,17 @@ void RuntimeCatalog::downloadJava(const QJsonObject& params, Reply reply)
     }
 
     m_javaDownload = true;
-    afterLoad(task, this, [this, temporaryPath, finalPath, staging, includeInstallations, reply = std::move(reply)](const QString& error) {
+    m_javaDownloadId = params.value("operationId").toString();
+    m_javaDownloadTask = task;
+    afterLoad(task, this, [this, task, temporaryPath, finalPath, staging, includeInstallations, reply = std::move(reply)](const QString& error) {
+        m_javaDownloadId.clear();
+        m_javaDownloadTask.reset();
+        if (task->getState() == Task::State::AbortedByUser) {
+            m_javaDownload = false;
+            if (!staging->remove())
+                return reply({}, tr("Could not remove the canceled Java download."));
+            return reply({{"canceled", true}}, {});
+        }
         if (!error.isEmpty() || !QDir().rename(temporaryPath, finalPath)) {
             m_javaDownload = false;
             return reply({}, error.isEmpty() ? tr("Could not place Java in the managed Java directory.") : error);
@@ -495,6 +505,16 @@ void RuntimeCatalog::downloadJava(const QJsonObject& params, Reply reply)
         finish({});
 #endif
     });
+}
+
+void RuntimeCatalog::cancelJavaDownload(const QString& operationId, Reply reply)
+{
+    const auto task = m_javaDownloadTask;
+    if (operationId.isEmpty() || operationId != m_javaDownloadId || !task || !task->isRunning())
+        return reply({}, tr("This Java download is no longer active."));
+    if (!task->canAbort() || !task->abort())
+        return reply({}, tr("The Java download could not be canceled at this stage."));
+    reply({}, {});
 }
 
 }

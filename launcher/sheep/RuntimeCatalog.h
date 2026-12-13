@@ -27,6 +27,7 @@ class RuntimeCatalog : public QObject {
     void javaDownloads(const QJsonObject& params, Reply reply);
     void javaRecommendations(MinecraftInstance* instance, Reply reply);
     void downloadJava(const QJsonObject& params, Reply reply);
+    void cancelJavaDownload(const QString& operationId, Reply reply);
     bool managingJava() const { return m_javaDownload; }
 
    private:
@@ -35,6 +36,8 @@ class RuntimeCatalog : public QObject {
     QList<Reply> m_versionReplies;
     quint64 m_javaSelection = 0;
     bool m_javaDownload = false;
+    QString m_javaDownloadId;
+    Task::Ptr m_javaDownloadTask;
 };
 
 }

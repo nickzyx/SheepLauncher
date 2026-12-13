@@ -51,6 +51,7 @@ void ManifestDownloadTask::executeTask()
     download->addNetAction(action);
 
     connect(download.get(), &Task::failed, this, &ManifestDownloadTask::emitFailed);
+    connect(download.get(), &Task::aborted, this, &ManifestDownloadTask::emitAborted);
     connect(download.get(), &Task::progress, this, &ManifestDownloadTask::setProgress);
     connect(download.get(), &Task::stepProgress, this, &ManifestDownloadTask::propagateStepProgress);
     connect(download.get(), &Task::status, this, &ManifestDownloadTask::setStatus);
@@ -114,6 +115,7 @@ void ManifestDownloadTask::downloadJava(const QJsonDocument& doc)
     }
 
     connect(elementDownload.get(), &Task::failed, this, &ManifestDownloadTask::emitFailed);
+    connect(elementDownload.get(), &Task::aborted, this, &ManifestDownloadTask::emitAborted);
     connect(elementDownload.get(), &Task::progress, this, &ManifestDownloadTask::setProgress);
     connect(elementDownload.get(), &Task::stepProgress, this, &ManifestDownloadTask::propagateStepProgress);
     connect(elementDownload.get(), &Task::status, this, &ManifestDownloadTask::setStatus);
@@ -126,10 +128,7 @@ void ManifestDownloadTask::downloadJava(const QJsonDocument& doc)
 
 bool ManifestDownloadTask::abort()
 {
-    auto aborted = canAbort();
-    if (m_task)
-        aborted = m_task->abort();
-    emitAborted();
-    return aborted;
+    const auto task = m_task;
+    return task && task->isRunning() && task->canAbort() && task->abort();
 };
 }  // namespace Java

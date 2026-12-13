@@ -205,6 +205,8 @@ class Server final : public QObject {
             return library.catalog.detectJava(method.endsWith("installed"), reply);
         } else if (method == "settings.java.downloads") {
             return library.catalog.javaDownloads(params, reply);
+        } else if (method == "settings.java.download.cancel") {
+            return library.catalog.cancelJavaDownload(params.value("operationId").toString(), reply);
         } else if (method == "settings.java.download" || method == "settings.java.remove") {
             if (!active.isEmpty() || library.catalog.managingJava())
                 return error(id, -32002, "Finish active Java operations and stop instances first");

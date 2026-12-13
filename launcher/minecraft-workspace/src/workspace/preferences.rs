@@ -488,6 +488,9 @@ impl Preferences {
     }
 
     fn try_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.runtime.installing_java() {
+            return false;
+        }
         self.autosave(cx);
         if self.wait_for_settings(window, cx) {
             return false;
