@@ -424,6 +424,7 @@ impl Workspace {
                     path: record.path,
                     game_root: record.game_root,
                     instance_account_id: record.instance_account_id,
+                    window_size: record.window_size,
                     locked: record.locked,
                     max_mib: record.max_mib,
                     min_mib: record.min_mib,

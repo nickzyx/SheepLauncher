@@ -306,6 +306,34 @@ uint32_t mw_overview_window_id(void) {
     return (uint32_t)MAX(0, overviewWindow().windowNumber);
 }
 
+bool mw_fit_overview_content(double *width, double *height) {
+    NSWindow *window = overviewWindow();
+    NSScreen *screen = window.screen;
+    if (!screen || window.zoomed || window.miniaturized || (window.styleMask & NSWindowStyleMaskFullScreen)) {
+        return false;
+    }
+
+    NSRect visible = screen.visibleFrame;
+    NSSize maxSize = [window contentRectForFrameRect:visible].size;
+    NSSize minSize = window.contentMinSize;
+    NSSize content = NSMakeSize(MIN(MAX(*width, minSize.width), maxSize.width),
+                                MIN(MAX(*height, minSize.height), maxSize.height));
+    NSRect current = window.frame;
+    NSRect frame = [window frameRectForContentRect:(NSRect){NSZeroPoint, content}];
+    frame.origin.x = MIN(MAX(NSMinX(current), NSMinX(visible)), NSMaxX(visible) - NSWidth(frame));
+    frame.origin.y = MIN(MAX(NSMaxY(current) - NSHeight(frame), NSMinY(visible)), NSMaxY(visible) - NSHeight(frame));
+
+    *width = content.width;
+    *height = content.height;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (overviewWindow() == window && !window.zoomed && !window.miniaturized &&
+            !(window.styleMask & NSWindowStyleMaskFullScreen)) {
+            [window setFrame:frame display:YES];
+        }
+    });
+    return true;
+}
+
 pid_t mw_frontmost_pid(void) {
     return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
 }

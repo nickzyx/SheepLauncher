@@ -932,6 +932,16 @@ impl Workspace {
             return;
         }
 
+        let viewport = if !instance.locked
+            && self.sessions.is_empty()
+            && self.tabs.iter().count() == 1
+            && self.tabs.tab_members(self.tabs.selected()).len() == 1
+            && let Some(preferred) = instance.window_size
+        {
+            macos::fit_overview_content(self.preferred_viewport_size(preferred)).unwrap_or(viewport)
+        } else {
+            viewport
+        };
         let [mut width, height] = Self::pane_area(
             viewport,
             self.fullscreen_chrome.map_or(0., |(_, inset)| inset),

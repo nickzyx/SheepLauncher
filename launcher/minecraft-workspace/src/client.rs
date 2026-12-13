@@ -22,6 +22,7 @@ pub struct Instance {
     pub path: PathBuf,
     pub game_root: PathBuf,
     pub instance_account_id: Option<String>,
+    pub window_size: Option<[u32; 2]>,
     pub locked: bool,
     pub max_mib: Option<u64>,
     pub min_mib: Option<u64>,

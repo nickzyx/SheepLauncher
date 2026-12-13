@@ -557,6 +557,7 @@ pub struct InstanceRecord {
     #[serde(default)]
     pub game_root: PathBuf,
     pub instance_account_id: Option<String>,
+    pub window_size: Option<[u32; 2]>,
     pub group: Option<String>,
     #[serde(default)]
     pub last_launch: u64,

@@ -169,6 +169,21 @@ impl Workspace {
         ]
     }
 
+    pub(super) fn preferred_viewport_size(&self, [width, height]: [u32; 2]) -> [f32; 2] {
+        let pane_width = width as f32 + 2. * (BORDER + INSTANCE_PANEL_INSET);
+        let mut content_width = pane_width;
+        if self.game_sidebar_open {
+            for _ in 0..5 {
+                content_width = pane_width + Self::sidebar_extent(content_width);
+            }
+        }
+        [
+            content_width + 2.,
+            height as f32 + 2. * BORDER + HEADER_HEIGHT + INSTANCE_PANEL_TOP_INSET
+                + INSTANCE_PANEL_INSET + TAB_BAR_HEIGHT + 1.,
+        ]
+    }
+
     pub(super) fn update_pane_size(&mut self, window: &Window, fullscreen_inset: f32) {
         let size = Self::pane_area(window.viewport_size(), fullscreen_inset);
         if self.pane_size != size {

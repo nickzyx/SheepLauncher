@@ -9,10 +9,12 @@ use std::collections::HashMap;
 type Key = &'static str;
 type Object = Map<String, Value>;
 
-fn memory_input_id(key: Key) -> Option<Key> {
+fn setting_input_id(key: Key) -> Option<Key> {
     match key {
         "MinMemAlloc" => Some("instance-memory-minimum"),
         "MaxMemAlloc" => Some("instance-memory-maximum"),
+        "MinecraftWinWidth" => Some("instance-window-width"),
+        "MinecraftWinHeight" => Some("instance-window-height"),
         _ => None,
     }
 }
@@ -98,7 +100,7 @@ const GROUPS: &[Group] = &[
         tab: Minecraft,
         key: "OverrideWindow",
         name: "Game Window",
-        hint: "Live panes control window size and keep the launcher open. Prism stores these preferences for standalone play.",
+        hint: "Window dimensions apply when launching into a single, unsplit tab and fit the available screen.",
         fields: &[
             ("LaunchMaximized", "Start Minecraft maximized"),
             ("MinecraftWinWidth", "Window width (pixels)"),
@@ -346,7 +348,7 @@ impl Settings {
                         .map(str::to_owned)
                         .unwrap_or_else(|| value.to_string());
                     self.inputs
-                        .insert(key, input(label, &text, "", memory_input_id(key), cx));
+                        .insert(key, input(label, &text, "", setting_input_id(key), cx));
                 }
             }
         }
@@ -766,18 +768,24 @@ impl Editor {
         .detach();
     }
 
+    fn settings_locked(&self) -> bool {
+        !self.editable() || self.settings.loading || self.settings.saving || self.settings.testing
+    }
+
     fn setting_switch(&self, key: Key, label: Key, cx: &Context<Self>) -> Stateful<Div> {
         let on = self.settings.enabled(key);
-        let id = match key {
-            "OverrideMemory" => Some("instance-memory-override"),
-            "LowMemWarning" => Some("instance-memory-low-warning"),
-            _ => None,
+        let (id, accessible_label) = match key {
+            "OverrideMemory" => (Some("instance-memory-override"), label),
+            "LowMemWarning" => (Some("instance-memory-low-warning"), label),
+            "OverrideWindow" => (
+                Some("instance-window-override"),
+                "Override launcher game window settings",
+            ),
+            _ => (None, label),
         };
-        let control = shell::toggle(key, translate(label), on);
+        let control = shell::toggle(key, translate(accessible_label), on);
         let toggle = move |editor: &mut Self, cx: &mut Context<Self>| {
-            if id.is_some()
-                && (editor.settings.loading || editor.settings.saving || editor.settings.testing)
-            {
+            if id.is_some() && editor.settings_locked() {
                 return;
             }
             let on = editor.settings.enabled(key);
@@ -789,8 +797,8 @@ impl Editor {
             return control.on_click(cx.listener(move |editor, _, _, cx| toggle(editor, cx)));
         };
         let control = control.accessibility_id(id);
-        if self.settings.loading || self.settings.saving || self.settings.testing {
-            return crate::workspace::view::disabled_control(control);
+        if self.settings_locked() {
+            return crate::workspace::view::disabled_control(control.tab_stop(false));
         }
         let editor = cx.weak_entity();
         control
@@ -938,27 +946,26 @@ impl Editor {
                 let Some(field) = s.inputs.get(key) else {
                     return div();
                 };
-                if let Some(id) = memory_input_id(key)
-                    && (s.loading || s.saving || s.testing)
-                {
-                    return row.child(
-                        div()
-                            .w(relative(0.60))
-                            .child(crate::workspace::view::disabled_control(
-                                div()
-                                    .id(id)
-                                    .accessibility_id(id)
-                                    .role(Role::TextInput)
-                                    .aria_label(translate(label))
-                                    .aria_value(field.read(cx).value().to_owned())
-                                    .h(px(29.))
-                                    .px_2()
-                                    .flex()
-                                    .items_center()
-                                    .child(field.read(cx).value().to_owned()),
-                            )),
-                    );
-                }
+                let field = match setting_input_id(key).filter(|_| self.settings_locked()) {
+                    Some(id) => {
+                        let value = field.read(cx).value().to_owned();
+                        crate::workspace::view::disabled_control(
+                            div()
+                                .id(id)
+                                .accessibility_id(id)
+                                .role(Role::TextInput)
+                                .aria_label(translate(label))
+                                .aria_value(value.clone())
+                                .h(px(29.))
+                                .px_2()
+                                .flex()
+                                .items_center()
+                                .child(value),
+                        )
+                        .into_any_element()
+                    }
+                    None => field.clone().into_any_element(),
+                };
                 let browse = key.ends_with("Path");
                 let runtime = key == "JavaPath";
                 let target = matches!(key, "JoinWorldOnLaunch" | "JoinServerOnLaunchAddress");
@@ -968,7 +975,7 @@ impl Editor {
                     .gap_2()
                     .w(relative(0.60))
                     .min_w_0()
-                    .child(div().min_w_0().flex_1().child(field.clone()))
+                    .child(div().min_w_0().flex_1().child(field))
                     .when(runtime, |r| {
                         r.child(
                             button("java-detect", "Detect", true)
