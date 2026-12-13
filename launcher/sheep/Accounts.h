@@ -32,6 +32,7 @@ class Accounts final : public QObject {
     QString login(const QString& id);
     QString cancel(const QString& id);
     QString select(const QString& id, bool demo = false);
+    QString move(const QString& id, const QString& targetId);
     QString remove(const QString& id);
     void refresh(const QString& id, Reply reply);
     void cape(const QString& accountId, const QString& capeId, Reply reply);

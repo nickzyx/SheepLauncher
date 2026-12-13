@@ -147,7 +147,7 @@ class Server final : public QObject {
         } else if (!ready) {
             return error(id, -32001, "Send hello first");
         } else if (method == "accounts.list" || method == "accounts.login" || method == "accounts.cancel" || method == "accounts.select" ||
-                   method == "accounts.remove" || method == "accounts.refresh" || method == "accounts.cape") {
+                   method == "accounts.remove" || method == "accounts.refresh" || method == "accounts.cape" || method == "accounts.move") {
             if (!accounts.loadError().isEmpty())
                 return error(id, -32005, accounts.loadError());
             if (method == "accounts.cape") {
@@ -162,6 +162,14 @@ class Server final : public QObject {
                 if (!value.isString() || key.trimmed().isEmpty() || key.size() > 128)
                     return error(id, -32602, "Specify a nonempty login ID of at most 128 characters");
                 const auto failure = method == "accounts.login" ? accounts.login(key) : accounts.cancel(key);
+                if (!failure.isEmpty())
+                    return error(id, -32005, failure);
+            } else if (method == "accounts.move") {
+                const auto source = params.value("accountId").toString();
+                const auto target = params.value("targetId").toString();
+                if (source.size() != 32 || target.size() != 32)
+                    return error(id, -32602, "Specify two saved account IDs");
+                const auto failure = accounts.move(source, target);
                 if (!failure.isEmpty())
                     return error(id, -32005, failure);
             } else if (method == "accounts.select" || method == "accounts.remove" || method == "accounts.refresh") {

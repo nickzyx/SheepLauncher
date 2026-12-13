@@ -177,6 +177,11 @@ impl Render for AccountsWindow {
             .on_action(cx.listener(|_, _: &super::CloseTab, w, _| w.remove_window()))
             .on_action(cx.listener(|_, _: &CloseAuxiliaryWindow, w, _| w.remove_window()))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && cx.has_active_drag() {
+                    cx.stop_active_drag(window);
+                    cx.stop_propagation();
+                    return;
+                }
                 if event.keystroke.modifiers.platform {
                     match event.keystroke.key.as_str() {
                         "[" => this.navigate_history(false, window, cx),

@@ -80,6 +80,10 @@ impl Session {
             .map_or(&[], |accounts| accounts.accounts.as_slice())
     }
 
+    pub(super) fn can_reorder(&self) -> bool {
+        self.backend.is_some() && !self.busy && self.sign_in.is_none() && self.profiles().len() > 1
+    }
+
     pub(super) fn can_navigate(&self) -> bool {
         !self.busy || self.sign_in.as_ref().is_some_and(SignIn::pending)
     }
@@ -168,6 +172,22 @@ impl AccountsWindow {
             } else {
                 "The launcher will ask for an account at launch."
             }),
+            cx,
+        );
+    }
+
+    pub(super) fn move_account(&mut self, source: &str, target: &str, cx: &mut Context<Self>) {
+        if source == target || !self.session.can_reorder() {
+            return;
+        }
+        let profiles = self.session.profiles();
+        if !profiles.iter().any(|p| p.id == source) || !profiles.iter().any(|p| p.id == target) {
+            return;
+        }
+        self.request_accounts(
+            "accounts.move",
+            json!({ "accountId": source, "targetId": target }),
+            Some("Account order saved."),
             cx,
         );
     }
@@ -288,6 +308,7 @@ impl AccountsWindow {
         self.session.operation = match method {
             "accounts.list" => Some("Loading accounts…"),
             "accounts.refresh" => Some("Refreshing account…"),
+            "accounts.move" => Some("Saving account order…"),
             "accounts.remove" => Some("Signing out…"),
             "accounts.select" => Some("Selecting account…"),
             _ => None,

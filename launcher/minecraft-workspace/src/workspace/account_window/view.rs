@@ -20,7 +20,83 @@ use crate::{
     },
 };
 
+#[derive(Clone)]
+struct AccountDrag {
+    id: String,
+    index: usize,
+    name: SharedString,
+}
+
+impl gpui::Render for AccountDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(color("window.accent"))
+            .bg(color("window.surface"))
+            .text_color(color("window.text"))
+            .px_3()
+            .py_2()
+            .child(self.name.clone())
+    }
+}
+
 impl AccountsWindow {
+    fn reorderable_row(
+        &self,
+        row: Stateful<Div>,
+        index: usize,
+        profile: &Account,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        if !self.session.can_reorder() {
+            return row;
+        }
+        let target = profile.id.clone();
+        let source = profile.id.clone();
+        row.aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown")
+            .on_drag(
+                AccountDrag {
+                    id: profile.id.clone(),
+                    index,
+                    name: profile.name.clone().into(),
+                },
+                |drag, _, _, cx| cx.new(|_| drag.clone()),
+            )
+            .drag_over::<AccountDrag>(move |style, drag, _, _| {
+                if drag.index == index {
+                    return style;
+                }
+                let style = style
+                    .bg(color("window.hover"))
+                    .border_color(color("window.accent"));
+                if drag.index < index {
+                    style.border_b_2()
+                } else {
+                    style.border_t_2()
+                }
+            })
+            .on_drop(cx.listener(move |this, drag: &AccountDrag, _, cx| {
+                this.move_account(&drag.id, &target, cx);
+            }))
+            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                let mods = event.keystroke.modifiers;
+                if !mods.alt || mods.platform || mods.control || mods.shift {
+                    return;
+                }
+                let destination = match event.keystroke.key.as_str() {
+                    "up" => index.checked_sub(1),
+                    "down" => Some(index + 1),
+                    _ => return,
+                };
+                cx.stop_propagation();
+                if let Some(profile) = destination.and_then(|i| this.session.profiles().get(i)) {
+                    let target = profile.id.clone();
+                    this.move_account(&source, &target, cx);
+                }
+            }))
+    }
+
     pub(super) fn account_sidebar(&self, cx: &Context<Self>) -> Div {
         let hover_fill = color("controls.rowHover").opacity(0.62);
         let list = div()
@@ -40,7 +116,7 @@ impl AccountsWindow {
                     .enumerate()
                     .map(|(index, profile)| {
                         let status = profile_status(profile);
-                        self.sidebar_row(
+                        let row = self.sidebar_row(
                             Page::Profile(profile.id.clone()),
                             format!("account-profile/{index}").into(),
                             profile.name.clone().into(),
@@ -48,7 +124,8 @@ impl AccountsWindow {
                             avatar(profile),
                             profile.id == self.session.active_id(),
                             cx,
-                        )
+                        );
+                        self.reorderable_row(row, index, profile, cx)
                     }),
             )
             .child(
@@ -142,6 +219,16 @@ impl AccountsWindow {
             _ => ElementId::from("demo-account"),
         };
         let selected = self.page == page;
+        let hint = if matches!(page, Page::Profile(_)) && self.session.can_reorder() {
+            format!(
+                "{} · {}",
+                name,
+                translate("Drag to reorder or press Option + ↑ or ↓")
+            )
+            .into()
+        } else {
+            name.clone()
+        };
         let description = if is_default {
             format!("{}, {}", translate(status), translate("Default Account")).into()
         } else {
@@ -158,7 +245,7 @@ impl AccountsWindow {
             .role(Role::Button)
             .aria_label(name.clone())
             .aria_description(description)
-            .tooltip(chrome::hint(name.clone()))
+            .tooltip(chrome::hint(hint))
             .aria_selected(selected)
             .when(
                 !self.session.can_navigate(),

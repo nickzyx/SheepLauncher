@@ -466,6 +466,26 @@ QString Accounts::select(const QString& id, bool selectDemo)
     return {};
 }
 
+QString Accounts::move(const QString& id, const QString& targetId)
+{
+    const auto from = find(id);
+    const auto to = find(targetId);
+    if (from < 0 || to < 0)
+        return "Unknown account ID.";
+    if (from == to)
+        return {};
+
+    const auto account = list->at(from);
+    list->moveAccount(list->index(from), to - from);
+    if (list->at(to) != account)
+        return "Could not reorder accounts.";
+    if (!save()) {
+        list->moveAccount(list->index(to), from - to);
+        return saveError;
+    }
+    return {};
+}
+
 QString Accounts::remove(const QString& id)
 {
     const auto index = find(id);
