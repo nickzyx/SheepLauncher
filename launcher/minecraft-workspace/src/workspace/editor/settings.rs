@@ -9,6 +9,14 @@ use std::collections::HashMap;
 type Key = &'static str;
 type Object = Map<String, Value>;
 
+fn memory_input_id(key: Key) -> Option<Key> {
+    match key {
+        "MinMemAlloc" => Some("instance-memory-minimum"),
+        "MaxMemAlloc" => Some("instance-memory-maximum"),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::workspace) enum Tab {
     #[default]
@@ -268,14 +276,27 @@ struct Snapshot {
     mod_loaders: Vec<Loader>,
     #[serde(default)]
     accounts: Vec<SavedProfile>,
+    #[serde(default, rename = "systemMemoryMiB")]
+    system_memory_mib: u64,
     capabilities: Value,
 }
 
-fn input(label: Key, text: &str, placeholder: &str, cx: &mut Context<Editor>) -> Entity<TextInput> {
+fn input(
+    label: Key,
+    text: &str,
+    placeholder: &str,
+    id: Option<Key>,
+    cx: &mut Context<Editor>,
+) -> Entity<TextInput> {
     let input = cx.new(|cx| {
-        TextInput::new(text, placeholder, cx)
+        let input = TextInput::new(text, placeholder, cx)
             .inset()
-            .accessible_label(label)
+            .accessible_label(label);
+        if let Some(id) = id {
+            input.accessible_id(id).accessible_label(translate(label))
+        } else {
+            input
+        }
     });
     cx.observe(&input, |_, _, cx| cx.notify()).detach();
     input
@@ -324,7 +345,8 @@ impl Settings {
                         .as_str()
                         .map(str::to_owned)
                         .unwrap_or_else(|| value.to_string());
-                    self.inputs.insert(key, input(label, &text, "", cx));
+                    self.inputs
+                        .insert(key, input(label, &text, "", memory_input_id(key), cx));
                 }
             }
         }
@@ -332,8 +354,8 @@ impl Settings {
         if let Some(env) = self.draft.get("Env").and_then(Value::as_object) {
             for (key, value) in env {
                 self.env.push((
-                    input("Name", key, "Name", cx),
-                    input("Value", value.as_str().unwrap_or(""), "Value", cx),
+                    input("Name", key, "Name", None, cx),
+                    input("Value", value.as_str().unwrap_or(""), "Value", None, cx),
                 ));
             }
         }
@@ -441,6 +463,57 @@ impl Settings {
     fn message(&mut self, msg: impl Into<String>, error: bool) {
         self.notice = Some(msg.into());
         self.error = error;
+    }
+
+    fn memory_notice(&self, cx: &Context<Editor>) -> Option<impl IntoElement> {
+        let read = |key| {
+            self.inputs
+                .get(key)?
+                .read(cx)
+                .value()
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|value| (8..=1_048_576).contains(value))
+        };
+        let maximum = read("MaxMemAlloc")?;
+        let total = self.data.system_memory_mib;
+        let (id, label, tone) = if total > 0 && maximum >= total {
+            (
+                "instance-memory-at-capacity",
+                "Maximum memory allocation meets or exceeds your system memory capacity.",
+                "window.danger",
+            )
+        } else if total > 0 && maximum * 10 > total.saturating_mul(9) {
+            (
+                "instance-memory-near-capacity",
+                "Maximum memory allocation is close to your system memory capacity.",
+                "window.warning",
+            )
+        } else if maximum < read("MinMemAlloc")? {
+            (
+                "instance-memory-reversed",
+                "Maximum memory is below minimum memory.",
+                "window.warning",
+            )
+        } else {
+            return None;
+        };
+        let label = translate(label);
+        Some(
+            div()
+                .id(id)
+                .accessibility_id(id)
+                .role(Role::Status)
+                .aria_label(label.clone())
+                .a11y_synthetic_children(|tree| {
+                    tree.parent_node().set_live(accesskit::Live::Polite)
+                })
+                .py_1()
+                .text_size(px(12.))
+                .text_color(color(tone))
+                .child(label),
+        )
     }
 }
 
@@ -695,11 +768,51 @@ impl Editor {
 
     fn setting_switch(&self, key: Key, label: Key, cx: &Context<Self>) -> Stateful<Div> {
         let on = self.settings.enabled(key);
-        shell::toggle(key, translate(label), on).on_click(cx.listener(move |e, _, _, cx| {
-            e.settings.draft.insert(key.into(), json!(!on));
-            e.settings.notice = None;
+        let id = match key {
+            "OverrideMemory" => Some("instance-memory-override"),
+            "LowMemWarning" => Some("instance-memory-low-warning"),
+            _ => None,
+        };
+        let control = shell::toggle(key, translate(label), on);
+        let toggle = move |editor: &mut Self, cx: &mut Context<Self>| {
+            if id.is_some()
+                && (editor.settings.loading || editor.settings.saving || editor.settings.testing)
+            {
+                return;
+            }
+            let on = editor.settings.enabled(key);
+            editor.settings.draft.insert(key.into(), json!(!on));
+            editor.settings.notice = None;
             cx.notify();
-        }))
+        };
+        let Some(id) = id else {
+            return control.on_click(cx.listener(move |editor, _, _, cx| toggle(editor, cx)));
+        };
+        let control = control.accessibility_id(id);
+        if self.settings.loading || self.settings.saving || self.settings.testing {
+            return crate::workspace::view::disabled_control(control);
+        }
+        let editor = cx.weak_entity();
+        control
+            .on_click(cx.listener(move |editor, _, _, cx| toggle(editor, cx)))
+            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                let _ = editor.update(cx, toggle);
+            })
+    }
+
+    fn revert_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.loading || self.settings.saving || self.settings.testing {
+            return;
+        }
+        window.focus(&self.focus, cx);
+        if self.settings.dirty(cx) {
+            let snapshot = std::mem::take(&mut self.settings.data);
+            self.settings.install(snapshot, cx);
+            self.settings.notice = None;
+            cx.notify();
+        } else {
+            self.load_settings(cx);
+        }
     }
 
     fn setting_choice(
@@ -761,9 +874,11 @@ impl Editor {
                 div().flex().child(
                     button("env-add", "Add Variable", true).on_click(cx.listener(
                         |e, _, window, cx| {
-                            let k = input("Name", "", "Name", cx);
+                            let k = input("Name", "", "Name", None, cx);
                             window.focus(&k.read(cx).focus_handle(), cx);
-                            e.settings.env.push((k, input("Value", "", "Value", cx)));
+                            e.settings
+                                .env
+                                .push((k, input("Value", "", "Value", None, cx)));
                             cx.notify();
                         },
                     )),
@@ -823,6 +938,27 @@ impl Editor {
                 let Some(field) = s.inputs.get(key) else {
                     return div();
                 };
+                if let Some(id) = memory_input_id(key)
+                    && (s.loading || s.saving || s.testing)
+                {
+                    return row.child(
+                        div()
+                            .w(relative(0.60))
+                            .child(crate::workspace::view::disabled_control(
+                                div()
+                                    .id(id)
+                                    .accessibility_id(id)
+                                    .role(Role::TextInput)
+                                    .aria_label(translate(label))
+                                    .aria_value(field.read(cx).value().to_owned())
+                                    .h(px(29.))
+                                    .px_2()
+                                    .flex()
+                                    .items_center()
+                                    .child(field.read(cx).value().to_owned()),
+                            )),
+                    );
+                }
                 let browse = key.ends_with("Path");
                 let runtime = key == "JavaPath";
                 let target = matches!(key, "JoinWorldOnLaunch" | "JoinServerOnLaunchAddress");
@@ -1130,6 +1266,11 @@ impl Editor {
                     (visible && s.draft.contains_key(key))
                         .then(|| card_row(true).child(self.setting_field(key, label, cx)))
                 }))
+                .when(g.key == "OverrideMemory", |card| {
+                    card.when_some(s.memory_notice(cx), |card, notice| {
+                        card.child(card_row(true).child(notice))
+                    })
+                })
             });
         div()
             .flex_none()
@@ -1283,21 +1424,20 @@ impl Editor {
                             if dirty { "Revert" } else { "Reload" },
                             !busy,
                         )
+                        .accessibility_id("revert-settings")
                         .ml_auto()
-                        .on_click(cx.listener(|e, _, window, cx| {
-                            if e.settings.loading || e.settings.saving || e.settings.testing {
-                                return;
-                            }
-                            window.focus(&e.focus, cx);
-                            if e.settings.dirty(cx) {
-                                let snapshot = std::mem::take(&mut e.settings.data);
-                                e.settings.install(snapshot, cx);
-                                e.settings.notice = None;
-                                cx.notify();
-                            } else {
-                                e.load_settings(cx);
-                            }
-                        })),
+                        .when(busy, crate::workspace::view::disabled_control)
+                        .when(!busy, |button| {
+                            let editor = cx.weak_entity();
+                            button
+                                .on_click(cx.listener(|e, _, window, cx| {
+                                    e.revert_settings(window, cx);
+                                }))
+                                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                                    let _ =
+                                        editor.update(cx, |e, cx| e.revert_settings(window, cx));
+                                })
+                        }),
                     )
                     .child(
                         primary(

@@ -13,6 +13,7 @@
 
 #include "Application.h"
 #include "FileSystem.h"
+#include "HardwareInfo.h"
 #include "JavaCommon.h"
 #include "Json.h"
 #include "java/JavaChecker.h"
@@ -441,6 +442,7 @@ QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& par
         {"defaults", state.defaults},
         {"modLoaders", state.loaders},
         {"accounts", savedProfiles()},
+        {"systemMemoryMiB", double(HardwareInfo::totalRamMiB())},
         {"capabilities", QJsonObject{
             {"paneWindowManaged", true},
             {"accountSelection", true},

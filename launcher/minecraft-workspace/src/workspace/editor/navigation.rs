@@ -213,9 +213,9 @@ impl Editor {
                 .when(page == Page::MINECRAFT, |row| {
                     row.accessibility_id("editor-nav-Minecraft")
                 })
-                .when(page == Page::Version, |row| {
+                .when(matches!(page, Page::Version | Page::JAVA), |row| {
                     let editor = cx.weak_entity();
-                    row.accessibility_id("editor-nav-Version")
+                    row.accessibility_id(format!("editor-nav-{label}"))
                         .when(selected, |row| {
                             row.aria_label(format!(
                                 "{}, {}",
