@@ -138,6 +138,8 @@ void Request::executeTask()
     }
 
     QNetworkRequest request(m_url);
+    if (m_restrictedUpload)
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     auto result = m_sink->init(request);
     if (!result) {
         emitFailed(result.error());
@@ -176,6 +178,8 @@ void Request::executeTask()
     if (rep == nullptr) {  // it failed
         return;
     }
+    if (m_restrictedUpload)
+        rep->setParent(nullptr);
     m_reply.reset(rep);
     connect(rep, &QNetworkReply::uploadProgress, this, &Request::onProgress);
     connect(rep, &QNetworkReply::downloadProgress, this, &Request::onProgress);
@@ -252,7 +256,7 @@ void Request::downloadError(QNetworkReply::NetworkError error)
         }
         // error happened during download.
         qCCritical(m_logCat) << getUid().toString() << "Failed" << m_url.toString() << "with error" << error;
-        if (m_reply) {
+        if (m_reply && !m_restrictedUpload) {
             qCCritical(m_logCat) << getUid().toString() << "HTTP status:" << replyStatusCode() << errorString();
         }
         if (m_errorResponse.size() > 0) {
@@ -276,6 +280,13 @@ void Request::sslErrors(const QList<QSslError>& errors)
 
 auto Request::handleRedirect() -> bool
 {
+    if (m_restrictedUpload) {
+        if (replyStatusCode() < 300 || replyStatusCode() >= 400)
+            return false;
+        m_sink->abort();
+        emitFailed(tr("The upload service redirected the request."));
+        return true;
+    }
     QUrl redirect = m_reply->header(QNetworkRequest::LocationHeader).toUrl();
     if (!redirect.isValid()) {
         if (!m_reply->hasRawHeader("Location")) {
@@ -378,8 +389,8 @@ void Request::downloadFinished()
     if (m_state == State::Failed) {
         qCDebug(m_logCat) << getUid().toString() << "Request failed in previous step:" << m_url.toString();
         m_sink->abort();
-        m_failReason = m_reply->errorString();
-        emit failed(m_reply->errorString());
+        m_failReason = m_restrictedUpload ? tr("The upload request failed.") : m_reply->errorString();
+        emit failed(m_failReason);
         emit finished();
         return;
     }
@@ -422,7 +433,7 @@ void Request::downloadReadyRead()
     if (m_state == State::Running) {
         auto data = m_reply->readAll();
         auto result = m_sink->write(data);
-        if (replyStatusCode() >= 400) {
+        if (!m_restrictedUpload && replyStatusCode() >= 400) {
             m_errorResponse.append(data);
         }
         if (!result) {

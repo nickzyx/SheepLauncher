@@ -634,6 +634,9 @@ impl Editor {
     fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         let previous = self.page;
         let changed = previous != page;
+        if changed {
+            self.cancel_upload_confirmation(cx);
+        }
         self.page = page;
         if changed {
             self.reveal_page(cx);

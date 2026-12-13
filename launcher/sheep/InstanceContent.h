@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QList>
 #include <functional>
 
 class MinecraftInstance;
@@ -10,6 +11,9 @@ class QObject;
 namespace Sheep {
 
 QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& params, QString& error);
+QList<QPair<QString, QByteArray>> instanceUploadPayload(MinecraftInstance* instance,
+                                                         const QJsonObject& params,
+                                                         QString& error);
 void pingInstanceServers(MinecraftInstance* instance,
                          QObject* owner,
                          std::function<void(QJsonObject, QString)> reply);

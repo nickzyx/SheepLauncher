@@ -145,6 +145,7 @@ class Request : public Task {
 
     QUrl url() const;
     void setUrl(QUrl url) { m_url = std::move(url); }
+    void restrictUpload() { m_restrictedUpload = true; enableAutoRetry(false); }
     int replyStatusCode() const;
     QNetworkReply::NetworkError error() const;
     QString errorString() const;
@@ -191,6 +192,7 @@ class Request : public Task {
     QTimer m_retryTimer;
 
     int m_redirectCount = 0;
+    bool m_restrictedUpload = false;
 
     HttpMethod m_httpMethod = HttpMethod::Get;
     PostData m_postData;

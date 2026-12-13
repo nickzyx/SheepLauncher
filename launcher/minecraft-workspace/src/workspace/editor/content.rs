@@ -65,6 +65,7 @@ impl Section {
 
     fn resource_accessibility_id(self, control: &str) -> String {
         let prefix = match self {
+            Screenshots => "screenshot",
             Mods => "mod",
             CoreMods => "core-mod",
             NilMods => "nil-mod",
@@ -119,8 +120,10 @@ struct Draft {
 
 mod logs;
 mod servers;
+mod upload;
 use logs::LogFile;
 use servers::ServerView;
+use upload::Upload;
 
 pub(super) struct Content {
     section: Section,
@@ -132,6 +135,7 @@ pub(super) struct Content {
     draft: Option<Draft>,
     log: Option<LogFile>,
     servers: ServerView,
+    upload: Upload,
     notice: Option<String>,
     metadata_removed: Option<u64>,
     loading: bool,
@@ -156,6 +160,7 @@ impl Content {
                 .accessible_id("instance-content-filter")
         });
         cx.observe(&query, |e, _, cx| {
+            e.cancel_upload_confirmation(cx);
             e.content.selected.clear();
             e.content.anchor = None;
             e.content
@@ -174,6 +179,7 @@ impl Content {
             draft: None,
             log: None,
             servers: ServerView::default(),
+            upload: Upload::Idle,
             notice: None,
             metadata_removed: None,
             loading: false,
@@ -283,6 +289,7 @@ impl Editor {
     }
 
     pub(super) fn load_content(&mut self, section: Section, changed: bool, cx: &mut Context<Self>) {
+        self.cancel_upload_confirmation(cx);
         if section == Logs
             && !changed
             && let Some(log) = self.content.log.as_ref()
@@ -871,6 +878,7 @@ impl Editor {
         extend_selection: bool,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_upload_confirmation(cx);
         let c = &mut self.content;
         if shift && let Some(start) = c.anchor {
             c.selected = c
@@ -939,7 +947,7 @@ impl Editor {
                 let mods = event.modifiers();
                 e.select_file(index, mods.shift, mods.platform, cx);
             }))
-            .when(c.section.is_resource(), |row| {
+            .when(c.section.is_resource() || c.section == Screenshots, |row| {
                 let editor = cx.weak_entity();
                 let generation = c.generation;
                 row.accessibility_id(c.section.resource_accessibility_id(&format!("row/{index}")))
@@ -1368,6 +1376,7 @@ impl Editor {
                     .child(message),
             );
         }
+        panel = panel.children(self.upload_panel(section, cx));
         if let Some(d) = &c.draft
             && d.section == section
         {
@@ -1512,6 +1521,9 @@ impl Editor {
                         }
                     })),
                 )
+            })
+            .when(section == Screenshots, |r| {
+                r.child(self.upload_button(Screenshots, cx))
             })
             .when(!c.listing.items.is_empty() && section.is_resource(), |r| {
                 r.child(

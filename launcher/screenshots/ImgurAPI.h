@@ -51,5 +51,12 @@ struct AlbumResult {
 
 std::pair<Net::Request::Ptr, QString*> makeUpload(ScreenShot::Ptr shot);
 std::pair<Net::Request::Ptr, AlbumResult*> makeAlbum(const QList<ScreenShot::Ptr>& screenshots);
+std::pair<Net::Request::Ptr, QString*> makeUpload(ScreenShot::Ptr shot,
+                                                  const QUrl& base,
+                                                  const QString& clientId,
+                                                  const QByteArray& bytes);
+std::pair<Net::Request::Ptr, AlbumResult*> makeAlbum(const QList<ScreenShot::Ptr>& screenshots,
+                                                     const QUrl& base,
+                                                     const QString& clientId);
 
 }  // namespace ImgurAPI

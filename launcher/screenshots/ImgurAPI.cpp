@@ -58,19 +58,31 @@ namespace ImgurAPI {
 
 std::pair<Net::Request::Ptr, QString*> makeUpload(ScreenShot::Ptr shot)
 {
-    auto getPayload = [shot] -> std::expected<QHttpMultiPart*, QString> {
-        auto* file = new QFile(shot->m_file.absoluteFilePath());
-        if (!file->open(QFile::ReadOnly)) {
-            qWarning() << "Could not open file" << shot->m_file.absoluteFilePath() << "for reading:" << file->errorString();
-            file->deleteLater();
-            return std::unexpected(
-                QObject::tr("Could not open file %1 for reading: %2").arg(shot->m_file.absoluteFilePath(), file->errorString()));
-        }
+    return makeUpload(std::move(shot), QUrl(BuildConfig.IMGUR_BASE_URL), BuildConfig.IMGUR_CLIENT_ID, {});
+}
 
+std::pair<Net::Request::Ptr, QString*> makeUpload(ScreenShot::Ptr shot,
+                                                  const QUrl& base,
+                                                  const QString& clientId,
+                                                  const QByteArray& bytes)
+{
+    auto getPayload = [shot, bytes] -> std::expected<QHttpMultiPart*, QString> {
+        auto multipart = std::make_unique<QHttpMultiPart>(QHttpMultiPart::FormDataType);
         QHttpPart filePart;
-        filePart.setBodyDevice(file);
-        filePart.setHeader(QNetworkRequest::ContentTypeHeader, "image/png");
-        filePart.setHeader(QNetworkRequest::ContentDispositionHeader, R"(form-data; name="image"; filename=")" + file->fileName() + "\"");
+        if (bytes.isNull()) {
+            auto* file = new QFile(shot->m_file.absoluteFilePath(), multipart.get());
+            if (!file->open(QFile::ReadOnly))
+                return std::unexpected(QObject::tr("Could not open the selected screenshot for reading."));
+            filePart.setBodyDevice(file);
+        } else {
+            filePart.setBody(bytes);
+        }
+        const auto name = shot->m_file.fileName();
+        const auto jpeg = name.endsWith(".jpg", Qt::CaseInsensitive) || name.endsWith(".jpeg", Qt::CaseInsensitive);
+        filePart.setHeader(QNetworkRequest::ContentTypeHeader, jpeg ? "image/jpeg" : "image/png");
+        filePart.setHeader(QNetworkRequest::ContentDispositionHeader,
+                           jpeg ? R"(form-data; name="image"; filename="screenshot.jpg")"
+                                : R"(form-data; name="image"; filename="screenshot.png")");
 
         QHttpPart typePart;
         typePart.setHeader(QNetworkRequest::ContentDispositionHeader, "form-data; name=\"type\"");
@@ -78,24 +90,20 @@ std::pair<Net::Request::Ptr, QString*> makeUpload(ScreenShot::Ptr shot)
 
         QHttpPart namePart;
         namePart.setHeader(QNetworkRequest::ContentDispositionHeader, "form-data; name=\"title\"");
-        namePart.setBody(shot->m_file.baseName().toUtf8());
+        namePart.setBody(bytes.isNull() ? shot->m_file.baseName().toUtf8() : QByteArray("Minecraft screenshot"));
 
-        auto* multipart = new QHttpMultiPart(QHttpMultiPart::FormDataType);
-        file->setParent(multipart);
         multipart->append(filePart);
         multipart->append(typePart);
         multipart->append(namePart);
-        return multipart;
+        return multipart.release();
     };
     auto parseFunc = [shot](const QByteArray& response) -> Net::RPC::Sink<QString>::ParseResult {
         auto doc = Json::requireDocument(response);
         if (!doc) {
-            qDebug() << "imgur server did not reply with JSON" << doc.error();
             return std::unexpected("Invalid json reply");
         }
         auto object = doc->object();
         if (!object.value("success").toBool()) {
-            qDebug() << "Screenshot upload not successful:" << doc->toJson();
             return std::unexpected("Screenshot was not uploaded successfully");
         }
         const auto data = object.value("data").toObject();
@@ -106,23 +114,30 @@ std::pair<Net::Request::Ptr, QString*> makeUpload(ScreenShot::Ptr shot)
     };
 
     auto dl = Net::Request::makeCustomRequest(
-        { .method = Net::HttpMethod::Post, .url = QUrl(BuildConfig.IMGUR_BASE_URL + "image"), .data = getPayload });
+        { .method = Net::HttpMethod::Post, .url = base.resolved(QUrl("image")), .data = getPayload });
     auto sink = std::make_unique<Net::RPC::Sink<QString>>(std::move(parseFunc));
     auto* result = sink->result();
     dl->setSink(std::move(sink));
     dl->addHeaderProxy(std::make_unique<Net::RawHeaderProxy>(QList<Net::HeaderPair>{
-        { .headerName = "Authorization", .headerValue = QString("Client-ID %1").arg(BuildConfig.IMGUR_CLIENT_ID).toUtf8() },
+        { .headerName = "Authorization", .headerValue = QString("Client-ID %1").arg(clientId).toUtf8() },
         { .headerName = "Accept", .headerValue = "application/json" } }));
     return { dl, result };
 }
 
 std::pair<Net::Request::Ptr, AlbumResult*> makeAlbum(const QList<ScreenShot::Ptr>& screenshots)
 {
+    return makeAlbum(screenshots, QUrl(BuildConfig.IMGUR_BASE_URL), BuildConfig.IMGUR_CLIENT_ID);
+}
+
+std::pair<Net::Request::Ptr, AlbumResult*> makeAlbum(const QList<ScreenShot::Ptr>& screenshots,
+                                                     const QUrl& base,
+                                                     const QString& clientId)
+{
     // this payload needs to be generated after the screenshots are uploaded
     auto getPayload = [screenshots]() {
         QStringList hashes;
         for (const auto& shot : screenshots) {
-            hashes.append(shot->m_imgurDeleteHash);
+            hashes.append(QString::fromLatin1(QUrl::toPercentEncoding(shot->m_imgurDeleteHash)));
         }
         return "deletehashes=" + hashes.join("&deletehashes=").toUtf8() + "&title=Minecraft%20Screenshots&privacy=hidden";
     };
@@ -130,12 +145,10 @@ std::pair<Net::Request::Ptr, AlbumResult*> makeAlbum(const QList<ScreenShot::Ptr
     auto parseFunc = [](const QByteArray& response) -> Net::RPC::Sink<AlbumResult>::ParseResult {
         auto doc = Json::requireDocument(response);
         if (!doc) {
-            qDebug() << doc.error();
             return std::unexpected("Invalid json reply");
         }
         auto object = doc->object();
         if (!object.value("success").toBool()) {
-            qDebug() << doc->toJson();
             return std::unexpected("Failed to create album");
         }
         return AlbumResult{ .deleteHash = object.value("data").toObject().value("deletehash").toString(),
@@ -143,13 +156,13 @@ std::pair<Net::Request::Ptr, AlbumResult*> makeAlbum(const QList<ScreenShot::Ptr
     };
 
     auto dl = Net::Request::makeCustomRequest(
-        { .method = Net::HttpMethod::Post, .url = QUrl(BuildConfig.IMGUR_BASE_URL + "album"), .data = getPayload });
+        { .method = Net::HttpMethod::Post, .url = base.resolved(QUrl("album")), .data = getPayload });
     auto sink = std::make_unique<Net::RPC::Sink<AlbumResult>>(std::move(parseFunc));
     auto* result = sink->result();
     dl->setSink(std::move(sink));
     dl->addHeaderProxy(std::make_unique<Net::RawHeaderProxy>(QList<Net::HeaderPair>{
         { .headerName = "Content-Type", .headerValue = "application/x-www-form-urlencoded" },
-        { .headerName = "Authorization", .headerValue = QString("Client-ID %1").arg(BuildConfig.IMGUR_CLIENT_ID).toUtf8() },
+        { .headerName = "Authorization", .headerValue = QString("Client-ID %1").arg(clientId).toUtf8() },
         { .headerName = "Accept", .headerValue = "application/json" } }));
     return { dl, result };
 }

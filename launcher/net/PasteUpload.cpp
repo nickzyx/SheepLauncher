@@ -76,6 +76,15 @@ QString Type::endpointPath() const
     return g_PasteTypes.at(static_cast<std::size_t>(toInt())).endpointPath;
 }
 
+QUrl Type::endpoint(const QString& baseUrl) const
+{
+    if (value() == Invalid)
+        return {};
+    if (value() == PasteGG && baseUrl == defaultBase())
+        return QUrl("https://api.paste.gg/v1/pastes");
+    return QUrl(baseUrl + endpointPath());
+}
+
 std::pair<Net::Request::Ptr, QString*> Type::make(QString log, QString baseUrl) const
 {
     anonymizeLog(log);
@@ -84,13 +93,7 @@ std::pair<Net::Request::Ptr, QString*> Type::make(QString log, QString baseUrl) 
         baseUrl = defaultBase();
     }
 
-    QUrl url;
-    // HACK: Paste's docs say the standard API path is at /api/<version> but the official instance paste.gg doesn't follow that??
-    if (value() == PasteUpload::Type::PasteGG && baseUrl == defaultBase()) {
-        url = "https://api.paste.gg/v1/pastes";
-    } else {
-        url = baseUrl + endpointPath();
-    }
+    const auto url = endpoint(baseUrl);
 
     Net::Request::PostData postData;
     switch (value()) {
@@ -141,66 +144,47 @@ std::pair<Net::Request::Ptr, QString*> Type::make(QString log, QString baseUrl) 
             break;
     }
 
-    auto parseFunc = [baseUrl, url, this](const QByteArray& response) -> Net::RPC::Sink<QString>::ParseResult {
-        switch (value()) {
+    auto parseFunc = [baseUrl, type = value()](const QByteArray& response) -> Net::RPC::Sink<QString>::ParseResult {
+        switch (type) {
             case Type::NullPointer:
                 return QString::fromUtf8(response).trimmed();
             case Type::Hastebin: {
                 auto doc = Json::requireDocument(response);
-                if (!doc) {
-                    qDebug() << "hastebin server did not reply with JSON" << doc.error();
-                    return std::unexpected(
-                        QObject::tr("Failed to parse response from hastebin server: expected JSON but got an invalid response. Error: %1")
-                            .arg(doc.error()));
-                }
+                if (!doc)
+                    return std::unexpected(QObject::tr("The paste service returned invalid JSON."));
                 auto obj = doc->object();
                 if (obj.contains("key") && obj["key"].isString()) {
                     return baseUrl + "/" + obj["key"].toString();
                 }
-                qDebug() << "Log upload failed:" << doc->toJson();
-                return std::unexpected(QObject::tr("Error: %1 returned a malformed response body").arg(url.toString()));
+                return std::unexpected(QObject::tr("The paste service returned a malformed response."));
             }
             case Type::Mclogs: {
                 auto doc = Json::requireDocument(response);
-                if (!doc) {
-                    qDebug() << "mclogs server did not reply with JSON" << doc.error();
-                    return std::unexpected(
-                        QObject::tr("Failed to parse response from mclogs server: expected JSON but got an invalid response. Error: %1")
-                            .arg(doc.error()));
-                }
+                if (!doc)
+                    return std::unexpected(QObject::tr("The paste service returned invalid JSON."));
                 auto obj = doc->object();
                 if (obj.contains("success") && obj["success"].isBool()) {
                     bool success = obj["success"].toBool();
                     if (success) {
                         return obj["url"].toString();
                     }
-                    QString error = obj["error"].toString();
-                    return std::unexpected(QObject::tr("Error: %1 returned an error: %2").arg(url.toString(), error));
+                    return std::unexpected(QObject::tr("The paste service rejected the upload."));
                 }
-                qDebug() << "Log upload failed:" << doc->toJson();
-                return std::unexpected(QObject::tr("Error: %1 returned a malformed response body").arg(url.toString()));
+                return std::unexpected(QObject::tr("The paste service returned a malformed response."));
             }
             case Type::PasteGG: {
                 auto doc = Json::requireDocument(response);
-                if (!doc) {
-                    qDebug() << "pastegg server did not reply with JSON" << doc.error();
-                    return std::unexpected(
-                        QObject::tr("Failed to parse response from pasteGG server: expected JSON but got an invalid response. Error: %1")
-                            .arg(doc.error()));
-                }
+                if (!doc)
+                    return std::unexpected(QObject::tr("The paste service returned invalid JSON."));
                 auto obj = doc->object();
                 if (obj.contains("status") && obj["status"].isString()) {
                     QString status = obj["status"].toString();
                     if (status == "success") {
                         return baseUrl + "/p/anonymous/" + obj["result"].toObject()["id"].toString();
                     }
-                    QString error = obj["error"].toString();
-                    QString message = (obj.contains("message") && obj["message"].isString()) ? obj["message"].toString() : "none";
-                    return std::unexpected(
-                        QObject::tr("Error: %1 returned an error code: %2\nError message: %3").arg(url.toString(), error, message));
+                    return std::unexpected(QObject::tr("The paste service rejected the upload."));
                 }
-                qDebug() << "Log upload failed:" << doc->toJson();
-                return std::unexpected(QObject::tr("Error: %1 returned a malformed response body").arg(url.toString()));
+                return std::unexpected(QObject::tr("The paste service returned a malformed response."));
             }
             case Type::Invalid:
                 break;

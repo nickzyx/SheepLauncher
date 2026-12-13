@@ -250,6 +250,7 @@ class Server final : public QObject {
             return reply(shortcut, failure);
         } else if (method == "instances.settings" || method == "instances.settings.update" ||
                    method == "instances.content" || method == "instances.content.update" || method == "instances.servers.status" ||
+                   method == "instances.content.uploadOptions" || method == "instances.content.upload" ||
                    method == "instances.downloads" || method == "instances.downloads.update" ||
                    method == "instances.versions" || method == "instances.versions.update" ||
                    method == "instances.versions.catalog" || method == "instances.versions.openFolder" ||

@@ -71,6 +71,7 @@ struct Type : EnumWrapper<Type, TypeValue> {
 
     QString defaultBase() const;
     QString endpointPath() const;
+    QUrl endpoint(const QString& baseUrl) const;
     std::pair<Net::Request::Ptr, QString*> make(QString log, QString baseUrl) const;
 
     using enum TypeValue;

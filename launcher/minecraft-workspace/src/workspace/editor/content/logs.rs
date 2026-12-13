@@ -3,8 +3,9 @@ use std::time::Instant;
 
 pub(super) struct LogFile {
     pub(super) name: String,
-    text: String,
-    truncated: bool,
+    pub(super) text: String,
+    pub(super) truncated: bool,
+    pub(super) upload_revision: String,
     search: Entity<TextInput>,
     wrap: bool,
     colorize: bool,
@@ -40,6 +41,7 @@ impl Editor {
             && log.follow
             && log.updated.elapsed() >= Duration::from_secs(2)
             && !self.content.loading
+            && !self.content.saving
         {
             self.read_log_file(log.name.clone(), cx);
         }
@@ -81,11 +83,14 @@ impl Editor {
                                 follow: false,
                                 updated: Instant::now(),
                                 truncated: false,
+                                upload_revision: String::new(),
                                 scroll: Default::default(),
                             }
                         });
                         file.text = data["text"].as_str().unwrap_or_default().into();
                         file.truncated = data["truncated"] == true;
+                        file.upload_revision =
+                            data["uploadRevision"].as_str().unwrap_or_default().into();
                         file.updated = Instant::now();
                     }
                     Err(error) => {
@@ -232,7 +237,8 @@ impl Editor {
                                 cx.write_to_clipboard(ClipboardItem::new_string(log.text.clone()));
                             }
                         },
-                    ))),
+                    )))
+                    .child(self.upload_button(Logs, cx)),
             )
             .child(
                 div()

@@ -1438,7 +1438,8 @@ QJsonObject logs(const Folder& game, const QJsonObject& params, QString& error)
         }
         auto text = QString::fromUtf8(bytes);
         text.removeIf([](QChar c) { return c.category() == QChar::Other_Control && c != '\n' && c != '\r' && c != '\t'; });
-        return {{"text", text}, {"truncated", truncated}};
+        return {{"text", text}, {"truncated", truncated},
+                {"uploadRevision", QString::fromLatin1(QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex())}};
     }
     const auto ids = selectedIds(params, false);
     if (action != "trash" || !ids) {
@@ -1600,6 +1601,65 @@ QJsonObject servers(const Folder& game, const QJsonObject& params, QString& erro
 }
 
 }  // namespace
+
+QList<QPair<QString, QByteArray>> instanceUploadPayload(MinecraftInstance* instance,
+                                                         const QJsonObject& params,
+                                                         QString& error)
+{
+    const auto section = params.value("section").toString();
+    if (section == "logs") {
+        const auto id = params.value("id").toString();
+        const auto file = instanceContent(instance, {{"section", "logs"}, {"id", id}}, error);
+        if (!error.isEmpty())
+            return {};
+        if (file.value("uploadRevision").toString() != params.value("uploadRevision").toString()) {
+            error = tr("The archived log changed. Reload it before uploading.");
+            return {};
+        }
+        const auto text = file.value("text").toString();
+        if (text.isEmpty() || file.value("truncated").toBool()) {
+            error = tr("Choose a complete, readable log to upload.");
+            return {};
+        }
+        return {{QStringLiteral("log.txt"), text.toUtf8()}};
+    }
+    const auto ids = selectedIds(params);
+    if (section != "screenshots" || !ids || ids->size() > 16) {
+        error = tr("Select up to 16 screenshots to upload.");
+        return {};
+    }
+    const auto source = absolutePickerPath(QFileInfo(instance->instanceRoot()).absoluteFilePath());
+    const auto game = QFileInfo(instance->gameRoot()).fileName();
+    const auto folder = childFolder(openAbsolute(source, error), {game, "screenshots"}, false, error);
+    if (!error.isEmpty())
+        return {};
+    constexpr qsizetype maxImage = 8 * 1024 * 1024;
+    qsizetype remaining = 32 * 1024 * 1024;
+    QList<QPair<QString, QByteArray>> files;
+    for (const auto& id : *ids) {
+        if (!ScreenShot::acceptsFilename(id, true)) {
+            error = tr("Choose a PNG or JPEG screenshot.");
+            return {};
+        }
+        bool ok = false, truncated = false;
+        auto bytes = readBounded(openRegular(folder.fd(), id), false, qMin(maxImage, remaining), ok, truncated);
+        if (!ok || truncated || bytes.isEmpty()) {
+            error = tr("A selected screenshot could not be read or exceeds the upload size limit.");
+            return {};
+        }
+        remaining -= bytes.size();
+        QBuffer buffer(&bytes);
+        if (!buffer.open(QIODevice::ReadOnly))
+            return {};
+        QImageReader image(&buffer, id.endsWith(".png", Qt::CaseInsensitive) ? "png" : "jpeg");
+        if (!image.canRead() || !image.size().isValid()) {
+            error = tr("A selected screenshot is not a valid PNG or JPEG image.");
+            return {};
+        }
+        files.append({id, std::move(bytes)});
+    }
+    return files;
+}
 
 void pingInstanceServers(MinecraftInstance* instance,
                          QObject* owner,

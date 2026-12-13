@@ -22,6 +22,7 @@
 #include "InstanceDownloads.h"
 #include "InstanceIcons.h"
 #include "InstanceSettings.h"
+#include "InstanceUpload.h"
 #include "InstanceVersions.h"
 #include "PackCatalog.h"
 #include "InstanceImportTask.h"
@@ -698,6 +699,8 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
         return testInstanceJava(instance, params, this, std::move(reply));
     if (method == "instances.servers.status")
         return pingInstanceServers(instance, this, std::move(reply));
+    if (method == "instances.content.uploadOptions" || method == "instances.content.upload")
+        return instanceUpload(instance, params, method == "instances.content.upload", this, std::move(reply));
 
     const bool write = method.endsWith(".update");
     const bool settings = method.startsWith("instances.settings");
