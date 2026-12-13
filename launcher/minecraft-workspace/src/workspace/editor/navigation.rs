@@ -213,20 +213,26 @@ impl Editor {
                 .when(page == Page::MINECRAFT, |row| {
                     row.accessibility_id("editor-nav-Minecraft")
                 })
-                .when(matches!(page, Page::Version | Page::JAVA), |row| {
-                    let editor = cx.weak_entity();
-                    row.accessibility_id(format!("editor-nav-{label}"))
-                        .when(selected, |row| {
-                            row.aria_label(format!(
-                                "{}, {}",
-                                translate(label),
-                                translate("selected")
-                            ))
-                        })
-                        .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
-                            let _ = editor.update(cx, |editor, cx| select(editor, window, cx));
-                        })
-                })
+                .when(
+                    matches!(
+                        page,
+                        Page::Version | Page::JAVA | Page::Files(Section::Worlds)
+                    ),
+                    |row| {
+                        let editor = cx.weak_entity();
+                        row.accessibility_id(format!("editor-nav-{label}"))
+                            .when(selected, |row| {
+                                row.aria_label(format!(
+                                    "{}, {}",
+                                    translate(label),
+                                    translate("selected")
+                                ))
+                            })
+                            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                                let _ = editor.update(cx, |editor, cx| select(editor, window, cx));
+                            })
+                    },
+                )
                 .when(dirty, |r| {
                     r.child(
                         div()

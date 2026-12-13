@@ -1,4 +1,5 @@
 use super::super::QuickPlay;
+use super::super::view::disabled_control;
 use super::navigation::{card, muted};
 use super::*;
 use serde::Deserialize;
@@ -127,6 +128,7 @@ impl Content {
             TextInput::new("", "Filter items", cx)
                 .inline()
                 .accessible_label("Filter items")
+                .accessible_id("instance-content-filter")
         });
         cx.observe(&query, |e, _, cx| {
             e.content.selected.clear();
@@ -201,6 +203,20 @@ impl Content {
 }
 
 impl Editor {
+    fn can_refresh_worlds(&self) -> bool {
+        self.page == Page::Files(Worlds)
+            && self.available
+            && self.backend.is_some()
+            && !self.content.loading
+            && !self.content.saving
+    }
+
+    fn refresh_worlds(&mut self, cx: &mut Context<Self>) {
+        if self.can_refresh_worlds() {
+            self.load_content(Worlds, false, cx);
+        }
+    }
+
     pub(super) fn load_content(&mut self, section: Section, changed: bool, cx: &mut Context<Self>) {
         if section == Logs
             && !changed
@@ -1066,8 +1082,15 @@ impl Editor {
         if let Some(message) = &c.notice {
             panel = panel.child(
                 div()
+                    .id("instance-content-error")
                     .text_color(color("window.danger"))
-                    .child(message.clone()),
+                    .child(message.clone())
+                    .when(section == Worlds, |notice| {
+                        notice
+                            .accessibility_id("instance-worlds-error")
+                            .role(Role::Alert)
+                            .aria_label(message.clone())
+                    }),
             );
         }
         if let Some(d) = &c.draft
@@ -1123,6 +1146,34 @@ impl Editor {
                     .child(glyph("search", color("controls.searchIcon").into()).size(px(14.)))
                     .child(c.query.clone()),
             )
+            .when(section == Worlds, |r| {
+                let enabled = self.can_refresh_worlds();
+                let editor = cx.weak_entity();
+                r.child(
+                    button("worlds-refresh", "Refresh", enabled)
+                        .accessibility_id("instance-worlds-refresh")
+                        .when(!enabled, disabled_control)
+                        .when(enabled, |b| {
+                            b.on_click(cx.listener(|e, _, _, cx| e.refresh_worlds(cx)))
+                                .on_key_down(cx.listener(
+                                    |e, event: &gpui::KeyDownEvent, window, cx| {
+                                        if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                                            && !event.keystroke.modifiers.modified()
+                                        {
+                                            if !event.is_held {
+                                                e.refresh_worlds(cx);
+                                            }
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                        }
+                                    },
+                                ))
+                                .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                                    let _ = editor.update(cx, Editor::refresh_worlds);
+                                })
+                        }),
+                )
+            })
             .when(section != Servers, |r| {
                 r.child(
                     button(
@@ -1234,7 +1285,15 @@ impl Editor {
                 .justify_center()
                 .gap_3()
                 .child(glyph(section.info().1, color("window.mutedText").into()).size(px(29.)))
-                .child(muted(text))
+                .child(muted(text.clone()).id("instance-content-status").when(
+                    section == Worlds,
+                    |status| {
+                        status
+                            .accessibility_id("instance-worlds-status")
+                            .role(Role::Status)
+                            .aria_label(text)
+                    },
+                ))
         } else {
             let rows = uniform_list(
                 "instance-files",
