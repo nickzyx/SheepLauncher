@@ -826,6 +826,7 @@ impl Editor {
         let (id, accessible_label) = match key {
             "OverrideMemory" => (Some("instance-memory-override"), label),
             "LowMemWarning" => (Some("instance-memory-low-warning"), label),
+            "LaunchMaximized" => (Some("instance-window-maximized"), label),
             "OverrideWindow" => (
                 Some("instance-window-override"),
                 "Override launcher game window settings",
@@ -1357,8 +1358,26 @@ impl Editor {
                         "CustomSDLPath" => s.enabled("UseNativeSDL"),
                         _ => true,
                     };
-                    (visible && s.draft.contains_key(key))
-                        .then(|| card_row(true).child(self.setting_field(key, label, cx)))
+                    let show_maximized_warning = key == "LaunchMaximized"
+                        && s.enabled("LaunchMaximized")
+                        && s.data.capabilities["legacyWindowMaximize"] != true;
+                    (visible && s.draft.contains_key(key)).then(|| {
+                        card_row(true)
+                            .child(self.setting_field(key, label, cx))
+                            .when(show_maximized_warning, |row| {
+                                let warning = translate("This Minecraft version approximates maximized mode using the available screen size.");
+                                row.child(
+                                    muted(warning.clone())
+                                        .id("instance-window-maximized-warning")
+                                        .accessibility_id("instance-window-maximized-warning")
+                                        .role(Role::Status)
+                                        .aria_label(warning)
+                                        .a11y_synthetic_children(|tree| {
+                                            tree.parent_node().set_live(accesskit::Live::Polite);
+                                        }),
+                                )
+                            })
+                    })
                 }))
                 .when(g.key == "OverrideMemory", |card| {
                     card.when_some(s.memory_notice(cx), |card, notice| {

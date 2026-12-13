@@ -306,7 +306,7 @@ uint32_t mw_overview_window_id(void) {
     return (uint32_t)MAX(0, overviewWindow().windowNumber);
 }
 
-bool mw_fit_overview_content(double *width, double *height) {
+bool mw_fit_overview_content(double *width, double *height, bool maximized) {
     NSWindow *window = overviewWindow();
     NSScreen *screen = window.screen;
     if (!screen || window.zoomed || window.miniaturized || (window.styleMask & NSWindowStyleMaskFullScreen)) {
@@ -316,8 +316,9 @@ bool mw_fit_overview_content(double *width, double *height) {
     NSRect visible = screen.visibleFrame;
     NSSize maxSize = [window contentRectForFrameRect:visible].size;
     NSSize minSize = window.contentMinSize;
-    NSSize content = NSMakeSize(MIN(MAX(*width, minSize.width), maxSize.width),
-                                MIN(MAX(*height, minSize.height), maxSize.height));
+    NSSize content = maximized ? maxSize :
+        NSMakeSize(MIN(MAX(*width, minSize.width), maxSize.width),
+                   MIN(MAX(*height, minSize.height), maxSize.height));
     NSRect current = window.frame;
     NSRect frame = [window frameRectForContentRect:(NSRect){NSZeroPoint, content}];
     frame.origin.x = MIN(MAX(NSMinX(current), NSMinX(visible)), NSMaxX(visible) - NSWidth(frame));

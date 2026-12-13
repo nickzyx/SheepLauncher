@@ -246,8 +246,9 @@ QJsonArray Library::instances() const
         // Reading the stored version loads the local component index without resolving downloads.
         const auto version = profile->storedComponentVersion("net.minecraft");
         const auto pinnedAccount = instanceAccountId(*instance);
+        const bool launchMaximized = settings->get("LaunchMaximized").toBool();
         QJsonValue windowSize(QJsonValue::Null);
-        if (settings->get("OverrideWindow").toBool() && !settings->get("LaunchMaximized").toBool()) {
+        if (settings->get("OverrideWindow").toBool() && !launchMaximized) {
             const int width = settings->get("MinecraftWinWidth").toInt();
             const int height = settings->get("MinecraftWinHeight").toInt();
             if (width > 0 && height > 0)
@@ -275,7 +276,7 @@ QJsonArray Library::instances() const
             { "playtimeSeconds", qMax<qint64>(0, instance->totalTimePlayed()) },
             { "lastPlaytimeSeconds", qMax<qint64>(0, instance->lastTimePlayed()) },
             { "maxMiB", memoryValue("MaxMemAlloc") }, { "minMiB", memoryValue("MinMemAlloc") },
-            { "windowSize", windowSize },
+            { "windowSize", windowSize }, { "launchMaximized", launchMaximized },
             { "overrideConsole", settings->get("OverrideConsole").toBool() },
             { "showConsole", settings->get("ShowConsole").toBool() },
             { "showConsoleOnError", settings->get("ShowConsoleOnError").toBool() },

@@ -47,7 +47,7 @@ unsafe extern "C" {
     fn mw_system_accent() -> u32;
     fn mw_system_light() -> bool;
     fn mw_overview_window_id() -> u32;
-    fn mw_fit_overview_content(width: *mut f64, height: *mut f64) -> bool;
+    fn mw_fit_overview_content(width: *mut f64, height: *mut f64, maximized: bool) -> bool;
     fn mw_frontmost_pid() -> libc::pid_t;
     fn mw_yield_to_game(pid: libc::pid_t);
     fn mw_fullscreen_chrome(tab_height: f64, hover: *mut bool, inset: *mut f64) -> bool;
@@ -282,9 +282,10 @@ pub fn overview_window_id() -> u32 {
     unsafe { mw_overview_window_id() }
 }
 
-pub fn fit_overview_content([width, height]: [f32; 2]) -> Option<Size<Pixels>> {
+pub fn fit_overview_content(preferred: Option<[f32; 2]>) -> Option<Size<Pixels>> {
+    let [width, height] = preferred.unwrap_or_default();
     let (mut width, mut height) = (f64::from(width), f64::from(height));
-    unsafe { mw_fit_overview_content(&mut width, &mut height) }
+    unsafe { mw_fit_overview_content(&mut width, &mut height, preferred.is_none()) }
         .then_some(size(px(width as f32), px(height as f32)))
 }
 

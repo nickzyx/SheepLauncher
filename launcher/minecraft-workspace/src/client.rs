@@ -23,6 +23,7 @@ pub struct Instance {
     pub game_root: PathBuf,
     pub instance_account_id: Option<String>,
     pub window_size: Option<[u32; 2]>,
+    pub launch_maximized: bool,
     pub locked: bool,
     pub max_mib: Option<u64>,
     pub min_mib: Option<u64>,

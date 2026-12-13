@@ -936,9 +936,15 @@ impl Workspace {
             && self.sessions.is_empty()
             && self.tabs.iter().count() == 1
             && self.tabs.tab_members(self.tabs.selected()).len() == 1
-            && let Some(preferred) = instance.window_size
         {
-            macos::fit_overview_content(self.preferred_viewport_size(preferred)).unwrap_or(viewport)
+            if instance.launch_maximized {
+                macos::fit_overview_content(None).unwrap_or(viewport)
+            } else if let Some(preferred) = instance.window_size {
+                macos::fit_overview_content(Some(self.preferred_viewport_size(preferred)))
+                    .unwrap_or(viewport)
+            } else {
+                viewport
+            }
         } else {
             viewport
         };

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "InstanceSettings.h"
+#include "InstanceVersions.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -445,6 +446,8 @@ QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& par
         {"systemMemoryMiB", double(HardwareInfo::totalRamMiB())},
         {"capabilities", QJsonObject{
             {"paneWindowManaged", true},
+            {"legacyWindowMaximize", instance->isLegacy() || instanceHasTrait(instance, "legacyLaunch") ||
+                                        instanceHasTrait(instance, "alphaLaunch")},
             {"accountSelection", true},
             {"performance", performance},
             {"gameMode", bool(capabilities & Application::SupportsGameMode)},
