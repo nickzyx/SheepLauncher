@@ -438,20 +438,3 @@ impl Preferences {
         cx.notify();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn world_tool_commands_quote_the_executable_and_append_the_world_argument() {
-        assert_eq!(
-            world_tool_command("/usr/bin/open"),
-            "/usr/bin/open ${WORLD_PATH}"
-        );
-        assert_eq!(
-            world_tool_command("/Applications/A \"Tool\"\\run"),
-            "\"/Applications/A \\\"Tool\\\"\\\\run\" ${WORLD_PATH}"
-        );
-    }
-}

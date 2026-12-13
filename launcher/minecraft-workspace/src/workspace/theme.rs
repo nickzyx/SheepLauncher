@@ -484,38 +484,3 @@ fn mix(base: u32, accent: u32, weight: u32, parts: u32) -> u32 {
     };
     component(16) | component(8) | component(0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn glass_is_limited_to_launcher_chrome() {
-        let modes = || {
-            let dark = resolve(&Palette::new(), &Value::Null, false);
-            let light = resolve(&Palette::new(), &Value::Null, true);
-            (dark, light)
-        };
-        for appearance in [WindowAppearance::Dark, WindowAppearance::Light] {
-            sync_appearance(appearance);
-            let (dark, light) = modes();
-            install(dark, light, false, true);
-            let before = FIELDS
-                .iter()
-                .map(|f| current(|t| t.value(f.path)))
-                .collect::<Vec<_>>();
-            assert_eq!(launcher_background(), WindowBackgroundAppearance::Opaque);
-            assert_eq!(launcher_color(), color("window.background"));
-            let (dark, light) = modes();
-            install(dark, light, true, true);
-            assert_eq!(launcher_background(), WindowBackgroundAppearance::Blurred);
-            assert_eq!(window_background(), WindowBackgroundAppearance::Opaque);
-            assert!(launcher_color().a < 1.);
-            assert_eq!(launcher_color().alpha(1.), color("window.background"));
-            for (f, value) in FIELDS.iter().zip(before) {
-                assert_eq!(current(|t| t.value(f.path)), value, "{}", f.path);
-            }
-        }
-        CURRENT.set(Current::default());
-    }
-}

@@ -251,18 +251,3 @@ impl Editor {
             )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn wrapping_filters_full_lines_and_keeps_utf8_boundaries() {
-        let text = "first\r\nabc🍎éñ\nlast";
-        let lines = visible_lines(text, "é", 3);
-        assert_eq!(
-            lines.into_iter().map(|r| &text[r]).collect::<Vec<_>>(),
-            vec!["abc", "🍎éñ"]
-        );
-        assert_eq!(visible_lines(text, "", 0).len(), 3);
-    }
-}

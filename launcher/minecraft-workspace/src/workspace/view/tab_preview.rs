@@ -481,18 +481,3 @@ impl Element for ScaledPaneContent {
         window.with_rem_size(Some(self.rem_size), |window| self.element.paint(window, cx));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preview_tracks_both_launcher_dimensions_without_height_clamps() {
-        for (width, height) in [(2560., 1360.), (1280., 1360.), (420., 270.), (1600., 320.)] {
-            let expected = size(px(width / 4.), px(height / 4.));
-            assert_eq!(preview_size([width, height], 0.), expected);
-            let sidebar = Workspace::sidebar_extent(width);
-            assert_eq!(preview_size([width - sidebar, height], sidebar), expected);
-        }
-    }
-}

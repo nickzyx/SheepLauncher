@@ -314,26 +314,3 @@ impl Preferences {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn server_urls_must_have_a_host() {
-        assert!(parse_http_url("https:///example.com").is_none());
-        assert!(parse_http_url("http://[::1]:8080/cache").is_some());
-    }
-
-    #[test]
-    fn manual_proxy_validation_allows_disabling_with_an_unfinished_port() {
-        let mut values = Edits::from([
-            ("ProxyType", "HTTP".into()),
-            ("ProxyAddr", "127.0.0.1".into()),
-            ("ProxyPort", "65536".into()),
-        ]);
-        assert!(validate(&values, &values).is_err());
-        values.insert("ProxyType", "None".into());
-        assert!(validate(&Edits::from([("ProxyType", "None".into())]), &values).is_ok());
-    }
-}

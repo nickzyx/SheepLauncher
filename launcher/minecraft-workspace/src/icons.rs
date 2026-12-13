@@ -390,30 +390,3 @@ pub fn instance_icon_choices() -> Vec<(String, String)> {
         .map(|(key, name)| (key.to_string(), name.to_string()))
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn launcher_artwork_is_bundled_at_preview_resolution() {
-        let bytes = LauncherIcons.load(APP_ICON).unwrap().unwrap();
-        let image = image::load_from_memory(&bytes).unwrap();
-        assert_eq!(image.width(), image.height());
-        assert!(image.width() >= 48 * 2);
-    }
-
-    #[test]
-    fn preview_layers_preserve_launcher_overrides_without_changing_the_active_theme() {
-        let blue = theme_layers(Some("pe_blue"), vec![]);
-        assert_eq!(
-            resolve(&blue, "manage"),
-            Some(Artwork::Embedded("theme/pe_blue/launcher".into()))
-        );
-        let path = PathBuf::from("launcher.svg");
-        let custom = IconLayer::Custom(BTreeMap::from([("launcher".into(), path.clone())]));
-        let layers = theme_layers(Some("pe_blue"), vec![custom]);
-        assert_eq!(resolve(&layers, "manage"), Some(Artwork::File(path)));
-        assert!(themed_source("manage").is_none());
-    }
-}

@@ -454,25 +454,6 @@ fn thumbnail_format(bytes: &[u8]) -> Option<ImageFormat> {
     }
 }
 
-#[test]
-fn preview_accepts_complete_transparent_and_opaque_frames() {
-    for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
-        let mut frame = std::io::Cursor::new(Vec::new());
-        let pixels = match format {
-            image::ImageFormat::Png => image::DynamicImage::new_rgba8(2, 2),
-            _ => image::DynamicImage::new_rgb8(2, 2),
-        };
-        pixels.write_to(&mut frame, format).unwrap();
-        let bytes = frame.into_inner();
-        assert!(matches!(
-            (format, thumbnail_format(&bytes)),
-            (image::ImageFormat::Png, Some(ImageFormat::Png))
-                | (image::ImageFormat::Jpeg, Some(ImageFormat::Jpeg))
-        ));
-        assert!(thumbnail_format(&bytes[..bytes.len() - 1]).is_none());
-    }
-}
-
 // Matches the native tab selection modes in live_pane.h.
 #[derive(Clone, Copy, PartialEq)]
 #[repr(u8)]

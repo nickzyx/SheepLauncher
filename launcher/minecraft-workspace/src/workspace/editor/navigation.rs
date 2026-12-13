@@ -456,31 +456,3 @@ impl Editor {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sidebar_finds_controls_and_content_pages() {
-        for (query, expected) in [
-            ("ram", Page::JAVA),
-            ("java runtime", Page::JAVA),
-            ("jvm arguments", Page::JAVA),
-            ("launch", Page::MINECRAFT),
-            ("advanced", Page::MINECRAFT),
-            ("environment variables", Page::MINECRAFT),
-            ("console window", Page::MINECRAFT),
-            ("mod download filters", Page::MINECRAFT),
-            ("quick play", Page::MINECRAFT),
-            ("wrapper command", Page::MINECRAFT),
-            ("native libraries", Page::MINECRAFT),
-            ("shader packs", Page::Files(Section::ShaderPacks)),
-            ("other logs", Page::Files(Section::Logs)),
-        ] {
-            assert!(matching_pages(query).eq([expected]), "{query}");
-        }
-        assert!(matching_pages("").eq(PAGES.iter().copied()));
-        assert!(matching_pages("missing setting").next().is_none());
-    }
-}

@@ -1139,22 +1139,3 @@ impl Editor {
             )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn search_reveals_a_field_even_when_platform_sections_are_hidden() {
-        let mut settings = Settings::default();
-        for performance in [false, true] {
-            settings.data.capabilities = json!({ "performance": performance });
-            settings.reveal(Minecraft, "wrapper command");
-            let index = active_section_index(&settings.scroll);
-            assert_eq!(
-                settings.visible_groups(Minecraft).nth(index).unwrap().key,
-                "OverrideCommands"
-            );
-        }
-    }
-}

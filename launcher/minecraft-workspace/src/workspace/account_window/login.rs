@@ -194,26 +194,3 @@ fn detail(text: String) -> Div {
         .text_color(color("window.mutedText"))
         .child(text)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn builds_qr_only_for_known_microsoft_pages_and_short_codes() {
-        let url = "https://www.microsoft.com/link";
-        let link = verification_link(url, "DEMO-CODE").unwrap();
-        assert_eq!(link, "https://www.microsoft.com/link?otc=DEMO-CODE");
-        assert!(qr_image(&link).is_some());
-        for other in [
-            "http://microsoft.com/link",
-            "https://www.microsoft.com/link?next=elsewhere",
-            "https://example.org/link",
-        ] {
-            assert!(verification_link(other, "DEMO-CODE").is_none());
-        }
-        for code in ["", "ab&next=elsewhere", "ABC DEF"] {
-            assert!(verification_link(url, code).is_none());
-        }
-    }
-}

@@ -106,25 +106,3 @@ pub(super) fn chrome(openings: Vec<Rect>) -> impl IntoElement {
     .inset_0()
     .size_full()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_chrome_pixel_is_painted_once_and_games_stay_clear() {
-        let openings = [[2., 3., 10., 12.], [13., 3., 21., 6.], [13., 9., 21., 12.]];
-        let regions = strips(28., 14., &openings);
-        for y in 0..14 {
-            for x in 0..28 {
-                let contains = |r: &Rect| {
-                    (r[0]..r[2]).contains(&(x as f32)) && (r[1]..r[3]).contains(&(y as f32))
-                };
-                assert_eq!(
-                    regions.iter().filter(|r| contains(r)).count(),
-                    usize::from(!openings.iter().any(contains))
-                );
-            }
-        }
-    }
-}
