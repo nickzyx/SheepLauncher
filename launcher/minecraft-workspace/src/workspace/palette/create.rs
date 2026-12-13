@@ -506,6 +506,7 @@ impl Workspace {
                     .children(rows)
                     .child(self.creation_icon_control(creation, cx))
                     .child(self.creation_template_control(creation, cx))
+                    .child(self.creation_root_control(creation, cx))
                     .when(creation.editing_group, |body| {
                         body.child(creation.new_group.clone())
                     })

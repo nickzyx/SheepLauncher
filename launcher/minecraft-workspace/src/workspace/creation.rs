@@ -78,9 +78,24 @@ pub(super) enum Template {
     Ready(bool),
 }
 
+#[derive(Deserialize)]
+pub(super) struct CreationRoot {
+    pub path: String,
+    pub primary: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreationRoots {
+    roots: Vec<CreationRoot>,
+    last_used: String,
+}
+
 pub(super) struct Creation {
     pub template: Template,
     template_id: String,
+    pub roots: Option<Vec<CreationRoot>>,
+    pub selected_root: usize,
     pub source: &'static str,
     pub icon: Option<String>,
     pub icon_picker: Option<CreationIconPicker>,
@@ -115,6 +130,8 @@ impl Creation {
             source: "custom",
             template: Template::Loading,
             template_id: String::new(),
+            roots: None,
+            selected_root: 0,
             icon: None,
             icon_picker: None,
             loaders: Vec::new(),
@@ -163,6 +180,7 @@ impl Creation {
 
     pub fn ready(&self, version: Option<&str>, cx: &Context<Workspace>) -> bool {
         if matches!(self.template, Template::Loading)
+            || self.roots.as_ref().is_none_or(Vec::is_empty)
             || self.fetching
             || self.source == "curseforge"
             || self.icon_picker.is_some()
@@ -338,6 +356,51 @@ impl Workspace {
         .detach();
     }
 
+    pub(super) fn load_creation_roots(&self, cx: &mut Context<Self>) {
+        let (Some(backend), Some(Dialog::Add { name, .. })) =
+            (self.sheep_backend().cloned(), &self.dialog)
+        else {
+            return;
+        };
+        let name = name.clone();
+        cx.spawn(async move |workspace, cx| {
+            let result = backend
+                .request("instances.creationRoots", json!({}))
+                .await
+                .ok()
+                .and_then(|data| serde_json::from_value::<CreationRoots>(data).ok());
+            let _ = workspace.update(cx, |workspace, cx| {
+                let Some(Dialog::Add {
+                    name: active_name,
+                    creation,
+                    ..
+                }) = &mut workspace.dialog
+                else {
+                    return;
+                };
+                if *active_name != name {
+                    return;
+                }
+                let (roots, selected) = result.map_or_else(
+                    || (Vec::new(), 0),
+                    |options| {
+                        let selected = options
+                            .roots
+                            .iter()
+                            .position(|root| root.path == options.last_used)
+                            .or_else(|| options.roots.iter().position(|root| root.primary))
+                            .unwrap_or(0);
+                        (options.roots, selected)
+                    },
+                );
+                creation.roots = Some(roots);
+                creation.selected_root = selected;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn submit_creation(&mut self, cx: &mut Context<Self>) {
         let Some(Dialog::Add {
             name,
@@ -366,8 +429,20 @@ impl Workspace {
             }
         };
         let use_template = matches!(creation.template, Template::Ready(true));
-        let mut params =
-            json!({"name":name,"group":group.unwrap_or_default(),"useTemplate":use_template,"templateId":creation.template_id});
+        let Some(root) = creation
+            .roots
+            .as_ref()
+            .and_then(|roots| roots.get(creation.selected_root))
+        else {
+            return;
+        };
+        let mut params = json!({
+            "name": name,
+            "group": group.unwrap_or_default(),
+            "useTemplate": use_template,
+            "templateId": creation.template_id,
+            "creationRoot": root.path,
+        });
         if let Some(icon) = &creation.icon {
             params["icon"] = json!(icon);
         }

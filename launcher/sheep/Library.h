@@ -28,6 +28,7 @@ class Library : public QObject {
     void editor(const QString& method, const QJsonObject& params, Reply reply);
     std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error) const;
     void packs(const QJsonObject& params, Reply reply);
+    QJsonObject creationRoots() const;
     void create(const QJsonObject& params, bool importPack, Reply reply);
     QString templateRevision() const;
     void managedPack(const QString& method, const QJsonObject& params, Reply reply);
@@ -42,8 +43,10 @@ class Library : public QObject {
     void nextVersionDownloadStep(const QString& id);
     void finishVersionDownload(const QString& id, const QString& error = {});
     QHash<QString, std::shared_ptr<VersionDownload>> versionDownloads;
-    void createPack(const QJsonObject& params, const QString& name, const QString& group, const QString& icon, const QString& templateId, Reply reply);
-    void stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon = "default");
+    void createPack(const QJsonObject& params, const QString& name, const QString& group,
+                    const QString& icon, const QString& templateId, const QString& root, Reply reply);
+    void stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon = "default",
+               const QString& creationRoot = {});
     bool creating = false;
     int pendingEdits = 0;
 };

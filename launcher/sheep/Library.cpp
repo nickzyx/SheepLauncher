@@ -1337,12 +1337,35 @@ static bool safeTemplateTree(const QString& path, bool destination)
     return true;
 }
 
-void Library::createPack(const QJsonObject& params, const QString& name, const QString& group, const QString& icon, const QString& templateId, Reply reply)
+static bool usableCreationRoot(const QString& path)
+{
+    const auto data = QDir::current().canonicalPath();
+    const QFileInfo root(path);
+    const QFileInfo staging(FS::PathCombine(path, ".tmp"));
+    return !data.isEmpty() && path.startsWith(data + '/') && root.isDir() && root.isWritable() &&
+           root.canonicalFilePath() == path && !staging.isSymLink() &&
+           (!staging.exists() || (staging.isDir() && staging.isWritable()));
+}
+
+QJsonObject Library::creationRoots() const
+{
+    QJsonArray roots;
+    const auto* list = APPLICATION->instances();
+    for (const auto& root : list->instanceDirs()) {
+        if (usableCreationRoot(root))
+            roots.append(QJsonObject{{ "path", root }, { "primary", root == list->primaryDir() }});
+    }
+    return {{ "roots", roots },
+            { "lastUsed", APPLICATION->settings()->get("LastUsedInstDirForNewInstance").toString() }};
+}
+
+void Library::createPack(const QJsonObject& params, const QString& name, const QString& group,
+                         const QString& icon, const QString& templateId, const QString& root, Reply reply)
 {
     if (!validLabel(params.value("projectId")) || !validLabel(params.value("versionId")))
         return reply({}, tr("Choose a modpack and a version."));
     creating = true;
-    requestPack(params, this, [this, name, group, icon, templateId, reply](QJsonObject, InstanceTask* task, QString error) {
+    requestPack(params, this, [this, name, group, icon, templateId, root, reply](QJsonObject, InstanceTask* task, QString error) {
         if (!task || !error.isEmpty()) {
             creating = false;
             if (task)
@@ -1356,7 +1379,7 @@ void Library::createPack(const QJsonObject& params, const QString& name, const Q
         }
         task->setCopyTemplateDir(!templateId.isEmpty());
         task->setProperty("templateId", templateId);
-        stage(task, name, group, reply, icon);
+        stage(task, name, group, reply, icon, root);
     });
 }
 
@@ -1375,6 +1398,12 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
     if (!requestedIcon.isUndefined() && (!requestedIcon.isString() || !isCreationIcon(icon)))
         return reply({}, tr("Choose a built-in or installed custom instance icon."));
 
+    const auto rootOption = params.value("creationRoot");
+    const auto root = rootOption.toString();
+    if (!rootOption.isUndefined() && (!rootOption.isString() ||
+        !APPLICATION->instances()->instanceDirs().contains(root) || !usableCreationRoot(root)))
+        return reply({}, tr("The selected instance folder is no longer available."));
+
     const auto templateOption = params.value("useTemplate");
     if (!templateOption.isUndefined() && !templateOption.isBool())
         return reply({}, tr("Choose whether to use the instance template."));
@@ -1386,7 +1415,7 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
     if (params.contains("provider")) {
         if (importPack || params.contains("version") || params.contains("loader") || params.contains("loaderVersion"))
             return reply({}, tr("Choose either a modpack or a custom instance."));
-        return createPack(params, name, group, icon, templateId, std::move(reply));
+        return createPack(params, name, group, icon, templateId, root, std::move(reply));
     }
     if (importPack) {
         const QFileInfo archive(params.value("path").toString());
@@ -1396,7 +1425,7 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
         auto* task = new InstanceImportTask(QUrl::fromLocalFile(archive.absoluteFilePath()), false);
         task->setCopyTemplateDir(!templateId.isEmpty());
         task->setProperty("templateId", templateId);
-        stage(task, name, group, std::move(reply), icon);
+        stage(task, name, group, std::move(reply), icon, root);
         return;
     }
 
@@ -1404,7 +1433,7 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
     if (version.isEmpty())
         return reply({}, tr("Choose a Minecraft version."));
     creating = true;
-    catalog.versions([this, version, name, group, icon, params, templateId, reply](QJsonObject, QString error) {
+    catalog.versions([this, version, name, group, icon, params, templateId, root, reply](QJsonObject, QString error) {
         const auto list = APPLICATION->metadataIndex()->get("net.minecraft");
         if (!error.isEmpty() || !list->hasVersion(version)) {
             creating = false;
@@ -1428,12 +1457,22 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
         }
         task->setCopyTemplateDir(!templateId.isEmpty());
         task->setProperty("templateId", templateId);
-        stage(task, name, group, reply, icon);
+        stage(task, name, group, reply, icon, root);
     });
 }
 
-void Library::stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon)
+void Library::stage(InstanceTask* task, const QString& name, const QString& group, Reply reply,
+                    const QString& icon, const QString& creationRoot)
 {
+    auto* list = APPLICATION->instances();
+    if (!creationRoot.isEmpty()) {
+        if (!list->instanceDirs().contains(creationRoot) || !usableCreationRoot(creationRoot)) {
+            creating = false;
+            task->deleteLater();
+            return reply({}, tr("The selected instance folder is no longer available."));
+        }
+        task->setTargetDir(creationRoot);
+    }
     const auto templateId = task->property("templateId").toString();
     if (task->shouldCopyTemplateDir() && (templateId.isEmpty() || templateId != templateRevision())) {
         creating = false;
@@ -1450,14 +1489,13 @@ void Library::stage(InstanceTask* task, const QString& name, const QString& grou
     }
     task->setName(name);
     task->setIcon(icon);
-    auto* list = APPLICATION->instances();
     auto* staging = list->wrapInstanceTask(task);
     staging->setParent(this);
     // Prism generates a unique directory ID at commit, including for identical names.
     connect(list, &InstanceList::instanceSelectRequest, staging, [staging](const QString& id) {
         staging->setProperty("createdId", id);
     });
-    connect(staging, &Task::finished, this, [this, staging, group, reply] {
+    connect(staging, &Task::finished, this, [this, staging, group, creationRoot, reply] {
         creating = false;
         staging->deleteLater();
         const auto id = staging->property("createdId").toString();
@@ -1469,6 +1507,8 @@ void Library::stage(InstanceTask* task, const QString& name, const QString& grou
         // Assign the group after that reload, once the new ID is registered.
         if (!group.isEmpty())
             APPLICATION->instances()->setInstanceGroup(id, group);
+        if (!creationRoot.isEmpty())
+            APPLICATION->settings()->set("LastUsedInstDirForNewInstance", creationRoot);
         QJsonObject result{ { "id", id } };
         if (!staging->warnings().isEmpty())
             result.insert("warning", staging->warnings().join('\n'));

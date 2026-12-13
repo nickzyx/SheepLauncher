@@ -40,6 +40,69 @@ impl Workspace {
         })
     }
 
+    pub(in crate::workspace) fn creation_root_control(
+        &self,
+        state: &Creation,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let id = "creation-root";
+        let title = super::super::preferences::translate("Instance folder");
+        let group = div()
+            .id(id)
+            .accessibility_id(id)
+            .role(Role::RadioGroup)
+            .aria_label(title.clone())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(title);
+        let Some(roots) = state.roots.as_ref().filter(|roots| !roots.is_empty()) else {
+            let message = super::super::preferences::translate(if state.roots.is_some() {
+                "No configured instance folder is available."
+            } else {
+                "Loading instance folders…"
+            });
+            return group.child(
+                div()
+                    .id("creation-root-status")
+                    .accessibility_id("creation-root-status")
+                    .role(Role::Status)
+                    .aria_label(message.clone())
+                    .child(message),
+            );
+        };
+        group.children(roots.iter().enumerate().map(|(index, root)| {
+            let selected = index == state.selected_root;
+            let id = format!("creation-root/{index}");
+            let label = if root.primary {
+                format!(
+                    "{} ({})",
+                    super::super::preferences::translate("Default"),
+                    root.path
+                )
+            } else {
+                root.path.clone()
+            };
+            let row = pick(id.clone(), label, selected)
+                .accessibility_id(id)
+                .role(Role::RadioButton)
+                .aria_toggled(if selected {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                });
+            if self.busy {
+                return disabled_control(row);
+            }
+            workspace_button_action(row, cx, move |workspace, _, cx| {
+                if let Some(Dialog::Add { creation, .. }) = &mut workspace.dialog {
+                    creation.selected_root = index;
+                    cx.notify();
+                }
+            })
+        }))
+    }
+
     pub(in crate::workspace) fn creation_body(&self, cx: &Context<Self>) -> Div {
         let Some(Dialog::Add {
             name,
@@ -121,6 +184,7 @@ impl Workspace {
             .child(top)
             .child(self.creation_icon_control(state, cx))
             .child(self.creation_template_control(state, cx))
+            .child(self.creation_root_control(state, cx))
             .when(state.editing_group, |form| {
                 form.child(field("New group", state.new_group.clone()))
             })
