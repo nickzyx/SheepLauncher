@@ -180,7 +180,6 @@ impl Creation {
     }
 
     pub fn includes(&self, release: &Release) -> bool {
-        // Older locally cached descriptors can omit the release type.
         FILTERS
             .iter()
             .position(|(kind, _)| *kind == release.kind)

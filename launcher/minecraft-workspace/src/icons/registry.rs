@@ -1,5 +1,3 @@
-// A role is the filename a workspace theme can override. Aliases are searched
-// within the same theme before moving on to its parents.
 pub(super) struct Spec {
     pub name: &'static str,
     pub aliases: &'static [&'static str],

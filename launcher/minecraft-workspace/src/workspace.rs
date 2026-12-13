@@ -60,7 +60,6 @@ struct Session {
     id: String,
     key: PathBuf,
     name: String,
-    // A later account switch must not change the player shown for this JVM.
     player_face: Option<std::sync::Arc<gpui::RenderImage>>,
     game: Option<RunningGame>,
     backend_id: String,
@@ -294,7 +293,6 @@ impl Workspace {
                         last_session_check = Instant::now();
                         workspace.refresh(cx);
                     }
-                    // Native game windows receive their own mouse moves above GPUI.
                     let watch_games = workspace.tabs.has_split()
                         && !workspace.tabs.is_zoomed()
                         && !workspace.game_overlay_open()
@@ -468,7 +466,6 @@ impl Workspace {
             return;
         }
         self.handle_shortcut(shortcut, window, cx);
-        // The launcher owns keyboard focus for group workflows and the command palette.
         if self.game_overlay_open()
             || self
                 .selected_session()
@@ -486,7 +483,6 @@ impl Workspace {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        // A tab can open the palette while the JVM is still creating its first window.
         if self.game_overlay_open() && self.presented_backdrops != self.game_backdrops() {
             cx.notify();
         }
@@ -546,8 +542,6 @@ impl Workspace {
                 self.close_instance_console(&id, cx);
             }
         }
-        // A per-instance quit preference must never stop a sibling JVM or
-        // discard unsaved edits in an open window.
         if quit_after_game_stop
             && self.sessions.is_empty()
             && !self.busy
@@ -585,8 +579,6 @@ impl Workspace {
         self.visible_games()
             .into_iter()
             .map(|(pid, _)| pid)
-            // Divider drags publish new geometry faster than a JVM can acknowledge it.
-            // Keep an already-presented game visible while its window moves.
             .filter(|pid| {
                 self.presented_backdrops.contains(pid) || selection.has_presented_pane(*pid)
             })
@@ -642,7 +634,6 @@ impl Workspace {
             .selected_session()
             .and_then(|session| session.game.as_ref())
             .map(RunningGame::id);
-        // A fading tooltip must never delay handing focus to a newly selected game.
         if activate_game && pid.is_some() {
             self.tooltip = None;
         }
@@ -689,7 +680,6 @@ impl Workspace {
             _ => {}
         }
         if self.tab_drag.is_some() {
-            // Switch panes without scrolling the grab point or handing the drag to Minecraft.
             self.publish_game_layout(false);
         } else {
             self.publish_selection();
@@ -1042,8 +1032,6 @@ impl Workspace {
                 }
             }
         }
-        // A second JVM can start before the selected pane has a native window.
-        // Keep the outstanding focus request until its agent confirms presentation.
         let pending = self
             .selection
             .as_ref()

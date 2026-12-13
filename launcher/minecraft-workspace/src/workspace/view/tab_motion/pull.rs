@@ -32,15 +32,12 @@ pub(super) fn pull(
 
     let rest_y = strip.center().y - height * 0.5;
     let vertical_threshold = strip.bottom() - rest_y;
-    // Ignore tiny vertical movements during horizontal reorders. Ease into
-    // the normal pull curve without a jump as the pointer leaves the row.
     let dy = origin.y - rest_y;
     let blend = ((dy.abs() - px(2.)) / px(8.)).clamp(0., 1.);
     let y = rest_y + resisted(dy, vertical_threshold) * (blend * (2. - blend));
 
     let rest_right = (strip.right() - width).max(strip.left());
     let x = if origin.x < strip.left() {
-        // A clipped tab can already extend past the strip edge at rest.
         let overpull = (strip.left() - (origin.x - scroll_x)).max(px(0.));
         strip.left() - resisted(overpull, vertical_threshold).min(LEFT_OVERPULL_LIMIT)
     } else if !state.scrollable && origin.x > rest_right {

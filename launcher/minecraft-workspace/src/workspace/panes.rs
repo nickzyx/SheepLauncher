@@ -20,8 +20,6 @@ use crate::{
 use header::HEADER_HEIGHT;
 
 const BORDER: f32 = 1.;
-// Match the visible curve of the title-hidden AppKit game window. The pane
-// border sits one point outside that curve, including during native handoff.
 pub(super) const GAME_RADIUS: f32 = 13.;
 
 #[derive(Clone, Copy)]
@@ -41,7 +39,6 @@ pub(super) struct PaneDrag {
 
 impl PaneDrag {
     fn resize(&mut self, tabs: &mut Tabs, [w, h]: [f32; 2], event: &MouseMoveEvent) -> bool {
-        // Both axes use their original grab point, even when one snaps or hits a limit.
         let delta = event.position - self.start;
         let mut resized = false;
         for (i, divider) in [Some(self.target.primary), self.target.secondary]
@@ -82,8 +79,6 @@ fn resize_targets(layout: &PaneLayout<'_>, [w, h]: [f32; 2]) -> Vec<ResizeTarget
         return targets;
     }
 
-    // Paint corners above the straight gutters. Each pane owns its quadrant
-    // of the junction, so a four-way split grabs the correct pair of edges.
     for (_, pane) in &layout.panes {
         let columns = pane.adjacent_dividers(Axis::Horizontal, &layout.dividers);
         let rows = pane.adjacent_dividers(Axis::Vertical, &layout.dividers);
@@ -115,7 +110,6 @@ fn resize_targets(layout: &PaneLayout<'_>, [w, h]: [f32; 2]) -> Vec<ResizeTarget
 }
 
 fn corner_span(start: f32, gutter: f32, extent: f32, leading: bool) -> (f32, f32) {
-    // Reach five points into the rounded corner and include the gutter center.
     let inset = 5. / extent;
     let center = start + gutter / 2.;
     if leading {
@@ -133,8 +127,6 @@ pub(super) fn layout_size([width, height]: [f32; 2]) -> [f32; 2] {
 }
 
 impl Divider {
-    // Extend the grab target over the two facing borders. The rendered gap and
-    // the center used for drag calculations stay unchanged.
     fn resize_zone(self, width: f32, height: f32) -> PaneRect {
         let mut zone = self.rect;
         match self.axis {
@@ -181,7 +173,6 @@ impl Workspace {
         let size = Self::pane_area(window.viewport_size(), fullscreen_inset);
         if self.pane_size != size {
             self.pane_size = size;
-            // The fixed-height header changes normalized bounds even for one game.
             if self.sessions.iter().any(|session| session.game.is_some()) {
                 self.publish_launcher_focus();
             }
@@ -312,7 +303,6 @@ impl Workspace {
             }
             self.tab_selected(cx);
         } else {
-            // Also release the palette overlay when an action has no neighbor.
             self.publish_selection();
             cx.notify();
         }
@@ -441,8 +431,6 @@ impl Workspace {
             .child(area)
     }
 
-    // Capture movement and release before a scrollbar or the next pane can consume
-    // them. Install before the press so a quick drag also works between paints.
     fn resize_events(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.weak_entity();
         let drag = self.dragging_divider;
@@ -520,8 +508,6 @@ pub(super) fn game_size(rect: PaneRect, [w, h]: [f32; 2]) -> [f32; 2] {
     ]
 }
 
-// The native agent uses the whole area below the tab bar, including the sidebar.
-// Only the inner body of a pane belongs to the game window.
 fn native_pane_rect(rect: PaneRect, [w, h]: [f32; 2], [full_w, full_h]: [f32; 2]) -> [f32; 4] {
     let [width, height] = game_size(rect, [w, h]);
     let x = INSTANCE_PANEL_INSET + rect.x * w + BORDER;
@@ -538,7 +524,6 @@ pub(super) fn pane_frame(rect: PaneRect, transparent: bool, split: bool, focused
     position(instance_panel(), rect)
         .when(transparent, |pane| pane.bg(gpui::transparent_black()))
         .when(split, |pane| {
-            // Keep existing themes' inactive border color without painting the gutter.
             pane.border_color(color(if focused {
                 "panes.activeBorder"
             } else {

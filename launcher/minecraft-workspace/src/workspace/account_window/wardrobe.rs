@@ -70,7 +70,6 @@ struct Capes {
     next_request: u64,
     in_flight: Option<u64>,
     revision: u64,
-    // None follows the active account cape. Some(None) previews no cape.
     selection: Option<Option<String>>,
     thumbnail_skin: Option<(Skin, Model)>,
     thumbnails: HashMap<Option<String>, Arc<RenderImage>>,
@@ -1058,7 +1057,6 @@ impl AccountsWindow {
             });
             let started = request.clone();
             let task = cx.spawn(async move |view, cx| {
-                // Keyboard repeats and fast selection changes should supersede the queued frame.
                 cx.background_executor()
                     .timer(Duration::from_millis(80))
                     .await;

@@ -583,10 +583,8 @@ impl<'de> Deserialize<'de> for TabKeybindings {
                 && command == TabCommand::Close
                 && matches!(binding.as_slice(), [binding] if binding.gpui_binding() == "cmd-w")
             {
-                // The old Close Tab default becomes Close Pane.
                 continue;
             }
-            // Older tab settings may still claim Command-comma, which opened Settings.
             if before_settings_shortcut
                 && matches!(
                     command,

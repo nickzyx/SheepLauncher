@@ -138,7 +138,6 @@ fn shadow() -> Arc<RenderImage> {
                 let x = (x as f32 - 111.5) / 111.5;
                 let y = (y as f32 - 39.5) / 39.5;
                 let distance = x * x + y * y;
-                // A wide, soft edge helps the tightly cast shadow blend into the grid.
                 let mut pixel = layer([25, 17, 35], (1. - smooth(0.23, 1., distance)) * 0.40);
                 pixel.blend(&layer(
                     [10, 7, 14],
@@ -194,5 +193,5 @@ fn smooth(start: f32, end: f32, value: f32) -> f32 {
 }
 
 fn layer([r, g, b]: [u8; 3], opacity: f32) -> Rgba<u8> {
-    Rgba([b, g, r, (opacity * 255.).round() as u8]) // GPUI images use BGRA.
+    Rgba([b, g, r, (opacity * 255.).round() as u8])
 }

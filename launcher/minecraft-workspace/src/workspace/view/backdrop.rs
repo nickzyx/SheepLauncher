@@ -2,7 +2,6 @@ use super::{Workspace, theme};
 use crate::workspace::panes::GAME_RADIUS;
 use gpui::{Bounds, IntoElement, PathBuilder, canvas, fill, point, prelude::*, px};
 
-// Edges in points relative to the launcher row below the tab bar.
 type Rect = [f32; 4];
 
 impl Workspace {
@@ -26,8 +25,6 @@ impl Workspace {
     }
 }
 
-// Paint disjoint strips so the gutters, margins and sidebar keep their normal
-// color even with translucent themes. Do not paint over the native game windows.
 fn strips(width: f32, height: f32, openings: &[Rect]) -> Vec<Rect> {
     let mut regions = vec![[0., 0., width, height]];
     for &[left, top, right, bottom] in openings {
@@ -72,8 +69,6 @@ pub(super) fn chrome(openings: Vec<Rect>) -> impl IntoElement {
                 );
                 window.paint_quad(fill(rect, color));
             }
-            // The native window has four rounded corners. Continue the header
-            // around its top corners and the launcher background around its base.
             for &[left, top, right, bottom] in &openings {
                 let r = GAME_RADIUS
                     .min((right - left) / 2.)

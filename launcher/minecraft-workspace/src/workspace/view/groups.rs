@@ -55,7 +55,6 @@ impl Workspace {
             .keys()
             .map(|name| (name.as_str(), Vec::new()))
             .collect();
-        // instances() already applies the user's instance sort order.
         for instance in &self.instances {
             sections
                 .entry(instance.group.as_deref().unwrap_or(""))
@@ -73,7 +72,6 @@ impl Workspace {
                 .collect();
         }
 
-        // Keep an Ungrouped drop target even when all instances have a group.
         sections.entry("").or_default();
         let mut sections: Vec<_> = sections.into_iter().collect();
         sections.sort_by_cached_key(|(name, _)| name.to_lowercase());

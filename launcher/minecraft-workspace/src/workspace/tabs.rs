@@ -338,8 +338,6 @@ impl Pane {
                     || first_min / (first_min + second_min),
                     |(min, max)| ratio.clamp(min, max),
                 );
-                // Align the shared edge with the whole-point native game window.
-                // Keep the drag ratio continuous so repeated resizes don't drift.
                 let edge = start + usable_extent * ratio;
                 let divider_start = if resize_bounds.is_some() {
                     (edge * viewport_extent).round() / viewport_extent

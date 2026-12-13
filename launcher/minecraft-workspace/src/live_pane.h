@@ -13,12 +13,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// Only the selected game and the launcher open this file in the launcher's
-// private session directory. Each process keeps just the latest BGRA frame.
 #define MW_LIVE_MAX_WIDTH 1920
 #define MW_LIVE_MAX_HEIGHT 1200
 
-// The fourth field in the tab selection file controls game activation and placement.
 enum {
     MWPaneFocusGame = 0,
     MWPaneBehindPalette = 1,
@@ -32,8 +29,6 @@ typedef struct {
     int mode;
 } MWTabSelection;
 
-// Split coordinates are normalized to the launcher content area and start at
-// its top left. The single-pane header is also understood by older clients.
 static inline MWTabSelection mw_read_tab_selection(const char *path,
         void (^readPane)(pid_t, CGRect), bool *split) {
     MWTabSelection selection = {0};
@@ -68,8 +63,6 @@ static inline MWTabSelection mw_read_tab_selection(const char *path,
 }
 
 static inline CGRect mw_pane_rect(CGRect area, CGRect pane, bool flipped) {
-    // Undo the normalized f32 round trip before AppKit sizes the game. Even a
-    // tiny excess can expand its window over the right or bottom pane border.
     double left = round(CGRectGetMinX(pane) * area.size.width);
     double right = round(CGRectGetMaxX(pane) * area.size.width);
     double top = round(CGRectGetMinY(pane) * area.size.height);
@@ -78,8 +71,6 @@ static inline CGRect mw_pane_rect(CGRect area, CGRect pane, bool flipped) {
     return CGRectMake(CGRectGetMinX(area) + left, y, fmax(1, right - left), fmax(1, bottom - top));
 }
 
-// The phase follows the original geometry fields and is scoped to one
-// gesture token and one tab selection (game PID and selection revision).
 typedef enum {
     MWLivePaneIdle,
     MWLivePanePrewarm,
@@ -174,8 +165,6 @@ static inline bool mw_live_reader_open(MWLiveReader *reader, const char *path) {
     return true;
 }
 
-// Never wait for the capture process on the UI thread. The returned image
-// owns its pixels so Core Animation can keep drawing after the next write.
 static inline CGImageRef mw_live_read_image(MWLiveReader *reader, uint64_t token) {
     const MWLiveFrame *frame = reader->frame;
     if (!frame || !token || flock(reader->fd, LOCK_SH | LOCK_NB) != 0) return NULL;

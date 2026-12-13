@@ -331,7 +331,6 @@ fn input(value: &str, label: &'static str, cx: &mut Context<Preferences>) -> Ent
 
 type Edits = BTreeMap<&'static str, String>;
 
-// Validate interdependent controls together so a partial entry can't block other edits.
 fn validated_edits(
     initial: &Edits,
     values: &Edits,
@@ -421,8 +420,6 @@ impl Preferences {
             .extract_if(.., |key, _| !global::local_only(key))
             .collect::<Edits>();
         let remote_error = self.save_global_settings(remote, cx).err();
-        // Persist the whole pair on first selection so changing schemes does
-        // not lose a custom theme inherited from the legacy Theme key.
         if ["Theme", "ColorScheme", "LightTheme", "DarkTheme"]
             .iter()
             .any(|k| changes.contains_key(k))

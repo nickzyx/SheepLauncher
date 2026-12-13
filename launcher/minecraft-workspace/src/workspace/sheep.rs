@@ -120,7 +120,6 @@ impl Workspace {
                 }
             };
             let backend = Arc::new(backend);
-            // Resolve the persisted profile before discovery can start a launch.
             let accounts = backend.accounts("accounts.list", json!({})).await;
             if workspace
                 .update(cx, |workspace, cx| {
@@ -159,8 +158,6 @@ impl Workspace {
     }
 
     pub(super) fn set_accounts(&mut self, mut accounts: backend::Accounts, cx: &mut Context<Self>) {
-        // Preserve avatar textures across device-code polls. Keep temporary codes in
-        // the sign-in window only, even when it closes while approval is in flight.
         for profile in &mut accounts.accounts {
             if let Some(old) = self.sheep.profiles.iter().find(|p| p.id == profile.id) {
                 profile.reuse_face(old);
@@ -353,8 +350,6 @@ impl Workspace {
             .and_then(|launcher| launcher.read_preferences().ok())
             .unwrap_or_default();
         self.sheep.mods_directory = mods_directory;
-        // Retain existing wardrobe imports at the legacy default. An explicit
-        // custom directory always wins and never moves the user's old files.
         self.sheep.skins_directory = skins_directory.filter(|path| {
             !self.sheep_backend().is_some_and(|backend| {
                 backend.data_directory().join("skins") == *path
@@ -543,7 +538,6 @@ impl Workspace {
         let home = self.home;
         let left = left.to_owned();
         let right = right.to_owned();
-        // Defer until the window and its native selection geometry have been initialized.
         cx.defer(move |cx| {
             let _ = home.update(cx, |workspace, window, cx| {
                 let size = window.viewport_size();

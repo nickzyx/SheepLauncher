@@ -1,4 +1,3 @@
-//! GPUI text fields for the launcher.
 
 use std::ops::Range;
 
@@ -276,8 +275,6 @@ impl TextInput {
             .map(|range| self.utf8_range(range))
             .or_else(|| self.marked.take())
             .unwrap_or_else(|| self.selected());
-        // The bridge reports only a sentinel for a saved secret. A single edit
-        // replaces or clears that entire value, regardless of caret position.
         let range = if self.secret && self.value == "••••••••" {
             0..self.value.len()
         } else {
@@ -572,7 +569,6 @@ impl Element for InputText {
         let display = if empty {
             input.placeholder_text().to_string()
         } else if input.secret && input.value != "••••••••" {
-            // Keep one ASCII mask character per byte for the text layout offsets.
             "*".repeat(input.value.len())
         } else if input.multiline {
             input.value.replace('\r', " ")

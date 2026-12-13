@@ -24,8 +24,6 @@ pub(super) struct TabLabel {
     pub(super) behind: Vec<ImageSource>,
 }
 
-// Studio exports include one point of transparent padding on all four sides.
-// The account face is raw pixel art, so give it that same inset at any scale.
 pub(super) fn card(source: ImageSource, scale: f32) -> Div {
     let face = matches!(source, ImageSource::Render(_));
     let side = SIDE as f32 * scale;
@@ -62,8 +60,6 @@ fn rear_layer(source: ImageSource, depth: usize) -> Div {
         )
 }
 
-// GPUI's bitmap element only supports axis-aligned drawing. Rasterize the
-// focused card once per image and display scale, leaving the source untouched.
 fn tilted(source: &RenderImage, face: bool, scale: u32) -> Arc<RenderImage> {
     let size = source.size(0);
     let (width, height) = (usize::from(size.width), usize::from(size.height));
@@ -72,8 +68,6 @@ fn tilted(source: &RenderImage, face: bool, scale: u32) -> Arc<RenderImage> {
     let half = SIDE as f32 / 2.;
     let extent = if face { half - 1. } else { half };
     let side = SIDE * scale;
-    // Inverse-map subpixels and average in premultiplied alpha. This keeps
-    // the pixel-art edges sharp without dark fringes on the transparent rim.
     const SAMPLES: u32 = 4;
     let coord = |p, i| (p as f32 + (i as f32 + 0.5) / SAMPLES as f32) / scale as f32 - half;
     let image = RgbaImage::from_fn(side, side, |x, y| {
@@ -145,8 +139,6 @@ impl Front {
             self.outgoing = None;
         } else if self.key != key {
             let next = render();
-            // Two independent accounts can supply the same face, even though
-            // GPUI assigned their images different IDs.
             self.outgoing =
                 (animate && self.pane != *pane && self.image.as_bytes(0) != next.as_bytes(0))
                     .then(|| (self.image.clone(), now));

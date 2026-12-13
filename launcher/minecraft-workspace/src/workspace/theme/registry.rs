@@ -1,6 +1,3 @@
-// The loader, live preview, and editor share one list of supported launcher keys.
-// A color's parent is consulted only for explicit native overrides. A plain Qt
-// palette still derives each component from its own role and built-in defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {
     Color,
@@ -16,8 +13,6 @@ pub(crate) struct Field {
     pub(super) default: DefaultValue,
 }
 
-// Each swatch declares its Qt source and built-in dark/light pair. Changing a
-// built-in RGB value never changes which Qt palette role a field follows.
 #[derive(Clone, Copy)]
 pub(super) enum Shade {
     Background(u32, u32),
@@ -321,8 +316,6 @@ pub(crate) const FIELDS: &[Field] = &[
     number("typography.tabSize", "Tab title size", 13., 9., 18.),
 ];
 
-// Internal control shades keep the original dark and light variants while
-// following a single user-facing role wherever a theme overrides it.
 pub(super) const SHADES: &[(&str, &str, Shade)] = &[
     (
         "controls.logBackground",

@@ -1,5 +1,3 @@
-//! Only the finished cards cross the Studio boundary. Artwork and design presets
-//! stay in the catalogue. A local folder can augment the embedded snapshot.
 use gpui::{Image, ImageFormat, ImageSource};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, io::Cursor, path::Path, sync::Arc};
@@ -20,14 +18,18 @@ const FILES: [&str; 6] = [
 type Bundle = (&'static str, &'static [u8], [&'static [u8]; 6]);
 
 macro_rules! bundled_icon {
-    ($id:literal) => {{
+    ($id:literal) => {
+        bundled_icon!($id, $id, "")
+    };
+    ($id:literal, $folder:literal, $prefix:literal) => {{
         macro_rules! asset {
             ($file:literal) => {
                 include_bytes!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/resources/tab-icons/",
-                    $id,
+                    $folder,
                     "/",
+                    $prefix,
                     $file
                 ))
             };
@@ -113,7 +115,6 @@ impl Card {
             if reader.into_dimensions().ok()? != (side, side) {
                 return None;
             }
-            // Validate all variants before replacing a working built-in.
             image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
             variants.push(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
         }
@@ -132,7 +133,8 @@ pub(super) struct Catalogue {
 impl Catalogue {
     pub(super) fn bundled() -> Self {
         let mut cards = BTreeMap::new();
-        for &(id, json, pngs) in BUNDLED {
+        let noir: Bundle = bundled_icon!("noir", "launcher", "noir-");
+        for &(id, json, pngs) in BUNDLED.iter().chain([&noir]) {
             let meta: Metadata = serde_json::from_slice(json).expect("bundled tab icon metadata");
             assert_eq!(meta.id, id);
             assert_eq!(meta.schema_version, 1);

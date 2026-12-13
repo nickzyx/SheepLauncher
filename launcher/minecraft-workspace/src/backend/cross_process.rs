@@ -10,8 +10,6 @@ use super::*;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-// The RPC futures are woken by the socket reader on its own thread. Waiting
-// here keeps this test independent of the GPUI run loop and bounds failures.
 fn complete<F: Future>(future: F) -> F::Output {
     struct Notify(thread::Thread);
     impl Wake for Notify {
@@ -156,7 +154,6 @@ fn rust_rpc_client_manages_a_local_library_and_shuts_down() {
         .to_string(),
     )
     .unwrap();
-    // A regression that fetches the version cache would only reach loopback.
     fs::write(
         data.join("sheeplauncher.cfg"),
         "MetaURLOverride=http://127.0.0.1:1\n",
@@ -313,7 +310,6 @@ fn verify_local_mod_import(backend: &Backend, instance: &Path, downloads: &Path)
         json!({"changes":{"DownloadsDir":downloads,"MoveModsFromDownloadsDir":"true",
                           "DownloadsDirWatchRecursive":"true"}}),
     );
-    // Even an older client asking for candidates must only see installed mods.
     let listed = request(
         backend,
         "instances.content",
@@ -328,7 +324,6 @@ fn verify_local_mod_import(backend: &Backend, instance: &Path, downloads: &Path)
         "instances.content.update",
         json!({"instanceId":"Seed","section":"mods","action":"add","paths":[selected]}),
     );
-    // Prism only moves blocked downloads. Local imports always preserve the original.
     assert_eq!(fs::read_to_string(&selected).unwrap(), "selected");
     assert_eq!(
         fs::read_to_string(mods.join("selected.jar")).unwrap(),
@@ -614,7 +609,6 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
         json!({
             "type": "MSA",
             "active": active,
-            // Deliberately mismatch the configured client ID and omit every token.
             "msa-client-id": "00000000-0000-4000-8000-000000000002",
             "profile": {
                 "id": id.to_uppercase(),
@@ -681,7 +675,6 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
         .unwrap();
     assert_eq!(guest.name, "FixtureGuest");
     assert!(!guest.owns_minecraft);
-    // Inspect the wire shape once because the typed client ignores unknown keys.
     let public = request(&backend, "accounts.list", json!({}));
     assert!(
         public["accounts"]
@@ -764,7 +757,6 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
     backend.disconnect();
     companion.verify_stopped();
 
-    // A damaged store must never be overwritten or mistaken for a demo selection.
     fs::write(&store, b"broken").unwrap();
     let (mut companion, backend, _) = fixture_backend(&executable, &root);
     assert!(complete(backend.accounts("accounts.list", json!({}))).is_err());
@@ -780,7 +772,6 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
     assert_eq!(fs::read(&store).unwrap(), b"broken");
 }
 
-// Exercise the editor against a real companion, without network requests or game launches.
 fn verify_editor(backend: &Backend, source: &Path) {
     let params = json!({"instanceId":"Seed"});
     let settings = request(backend, "instances.settings", params.clone());

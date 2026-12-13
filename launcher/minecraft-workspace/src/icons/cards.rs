@@ -1,4 +1,3 @@
-//! Paint Studio cards at their final layout size, including on scaled displays.
 use gpui::{
     App, Bounds, BoxShadow, IntoElement, Rgba, Window, canvas, fill, linear_color_stop,
     linear_gradient, prelude::*, px, rgb, size,
@@ -49,7 +48,6 @@ pub(super) struct WorkspaceIcon(&'static Project, bool);
 
 pub(super) fn lookup(key: &str, light: bool) -> Option<WorkspaceIcon> {
     let spec = super::registry::lookup(key);
-    // Custom pane controls and compact interface symbols keep their monochrome glyphs.
     if !spec.path.starts_with("lucide/")
         || matches!(
             key,
@@ -92,7 +90,6 @@ impl RenderOnce for WorkspaceIcon {
         canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
-                // Studio's 18-unit canvas includes one unit of space for the shadow.
                 let side = bounds.size.width.min(bounds.size.height);
                 let unit = side / 18.;
                 let card_side = unit * 16.;
@@ -137,8 +134,6 @@ impl RenderOnce for WorkspaceIcon {
                     ],
                 );
 
-                // GPUI caches the SVG mask by path and device-pixel dimensions.
-                // Use a separate key from the thinner monochrome control glyph.
                 let glyph = card_side * style.scale;
                 let _ = window.paint_svg(
                     Bounds::centered_at(card.center(), size(glyph, glyph)),

@@ -17,7 +17,6 @@ use gpui::{App, Image, ImageFormat, ImageSource, Pixels, Point, RenderImage, Win
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tempfile::TempDir;
 
-// Keep in sync with MWPaneResizeCursor in macos.m.
 #[repr(u8)]
 enum PaneResizeCursor {
     None = 0,
@@ -103,10 +102,23 @@ pub fn copy_screenshots(paths: &[PathBuf], image: bool) -> bool {
     unsafe { mw_copy_screenshots(pointers.as_ptr(), pointers.len(), image) }
 }
 
+pub(crate) fn sync_development_icon(light: bool) {
+    thread_local! {
+        static LAST_LIGHT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+    if LAST_LIGHT.replace(Some(light)) == Some(light) {
+        return;
+    }
+    let icon: &[u8] = if light {
+        include_bytes!("../../../branding/sheep/macos/SheepLauncher.icns")
+    } else {
+        include_bytes!("../../../branding/sheep/macos/SheepLauncher-dark.icns")
+    };
+    unsafe { mw_set_development_icon(icon.as_ptr(), icon.len()) };
+}
+
 pub fn bind_overview_window(window: &Window) {
     if let Some(view) = native_view(window) {
-        let icon = include_bytes!("../../../branding/sheep/macos/SheepLauncher.icns");
-        unsafe { mw_set_development_icon(icon.as_ptr(), icon.len()) };
         unsafe { mw_bind_overview_window(view) };
     }
 }
@@ -191,7 +203,6 @@ pub(crate) fn pick_files_in(
         if path.is_null() {
             let _ = send.try_send(paths.take());
         } else {
-            // AppKit owns this pointer for the duration of the callback.
             let bytes = unsafe { std::ffi::CStr::from_ptr(path) }.to_bytes();
             paths
                 .borrow_mut()
@@ -236,7 +247,6 @@ pub(crate) fn show_checked_context_menu(
     let on_select = RcBlock::new(move |index| {
         let _ = sender.try_send(index);
     });
-    // The native menu copies the titles and callback before this function returns.
     unsafe {
         mw_show_context_menu(
             view,
@@ -260,7 +270,6 @@ pub fn fullscreen_chrome(tab_height: f32) -> Option<(bool, f32)> {
 }
 
 pub fn minimize_fullscreen_window() {
-    // Window control handlers run on GPUI's main thread.
     unsafe { mw_minimize_fullscreen_window() }
 }
 
@@ -269,7 +278,6 @@ pub fn reduce_motion() -> bool {
 }
 
 pub fn overview_window_id() -> u32 {
-    // The workspace calls the AppKit bridge on GPUI's main thread.
     unsafe { mw_overview_window_id() }
 }
 
@@ -287,18 +295,15 @@ pub fn pane_resize_cursor(cursor: Option<gpui::CursorStyle>) {
         Some(CursorStyle::ResizeUpRightDownLeft) => PaneResizeCursor::UpRightDownLeft,
         _ => PaneResizeCursor::None,
     };
-    // Called from the workspace on the AppKit main thread.
     unsafe { mw_pane_resize_cursor(cursor) }
 }
 
 pub fn hovered_game_pane() -> Option<u32> {
-    // Called by the workspace on the GPUI main thread.
     let pid = unsafe { mw_hovered_game_pane() };
     (pid > 0).then_some(pid as u32)
 }
 
 pub fn yield_to_game(pid: u32) {
-    // Called on the GPUI main thread with the PID of a launched client.
     unsafe { mw_yield_to_game(pid as libc::pid_t) }
 }
 
@@ -393,8 +398,6 @@ impl GamePreview {
         let now = Instant::now();
         if now >= self.next_refresh {
             self.next_refresh = now + Duration::from_millis(180);
-            // A request only lasts long enough for one swap while the dragged
-            // tab's popover is polling for frames.
             unsafe { notify_post(self.notification.as_ptr()) };
             if self.decoding.is_none() {
                 self.refresh();
@@ -454,7 +457,6 @@ fn thumbnail_format(bytes: &[u8]) -> Option<ImageFormat> {
     }
 }
 
-// Matches the native tab selection modes in live_pane.h.
 #[derive(Clone, Copy, PartialEq)]
 #[repr(u8)]
 enum PaneSelectionMode {
@@ -517,8 +519,6 @@ impl TabSelection {
     }
 
     pub fn awaiting_front(&self, pid: u32) -> bool {
-        // A window can be visible at the correct bounds while still behind GPUI.
-        // Only the agent's report for the new selection confirms its stacking order.
         self.restore_deadline
             .is_some_and(|end| Instant::now() < end)
             && self.visible.contains(&pid)
@@ -582,7 +582,6 @@ impl TabSelection {
         }
         data.push('\n');
         fs::write(&next, data)?;
-        // A game always sees the whole previous or current selection.
         fs::rename(next, &self.path)?;
         self.revision = revision;
         self.selected_pid = pid;
@@ -591,7 +590,6 @@ impl TabSelection {
         if behind_overlay || panes.is_empty() {
             self.restore_deadline = None;
         } else if self.behind_overlay() {
-            // Bound the wait if a client stops responding during the handoff.
             self.restore_deadline = Some(Instant::now() + Duration::from_millis(350));
         }
         self.mode = mode;
@@ -607,7 +605,6 @@ pub fn language_name(code: &str) -> String {
     let Ok(value) = CString::new(code) else {
         return code.to_owned();
     };
-    // AppKit returns a strdup-owned localized display name.
     unsafe {
         let pointer = mw_language_name(value.as_ptr());
         if pointer.is_null() {

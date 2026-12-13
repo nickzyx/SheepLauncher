@@ -209,7 +209,6 @@ fn palette_preview(colors: &theme::Resolved, light: bool) -> Div {
 
 impl Preferences {
     pub(in crate::workspace::preferences) fn load_theme_gallery(&mut self) {
-        // Resolve the previews once per reload, not on every scroll frame.
         let gallery = &mut self.color_themes;
         if !gallery.loaded {
             let installed = custom_theme::installed_colors(

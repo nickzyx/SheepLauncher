@@ -44,7 +44,6 @@ static inline NSString *printableShortcutKey(const UCKeyboardLayout *layout, UIn
         return nil;
     }
 
-    // Match GPUI's macOS keystrokes, including layouts with a separate Command layer.
     UInt32 command = cmdKey >> 8;
     UInt32 shift = shiftKey >> 8;
     BOOL useCommand = (*modifiers & MWShortcutCommand) ||
@@ -59,7 +58,6 @@ static inline NSString *printableShortcutKey(const UCKeyboardLayout *layout, UIn
                 shifted = commandShifted;
             }
         }
-        // GPUI keeps Shift for ASCII letters and folds it into the key for symbols.
         *modifiers &= ~MWShortcutShift;
         key = shifted;
     }

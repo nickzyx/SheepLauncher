@@ -126,8 +126,6 @@ static bool mwGLPrepareReadback(CGLContextObj context, MWGLReadback *readback) {
     return readback->ops.bindFramebuffer != NULL;
 }
 
-// Read the game's default back buffer even if it left an FBO bound. Small
-// drawables are read directly. Large ones scale before crossing to CPU memory.
 static bool mwGLReadFrame(CGLContextObj context, MWGLReadback *readback,
                           size_t maxWidth, size_t maxHeight,
                           uint8_t **pixels, size_t *capacity, size_t *width, size_t *height) {
@@ -164,8 +162,6 @@ static bool mwGLReadFrame(CGLContextObj context, MWGLReadback *readback,
         *capacity = bytes;
     }
     memset(*pixels, 0, bytes);
-    // An invalid read leaves the destination untouched. Guard both endpoints
-    // so an all-black frame remains valid without consuming the game's GL errors.
     const uint32_t firstGuard = 0x76a4d9b3, lastGuard = 0x28e6ac57;
     uint32_t *firstPixel = (uint32_t *)*pixels;
     uint32_t *lastPixel = firstPixel + bytes / sizeof(*firstPixel) - 1;
@@ -182,7 +178,6 @@ static bool mwGLReadFrame(CGLContextObj context, MWGLReadback *readback,
     glReadBuffer(readback->doubleBuffered ? GL_BACK : GL_FRONT);
     bool ready = true;
     if (scale < 1) {
-        // A multisampled framebuffer can only be resolved at its native size.
         GLint sampleBuffers = 0;
         ops.bindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glGetIntegerv(GL_SAMPLE_BUFFERS, &sampleBuffers);

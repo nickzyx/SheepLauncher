@@ -143,7 +143,6 @@ impl SectionScroll {
             .offset
             .is_none_or(|previous| previous.max(minimum) == actual)
         {
-            // Async content can resize a section above the user's selected heading.
             self.jump_to(anchor.index);
             self.handle.scroll_to_top_of_item(anchor.index);
             window.request_animation_frame();
@@ -174,7 +173,6 @@ fn visible_section_index(
     if max_offset > px(0.) && offset <= -max_offset {
         return sections.saturating_sub(1);
     }
-    // Keep the preceding section active in the gap before the next heading.
     if distance_from_top > px(0.5) {
         index.saturating_sub(1)
     } else {
@@ -622,7 +620,6 @@ impl Editor {
 
     fn select(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.page != page {
-            // A new Modrinth search replaces the previous browser session.
             if page == Page::Downloads {
                 self.back.retain(|p| *p != Page::Downloads);
             }

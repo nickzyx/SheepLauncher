@@ -60,7 +60,6 @@ static BOOL gameArea(const char *path, CGWindowID overview, double topInset,
         }
     }
     fclose(stream);
-    // AeroSpace parks hidden workspaces just off-screen. Ignore those slivers.
     for (NSScreen *screen in NSScreen.screens) {
         NSRect visible = NSIntersectionRect(*result, screen.frame);
         if (visible.size.width > 64 && visible.size.height > 64) {
@@ -103,7 +102,6 @@ static BOOL suppressStartupWindow = YES;
 
 static void markPaneAccessibility(NSWindow *window) {
     objc_setAssociatedObject(window, &paneAccessibilityKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    // The launcher owns this pane's placement, including across workspaces.
     window.accessibilitySubrole = NSAccessibilityUnknownSubrole;
 }
 
@@ -116,8 +114,6 @@ static void concealWindow(NSWindow *window) {
 
 static void concealStartupWindow(NSWindow *window) {
     if (suppressStartupWindow && window && ![window isKindOfClass:NSPanel.class]) {
-        // Legacy LWJGL orders the window before setting its title. Make it
-        // transparent at creation, but let it order in and attach its renderer.
         concealWindow(window);
         markPaneAccessibility(window);
         if (NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
@@ -164,10 +160,7 @@ static void concealStartupWindow(NSWindow *window) {
         return;
     }
     if (suppressStartupWindow && objc_getAssociatedObject(self, &savedAlphaKey)) {
-        // SDL replaces collectionBehavior after constructing the window.
-        // Reapply the host's Space policy before SDL shows it.
         prepareStartupSpace(self);
-        // Allow drawable initialization without stealing focus from the launcher.
         [self orderFront:sender];
     } else {
         [self mw_makeKeyAndOrderFront:sender];
@@ -175,8 +168,6 @@ static void concealStartupWindow(NSWindow *window) {
 }
 
 - (void)mw_toggleFullScreen:(id)sender {
-    // Only the launcher owns a fullscreen Space. A renderer can request one
-    // while the game is still hidden and waiting for its first drawable.
     if (!(self.styleMask & NSWindowStyleMaskFullScreen) &&
         (objc_getAssociatedObject(self, &managedPaneStyleKey) ||
          (suppressStartupWindow && objc_getAssociatedObject(self, &savedAlphaKey)))) {
@@ -268,11 +259,9 @@ static void watchLauncherExit(pid_t launcherPID, pid_t gameParentPID, NSString *
             [game orderOut:nil];
             id<NSWindowDelegate> delegate = game.delegate;
             if ([delegate respondsToSelector:@selector(windowShouldClose:)]) {
-                // Both LWJGL and SDL use the close request to let Minecraft save and exit.
                 [delegate windowShouldClose:game];
             }
         });
-        // A stalled client or a JVM that has not created a window still belongs to the launcher.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), queue, ^{
             kill(getpid(), SIGTERM);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), queue, ^{
@@ -304,9 +293,6 @@ static void watchLauncherExit(pid_t launcherPID, pid_t gameParentPID, NSString *
     if (NSThread.isMainThread) {
         apply();
     } else {
-        // LWJGL 2 redraws on the Java client thread, but setFrame synchronously
-        // reattaches its OpenGL drawable on AppKit's thread. Keep the render
-        // thread at the buffer-swap boundary until that resize has finished.
         dispatch_sync(dispatch_get_main_queue(), apply);
     }
 }
@@ -399,7 +385,6 @@ static NSString *presentationPath(NSString *selectionPath, pid_t pid) {
 }
 
 static BOOL framesMatch(CGRect actual, CGRect target) {
-    // WindowServer can round a fractional point to the nearest backing pixel.
     return fabs(CGRectGetMinX(actual) - CGRectGetMinX(target)) < 1 &&
         fabs(CGRectGetMinY(actual) - CGRectGetMinY(target)) < 1 &&
         fabs(CGRectGetWidth(actual) - CGRectGetWidth(target)) < 1 &&
@@ -414,7 +399,6 @@ static BOOL paneIsAtFrame(NSWindow *game, NSRect frame) {
     if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &actual)) {
         return NO;
     }
-    // Quartz measures down from the top of the primary screen on all displays.
     frame.origin.y = NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(frame);
     return framesMatch(actual, frame);
 }
@@ -466,9 +450,6 @@ static BOOL paneIsPresented(CGWindowID pane, CGWindowID overview, pid_t pid, BOO
     return NO;
 }
 
-// With tiled apps, the entire pane can be exposed while the menu bar still
-// belongs to a different process. Protect that pane on the first tab click,
-// but don't let it float across another application's overlapping window.
 static BOOL paneAreaIsUncovered(CGWindowID overview, NSRect frame, pid_t previousPID) {
     CGWindowListOption options = kCGWindowListOptionOnScreenAboveWindow | kCGWindowListOptionIncludingWindow;
     NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(options, overview));
@@ -510,8 +491,6 @@ static BOOL selectionIsPresented(NSString *selectionPath, TabSelection selection
         paneIsPresented(pane, overview, selection.pid, selection.mode == MWPaneBehindPalette, fullScreen);
 }
 
-// Going through Home clears previousPID, but macOS can still have the
-// previously selected accessory application active during the next switch.
 static void activateGame(NSWindow *game, NSRunningApplication *from) {
     [game makeKeyAndOrderFront:nil];
     if (NSApp.isActive) {
@@ -651,7 +630,6 @@ static NSString *workspaceShortcut(NSEvent *event, NSArray<MWShortcut *> *bindin
     if (flags & NSEventModifierFlagOption) modifiers |= MWShortcutOption;
     if (flags & NSEventModifierFlagControl) modifiers |= MWShortcutControl;
 
-    // Skip layout translation when the modifiers only match shortcuts such as Ctrl-Tab or F1.
     BOOL specialCandidate = NO;
     BOOL printableCandidate = NO;
     for (MWShortcut *binding in bindings) {
@@ -668,7 +646,6 @@ static NSString *workspaceShortcut(NSEvent *event, NSArray<MWShortcut *> *bindin
 
     NSString *characters = event.charactersIgnoringModifiers;
     unichar character = characters.length ? [characters characterAtIndex:0] : 0;
-    // macOS reports the Function flag on navigation and numbered function keys too.
     if ((flags & NSEventModifierFlagFunction) &&
         !(character >= NSUpArrowFunctionKey && character <= NSModeSwitchFunctionKey)) {
         return nil;
@@ -714,7 +691,6 @@ static BOOL parkPane(NSWindow *game) {
     for (NSScreen *screen in NSScreen.screens) {
         left = MIN(left, NSMinX(screen.frame));
     }
-    // AppKit normally keeps part of a titled window on screen.
     parkingFrame.origin.x = left - NSWidth(original) - 64;
     objc_setAssociatedObject(game, &parkingPaneKey, [NSValue valueWithRect:parkingFrame],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -743,7 +719,6 @@ static void registerPreviewWindow(NSWindow *window, NSString *path, NSString *th
     atomic_store(&awaitingGLWindowID, 0);
     CGWindowID previous = atomic_exchange(&previewWindowID, windowID);
     dispatch_async(liveSampleQueue(), ^{
-        // Discard the previous window's capability only after its writer stops.
         if (previous) {
             unlink(path.fileSystemRepresentation);
             unlink(thumbnailPath.fileSystemRepresentation);
@@ -777,8 +752,6 @@ static void normalizeFrame(uint32_t *pixels, size_t width, size_t height) {
 }
 
 static void publishThumbnail(NSString *path, NSData *data) {
-    // Stage beside the destination so publication does not depend on Java's
-    // temporary directory or expose an incomplete image to the launcher.
     char *temporaryPath = strdup([path stringByAppendingString:@".XXXXXX"].fileSystemRepresentation);
     if (!temporaryPath) {
         return;
@@ -821,8 +794,6 @@ static void encodeThumbnail(NSString *path, CGImageRef image, BOOL preserveAlpha
     }
 }
 
-// A Metal-backed window never calls NSOpenGLContext.flushBuffer. Ask only
-// this JVM for its own managed window, never for a display or another app.
 static void captureOwnWindow(CGWindowID windowID, NSString *path) API_AVAILABLE(macos(14.4)) {
     [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {
         for (SCWindow *window in content.windows) {
@@ -835,8 +806,6 @@ static void captureOwnWindow(CGWindowID windowID, NSString *path) API_AVAILABLE(
             config.height = MAX(1, lround(size.height * scale));
             config.showsCursor = NO;
             config.ignoreShadowsSingleWindow = YES;
-            // AppKit clips the window corners. Preserve that mask through to
-            // GPUI instead of flattening the transparent pixels against white.
             config.shouldBeOpaque = NO;
             SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
             [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *err) {
@@ -861,7 +830,6 @@ static void requestThumbnail(NSWindow *window, NSString *path, double now) {
     atomic_store(&thumbnailDeadline, now + 0.3);
     if (@available(macOS 14.4, *)) {
         CGWindowID windowID = (CGWindowID)window.windowNumber;
-        // Give the normal OpenGL path a chance to finish before using the fallback.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
             if (serial == atomic_load(&thumbnailSerial) && window.isVisible &&
                 windowID == atomic_load(&previewWindowID) && !atomic_exchange(&thumbnailWriting, true)) {
@@ -969,8 +937,6 @@ static void captureThumbnail(CGLContextObj context, MWGLReadback *readback,
         atomic_store(&_pixelsInUse, false);
         return;
     }
-    // Do the row flip, alpha normalization and IPC on the writer queue.
-    // The render thread can always drop a frame rather than wait for this.
     dispatch_async(liveSampleQueue(), ^{
         uint32_t *pixels = (uint32_t *)self->_pixels;
         if (self.acceptingFrames) {
@@ -1034,8 +1000,6 @@ static void capturePresentedPreview(NSOpenGLContext *context, NSWindow *legacyWi
             NSString *path = objc_getAssociatedObject(window, &glPreviewPathKey);
             dispatch_async(liveSampleQueue(), ^{
                 if (atomic_load(&previewWindowID) == windowID) {
-                    // The untouched file advertises OpenGL support. The frame
-                    // writer initializes its contents only during a gesture.
                     int fd = open(path.fileSystemRepresentation,
                                   O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
                     if (fd >= 0) {
@@ -1049,7 +1013,6 @@ static void capturePresentedPreview(NSOpenGLContext *context, NSWindow *legacyWi
     if (thumbnailPath) {
         BOOL requested = deadline && atomic_compare_exchange_strong(&thumbnailDeadline, &deadline, 0) &&
             NSProcessInfo.processInfo.systemUptime < deadline;
-        // The drawable can swap before native pane placement has settled.
         if (firstSwap || requested) {
             captureThumbnail(cgl, &readback->thumbnail, windowID, thumbnailPath);
         }
@@ -1057,7 +1020,6 @@ static void capturePresentedPreview(NSOpenGLContext *context, NSWindow *legacyWi
 }
 #pragma clang diagnostic pop
 
-// This agent arranges Minecraft's Cocoa window and shares its preview during a drag.
 __attribute__((visibility("default")))
 int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
     unsigned int overview;
@@ -1084,17 +1046,12 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
     NSString *livePath = [NSString stringWithFormat:@"%@.live-%d", selectionPath, getpid()];
     NSString *thumbnailPath = [NSString stringWithFormat:@"%@.thumbnail-%d", selectionPath, getpid()];
     NSString *resumedPath = [NSString stringWithFormat:@"%@.resumed-%d", selectionPath, getpid()];
-    // A newly launched client can order its first window before the placement
-    // timer runs. Give that window its fullscreen role before macOS assigns it
-    // to a desktop or switches Spaces to activate the client.
     prepareStartupSpace = ^(NSWindow *window) {
         NSRect frame;
         NSInteger level;
         BOOL fullScreen;
         if (!gameArea(geometryPath.fileSystemRepresentation, overview, topInset,
                       &frame, &level, &fullScreen, NULL) || !fullScreen) {
-            // Set this before AppKit orders the window, not after the renderer
-            // settles. Otherwise the second game is briefly eligible for tiling.
             NSWindowCollectionBehavior behavior = windowedPaneBehavior(window.collectionBehavior);
             if (window.collectionBehavior != behavior) window.collectionBehavior = behavior;
             objc_setAssociatedObject(window, &originalBehaviorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1182,7 +1139,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             if (captured && event.isARepeat) {
                 return nil;
             }
-            // The launcher may have received the key up after taking focus.
             [shortcutKeys removeIndex:keyCode];
 
             if (visibility != MWPaneShown || !game.isKeyWindow || !NSApp.isActive) {
@@ -1265,14 +1221,10 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                     windowFoundAt = NSProcessInfo.processInfo.systemUptime;
                     return;
                 }
-                // Legacy LWJGL creates its OpenGL context on a different thread just
-                // after it orders the window in. Let the renderer finish attaching.
                 if (NSProcessInfo.processInfo.systemUptime - windowFoundAt < 0.30) {
                     return;
                 }
                 managedWindow = game;
-                // Renderers can reapply their window style after startup.
-                // Keep native edge drags out of the launcher's resize path.
                 objc_setAssociatedObject(game, &managedPaneStyleKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 NSWindowStyleMask paneStyle = game.styleMask & ~NSWindowStyleMaskResizable;
                 if (paneStyle & NSWindowStyleMaskTitled) {
@@ -1280,7 +1232,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                 }
                 game.styleMask = paneStyle;
                 markPaneAccessibility(game);
-                // Tab switches order this window in and out as a pane.
                 game.animationBehavior = NSWindowAnimationBehaviorNone;
                 NSNumber *originalBehavior = objc_getAssociatedObject(game, &originalBehaviorKey);
                 NSWindowCollectionBehavior original = originalBehavior ? originalBehavior.unsignedIntegerValue : game.collectionBehavior;
@@ -1315,8 +1266,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             setPaneUnderPalette(game, underPalette);
             BOOL wasShown = visibility == MWPaneShown;
             double now = NSProcessInfo.processInfo.systemUptime;
-            // Retain recent pixels for a game that stops drawing after its
-            // tab is hidden. Native window placement is independent of swaps.
             if (selection.ownPaneVisible && game.isVisible && !liveCapture && now >= thumbnailRefreshAt) {
                 requestThumbnail(game, thumbnailPath, now);
                 thumbnailRefreshAt = now + 2;
@@ -1369,8 +1318,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                     return;
                 }
                 if (cover && parkedToken == preview.token) {
-                    // Restore the real pane if updates stop while it is parked.
-                    // Do not retry this handoff until the next drag.
                     failedParkingToken = parkedToken;
                 }
                 parkedToken = 0;
@@ -1391,8 +1338,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                 legacyPlacement.pending = NO;
                 if (overviewVisible && selection.pid > 0 && selection.pid != getpid()) {
                     if (wasShown && !wasSplit && !selection.split && game.isVisible && kill(selection.pid, 0) == 0) {
-                        // Reuse the deadline when another tab is selected before
-                        // the first destination has appeared.
                         if (visualHandoffDeadline == 0) {
                             visualHandoffDeadline = now + 0.45;
                         }
@@ -1414,8 +1359,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             BOOL splitting = wasSplit || selection.split;
             wasSplit = selection.split;
             if (fullScreen != inFullScreenSpace) {
-                // macOS puts the launcher in a separate Space. Order the game
-                // back into that Space with the role of a companion window.
                 [game orderOut:nil];
                 concealWindow(game);
                 game.collectionBehavior = fullScreen ? fullScreenPaneBehavior(windowedBehavior) : windowedBehavior;
@@ -1428,12 +1371,9 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                 observedPaneSize = frame.size;
                 sizeChangedAt = now;
             }
-            // Debounce windowed resize drags. In fullscreen, moving the menu
-            // bar changes the pane height while its bottom stays fixed.
             BOOL sizeSettling = !fullScreen && !splitting && !NSEqualSizes(game.frame.size, frame.size) &&
                 now - sizeChangedAt < 0.20 && preview.phase != MWLivePaneResume;
             if (sizeSettling && wasShown) {
-                // Keep the last rendered size attached to the top of the pane during the drag.
                 frame.origin.y = NSMaxY(frame) - NSHeight(game.frame);
                 frame.size = game.frame.size;
             }
@@ -1461,9 +1401,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
 
             NSRunningApplication *foreground = NSWorkspace.sharedWorkspace.frontmostApplication;
             pid_t frontPID = foreground.processIdentifier;
-            // The tab strip and the drawable live in separate applications. At the
-            // same window level, clicking the strip raises the entire GPUI window
-            // over the drawable before either application receives a mouse event.
             BOOL foregroundIsClient = frontPID == getpid() || (frontPID > 0 && frontPID == selection.previousPID) ||
                 isChildOf(frontPID, gameParentPID);
             BOOL workspaceActive = frontPID == launcherPID || foregroundIsClient ||
@@ -1472,7 +1409,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                 (workspaceActive || paneAreaIsUncovered(overview, frame, selection.previousPID));
             NSInteger paneLevel = keepAboveHost ? level + 1 : level;
             if (underPalette && fullScreen) {
-                // Fullscreen companions can stay above the host at equal levels.
                 paneLevel = level - 1;
             }
             BOOL levelChanged = game.level != paneLevel;
@@ -1481,8 +1417,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             }
             NSWindowOrderingMode placement = underPalette ? NSWindowBelow : NSWindowAbove;
             if (fullScreen && !wasShown && (visibility == MWPaneHidden || !game.isOnActiveSpace)) {
-                // Giving the client focus on its previous desktop would switch
-                // Spaces. Order it beside the host before requesting focus.
                 [game orderWindow:placement relativeTo:overview];
                 visibility = MWPaneOrdering;
                 return;
@@ -1494,8 +1428,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             if (frontPID == getpid() || !keepAboveHost || selection.pid != getpid() || selection.mode != MWPaneFocusGame) {
                 focusDeadline = 0;
             }
-            // AppKit reveals fullscreen chrome for the active application.
-            // Give the launcher its menu back when the pointer reaches its edge.
             if (!underPalette && fullScreen && wasShown && frontPID == getpid() && game.isOnActiveSpace &&
                 mouseAtLauncherTop(game, area)) {
                 if (@available(macOS 14, *)) {
@@ -1510,7 +1442,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             BOOL underlayNeedsOrdering = underPalette && (!wasUnderPalette || levelChanged || !game.isVisible ||
                 !paneIsPresented((CGWindowID)game.windowNumber, overview, getpid(), YES, fullScreen));
             if (underPalette) {
-                // Keep the live drawable behind the launcher's translucent content.
                 if (underlayNeedsOrdering) {
                     [game orderWindow:placement relativeTo:overview];
                 }
@@ -1520,8 +1451,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                 [game orderWindow:placement relativeTo:overview];
             }
             if (!wasShown) {
-                // Ordering or activating a hidden game can move its native
-                // window. Let AppKit finish that work before exposing a frame.
                 if (visibility == MWPaneHidden) {
                     visibility = MWPaneOrdering;
                     return;

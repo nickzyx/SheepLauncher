@@ -96,7 +96,6 @@ impl Workspace {
                         if self.hovered_game.is_some() || self.dragging_divider.is_some() {
                             row.invisible()
                         } else {
-                            // Keep hit testing active when the pointer enters directly on a button.
                             row.opacity(0.)
                                 .group_hover("workspace-pane", |style| style.opacity(1.))
                         }

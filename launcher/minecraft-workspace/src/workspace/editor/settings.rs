@@ -57,7 +57,6 @@ impl Group {
     }
 
     fn matches(&self, query: &str) -> bool {
-        // Keep the old sidebar names searchable after merging the pages.
         if matches!(query, "launch" | "advanced") {
             return matches!(
                 (query, self.key),

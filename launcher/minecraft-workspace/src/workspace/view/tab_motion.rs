@@ -35,7 +35,6 @@ pub(super) fn tab_pull(
     TabPull {
         origin: window.pixel_snap_point(origin),
         outside,
-        // The pill can overlap a native game before the full preview opens.
         over_pane: outside || origin.y + px(PILL_HEIGHT) > bounds.bottom(),
     }
 }
@@ -60,8 +59,6 @@ impl Workspace {
             return;
         };
         let id = preview.entity_id();
-        // Schedule from render, after building the transparent pane regions.
-        // Lowering Minecraft in the pointer event would expose the old opaque frame.
         cx.on_next_frame(window, move |this, _, _| {
             if this.tab_overlay_open()
                 && this
@@ -96,7 +93,6 @@ impl Workspace {
         );
         self.tab_drag = Some(TabStripDrag {
             outside: pull.outside,
-            // Inherit an existing underlay when grabbing a tab during a tooltip or return.
             over_pane: self.games_behind_overlay(),
             width,
             source: id,
@@ -108,7 +104,6 @@ impl Workspace {
         {
             self.select_tab(tab.clone(), cx);
         }
-        // Select an inactive game above the launcher before preparing its backdrop.
         if let Some(drag) = &mut self.tab_drag {
             drag.over_pane |= pull.over_pane;
         }
@@ -126,7 +121,6 @@ impl Workspace {
                 && let Some(destination) = destination
                 && preview.update(cx, |pill, cx| pill.retract(destination, cx))
             {
-                // The preview itself will land in the slot.
                 self.tab_landing = None;
             } else {
                 self.tab_preview = None;
@@ -187,7 +181,6 @@ impl Workspace {
         }
     }
 
-    // Hit-test stationary slots so a moving neighbor cannot reverse the reorder.
     fn tab_target(
         &self,
         drag: TabStripDrag,
@@ -198,8 +191,6 @@ impl Workspace {
         if pull.outside {
             return None;
         }
-        // Releases over the empty part of the bar (including the hidden +)
-        // should spring back to the original slot without reordering.
         if position.x > strip.bounds().right() {
             return Some(drag.source);
         }
@@ -244,7 +235,6 @@ impl Workspace {
         let target = self
             .tab_target(drag, position, &pull)
             .unwrap_or(drag.source);
-        // Keep native panes behind the card while it folds back into the strip.
         let over_pane = drag.over_pane || pull.over_pane;
         if target != drag.target || pull.outside != drag.outside || over_pane != drag.over_pane {
             self.tab_drag = Some(TabStripDrag {
@@ -270,7 +260,6 @@ impl Workspace {
                 .entry_index(target)
                 .and_then(|index| strip.bounds_for_item(index))
             {
-                // Start the return spring exactly where the resisted pill was painted.
                 self.tab_landing = Some((id, pull.origin - slot.origin - strip.offset()));
             }
             self.tabs.move_tab(id, target);

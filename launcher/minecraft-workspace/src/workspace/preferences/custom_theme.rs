@@ -521,8 +521,6 @@ pub(super) fn import(root: &Path, source: &Path, kind: Kind) -> io::Result<Strin
     unreachable!()
 }
 
-// Normal export is lossless. Only the explicit Qt export flattens launcher
-// roles, leaving the installed theme, stylesheet, and console colors intact.
 pub(super) fn export_portable(root: &Path, id: &str, destination: &Path) -> io::Result<()> {
     use crate::workspace::theme;
     let file = folder(root, id, Kind::Colors)?.join(DEFINITION);
@@ -630,9 +628,6 @@ fn write_archive(
     Ok(())
 }
 
-// Copy through the same bounded archive reader as import. This keeps
-// stylesheet resources, license files and unknown metadata together, without
-// following symlinks or exposing a partially written theme in the gallery.
 pub(super) fn duplicate(root: &Path, id: &str, system_light: bool) -> io::Result<String> {
     if matches!(id, "dark" | "bright" | "system") || super::schemes::preset(id).is_some() {
         return super::theme_editor::duplicate_builtin(root, id, system_light);
@@ -693,12 +688,10 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-// On macOS this is a single filesystem operation for both files and directories.
 pub(super) fn rename_new(source: &Path, destination: &Path) -> io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let source = CString::new(source.as_os_str().as_bytes())?;
     let destination = CString::new(destination.as_os_str().as_bytes())?;
-    // Both paths are NUL-terminated and remain live for the duration of the call.
     if unsafe { libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL) } == 0 {
         Ok(())
     } else {

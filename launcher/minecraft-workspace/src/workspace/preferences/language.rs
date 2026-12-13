@@ -76,8 +76,6 @@ pub(super) fn valid_code(locale: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-// MultiMC publishes Qt Linguist catalogs with UTF-8 source strings and
-// big-endian UTF-16 translations in the messages section.
 pub(super) fn read_qm(mut bytes: &[u8]) -> BTreeMap<String, String> {
     const MAGIC: &[u8] = &[
         0x3c, 0xb8, 0x64, 0x18, 0xca, 0xef, 0x9c, 0x95, 0xcd, 0x21, 0x1c, 0xbf, 0x60, 0xa1, 0xbd,

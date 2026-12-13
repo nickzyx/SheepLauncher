@@ -1,6 +1,10 @@
 # SheepIcons
 
-The [Marshmallow](tab-icons/launcher) and [Noir](tab-icons/noir) tab icons are rendered from the [Sheep Launcher brand artwork](../../../branding/sheep/artwork). The remaining tab artwork in [tab-icons](tab-icons) is copyright 2026 SheepIcons contributors and distributed under the [MIT License](tab-icons/LICENSE). Sheep Icon Studio generates both appearances at three pixel densities from editable projects in the SheepIcons catalogue.
+The [Marshmallow](tab-icons/launcher) and [Noir](tab-icons/launcher/noir-icon.json) tab icons are rendered from the [Sheep Launcher brand artwork](../../../branding/sheep/artwork). The remaining tab artwork in [tab-icons](tab-icons) is copyright 2026 SheepIcons contributors and distributed under the [MIT License](tab-icons/LICENSE). Sheep Icon Studio generates both appearances at three pixel densities from editable projects in the SheepIcons catalogue.
+
+# Source licenses
+
+The [preference schemes](../src/workspace/preferences/schemes.rs) are licensed under GPL-3.0-only. The bundled Lucide SVGs and embedded project glyphs come from lucide-static v1.90.0 under the ISC license. See the [Lucide and Feather license notices](../src/icons/lucide/LICENSE).
 
 # Sheep Launcher icons
 

@@ -1,5 +1,3 @@
-//! Prism owns global game settings. Only presentation preferences and the small
-//! subset used to draw the library before the backend connects live in GPUI.
 use super::{Edits, Preferences, launcher, services};
 use crate::backend::Backend;
 use gpui::{AnyWindowHandle, Context, Window};
@@ -64,7 +62,6 @@ fn mirror(key: &str) -> bool {
     )
 }
 
-// Older Sheep builds stored these six controls only in the GPUI workspace.
 fn legacy_edits(config: &str, values: &Edits) -> Edits {
     if crate::client::setting(config, "PrismSettingsMigrated").is_some() {
         return Edits::new();
@@ -150,8 +147,6 @@ impl Preferences {
         let mut cached = Edits::new();
         cached.insert("PrismSettingsMigrated", "true".into());
         for (key, value) in values {
-            // Keep the masked draft editable across pauses in typing. The
-            // backend only returns a placeholder, never the saved secret.
             if value == "••••••••"
                 && matches!(key, "ProxyPass" | "FlameKeyOverride" | "ModrinthToken")
             {
@@ -164,8 +159,6 @@ impl Preferences {
                 }
             }
             let edited = self.values[key] != self.initial[key];
-            // A save can finish after the next keystroke. Acknowledge only the
-            // revision sent, then let autosave flush any newer draft.
             let replace = sent.get(key).map_or(!edited, |v| v == &self.values[key]);
             if replace && self.values[key] != value {
                 self.update_value(key, &value, cx);

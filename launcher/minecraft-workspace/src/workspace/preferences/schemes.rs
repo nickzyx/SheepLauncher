@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
 use std::{collections::BTreeMap, path::Path};
 
 use gpui::{Context, WindowAppearance};
@@ -15,11 +14,9 @@ pub(super) struct Preset {
     pub id: &'static str,
     pub name: &'static str,
     pub light: bool,
-    // Window, card, control, text and accent.
     colors: [u32; 5],
 }
 
-// Built-in IDs contain a slash so they cannot collide with an imported folder.
 #[rustfmt::skip]
 pub(super) const PRESETS: &[Preset] = &[
     Preset { id: "builtin/alpine", name: "Alpine Milk", light: true, colors: [0xf5f7fb, 0xffffff, 0xe6eef8, 0x303844, 0x216ac0] },
@@ -147,7 +144,6 @@ pub(super) fn resolve_mode(
         .map(|d| (d.palette(), d.log_palette(), d.launcher))
         .unwrap_or_default();
     if values[extended_key(light)] == "true" {
-        // Carry the scheme through to severity colors unless a theme defines its own.
         let [error, success, warning] = if light {
             [0xb23742, 0x25774b, 0x916000]
         } else {
@@ -163,8 +159,6 @@ pub(super) fn resolve_mode(
         }
     } else {
         logs.clear();
-        // Keep the interface geometry, fonts and base colors. Use standard
-        // component colors in place of the theme's extended overrides.
         for group in ["sidebar", "panes", "tabs", "commandPalette"] {
             if let Some(group) = launcher.get_mut(group).and_then(Value::as_object_mut) {
                 group.retain(|_, value| !value.is_string());
@@ -209,7 +203,6 @@ impl Preferences {
         id: &str,
         cx: &mut Context<Self>,
     ) {
-        // An edited custom theme can move between light and dark.
         if self.get(mode_key(!light), cx) == id {
             self.update_value(mode_key(!light), default_id(!light), cx);
         }

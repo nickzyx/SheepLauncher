@@ -18,7 +18,6 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn sidebar_width(&self) -> f32 {
-        // A split keeps its width when focus moves between the library and a game.
         let open = if self.has_game_tab() {
             self.game_sidebar_open
         } else {
@@ -150,8 +149,6 @@ impl Workspace {
     }
 
     pub(super) fn sidebar_preview(&self, scale: f32) -> Div {
-        // The preview already excludes the outer margins. Keep the gap
-        // between the last pane and the sidebar inside the sidebar's width.
         let panel = instance_panel().ml(pane_units(INSTANCE_PANEL_INSET + 1.));
         self.sidebar_panel(panel, None, scale)
     }

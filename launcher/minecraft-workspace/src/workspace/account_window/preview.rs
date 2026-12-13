@@ -91,7 +91,6 @@ pub(super) fn inspector(
     } else {
         Quality::Still
     };
-    // Avoid a fresh raster and texture upload for subpixel pointer movement.
     let snap = |angle: f32| (angle.rem_euclid(TAU) * 128.).round() / 128.;
     render_at(
         skin,
@@ -135,14 +134,11 @@ fn render_at(
         return None;
     }
     if matches!(quality, Quality::Still) {
-        // The caller already retains this frame. Keep large, one-off final renders out of the
-        // per-thread thumbnail cache because different background jobs can run on different workers.
         let skin = decode_skin(skin)?;
         let cape = cape.and_then(decode_cape);
         return Some(render_image(&skin, slim, cape.as_ref(), orbit, quality));
     }
 
-    // Keep separate slots for fixed thumbnails and interactive frames.
     thread_local! {
         static CACHE: RefCell<VecDeque<CachedPreview>> = const { RefCell::new(VecDeque::new()) };
     }
@@ -200,7 +196,7 @@ fn render_image(
 ) -> Arc<RenderImage> {
     let mut pixels = draw_at(skin, slim, cape, orbit, quality);
     for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2); // GPUI expects BGRA.
+        pixel.0.swap(0, 2);
     }
     Arc::new(RenderImage::new([Frame::new(pixels)]))
 }
@@ -233,8 +229,6 @@ fn decode(png: &[u8], valid_size: impl FnOnce(u32, u32) -> bool) -> Option<RgbaI
 }
 
 fn cape_scale(width: u32, height: u32) -> Option<u32> {
-    // Exact padded and cropped atlases retain their full resolution. Keep support for capes
-    // that include additional padding beyond the usual bounds.
     let scale = if width == 2 * height && height.is_multiple_of(32) {
         height / 32
     } else if height.is_multiple_of(17) && width >= 22 * (height / 17) {
@@ -258,7 +252,6 @@ enum Face {
 }
 
 impl Face {
-    // Minecraft lays the four vertical faces out as a strip, starting at the character's right.
     fn texture(self, origin: [u32; 2], size: [u32; 3]) -> [u32; 4] {
         let [x, y] = origin;
         let [width, height, depth] = size;
@@ -353,13 +346,11 @@ impl Cuboid {
         };
         let tilt =
             |[x, y, z]: [f32; 3]| [x, y * tilt_cos + z * tilt_sin, z * tilt_cos - y * tilt_sin];
-        // Pivot the cape at its shoulder attachment, leaving the hem behind the torso.
         let pose = |[x, py, pz]: [f32; 3]| {
             let [x, dy, dz] = tilt([x, py - y, pz - front]);
             [x, y + dy, front + dz]
         };
 
-        // Each face is described by the world positions of its UV origin, right and lower corners.
         for (face, origin, right, lower) in [
             (Face::Right, [l, t, rear], [l, t, front], [l, b, rear]),
             (Face::Front, [l, t, front], [r, t, front], [l, b, front]),
@@ -435,7 +426,6 @@ impl Camera {
     }
 
     fn lambert([nx, ny, nz]: [f32; 3]) -> f32 {
-        // A broad upper-left key light and enough ambient light to keep shadowed skin texels readable.
         0.77 + 0.36 * (-0.40 * nx - 0.70 * ny + 0.59 * nz).max(0.0)
     }
 
@@ -541,8 +531,6 @@ impl Raster {
     }
 
     fn finish(mut self, samples: u32) -> RgbaImage {
-        // The opaque depth buffer already contains each pixel's backstop. Blend only translucent
-        // samples in front of it, back to front when several layers cover the same pixel.
         self.transparent
             .sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
         for (index, depth, pixel) in self.transparent {
@@ -579,7 +567,6 @@ impl Raster {
             if alpha == 0 {
                 return Rgba([0; 4]);
             }
-            // Resolve coverage in premultiplied space to avoid a dark fringe around the silhouette.
             let [r, g, b] = color.map(|channel| ((channel + alpha / 2) / alpha) as u8);
             let count = samples * samples;
             Rgba([r, g, b, ((alpha + count / 2) / count) as u8])

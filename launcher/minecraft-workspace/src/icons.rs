@@ -9,6 +9,7 @@ mod registry;
 
 pub struct LauncherIcons;
 
+const DARK_APP_ICON: &str = "branding/sheep-launcher-dark.png";
 const APP_ICON: &str = "branding/sheep-launcher.png";
 
 pub(crate) const THEMES: &[&str] = &[
@@ -51,7 +52,6 @@ pub(crate) fn theme_layers(theme: Option<&str>, mut layers: Vec<IconLayer>) -> V
     layers
 }
 
-// GPUI caches decoded images by path. A theme author may edit a file in place.
 pub(crate) fn invalidate_theme_images(cx: &mut gpui::App) {
     ACTIVE.with_borrow(|layers| {
         for layer in layers {
@@ -123,8 +123,6 @@ fn themed_source(key: &str) -> Option<ImageSource> {
     ACTIVE.with_borrow(|layers| resolve(layers, key).map(Artwork::source))
 }
 
-// Only the built-in monochrome artwork is tinted. Theme artwork retains its
-// original colors, and a failed image decode falls back to the local drawing.
 fn monochrome(key: &str, color: Option<Hsla>) -> impl IntoElement + use<> {
     let spec = registry::lookup(key);
     canvas(
@@ -162,17 +160,14 @@ fn icon_or(source: Option<ImageSource>, fallback: impl Fn() -> AnyElement + 'sta
     }
 }
 
-// Keep inline controls tintable. Only the icon theme's content artwork uses
-// the Studio cards, after trying any installed theme overrides.
 fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyElement {
-    // The app artwork already includes its tile. Match the Studio card's outer inset.
     if key == "manage" {
         return div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .child(img(APP_ICON).size(gpui::relative(16. / 18.)))
+            .child(img(if light { APP_ICON } else { DARK_APP_ICON }).size(gpui::relative(16. / 18.)))
             .into_any_element();
     }
     if let Some(card) = cards::lookup(key, light) {
@@ -273,7 +268,6 @@ const PACK_ICONS: &[(&str, &[u8])] = &[
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         if let Some(pack) = path.strip_prefix("backgrounds/") {
-            // Prism's original assets and license notices are in resources/backgrounds/backgrounds.qrc.
             let bytes: &'static [u8] = match pack {
                 "kitteh" => include_bytes!("../../resources/backgrounds/kitteh.png"),
                 "rory" => include_bytes!("../../resources/backgrounds/rory.png"),
@@ -282,6 +276,11 @@ impl AssetSource for LauncherIcons {
                 _ => return Ok(None),
             };
             return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        if path == DARK_APP_ICON {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../../branding/sheep/linux/hicolor/128x128/apps/sheep-launcher-dark.png"
+            ))));
         }
         if path == APP_ICON {
             return Ok(Some(Cow::Borrowed(include_bytes!(
@@ -311,8 +310,6 @@ impl AssetSource for LauncherIcons {
     }
 }
 
-// Branded artwork (Minecraft, modpack providers and profile placeholders)
-// keeps its bundled colors when a theme doesn't replace it.
 pub fn icon(name: &'static str) -> Div {
     themed_or(name, move || {
         if LauncherIcons.load(name).ok().flatten().is_some() {

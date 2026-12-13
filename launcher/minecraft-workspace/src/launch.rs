@@ -1,4 +1,3 @@
-//! Native presentation and lifecycle state for a game owned by Prism.
 pub(crate) mod console;
 
 use std::{

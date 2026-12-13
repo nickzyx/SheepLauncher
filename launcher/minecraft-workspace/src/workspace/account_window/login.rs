@@ -23,7 +23,6 @@ fn qr_image(link: &str) -> Option<Arc<RenderImage>> {
         fn mw_login_qr(link: *const u8, length: usize, pixels: *mut u8, capacity: usize) -> i32;
     }
     let mut pixels = vec![255u8; 179 * 179];
-    // SAFETY: the native encoder checks the buffer size and retains neither slice.
     let side = unsafe { mw_login_qr(link.as_ptr(), link.len(), pixels.as_mut_ptr(), pixels.len()) };
     if !(21..=179).contains(&side) {
         return None;

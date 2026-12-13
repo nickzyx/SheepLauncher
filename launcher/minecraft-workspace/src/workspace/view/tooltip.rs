@@ -67,8 +67,6 @@ pub(super) fn instance_tooltip(
     }
 }
 
-// GPUI owns hover timing, scrolling, and cancellation. Its tooltip view lives
-// for the hover, while the workspace keeps the bubble for its exit animation.
 fn show(owner: &WeakEntity<Workspace>, content: Content, cx: &mut App) -> AnyView {
     let lifetime = cx.new(|_| Empty);
     let _ = owner.update(cx, |workspace, cx| {
@@ -117,8 +115,6 @@ impl Workspace {
             && !self.visible_games().is_empty();
         let tooltip = self.tooltip.as_mut()?;
         let now = Instant::now();
-        // The previous frame can retain GPUI's empty tooltip view until
-        // another repaint. Start fading on pointer exit even on an idle tab.
         let anchor = match &tooltip.content {
             Content::TabBar(_, bounds) | Content::Pane(_, bounds) => Some(*bounds),
             Content::Instance(..) => None,

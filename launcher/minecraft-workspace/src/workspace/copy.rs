@@ -70,7 +70,6 @@ impl CopyDialog {
     }
 
     pub(super) fn requires_recursion(&self) -> bool {
-        // Playtime is stored in instance.cfg and never affects link depth.
         self.mode == CopyMode::HardLinks
             || self.content[SAVES..].contains(&false)
             || self.protected_saves()

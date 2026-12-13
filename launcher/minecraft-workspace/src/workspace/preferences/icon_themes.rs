@@ -160,7 +160,6 @@ impl Preferences {
             .unwrap_or(&gallery.packs[0]);
 
         let applied = active == pack.id;
-        // The management menu acts on the saved theme, never an unrelated preview.
         let custom = applied && pack.custom;
         let left = self.icon_pack_list(pack, &active, compact, custom, cx);
         let panel = self.icon_preview_panel(pack, compact, cx);
@@ -194,7 +193,6 @@ impl Preferences {
                         ),
                     ),
             );
-        // Leave room for the settings header, section heading and scroll margins.
         div()
             .flex_none()
             .h((viewport.height - px(108.)).clamp(px(300.), px(550.)))

@@ -38,8 +38,6 @@ pub(crate) struct Resolved {
     font: Option<SharedString>,
 }
 
-// Native colors use RGBA. Qt's eight-digit palette format uses ARGB and is
-// deliberately parsed separately in custom_theme.
 pub(super) fn parse_color(value: &str) -> Option<Rgba> {
     let hex = value.trim().strip_prefix('#')?;
     if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -339,8 +337,6 @@ pub(super) fn install(dark: Resolved, light: Resolved, glass: bool, tint: bool) 
     });
 }
 
-// Only the main window opts into the glass material. The regular theme colors
-// are also used in editors, menus, content panes and tab previews.
 pub(super) fn launcher_background() -> WindowBackgroundAppearance {
     if CURRENT.with_borrow(|state| state.glass) {
         WindowBackgroundAppearance::Blurred
@@ -380,8 +376,6 @@ pub(super) fn role_color(role: &str) -> Option<Rgba> {
             return Some(t.color("window.text"));
         }
         let value = t.palette.get(role).copied()?;
-        // Some Qt packs use identical tooltip colors and rely on a stylesheet
-        // for contrast. GPUI does not apply those stylesheet rules.
         if role == "ToolTipText" && t.palette.get("ToolTipBase") == Some(&value) {
             let fg = if is_light(value) { 0x211b28 } else { 0xeeeaf6 };
             return Some(gpui::rgb(fg));
@@ -420,8 +414,6 @@ pub(super) fn log_colors(line: &str) -> (Option<Rgba>, Option<Rgba>) {
         if colors.is_empty() {
             return (None, None);
         }
-        // Minecraft commonly prefixes messages with [time] [thread/LEVEL].
-        // Only examine these leading tags, so chat messages cannot change their severity.
         let mut text = line.trim_start();
         let mut level = "Message";
         while let Some((tag, rest)) = text.strip_prefix('[').and_then(|s| s.split_once(']')) {

@@ -73,13 +73,11 @@ impl Configuration {
     }
 
     pub async fn start(self) -> Result<(Backend, Receiver<Event>, u32), String> {
-        // Use /tmp directly because macOS limits UNIX socket paths to 103 bytes.
         let private = tempfile::Builder::new()
             .prefix("sheep-")
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in("/tmp")
             .map_err(|error| format!("Couldn’t create a private backend socket: {error}"))?;
-        // Create owner-only directories and check canonical paths before passing them downstream.
         let data = resolved_path(&self.data)?;
         let home = crate::client::WorkspaceStore::root_path().map_err(|error| error.to_string())?;
         let legacy = resolved_path(&home.join("library"))?;
@@ -150,8 +148,6 @@ impl Configuration {
     }
 }
 
-// Resolve existing ancestors as well as an existing data directory. A new
-// subdirectory beneath an alias to another launcher is still that launcher's data.
 fn resolved_path(path: &Path) -> Result<PathBuf, String> {
     let mut missing = Vec::new();
     for ancestor in path.ancestors() {
@@ -385,8 +381,6 @@ fn read_messages(
     }
 }
 
-// Only public profile information and the short-lived user prompt cross the socket.
-// Avoid Debug on login snapshots so device codes stay out of diagnostics.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Accounts {
@@ -466,7 +460,7 @@ impl Account {
                             pixel.blend(&layer);
                         }
                     }
-                    pixel.0.swap(0, 2); // GPUI expects BGRA.
+                    pixel.0.swap(0, 2);
                     pixel
                 });
                 let face = imageops::resize(&face, 32, 32, imageops::FilterType::Nearest);

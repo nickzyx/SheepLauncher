@@ -1,6 +1,5 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
-// Embed a release snapshot. Building the launcher never requires a Studio checkout.
 fn bundle_tab_icons() {
     let root = PathBuf::from("resources/tab-icons");
     println!("cargo:rerun-if-changed={}", root.display());
@@ -23,8 +22,6 @@ fn bundle_tab_icons() {
     .unwrap();
 }
 
-// Workspace icons use the editable Studio projects so the Lucide paths stay
-// vector all the way to the window. No Studio install is required to build.
 fn bundle_workspace_icons() {
     let root = PathBuf::from("resources/workspace-icons/sources");
     println!("cargo:rerun-if-changed={}", root.display());

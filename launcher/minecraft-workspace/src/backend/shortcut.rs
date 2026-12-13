@@ -6,7 +6,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// Only public identifiers and a Quick Play destination travel between processes.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShortcutLaunch {
@@ -101,7 +100,6 @@ impl Shortcut {
             .stdout(Stdio::null())
             .status()
             .map_err(|e| format!("Couldn’t contact the running launcher: {e}"))?;
-        // An unclean exit can leave a stale lock. Let Prism check it on normal startup.
         Ok(status.success())
     }
 }

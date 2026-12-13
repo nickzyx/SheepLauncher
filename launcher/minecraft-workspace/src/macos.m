@@ -10,7 +10,6 @@
 #include "live_pane.h"
 #include "shortcut_keys.h"
 
-// Core Image emits a square, one byte per module, including a one-module quiet zone.
 int mw_login_qr(const uint8_t *link, size_t length, uint8_t *pixels, size_t capacity) {
     @autoreleasepool {
         CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
@@ -26,7 +25,6 @@ int mw_login_qr(const uint8_t *link, size_t length, uint8_t *pixels, size_t capa
     }
 }
 
-// AppKit writes native file URLs so Paste in Finder copies the screenshots.
 bool mw_copy_screenshots(const char *const *paths, size_t count, bool image) {
     if (count == 0 || (image && count != 1)) {
         return false;
@@ -72,7 +70,6 @@ void mw_set_backend_pid(pid_t pid) {
     backendPID = pid;
 }
 
-// AppKit handles zoom and restore. Forward the remaining callbacks to GPUI.
 @interface MWSettingsWindowDelegate : NSObject <NSWindowDelegate>
 @property (nonatomic, weak) id<NSWindowDelegate> gpuiDelegate;
 @property (nonatomic) NSWindowLevel normalLevel;
@@ -95,8 +92,6 @@ void mw_set_backend_pid(pid_t pid) {
 }
 
 - (void)updateLevel:(NSWindow *)window {
-    // Minecraft is a separate process at overview + 1. Only raise the focused
-    // settings window, so switching back to the game or another app still works.
     NSWindowLevel level = self.normalLevel;
     if (window.isKeyWindow && boundOverview && selectedPanes.count) {
         level = MAX(level, boundOverview.level + 2);
@@ -132,7 +127,6 @@ void mw_configure_settings_window(void *nativeView) {
 }
 
 void mw_set_development_icon(const uint8_t *bytes, size_t length) {
-    // Let the Dock select the layered appearance for a packaged app.
     if ([NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleIconName"]) return;
     NSImage *icon = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
     if (icon.isValid) NSApp.applicationIconImage = icon;
@@ -152,8 +146,6 @@ static NSWindow *overviewWindow(void) {
     return NSApp.keyWindow ?: NSApp.mainWindow ?: NSApp.windows.firstObject;
 }
 
-// Keep the launcher glass in place during a drag. Only the game bodies
-// should show a live window through the material.
 void mw_mask_game_blur(const float (*rects)[4], size_t count, float top, float radius) {
     static CAShapeLayer *mask;
     NSView *content = boundOverview.contentView;
@@ -194,8 +186,6 @@ static NSColor *hintColor(uint32_t rgba) {
                                 blue:((rgba >> 8) & 255) / 255.0 alpha:(rgba & 255) / 255.0];
 }
 
-// The game belongs to a different process. Put just the hint above it without
-// moving either application window or changing who receives mouse events.
 bool mw_pane_hint(const char *text, double x, double y, float opacity, uint32_t bg, uint32_t ink, uint32_t border) {
     static NSPanel *panel;
     static NSTextField *label;
@@ -239,13 +229,10 @@ bool mw_pane_hint(const char *text, double x, double y, float opacity, uint32_t 
     if (panel.parentWindow != host) {
         [host addChildWindow:panel ordered:NSWindowAbove];
     }
-    // Attaching resets the panel to the host level. The game uses host + 1.
     if (panel.level != host.level + 2) panel.level = host.level + 2;
     return true;
 }
 
-// AppKit composites its traffic lights above the GPUI surface. Cut the drag
-// card's silhouette out of each overlapping button without moving the titlebar.
 void mw_set_tab_preview_bounds(double x, double y, double width, double height, double radius) {
     static char previewMaskKey;
     static char previewAlphaKey;
@@ -417,7 +404,6 @@ void mw_minimize_fullscreen_window(void) {
         return;
     }
 
-    // AppKit ignores miniaturize: while a window is fullscreen.
     static __weak NSWindow *pendingWindow;
     static id exitObserver;
     if (pendingWindow == window) {
@@ -476,9 +462,6 @@ static void updateWorkspaceAppearance(NSRunningApplication *front) {
 static void observeWorkspaceAppearance(NSWindow *window) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        // On macOS the drawable belongs to another process. Override only
-        // the GPUI window's appearance query; AppKit still owns key status,
-        // button actions, hover tracking and keyboard delivery.
         Class cls = NSClassFromString(@"GPUIWindow");
         SEL selector = @selector(hasKeyAppearance);
         Method method = class_getInstanceMethod(cls, selector);
@@ -503,8 +486,6 @@ static CGFloat fullScreenMenuInset(NSWindow *window) {
     if (!(window.styleMask & NSWindowStyleMaskFullScreen) || !window.isOnActiveSpace || !NSMenu.menuBarVisible) {
         return 0;
     }
-    // A fullscreen content view may already start below the menu bar, e.g.
-    // on a display with a camera housing. Reserve only the overlapping part.
     NSView *content = window.contentView;
     NSRect bounds = [window convertRectToScreen:[content convertRect:content.bounds toView:nil]];
     CGFloat menuBottom = NSMaxY(window.screen.frame) - NSApp.mainMenu.menuBarHeight;
@@ -532,8 +513,6 @@ static BOOL updateFullScreenMenu(NSWindow *window, BOOL fullScreen, CGFloat tabH
         revealedWindow = nil;
     }
     NSApplicationPresentationOptions options = NSApp.presentationOptions;
-    // Only the topmost pixel starts a reveal. The tab row may keep one open
-    // so the user can reach the controls after the menu has appeared.
     if (!inside || distance * window.screen.backingScaleFactor >= 1 || NSEvent.pressedMouseButtons) {
         return NO;
     }
@@ -552,8 +531,6 @@ static BOOL updateFullScreenMenu(NSWindow *window, BOOL fullScreen, CGFloat tabH
                 }
             }];
     });
-    // Keep the native menu available as the pointer moves onto the tab row.
-    // Restore the app's original presentation when the pointer leaves both.
     saved = options;
     revealed = options;
     revealedWindow = window;
@@ -568,8 +545,6 @@ bool mw_fullscreen_chrome(double tabHeight, bool *hover, double *inset) {
     NSWindow *window = geometryWindow ?: overviewWindow();
     BOOL fullScreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
     *hover = updateFullScreenMenu(window, fullScreen, tabHeight);
-    // AppKit moves the native buttons into a transparent companion window
-    // in fullscreen. Let clicks through to the GPUI controls underneath.
     static __weak NSWindow *passThroughTitlebar;
     NSWindow *buttons = fullScreen && NSMenu.menuBarVisible ?
         [window standardWindowButton:NSWindowCloseButton].window : nil;
@@ -601,7 +576,6 @@ static void readTabSelection(void) {
         panes[@(pid)] = [NSValue valueWithRect:bounds];
     }, NULL);
     selectedPanes = panes;
-    // A game can finish starting while a settings window already has focus.
     NSWindow *key = NSApp.keyWindow;
     if ([key.delegate isKindOfClass:MWSettingsWindowDelegate.class]) {
         [(MWSettingsWindowDelegate *)key.delegate updateLevel:key];
@@ -636,8 +610,6 @@ static BOOL hasLivePaneInPhase(MWLivePanePhase phase) {
 static void beginLivePrewarm(CFTimeInterval now) {
     for (NSNumber *key in selectedPanes) {
         if (livePanes[key]) continue;
-        // A stream is created only after the renderer demonstrates that it
-        // supports readback. Other panes keep following native geometry.
         NSString *path = [NSString stringWithFormat:@"%@.live-%d", selectionFile, key.intValue];
         if (access(path.fileSystemRepresentation, F_OK) != 0) continue;
         MWLivePresentation *pane = [MWLivePresentation new];
@@ -681,7 +653,6 @@ static NSRect livePaneBounds(NSView *content, NSRect rect) {
     return mw_pane_rect(area, rect, content.isFlipped);
 }
 
-// Keep in sync with PaneResizeCursor in macos.rs.
 typedef enum : uint8_t {
     MWPaneResizeCursorNone = 0,
     MWPaneResizeCursorColumn = 1,
@@ -712,7 +683,6 @@ static NSCursor *nativePaneResizeCursor(MWPaneResizeCursor cursor) {
                 return [NSCursor frameResizeCursorFromPosition:corner
                                                  inDirections:NSCursorFrameResizeDirectionsAll];
             }
-            // Older AppKit versions expose the diagonal cursors GPUI uses.
             if (upLeftDownRight && [NSCursor respondsToSelector:@selector(_windowResizeNorthWestSouthEastCursor)]) {
                 return [NSCursor _windowResizeNorthWestSouthEastCursor];
             }
@@ -726,8 +696,6 @@ static NSCursor *nativePaneResizeCursor(MWPaneResizeCursor cursor) {
     }
 }
 
-// GPUI installs a cursor rect for the entire view after mouse callbacks. While a
-// pane resize owns the pointer, keep AppKit from replacing the resize cursor with it.
 void mw_pane_resize_cursor(MWPaneResizeCursor cursor) {
     static NSCursor *resizeCursor;
     static BOOL suspendedRects;
@@ -750,8 +718,6 @@ void mw_pane_resize_cursor(MWPaneResizeCursor cursor) {
         suspendedRects = YES;
     }
     resizeCursor = nativePaneResizeCursor(cursor);
-    // currentCursor is the app's last request, even when another window changed
-    // the displayed cursor. Reapply after AppKit finishes dispatching this event.
     [resizeCursor set];
     if (!pending) {
         pending = YES;
@@ -824,8 +790,6 @@ static void updateLivePanes(NSWindow *window) {
     BOOL dragging = windowDrag || windowResize || window.inLiveResize;
     NSPoint mouse = NSEvent.mouseLocation;
     BOOL near = pointerNearDragRegion(window, mouse);
-    // Re-arm on purposeful pointer movement without capturing continuously
-    // when the pointer is parked over the tab bar or a resize edge.
     BOOL prewarm = near && (!pointerInDragRegion ||
         fabs(mouse.x - prewarmPointer.x) + fabs(mouse.y - prewarmPointer.y) > 6);
     pointerInDragRegion = near;
@@ -945,8 +909,6 @@ static BOOL liveWindowBounds(NSDictionary *window, pid_t pid, CGRect *frame) {
 }
 
 static CGWindowID visibleLiveWindow(NSWindow *host, NSScreen *primaryScreen, pid_t pid) {
-    // A game can already be drawn even when its first presentation report
-    // has not arrived. Confirm it directly using the current pane geometry.
     NSRect hostFrame = host.frame;
     CGFloat top = paneTopInset + fullScreenMenuInset(host);
     NSValue *bounds = selectedPanes[@(pid)];
@@ -1025,8 +987,6 @@ static void waitForLiveWindowParking(void) {
             }
         }
         if (pending.count == 0) return;
-        // Give the game and WindowServer time to park while keeping the
-        // initiating mouse event in this callback.
         usleep(preparing ? 4000 : 2000);
     }
     if (hasLivePaneInPhase(MWLivePanePrewarm) && (NSEvent.pressedMouseButtons & 1)) {
@@ -1139,7 +1099,6 @@ void mw_focus_tabs(void) {
     [window makeKeyAndOrderFront:nil];
     [NSRunningApplication.currentApplication activateWithOptions:NSApplicationActivateAllWindows];
 
-    // Keep the tab bar reachable if macOS defers activation to the game.
     __weak NSWindow *overview = window;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         NSWindow *window = overview;
@@ -1278,7 +1237,6 @@ bool mw_register_tabs_hotkey(const char *binding) {
             addObserverForName:(__bridge NSString *)kTISNotifySelectedKeyboardInputSourceChanged
             object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
                 if (!replaceTabsHotkey(tabsHotkeyBinding)) {
-                    // A physical key for the previous layout must not intercept the new layout.
                     replaceTabsHotkey(nil);
                 }
             }];
@@ -1297,8 +1255,6 @@ bool mw_register_tabs_hotkey(const char *binding) {
 }
 @end
 
-// GPUI's open panel options don't expose an initial directory. Keep this
-// sheet attached to the editor that requested it, even with a game running.
 void mw_pick_files(void *nativeView, const char *directory, const char *prompt,
                    bool multiple, void (^onPath)(const char *)) {
     NSWindow *window = [(__bridge NSView *)nativeView window];
@@ -1346,7 +1302,6 @@ void mw_show_context_menu(void *nativeView, float x, float y,
         }
     }
 
-    // Menu tracking runs a nested event loop. Start it outside GPUI's event handler.
     dispatch_async(dispatch_get_main_queue(), ^{
         NSWindow *owner = window;
         NSView *content = owner.contentView;

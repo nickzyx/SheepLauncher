@@ -257,7 +257,6 @@ impl AccountsWindow {
         };
         let owner = self.session.owner.clone();
         cx.spawn(async move |cx| {
-            // Approval may have completed immediately before the window closed.
             if let Ok(snapshot) = backend.accounts("accounts.list", json!({})).await {
                 let _ = owner.update(cx, |workspace, cx| {
                     if workspace
@@ -297,7 +296,6 @@ impl AccountsWindow {
         if method == "accounts.login" {
             self.session.login_request = Some(cx.spawn(async move |view, cx| {
                 let mut response = backend.accounts(method, params).await;
-                // The backend manages Microsoft's polling interval. This checks local status.
                 while view
                     .update(cx, |this, cx| {
                         this.receive_accounts(&backend, response, success, cx)
@@ -312,8 +310,6 @@ impl AccountsWindow {
             let owner = self.session.owner.clone();
             cx.spawn(async move |view, cx| {
                 let mut response = backend.accounts(method, params).await;
-                // A failed token refresh can change the account status. Re-read it
-                // without replacing the actionable error with a generic notice.
                 let mut refresh_error = None;
                 if method == "accounts.refresh"
                     && let Err(error) = &response

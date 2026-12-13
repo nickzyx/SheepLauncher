@@ -198,7 +198,6 @@ impl Element for Track {
         window: &mut Window,
         _: &mut App,
     ) -> Option<TrackFrame> {
-        // The content sibling updates the handle during its prepaint, including on the first frame.
         let scale = self.preview_scale.unwrap_or(1.);
         let viewport = self.handle.bounds();
         let (bounds, track_length, viewport_length) = match self.axis {

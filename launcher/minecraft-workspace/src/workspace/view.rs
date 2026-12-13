@@ -84,7 +84,6 @@ const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
 const TAB_WIDTH: f32 = 184.;
 const TAB_PADDING: Pixels = px(8.);
 pub(super) const INSTANCE_PANEL_INSET: f32 = 7.;
-// Match the side gap, which includes the workspace's 1 px transparent border.
 pub(super) const INSTANCE_PANEL_TOP_INSET: f32 =
     INSTANCE_PANEL_INSET + 1. - (TAB_BAR_HEIGHT - tab_motion::PILL_HEIGHT) / 2.;
 const WINDOW_CONTROLS_GROUP: &str = "fullscreen-window-controls";
@@ -116,6 +115,7 @@ impl Render for Workspace {
             self.hovered_tab = None;
         }
         theme::sync_appearance(window.appearance());
+        macos::sync_development_icon(theme::light_mode());
         self.tab_icons.scale = window.scale_factor();
         if std::mem::take(&mut self.focus_dialog) || window.focused(cx).is_none() {
             let focus = self
@@ -169,7 +169,6 @@ impl Render for Workspace {
             if self.tab_overlay_open() {
                 self.prepare_tab_overlay(window, cx);
             } else if !self.game_overlay_open() {
-                // Keep drawing through the handoff until the native panes are above us.
                 window.request_animation_frame();
             }
         }
@@ -257,7 +256,6 @@ impl Render for Workspace {
                 }
                 cx.stop_propagation();
             }))
-            // A stretched tab can still be attached when released over a pane.
             .on_drop(cx.listener(|this, drag: &TabDrag, window, cx| {
                 this.drop_tab(drag.id, window, cx);
             }))
@@ -553,7 +551,6 @@ impl Workspace {
             .flex_initial();
         let drag_source = self.tab_drag.filter(|drag| drag.source == id);
         if drag_source.is_some_and(|drag| !drag.outside) {
-            // Keep the reorder target in layout, with only the carried pill painted.
             return slot;
         }
         let label = self.tab_label(entry);
@@ -568,8 +565,6 @@ impl Workspace {
             .aria_selected(active)
             .w_full()
             .cursor_pointer()
-            // GPUI measures glyph colors before paint. Only a real pointer
-            // move should brighten an inactive title after selection changes.
             .when(!active && self.tab_drag.is_none(), |tab| {
                 tab.when(self.hovered_tab == Some(id), |tab| {
                     tab.text_color(color("tabs.activeText")).when_some(
@@ -614,8 +609,6 @@ impl Workspace {
                     let width = strip
                         .bounds_for_item(index)
                         .map_or(px(TAB_WIDTH), |bounds| bounds.size.width);
-                    // GPUI's offset is measured at the drag threshold. Keep the
-                    // actual press point so fast and slow pulls travel equally far.
                     let grab = drag_owner
                         .update(cx, |this, _| {
                             this.tab_press
@@ -687,8 +680,6 @@ impl Workspace {
                     ("tab-landing", id),
                     SpringAnimation::new(TAB_SPRING).to(0.).from(1.),
                     move |pill, remaining| {
-                        // Only the moving pill may paint beyond the scrollable strip.
-                        // Once it settles, restore normal clipping for scrolled tabs.
                         if remaining == 0. {
                             pill.child(tab)
                         } else {
@@ -756,7 +747,7 @@ impl Workspace {
     fn tab_artwork(&self, pane: &Tab) -> ImageSource {
         let icons = &self.tab_icons;
         let card = match pane {
-            Tab::Library(_) => &icons.cards["launcher"],
+            Tab::Library(_) => &icons.cards[if theme::light_mode() { "noir" } else { "launcher" }],
             Tab::Game(path) => {
                 let Some(instance) = self.instances.iter().find(|i| &i.path == path) else {
                     return icons.cards["grass"].image(theme::light_mode(), icons.scale);

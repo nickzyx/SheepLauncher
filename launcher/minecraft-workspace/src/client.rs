@@ -1,4 +1,3 @@
-//! GPUI preferences live under Sheep/workspace, separate from the Prism data root.
 use std::io::Write;
 use std::{
     env, fs, io,
@@ -160,7 +159,6 @@ pub(crate) fn read_optional(path: PathBuf) -> io::Result<Option<String>> {
     }
 }
 
-// MultiMC uses a flat UTF-8 configuration with backslash escapes and # comments.
 pub(crate) fn setting(contents: &str, name: &str) -> Option<String> {
     contents
         .trim_start_matches('\u{feff}')

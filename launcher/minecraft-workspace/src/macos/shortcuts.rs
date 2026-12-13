@@ -67,7 +67,6 @@ impl GameShortcuts {
                 let _ = sender.try_send(shortcut);
             });
             let mut token = -1;
-            // libnotify copies the block, keeping its sender alive until cancellation.
             let status = unsafe { mw_listen_for_shortcut(name.as_ptr(), &mut token, &handler) };
             if status != 0 {
                 return Err(io::Error::other(format!(

@@ -25,8 +25,6 @@ const PREVIEW_SCALE: f32 = 0.25;
 const GAME_REFRESH: Duration = Duration::from_millis(200);
 const REVEAL_DURATION: Duration = Duration::from_millis(140);
 
-// Scale the live pane area, including any sidebar, beneath a full-size tab title.
-// Derive both axes together so portrait and ultrawide windows keep their shape.
 fn preview_size([width, height]: [f32; 2], sidebar: f32) -> Size<Pixels> {
     size(
         px((width + sidebar) * PREVIEW_SCALE),
@@ -42,8 +40,6 @@ struct Reveal {
 
 impl Reveal {
     fn step(&mut self, opening: bool, now: Instant, reduce_motion: bool) -> f32 {
-        // Reverse the same timeline in place, even mid-animation. Time spent
-        // holding a stationary tab must not count towards the next transition.
         let elapsed = now.duration_since(self.last_frame);
         self.last_frame = now;
         if reduce_motion {
@@ -134,7 +130,6 @@ impl Render for DraggedTabPill {
         let origin = if self.returning.is_some() {
             Point::default()
         } else {
-            // GPUI snaps the drag root separately from the child offset.
             window.pixel_snap_point(pointer - self.cursor_offset)
         };
         let strip = self.strip.bounds();
@@ -144,8 +139,6 @@ impl Render for DraggedTabPill {
             .flex_none()
             .child(self.label.clone());
 
-        // Use the same threshold state as the strip even when several mouse
-        // events arrive between rendered frames.
         let detached = self
             .preview
             .workspace
@@ -166,8 +159,6 @@ impl Render for DraggedTabPill {
             .reveal
             .step(opening, Instant::now(), cx.reduce_motion());
         if !opening && expansion == 0. {
-            // Pause capture, but keep the decoded frame for another pull during
-            // this drag. The entity release handler frees it at the end.
             self.game_refresh = None;
             if let Some(landing) = &self.returning {
                 self.finish(cx);
@@ -183,12 +174,9 @@ impl Render for DraggedTabPill {
         let preview_radius = number("tabs.previewBorderRadius");
         let radius = px(pill_radius + (preview_radius - pill_radius) * expansion);
         let inner_radius = (radius - PREVIEW_BORDER).max(px(0.));
-        // Inset the rectangular thumbnail just enough to clear the rounded corners.
         let corner_inset = |r: Pixels| (r * (1. - std::f32::consts::FRAC_1_SQRT_2)).ceil();
         let inset = corner_inset(inner_radius);
         let expanded_inset = corner_inset((px(preview_radius) - PREVIEW_BORDER).max(px(0.)));
-        // Lay out once at the expanded scale. The clip grows down from the
-        // header without reflowing library tiles or resizing the game image.
         let Some((body_size, body)) = self.preview.render(window, cx) else {
             if self.returning.is_some() {
                 self.finish(cx);
@@ -421,7 +409,6 @@ impl TabPreview {
     }
 }
 
-// Use the ordinary pane view's layout units at thumbnail scale for layout, text and paint.
 struct ScaledPaneContent {
     element: gpui::AnyElement,
     rem_size: Pixels,

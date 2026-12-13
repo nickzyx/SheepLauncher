@@ -688,7 +688,6 @@ impl Workspace {
                 .as_mut()
                 .and_then(|palette| palette.editor.as_mut())
             {
-                // Don't record the key that opened the editor if it is still held.
                 editor.held_key = Some(stroke.key.clone());
             }
         }
@@ -696,8 +695,6 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    // Carbon reports a single press without a matching GPUI key-up. Keep
-    // that event independent of the recorder's repeat suppression.
     pub(super) fn record_global_palette_shortcut(
         &mut self,
         stroke: &Keystroke,
@@ -847,8 +844,6 @@ impl Workspace {
             }
             _ => return,
         }
-        // Enter opened the recorder. Its auto-repeat belongs to navigation until
-        // the user releases it, even though the focused element has changed.
         if stroke.key == "enter"
             && let Some(editor) = self
                 .palette
