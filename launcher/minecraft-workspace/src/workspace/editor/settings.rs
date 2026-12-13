@@ -1521,6 +1521,25 @@ impl Editor {
                     .border_color(color("controls.divider"))
                     .px_5()
                     .py_3()
+                    .when_some(
+                        s.data.capabilities["helpUrls"][tab.title()]
+                            .as_str()
+                            .filter(|url| url.starts_with("https://")),
+                        |row, url| {
+                            let help = url.to_owned();
+                            let link = help.clone();
+                            row.child(
+                                button("instance-settings-help", "Help", true)
+                                    .accessibility_id("instance-settings-help")
+                                    .aria_label(translate("Instance Settings Help"))
+                                    .aria_description(url.to_owned())
+                                    .on_click(move |_, _, cx| cx.open_url(&help))
+                                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                                        cx.open_url(&link)
+                                    }),
+                            )
+                        },
+                    )
                     .child(self.global_settings_link(tab, cx))
                     .when(tab == Java, |d| {
                         d.child(

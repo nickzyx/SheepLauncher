@@ -447,6 +447,8 @@ QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& par
         {"systemMemoryMiB", double(HardwareInfo::totalRamMiB())},
         {"capabilities", QJsonObject{
             {"paneWindowManaged", true},
+            {"helpUrls", QJsonObject{{"Minecraft", BuildConfig.HELP_URL.arg("Minecraft-settings/")},
+                                     {"Java", BuildConfig.HELP_URL.arg("Java-settings/")}}},
             {"legacyWindowMaximize", instance->isLegacy() || instanceHasTrait(instance, "legacyLaunch") ||
                                         instanceHasTrait(instance, "alphaLaunch")},
             {"accountSelection", true},
