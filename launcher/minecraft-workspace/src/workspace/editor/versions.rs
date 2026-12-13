@@ -118,9 +118,18 @@ struct Choice {
     recommended: bool,
 }
 
+impl Choice {
+    fn matches(&self, query: &str) -> bool {
+        self.version.to_ascii_lowercase().contains(query)
+            || self.kind.to_ascii_lowercase().contains(query)
+    }
+}
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Catalog {
     choices: Vec<Choice>,
+    recommended_for_minecraft: Option<String>,
 }
 
 struct Picker {
@@ -129,6 +138,7 @@ struct Picker {
     install: bool,
     choices: Vec<Choice>,
     selected: Option<String>,
+    recommended_for_minecraft: Option<String>,
 }
 
 enum ReloadState {
@@ -247,6 +257,7 @@ impl Versions {
             TextInput::new("", "Search versions", cx)
                 .inline()
                 .accessible_label("Search versions")
+                .accessible_id("instance-version-catalog-search")
         });
         cx.observe(&search, |editor, _, cx| {
             if editor.versions.search.read(cx).is_composing() {
@@ -356,13 +367,28 @@ impl Editor {
 
     fn version_action_button(
         &self,
-        id: &'static str,
+        id: impl Into<SharedString>,
         label: &'static str,
         enabled: bool,
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + Clone + 'static,
     ) -> gpui::Stateful<Div> {
-        let control = button(id, label, enabled).accessibility_id(id);
+        let id = id.into();
+        self.version_action(
+            button(id.clone(), label, enabled).accessibility_id(id),
+            enabled,
+            cx,
+            action,
+        )
+    }
+
+    fn version_action(
+        &self,
+        control: gpui::Stateful<Div>,
+        enabled: bool,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + Clone + 'static,
+    ) -> gpui::Stateful<Div> {
         if !enabled {
             return super::super::view::disabled_control(control);
         }
@@ -456,6 +482,20 @@ impl Editor {
         if !self.editable() || self.versions.busy {
             return;
         }
+        let selected = if matches!(uid.as_str(), "org.lwjgl" | "org.lwjgl3") {
+            self.versions
+                .profile
+                .as_ref()
+                .and_then(|profile| {
+                    profile
+                        .components
+                        .iter()
+                        .find(|component| component.uid == uid)
+                })
+                .map(|component| component.version.clone())
+        } else {
+            None
+        };
         self.versions
             .search
             .update(cx, |input, cx| input.set_value(String::new(), cx));
@@ -464,7 +504,8 @@ impl Editor {
             name,
             install,
             choices: Vec::new(),
-            selected: None,
+            selected,
+            recommended_for_minecraft: None,
         });
         self.fetch_version_catalog(false, cx);
     }
@@ -497,17 +538,34 @@ impl Editor {
                 match result {
                     Ok(catalog) => {
                         if let Some(picker) = &mut editor.versions.picker {
+                            let lwjgl = matches!(picker.uid.as_str(), "org.lwjgl" | "org.lwjgl3");
+                            let previous = if lwjgl { picker.selected.take() } else { None };
+                            let selected = [
+                                previous.as_ref(),
+                                catalog.recommended_for_minecraft.as_ref(),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .find_map(|version| {
+                                catalog
+                                    .choices
+                                    .iter()
+                                    .position(|choice| &choice.version == version)
+                            })
+                            .or_else(|| {
+                                catalog.choices.iter().position(|choice| choice.recommended)
+                            });
+                            let index = selected.unwrap_or(0);
                             picker.selected = catalog
                                 .choices
-                                .iter()
-                                .find(|choice| choice.recommended)
-                                .or_else(|| catalog.choices.first())
+                                .get(index)
                                 .map(|choice| choice.version.clone());
+                            picker.recommended_for_minecraft = catalog.recommended_for_minecraft;
                             picker.choices = catalog.choices;
-                            editor
-                                .versions
-                                .catalog_scroll
-                                .scroll_to_item(0, gpui::ScrollStrategy::Top);
+                            editor.versions.catalog_scroll.scroll_to_item(
+                                if lwjgl { index } else { 0 },
+                                gpui::ScrollStrategy::Top,
+                            );
                         }
                     }
                     Err(error) => editor.versions.notice = Some(error),
@@ -525,6 +583,22 @@ impl Editor {
         let Some(version) = picker.selected.as_ref() else {
             return;
         };
+        let query = self
+            .versions
+            .search
+            .read(cx)
+            .value()
+            .trim()
+            .to_ascii_lowercase();
+        if self.versions.busy
+            || !self.editable()
+            || !picker
+                .choices
+                .iter()
+                .any(|choice| &choice.version == version && choice.matches(&query))
+        {
+            return;
+        }
         let params = json!({ "action": "set", "uid": picker.uid, "version": version });
         self.change_component(params, cx);
     }
@@ -1370,17 +1444,15 @@ impl Editor {
                         bar.when(component.changeable && !component.custom, |bar| {
                             let uid = uid.clone();
                             let name = name.clone();
-                            bar.child(
-                                button("change-component-version", "Change Version…", editable)
-                                    .on_click(cx.listener(move |editor, _, _, cx| {
-                                        editor.open_version_picker(
-                                            uid.clone(),
-                                            name.clone(),
-                                            false,
-                                            cx,
-                                        )
-                                    })),
-                            )
+                            bar.child(self.version_action_button(
+                                "change-component-version",
+                                "Change Version…",
+                                editable,
+                                cx,
+                                move |editor, cx| {
+                                    editor.open_version_picker(uid.clone(), name.clone(), false, cx)
+                                },
+                            ))
                         })
                         .when(component.toggleable, |bar| {
                             bar.child(self.component_button(
@@ -1539,11 +1611,7 @@ impl Editor {
             .choices
             .iter()
             .enumerate()
-            .filter_map(|(index, choice)| {
-                let matches = choice.version.to_ascii_lowercase().contains(&query)
-                    || choice.kind.to_ascii_lowercase().contains(&query);
-                matches.then_some(index)
-            })
+            .filter_map(|(index, choice)| choice.matches(&query).then_some(index))
             .collect::<Vec<_>>();
         let count = choices.len();
         let visible_selection = picker.selected.as_ref().is_some_and(|selected| {
@@ -1551,6 +1619,7 @@ impl Editor {
                 .iter()
                 .any(|&index| &picker.choices[index].version == selected)
         });
+        let can_apply = self.editable() && !self.versions.busy && visible_selection;
         let rows = uniform_list(
             "component-catalog-rows",
             count,
@@ -1563,10 +1632,34 @@ impl Editor {
                         let choice = picker.choices.get(*choices.get(index)?)?;
                         let selected = picker.selected.as_ref() == Some(&choice.version);
                         let version = choice.version.clone();
+                        let id: SharedString =
+                            format!("instance-version-catalog-choice/{version}").into();
+                        let recommendation =
+                            if picker.recommended_for_minecraft.as_ref() == Some(&version) {
+                                Some("Recommended for this Minecraft version")
+                            } else {
+                                choice.recommended.then_some("Recommended")
+                            };
+                        let label = recommendation.map_or_else(
+                            || version.clone(),
+                            |recommendation| format!("{version}, {recommendation}"),
+                        );
+                        let select_version = version.clone();
+                        let select = move |editor: &mut Editor, cx: &mut Context<Editor>| {
+                            if let Some(picker) = &mut editor.versions.picker {
+                                picker.selected = Some(select_version.clone());
+                                cx.notify();
+                            }
+                        };
+                        let click = select.clone();
+                        let editor = cx.weak_entity();
                         Some(
                             div()
-                                .id(("component-catalog-choice", index))
-                                .role(gpui::Role::Button)
+                                .id(id.clone())
+                                .accessibility_id(id)
+                                .role(Role::ListBoxOption)
+                                .aria_label(label)
+                                .aria_description(choice.kind.clone())
                                 .aria_selected(selected)
                                 .focusable()
                                 .tab_stop(true)
@@ -1581,8 +1674,8 @@ impl Editor {
                                     row.hover(|row| row.bg(color("window.hover")))
                                 })
                                 .child(div().flex_1().child(version.clone()))
-                                .when(choice.recommended, |row| {
-                                    row.child(div().text_xs().child("Recommended"))
+                                .when_some(recommendation, |row, recommendation| {
+                                    row.child(div().text_xs().child(recommendation))
                                 })
                                 .child(
                                     div()
@@ -1590,12 +1683,10 @@ impl Editor {
                                         .text_color(color("window.mutedText"))
                                         .child(choice.kind.clone()),
                                 )
-                                .on_click(cx.listener(move |editor, _, _, cx| {
-                                    if let Some(picker) = &mut editor.versions.picker {
-                                        picker.selected = Some(version.clone());
-                                        cx.notify();
-                                    }
-                                })),
+                                .on_click(cx.listener(move |editor, _, _, cx| click(editor, cx)))
+                                .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                                    let _ = editor.update(cx, |editor, cx| select(editor, cx));
+                                }),
                         )
                     })
                     .collect()
@@ -1622,15 +1713,22 @@ impl Editor {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(self.versions.search.clone()))
-                    .child(
-                        button("refresh-component-catalog", "Refresh", !self.versions.busy)
-                            .on_click(cx.listener(|editor, _, _, cx| {
-                                editor.fetch_version_catalog(true, cx)
-                            })),
-                    ),
+                    .child(self.version_action_button(
+                        "refresh-component-catalog",
+                        "Refresh",
+                        !self.versions.busy,
+                        cx,
+                        |editor, cx| editor.fetch_version_catalog(true, cx),
+                    )),
             )
             .child(
                 div()
+                    .id("instance-version-catalog")
+                    .accessibility_id("instance-version-catalog")
+                    .role(Role::ListBox)
+                    .aria_label("Component versions")
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .rounded_md()
@@ -1644,11 +1742,20 @@ impl Editor {
                         ))
                     })
                     .when(count == 0, |panel| {
-                        panel.child(div().p_3().child(if self.versions.busy {
+                        let status = if self.versions.busy {
                             "Loading versions…"
                         } else {
                             "No matching versions."
-                        }))
+                        };
+                        panel.child(
+                            div()
+                                .id("instance-version-catalog-status")
+                                .accessibility_id("instance-version-catalog-status")
+                                .role(Role::Status)
+                                .aria_label(status)
+                                .p_3()
+                                .child(status),
+                        )
                     }),
             )
             .child(
@@ -1656,28 +1763,35 @@ impl Editor {
                     .flex()
                     .justify_end()
                     .gap_2()
+                    .child(self.version_action_button(
+                        "cancel-component-version",
+                        "Back",
+                        !self.versions.busy,
+                        cx,
+                        |editor, cx| {
+                            if !editor.versions.busy {
+                                editor.versions.picker = None;
+                                editor.versions.notice = None;
+                                cx.notify();
+                            }
+                        },
+                    ))
                     .child(
-                        button("cancel-component-version", "Back", !self.versions.busy).on_click(
-                            cx.listener(|editor, _, _, cx| {
-                                if !editor.versions.busy {
-                                    editor.versions.picker = None;
-                                    editor.versions.notice = None;
-                                    cx.notify();
-                                }
-                            }),
+                        self.version_action(
+                            primary(
+                                "apply-component-version",
+                                if picker.install {
+                                    "Install"
+                                } else {
+                                    "Change Version"
+                                },
+                                can_apply,
+                            )
+                            .accessibility_id("apply-component-version"),
+                            can_apply,
+                            cx,
+                            |editor, cx| editor.submit_version_choice(cx),
                         ),
-                    )
-                    .child(
-                        primary(
-                            "apply-component-version",
-                            if picker.install {
-                                "Install"
-                            } else {
-                                "Change Version"
-                            },
-                            self.editable() && !self.versions.busy && visible_selection,
-                        )
-                        .on_click(cx.listener(|editor, _, _, cx| editor.submit_version_choice(cx))),
                     ),
             )
     }

@@ -53,6 +53,11 @@ bool hasCatalog(PackProfile* profile, const QString& uid)
     return profile->getComponent(uid) && APPLICATION->metadataIndex()->hasUid(uid);
 }
 
+bool canChooseVersion(PackProfile* profile, const QString& uid)
+{
+    return hasCatalog(profile, uid) || ((uid == "org.lwjgl" || uid == "org.lwjgl3") && profile->getComponent(uid));
+}
+
 bool supportsMinecraft(const Meta::Version::Ptr& version, const QString& baseVersion)
 {
     const auto required = version->requiredVersion(minecraft);
@@ -378,7 +383,7 @@ QJsonObject snapshot(MinecraftInstance* instance, PackProfile* profile)
             {"version", profile->storedComponentVersion(uid)},
             {"enabled", component->isEnabled()},
             {"custom", custom},
-            {"changeable", managed && official},
+            {"changeable", managed && !custom && canChooseVersion(profile, uid)},
             {"removable", managed && component->isRemovable()},
             {"toggleable", managed && component->canBeDisabled()},
             {"customizable", managed && !custom && (component->isCustomizable() || cachedVersionFile(component).isFile())},
@@ -678,12 +683,27 @@ void loadInstanceVersionCatalog(MinecraftInstance* instance, const QJsonObject& 
     const auto uid = params.value("uid").toString();
     auto* profile = instance->getPackProfile();
     const auto base = profile->storedComponentVersion(minecraft);
-    if (!hasCatalog(profile, uid) || !loaderSupported(uid, base))
+    if (!canChooseVersion(profile, uid) || !loaderSupported(uid, base))
         return reply({}, QObject::tr("This component has no version catalog for the current Minecraft version."));
     QPointer<MinecraftInstance> guard(instance);
-    loadCatalog(uid, base, params.value("refresh").toBool(), [base, guard, reply = std::move(reply)](QJsonObject result, QString error) {
+    loadCatalog(uid, base, params.value("refresh").toBool(), [uid, base, guard, reply = std::move(reply)](QJsonObject result, QString error) {
         if (!guard || guard->getPackProfile()->storedComponentVersion(minecraft) != base)
             return reply({}, QObject::tr("The instance changed while loading versions."));
+        if (error.isEmpty() && (uid == "org.lwjgl" || uid == "org.lwjgl3")) {
+            if (const auto component = guard->getPackProfile()->getComponent(minecraft)) {
+                const auto& requirements = component->cachedRequirements();
+                const auto requirement = std::ranges::find(requirements, uid, &Meta::Require::uid);
+                if (requirement != requirements.end()) {
+                    const auto version = requirement->equalsVersion.isEmpty() ? requirement->suggests : requirement->equalsVersion;
+                    const auto choices = result.value("choices").toArray();
+                    if (std::any_of(choices.cbegin(), choices.cend(), [&version](const auto& choice) {
+                            return choice.toObject().value("version").toString() == version;
+                        })) {
+                        result.insert("recommendedForMinecraft", version);
+                    }
+                }
+            }
+        }
         reply(result, error);
     });
 }
