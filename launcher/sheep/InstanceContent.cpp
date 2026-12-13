@@ -725,7 +725,8 @@ struct ResourceSnapshot {
     std::vector<Folder> indexes;
 };
 
-ResourceSnapshot loadResources(MinecraftInstance* instance, const Folder& folder, const Section& section, QString& error)
+ResourceSnapshot loadResources(MinecraftInstance* instance, const Folder& folder, const Section& section, QString& error,
+                               bool resetMetadata)
 {
     ResourceSnapshot snapshot;
     snapshot.model = instance->createResourceModel(section.key, QDir(folder.path), false);
@@ -747,16 +748,24 @@ ResourceSnapshot loadResources(MinecraftInstance* instance, const Folder& folder
 
     QList<Metadata::ModStruct> metadata;
     const auto settings = APPLICATION->settings();
-    if (!settings->get("ModMetadataDisabled").toBool()) {
-        QString ignored;
-        snapshot.indexes.push_back(childFolder(folder, {".index"}, false, ignored));
+    if (resetMetadata || !settings->get("ModMetadataDisabled").toBool()) {
+        QString indexError;
+        snapshot.indexes.push_back(childFolder(folder, {".index"}, false, indexError));
+        if (resetMetadata && !indexError.isEmpty()) {
+            error = tr("Could not open the resource pack metadata folder.");
+            return {};
+        }
         // Shader packs use their resource folder as the index. Read the legacy
         // index first so an up-to-date entry takes precedence without migrating it.
         if (snapshot.model->indexDir() == snapshot.model->dir())
-            snapshot.indexes.push_back(childFolder(folder, {}, false, ignored));
+            snapshot.indexes.push_back(childFolder(folder, {}, false, indexError));
         for (int i = 0; i < int(snapshot.indexes.size()); ++i) {
             const auto& index = snapshot.indexes[i];
             auto entries = directoryNames(index, ok);
+            if (resetMetadata && !ok) {
+                error = tr("Could not read the resource pack metadata folder.");
+                return {};
+            }
             entries.sort();
             for (const auto& entry : entries) {
                 if (!entry.endsWith(".pw.toml") || entry.startsWith('.'))
@@ -818,6 +827,46 @@ bool resourceUnchanged(const Folder& folder, const ResourceSnapshot& snapshot, c
 {
     const auto info = fileInfo(folder.fd(), name);
     return info && snapshot.revisions.value(name) == fileRevision(*info);
+}
+
+QJsonObject resetResourcePackMetadata(const Folder& folder, const ResourceSnapshot& snapshot, const QJsonObject& params, QString& error)
+{
+    const auto ids = selectedIds(params);
+    if (!ids || !folder.descriptor) {
+        error = tr("Choose the resource packs whose update metadata you want to reset.");
+        return {};
+    }
+
+    QSet<QString> packNames;
+    for (const auto& id : *ids) {
+        if (!resourceUnchanged(folder, snapshot, id)) {
+            error = tr("The selected resource packs changed. Select them again.");
+            return {};
+        }
+        packNames.insert(enabledName(id));
+    }
+
+    QList<ResourceMetadata> entries;
+    for (const auto& name : packNames)
+        entries.append(snapshot.metadata.value(name));
+    for (const auto& [index, entry, revision] : entries) {
+        const auto& metadataFolder = snapshot.indexes[index];
+        const auto info = fileInfo(metadataFolder.fd(), entry);
+        if (!info || fileRevision(*info) != revision || !isCurrentFolder(metadataFolder)) {
+            error = tr("The selected resource pack metadata changed. Select the packs again.");
+            return {};
+        }
+    }
+    for (const auto& [index, entry, revision] : entries) {
+        const auto& metadataFolder = snapshot.indexes[index];
+        const auto info = fileInfo(metadataFolder.fd(), entry);
+        if (!info || fileRevision(*info) != revision || !isCurrentFolder(metadataFolder) ||
+            ::unlinkat(metadataFolder.fd(), QFile::encodeName(entry).constData(), 0) != 0) {
+            error = tr("Could not reset all selected resource pack metadata.");
+            return {};
+        }
+    }
+    return {{"metadataRemoved", entries.size()}};
 }
 
 QJsonObject editResources(const Folder& folder, ResourceSnapshot& snapshot, const QJsonObject& params, QString& error)
@@ -1538,9 +1587,12 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
         if (add)
             return addContent(instance, folder, *section, params, error);
         if (section->toggle) {
-            auto snapshot = loadResources(instance, folder, *section, error);
+            const bool resetMetadata = section->key == "resourcepacks" && action == "resetMetadata";
+            auto snapshot = loadResources(instance, folder, *section, error, resetMetadata);
             if (!error.isEmpty())
                 return {};
+            if (resetMetadata)
+                return resetResourcePackMetadata(folder, snapshot, params, error);
             if (params.contains("action"))
                 return editResources(folder, snapshot, params, error);
             auto result = resourceListing(folder, *snapshot.model);

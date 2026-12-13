@@ -2,6 +2,7 @@ use super::super::QuickPlay;
 use super::super::view::disabled_control;
 use super::navigation::{card, muted};
 use super::*;
+use gpui::AccessibleAction;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,6 +114,7 @@ pub(super) struct Content {
     draft: Option<Draft>,
     log: Option<LogFile>,
     notice: Option<String>,
+    metadata_removed: Option<u64>,
     loading: bool,
     pub(super) saving: bool,
     generation: u64,
@@ -153,6 +155,7 @@ impl Content {
             draft: None,
             log: None,
             notice: None,
+            metadata_removed: None,
             loading: false,
             saving: false,
             generation: 0,
@@ -279,6 +282,7 @@ impl Editor {
         }
         c.section = section;
         c.notice = None;
+        c.metadata_removed = None;
         c.selected.clear();
         c.anchor = None;
         c.log = None;
@@ -369,36 +373,59 @@ impl Editor {
             .extend(patch.as_object().unwrap().clone());
         let section = self.content.section;
         let generation = self.content.generation;
-        let trash = patch["action"] == "trash";
-        let initial_prompt = trash.then(|| {
+        let reset_metadata = patch["action"] == "resetMetadata";
+        let initial_prompt = if patch["action"] == "trash" {
             let title = if self.content.selected.len() == 1 {
                 format!("“{}”", self.content.selection().next().unwrap().name)
             } else {
                 format!("{} items", self.content.selected.len())
             };
-            window.prompt(
+            Some(window.prompt(
                 PromptLevel::Warning,
                 &format!("Move {title} to the Trash?"),
                 None,
                 &["Cancel", "Move to Trash"],
                 cx,
-            )
-        });
+            ))
+        } else if reset_metadata && self.content.selected.len() > 1 {
+            Some(window.prompt(
+                PromptLevel::Warning,
+                &format!(
+                    "Reset update metadata for {} resource packs?",
+                    self.content.selected.len()
+                ),
+                Some("The installed packs will stay in place."),
+                &["Cancel", "Reset Update Metadata"],
+                cx,
+            ))
+        } else {
+            None
+        };
         self.content.saving = true;
         self.content.notice = None;
+        self.content.metadata_removed = None;
         cx.spawn_in(window, async move |view, cx| {
             let result = async {
                 if let Some(prompt) = initial_prompt
                     && prompt.await != Ok(1)
                 {
-                    return Ok(false);
+                    return Ok(None);
+                }
+                if reset_metadata
+                    && !view
+                        .update(cx, |editor, _| {
+                            editor.content.generation == generation && editor.editable()
+                        })
+                        .unwrap_or(false)
+                {
+                    return Ok(None);
                 }
                 loop {
                     let result = backend
                         .request("instances.content.update", params.clone())
                         .await?;
                     let Some(confirmation) = result.get("confirmation") else {
-                        return Ok(true);
+                        return Ok(Some(result));
                     };
                     let token = confirmation["token"].as_str().ok_or_else(|| {
                         "The launcher returned an invalid confirmation.".to_string()
@@ -451,14 +478,14 @@ impl Editor {
                         .ok()
                         .flatten();
                     let Some(prompt) = prompt else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     match prompt.await {
                         Ok(choice @ (1 | 2)) => {
                             params["confirmationToken"] = json!(token);
                             params["applyRelated"] = json!(choice == 2);
                         }
-                        _ => return Ok(false),
+                        _ => return Ok(None),
                     }
                 }
             }
@@ -467,8 +494,12 @@ impl Editor {
                 editor.content.saving = false;
                 if editor.content.generation == generation {
                     match result {
-                        Ok(true) => editor.load_content(section, false, cx),
-                        Ok(false) => {}
+                        Ok(Some(result)) => {
+                            editor.load_content(section, false, cx);
+                            editor.content.metadata_removed =
+                                result.get("metadataRemoved").and_then(Value::as_u64);
+                        }
+                        Ok(None) => {}
                         Err(error) => {
                             editor.load_content(section, false, cx);
                             editor.content.notice = Some(error);
@@ -480,6 +511,17 @@ impl Editor {
         })
         .detach();
         cx.notify();
+    }
+
+    fn reset_resource_pack_metadata(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.content.section == ResourcePacks && !self.content.selected.is_empty() {
+            let ids = self
+                .content
+                .selection()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>();
+            self.change_resources(json!({"action":"resetMetadata","ids":ids}), window, cx);
+        }
     }
 
     fn choose_world_tool(
@@ -740,6 +782,32 @@ impl Editor {
                     }))))
     }
 
+    fn select_file(
+        &mut self,
+        index: usize,
+        shift: bool,
+        extend_selection: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let c = &mut self.content;
+        if shift && let Some(start) = c.anchor {
+            c.selected = c
+                .visible(cx)
+                .into_iter()
+                .filter(|i| (start.min(index)..=start.max(index)).contains(i))
+                .collect();
+        } else {
+            if !extend_selection {
+                c.selected.clear();
+            }
+            if !c.selected.insert(index) {
+                c.selected.remove(&index);
+            }
+            c.anchor = Some(index);
+        }
+        cx.notify();
+    }
+
     fn file_row(&self, index: usize, cx: &Context<Self>) -> Stateful<Div> {
         let c = &self.content;
         let item = &c.listing.items[index];
@@ -787,26 +855,23 @@ impl Editor {
             })
             .on_click(cx.listener(move |e, event: &gpui::ClickEvent, _, cx| {
                 let mods = event.modifiers();
-                let c = &mut e.content;
-                if mods.shift
-                    && let Some(start) = c.anchor
-                {
-                    let visible = c.visible(cx);
-                    c.selected = visible
-                        .into_iter()
-                        .filter(|i| (start.min(index)..=start.max(index)).contains(i))
-                        .collect();
-                } else {
-                    if !mods.platform {
-                        c.selected.clear();
-                    }
-                    if !c.selected.insert(index) {
-                        c.selected.remove(&index);
-                    }
-                    c.anchor = Some(index);
-                }
-                cx.notify();
-            }));
+                e.select_file(index, mods.shift, mods.platform, cx);
+            }))
+            .when(c.section == ResourcePacks, |row| {
+                let editor = cx.weak_entity();
+                let generation = c.generation;
+                row.accessibility_id(format!("resource-pack-row/{index}"))
+                    .role(Role::ListBoxOption)
+                    .focusable()
+                    .tab_stop(true)
+                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                        let _ = editor.update(cx, |editor, cx| {
+                            if editor.content.generation == generation && !editor.content.saving {
+                                editor.select_file(index, false, false, cx);
+                            }
+                        });
+                    })
+            });
         let row = if c.section == Screenshots
             && let Some(path) = &item.path
         {
@@ -1084,6 +1149,25 @@ impl Editor {
         } else if !resource {
             row = row.child(muted(format!("{} selected", ids.len())));
         }
+        if section == ResourcePacks && can_change {
+            let editor = cx.weak_entity();
+            row = row.child(
+                button(
+                    "reset-resource-pack-metadata",
+                    "Reset Update Metadata",
+                    true,
+                )
+                .accessibility_id("resource-pack-reset-metadata")
+                .on_click(cx.listener(|editor, _, window, cx| {
+                    editor.reset_resource_pack_metadata(window, cx);
+                }))
+                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                    let _ = editor.update(cx, |editor, cx| {
+                        editor.reset_resource_pack_metadata(window, cx);
+                    });
+                }),
+            );
+        }
         if section == Screenshots {
             row = row.child(
                 button("copy-images", "Copy Files", true)
@@ -1149,7 +1233,31 @@ impl Editor {
                             .accessibility_id("instance-worlds-error")
                             .role(Role::Alert)
                             .aria_label(message.clone())
+                    })
+                    .when(section == ResourcePacks, |status| {
+                        status
+                            .accessibility_id("resource-pack-error")
+                            .role(Role::Status)
+                            .aria_label(message.clone())
                     }),
+            );
+        } else if section == ResourcePacks
+            && !c.loading
+            && let Some(count) = c.metadata_removed
+        {
+            let message = if count == 0 {
+                "No saved update metadata to reset."
+            } else {
+                "Update metadata reset."
+            };
+            panel = panel.child(
+                div()
+                    .id("resource-pack-reset-status")
+                    .accessibility_id("resource-pack-reset-status")
+                    .role(Role::Status)
+                    .aria_label(message)
+                    .text_color(color("window.mutedText"))
+                    .child(message),
             );
         }
         if let Some(d) = &c.draft
