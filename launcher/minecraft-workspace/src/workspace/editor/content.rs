@@ -62,6 +62,20 @@ impl Section {
     fn is_resource(self) -> bool {
         self.is_mod() || matches!(self, ResourcePacks | TexturePacks | ShaderPacks | DataPacks)
     }
+
+    fn resource_accessibility_id(self, control: &str) -> String {
+        let prefix = match self {
+            Mods => "mod",
+            CoreMods => "core-mod",
+            NilMods => "nil-mod",
+            ResourcePacks => "resource-pack",
+            TexturePacks => "texture-pack",
+            ShaderPacks => "shader-pack",
+            DataPacks => "data-pack",
+            _ => self.info().1,
+        };
+        format!("{prefix}-{control}")
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -373,7 +387,6 @@ impl Editor {
             .extend(patch.as_object().unwrap().clone());
         let section = self.content.section;
         let generation = self.content.generation;
-        let reset_metadata = patch["action"] == "resetMetadata";
         let initial_prompt = if patch["action"] == "trash" {
             let title = if self.content.selected.len() == 1 {
                 format!("“{}”", self.content.selection().next().unwrap().name)
@@ -387,45 +400,24 @@ impl Editor {
                 &["Cancel", "Move to Trash"],
                 cx,
             ))
-        } else if reset_metadata && self.content.selected.len() > 1 {
-            Some(window.prompt(
-                PromptLevel::Warning,
-                &format!(
-                    "Reset update metadata for {} resource packs?",
-                    self.content.selected.len()
-                ),
-                Some("The installed packs will stay in place."),
-                &["Cancel", "Reset Update Metadata"],
-                cx,
-            ))
         } else {
             None
         };
         self.content.saving = true;
         self.content.notice = None;
-        self.content.metadata_removed = None;
         cx.spawn_in(window, async move |view, cx| {
             let result = async {
                 if let Some(prompt) = initial_prompt
                     && prompt.await != Ok(1)
                 {
-                    return Ok(None);
-                }
-                if reset_metadata
-                    && !view
-                        .update(cx, |editor, _| {
-                            editor.content.generation == generation && editor.editable()
-                        })
-                        .unwrap_or(false)
-                {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 loop {
                     let result = backend
                         .request("instances.content.update", params.clone())
                         .await?;
                     let Some(confirmation) = result.get("confirmation") else {
-                        return Ok(Some(result));
+                        return Ok(true);
                     };
                     let token = confirmation["token"].as_str().ok_or_else(|| {
                         "The launcher returned an invalid confirmation.".to_string()
@@ -478,14 +470,14 @@ impl Editor {
                         .ok()
                         .flatten();
                     let Some(prompt) = prompt else {
-                        return Ok(None);
+                        return Ok(false);
                     };
                     match prompt.await {
                         Ok(choice @ (1 | 2)) => {
                             params["confirmationToken"] = json!(token);
                             params["applyRelated"] = json!(choice == 2);
                         }
-                        _ => return Ok(None),
+                        _ => return Ok(false),
                     }
                 }
             }
@@ -494,12 +486,8 @@ impl Editor {
                 editor.content.saving = false;
                 if editor.content.generation == generation {
                     match result {
-                        Ok(Some(result)) => {
-                            editor.load_content(section, false, cx);
-                            editor.content.metadata_removed =
-                                result.get("metadataRemoved").and_then(Value::as_u64);
-                        }
-                        Ok(None) => {}
+                        Ok(true) => editor.load_content(section, false, cx),
+                        Ok(false) => {}
                         Err(error) => {
                             editor.load_content(section, false, cx);
                             editor.content.notice = Some(error);
@@ -513,15 +501,95 @@ impl Editor {
         cx.notify();
     }
 
-    fn reset_resource_pack_metadata(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.content.section == ResourcePacks && !self.content.selected.is_empty() {
-            let ids = self
-                .content
-                .selection()
-                .map(|item| item.id.as_str())
-                .collect::<Vec<_>>();
-            self.change_resources(json!({"action":"resetMetadata","ids":ids}), window, cx);
+    fn reset_update_metadata(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let section = self.content.section;
+        if !section.is_resource() || !self.editable() || self.content.loading || self.content.saving
+        {
+            return;
         }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let ids = self
+            .content
+            .selection()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            return;
+        }
+        let generation = self.content.generation;
+        let selection_count = ids.len();
+        let mut params = self.content.params(&self.instance.id);
+        params["action"] = json!("resetMetadata");
+        params["ids"] = json!(ids);
+        self.content.saving = true;
+        self.content.notice = None;
+        self.content.metadata_removed = None;
+        cx.spawn_in(window, async move |view, cx| {
+            let result = async {
+                let mut response = backend.request("instances.content.update", params.clone()).await?;
+                if let Some(token) = response.get("metadataConfirmation").and_then(Value::as_str) {
+                    let prompt = cx
+                        .update(|window, app| {
+                            view.update(app, |editor, cx| {
+                                if editor.content.generation != generation || !editor.editable() {
+                                    return None;
+                                }
+                                Some(window.prompt(
+                                    PromptLevel::Warning,
+                                    &format!("Reset update metadata for {selection_count} selected items?"),
+                                    Some("The installed items will stay in place."),
+                                    &["Cancel", "Reset Update Metadata"],
+                                    cx,
+                                ))
+                            })
+                            .ok()
+                            .flatten()
+                        })
+                        .ok()
+                        .flatten();
+                    let Some(prompt) = prompt else {
+                        return Ok(None);
+                    };
+                    if prompt.await != Ok(1)
+                        || !view
+                            .update(cx, |editor, _| {
+                                editor.content.generation == generation && editor.editable()
+                            })
+                            .unwrap_or(false)
+                    {
+                        return Ok(None);
+                    }
+                    params["confirmationToken"] = json!(token);
+                    response = backend.request("instances.content.update", params).await?;
+                }
+                response["metadataRemoved"]
+                    .as_u64()
+                    .map(Some)
+                    .ok_or_else(|| "The launcher returned an invalid metadata reset result.".to_string())
+            }
+            .await;
+            let _ = view.update(cx, |editor, cx| {
+                editor.content.saving = false;
+                if editor.content.generation == generation {
+                    match result {
+                        Ok(Some(count)) => {
+                            editor.load_content(section, false, cx);
+                            editor.content.metadata_removed = Some(count);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            editor.load_content(section, false, cx);
+                            editor.content.notice = Some(error);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn choose_world_tool(
@@ -857,10 +925,10 @@ impl Editor {
                 let mods = event.modifiers();
                 e.select_file(index, mods.shift, mods.platform, cx);
             }))
-            .when(c.section == ResourcePacks, |row| {
+            .when(c.section.is_resource(), |row| {
                 let editor = cx.weak_entity();
                 let generation = c.generation;
-                row.accessibility_id(format!("resource-pack-row/{index}"))
+                row.accessibility_id(c.section.resource_accessibility_id(&format!("row/{index}")))
                     .role(Role::ListBoxOption)
                     .focusable()
                     .tab_stop(true)
@@ -1149,23 +1217,19 @@ impl Editor {
         } else if !resource {
             row = row.child(muted(format!("{} selected", ids.len())));
         }
-        if section == ResourcePacks && can_change {
+        if resource && can_change {
             let editor = cx.weak_entity();
             row = row.child(
-                button(
-                    "reset-resource-pack-metadata",
-                    "Reset Update Metadata",
-                    true,
-                )
-                .accessibility_id("resource-pack-reset-metadata")
-                .on_click(cx.listener(|editor, _, window, cx| {
-                    editor.reset_resource_pack_metadata(window, cx);
-                }))
-                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                    let _ = editor.update(cx, |editor, cx| {
-                        editor.reset_resource_pack_metadata(window, cx);
-                    });
-                }),
+                button("reset-update-metadata", "Reset Update Metadata", true)
+                    .accessibility_id(section.resource_accessibility_id("reset-metadata"))
+                    .on_click(cx.listener(|editor, _, window, cx| {
+                        editor.reset_update_metadata(window, cx);
+                    }))
+                    .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                        let _ = editor.update(cx, |editor, cx| {
+                            editor.reset_update_metadata(window, cx);
+                        });
+                    }),
             );
         }
         if section == Screenshots {
@@ -1234,14 +1298,14 @@ impl Editor {
                             .role(Role::Alert)
                             .aria_label(message.clone())
                     })
-                    .when(section == ResourcePacks, |status| {
+                    .when(section.is_resource(), |status| {
                         status
-                            .accessibility_id("resource-pack-error")
+                            .accessibility_id(section.resource_accessibility_id("error"))
                             .role(Role::Status)
                             .aria_label(message.clone())
                     }),
             );
-        } else if section == ResourcePacks
+        } else if section.is_resource()
             && !c.loading
             && let Some(count) = c.metadata_removed
         {
@@ -1252,8 +1316,8 @@ impl Editor {
             };
             panel = panel.child(
                 div()
-                    .id("resource-pack-reset-status")
-                    .accessibility_id("resource-pack-reset-status")
+                    .id("resource-metadata-reset-status")
+                    .accessibility_id(section.resource_accessibility_id("reset-status"))
                     .role(Role::Status)
                     .aria_label(message)
                     .text_color(color("window.mutedText"))
@@ -1274,8 +1338,16 @@ impl Editor {
             panel = panel.child(div().flex().items_center().gap_1().children(
                 [Mods, CoreMods, NilMods].map(|tab| {
                     let title = tab.info().0;
+                    let editor = cx.weak_entity();
                     button(title, title, true)
+                        .accessibility_id(tab.resource_accessibility_id("tab"))
                         .aria_selected(section == tab)
+                        .when(section == tab, |b| {
+                            b.aria_label(format!("{}, {}", translate(title), translate("selected")))
+                        })
+                        .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                            let _ = editor.update(cx, |e, cx| e.select(Page::Files(tab), cx));
+                        })
                         .when(section == tab, |b| {
                             b.bg(color("window.selection"))
                                 .border_color(color("window.accent"))

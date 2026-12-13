@@ -751,19 +751,20 @@ ResourceSnapshot loadResources(MinecraftInstance* instance, const Folder& folder
     if (resetMetadata || !settings->get("ModMetadataDisabled").toBool()) {
         QString indexError;
         snapshot.indexes.push_back(childFolder(folder, {".index"}, false, indexError));
-        if (resetMetadata && !indexError.isEmpty()) {
-            error = tr("Could not open the resource pack metadata folder.");
-            return {};
-        }
         // Shader packs use their resource folder as the index. Read the legacy
         // index first so an up-to-date entry takes precedence without migrating it.
         if (snapshot.model->indexDir() == snapshot.model->dir())
             snapshot.indexes.push_back(childFolder(folder, {}, false, indexError));
+        if (resetMetadata && !indexError.isEmpty()) {
+            error = section.key == "resourcepacks" ? tr("Could not open the resource pack metadata folder.")
+                                                   : tr("Could not open the update metadata folder.");
+            return {};
+        }
         for (int i = 0; i < int(snapshot.indexes.size()); ++i) {
             const auto& index = snapshot.indexes[i];
             auto entries = directoryNames(index, ok);
             if (resetMetadata && !ok) {
-                error = tr("Could not read the resource pack metadata folder.");
+                error = tr("Could not read the update metadata folder.");
                 return {};
             }
             entries.sort();
@@ -829,44 +830,85 @@ bool resourceUnchanged(const Folder& folder, const ResourceSnapshot& snapshot, c
     return info && snapshot.revisions.value(name) == fileRevision(*info);
 }
 
-QJsonObject resetResourcePackMetadata(const Folder& folder, const ResourceSnapshot& snapshot, const QJsonObject& params, QString& error)
+QJsonObject resetResourceMetadata(const Folder& folder, const ResourceSnapshot& snapshot, const QJsonObject& params, QString& error)
 {
     const auto ids = selectedIds(params);
     if (!ids || !folder.descriptor) {
-        error = tr("Choose the resource packs whose update metadata you want to reset.");
+        error = tr("Choose the installed items whose update metadata you want to reset.");
+        return {};
+    }
+    struct stat folderInfo {};
+    if (::fstat(folder.fd(), &folderInfo) != 0 || !isCurrentFolder(folder)) {
+        error = tr("The content folder changed. Select the items again.");
         return {};
     }
 
-    QSet<QString> packNames;
-    for (const auto& id : *ids) {
+    auto sortedIds = *ids;
+    sortedIds.sort();
+    QSet<QString> seenNames;
+    QList<ResourceMetadata> entries;
+    QJsonArray revisions;
+    for (const auto& id : sortedIds) {
         if (!resourceUnchanged(folder, snapshot, id)) {
-            error = tr("The selected resource packs changed. Select them again.");
+            error = tr("The selected content changed. Select the items again.");
             return {};
         }
-        packNames.insert(enabledName(id));
+        revisions.append(QJsonArray{id, snapshot.revisions.value(id)});
+        for (const auto& name : {id, enabledName(id)}) {
+            if (seenNames.contains(name) || !snapshot.metadata.contains(name))
+                continue;
+            const QString disabled = name + disabledSuffix;
+            if ((snapshot.revisions.contains(name) && !ids->contains(name)) ||
+                (snapshot.revisions.contains(disabled) && !ids->contains(disabled))) {
+                error = tr("Select both the enabled and disabled copies to reset their shared update metadata.");
+                return {};
+            }
+            seenNames.insert(name);
+            entries.append(snapshot.metadata.value(name));
+        }
     }
 
-    QList<ResourceMetadata> entries;
-    for (const auto& name : packNames)
-        entries.append(snapshot.metadata.value(name));
-    for (const auto& [index, entry, revision] : entries) {
-        const auto& metadataFolder = snapshot.indexes[index];
-        const auto info = fileInfo(metadataFolder.fd(), entry);
-        if (!info || fileRevision(*info) != revision || !isCurrentFolder(metadataFolder)) {
-            error = tr("The selected resource pack metadata changed. Select the packs again.");
+    const auto unchanged = [&snapshot](const ResourceMetadata& entry) {
+        const auto& location = snapshot.indexes[entry.index];
+        const auto info = fileInfo(location.fd(), entry.filename);
+        return info && fileRevision(*info) == entry.revision && isCurrentFolder(location);
+    };
+    for (const auto& entry : entries) {
+        if (!unchanged(entry)) {
+            error = tr("The selected update metadata changed. Select the items again.");
             return {};
         }
+        revisions.append(QJsonArray{snapshot.indexes[entry.index].path, entry.filename, entry.revision});
     }
-    for (const auto& [index, entry, revision] : entries) {
-        const auto& metadataFolder = snapshot.indexes[index];
-        const auto info = fileInfo(metadataFolder.fd(), entry);
-        if (!info || fileRevision(*info) != revision || !isCurrentFolder(metadataFolder) ||
-            ::unlinkat(metadataFolder.fd(), QFile::encodeName(entry).constData(), 0) != 0) {
-            error = tr("Could not reset all selected resource pack metadata.");
+
+    if (sortedIds.size() > 1) {
+        const auto plan = QJsonDocument(QJsonArray{folder.path, QString::number(folderInfo.st_dev),
+                                                   QString::number(folderInfo.st_ino), revisions}).toJson(QJsonDocument::Compact);
+        const auto token = QString::fromLatin1(QCryptographicHash::hash(plan, QCryptographicHash::Sha256).toHex());
+        if (!params.contains("confirmationToken"))
+            return {{"metadataConfirmation", token}};
+        if (params.value("confirmationToken").toString() != token) {
+            error = tr("The selected content or update metadata changed. Select the items again.");
             return {};
         }
+    } else if (params.contains("confirmationToken")) {
+        error = tr("The metadata reset selection changed. Select the items again.");
+        return {};
     }
-    return {{"metadataRemoved", entries.size()}};
+
+    qsizetype removed = 0;
+    for (const auto& entry : entries) {
+        const auto& location = snapshot.indexes[entry.index];
+        if (unchanged(entry) && ::unlinkat(location.fd(), QFile::encodeName(entry.filename).constData(), 0) == 0)
+            ++removed;
+    }
+    if (removed != entries.size()) {
+        error = removed == 0 ? tr("Could not reset the selected update metadata.")
+                             : tr("Reset %1 of %2 update metadata files. The remaining files could not be removed.")
+                                   .arg(removed).arg(entries.size());
+        return {};
+    }
+    return {{"metadataRemoved", removed}};
 }
 
 QJsonObject editResources(const Folder& folder, ResourceSnapshot& snapshot, const QJsonObject& params, QString& error)
@@ -1587,12 +1629,12 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
         if (add)
             return addContent(instance, folder, *section, params, error);
         if (section->toggle) {
-            const bool resetMetadata = section->key == "resourcepacks" && action == "resetMetadata";
+            const bool resetMetadata = action == "resetMetadata";
             auto snapshot = loadResources(instance, folder, *section, error, resetMetadata);
             if (!error.isEmpty())
                 return {};
             if (resetMetadata)
-                return resetResourcePackMetadata(folder, snapshot, params, error);
+                return resetResourceMetadata(folder, snapshot, params, error);
             if (params.contains("action"))
                 return editResources(folder, snapshot, params, error);
             auto result = resourceListing(folder, *snapshot.model);
