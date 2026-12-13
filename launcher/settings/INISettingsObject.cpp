@@ -55,6 +55,17 @@ bool INISettingsObject::reload()
         return false;
     }
 
+    return refreshValues();
+}
+
+bool INISettingsObject::reloadFromSnapshot(const INIFile& snapshot)
+{
+    m_ini = snapshot;
+    return refreshValues();
+}
+
+bool INISettingsObject::refreshValues()
+{
     bool suspendSavePrev = m_suspendSave;
     bool doSavePrev = m_doSave;
 

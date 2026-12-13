@@ -1,16 +1,50 @@
-use gpui::{ClipboardItem, Context, Div, Entity, PromptLevel, Window, div, prelude::*};
+use gpui::{
+    AccessibleAction, ClipboardItem, Context, Div, Entity, PromptLevel, Role, Stateful, Window,
+    div, prelude::*,
+};
 use serde::Deserialize;
 use serde_json::json;
 
 use super::{Editor, Page, button, color, primary};
 use crate::workspace::input::TextInput;
+use crate::workspace::view::disabled_control;
 
-const NOTES_LIMIT: usize = 64 * 1024;
+const NOTES_LIMIT: usize = 1024 * 1024 - 4096;
+
+fn notes_fit(value: &str) -> bool {
+    value.len() <= NOTES_LIMIT
+        && !value.contains('\0')
+        && serde_json::to_string(value).is_ok_and(|encoded| encoded.len() <= NOTES_LIMIT)
+}
+
+fn notes_button(
+    button: Stateful<Div>,
+    id: &'static str,
+    enabled: bool,
+    action: fn(&mut Editor, &mut Context<Editor>),
+    cx: &Context<Editor>,
+) -> Stateful<Div> {
+    let editor = cx.weak_entity();
+    button
+        .accessibility_id(id)
+        .when(!enabled, disabled_control)
+        .when(enabled, |button| {
+            button
+                .on_click(cx.listener(move |editor, _, _, cx| action(editor, cx)))
+                .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                    let _ = editor.update(cx, action);
+                })
+        })
+}
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct InstanceDetails {
     notes: String,
+    #[serde(default)]
+    notes_complete: bool,
+    #[serde(default)]
+    notes_revision: String,
     pub(super) latest_log: String,
 }
 
@@ -19,7 +53,7 @@ pub(super) struct DetailsView {
     pub(super) notes: Entity<TextInput>,
     pub(super) loading: bool,
     saving: bool,
-    notice: Option<String>,
+    notice: Option<Result<(), String>>,
 }
 
 impl DetailsView {
@@ -36,7 +70,7 @@ impl DetailsView {
     pub(super) fn dirty(&self, cx: &Context<Editor>) -> bool {
         self.data
             .as_ref()
-            .is_some_and(|data| self.notes.read(cx).value() != data.notes)
+            .is_some_and(|data| data.notes_complete && self.notes.read(cx).value() != data.notes)
     }
 }
 
@@ -46,12 +80,12 @@ impl Editor {
             return;
         }
         if !self.available {
-            self.details.notice = Some("The instance is unavailable.".into());
+            self.details.notice = Some(Err("The instance is unavailable.".into()));
             cx.notify();
             return;
         }
         let Some(backend) = self.backend.clone() else {
-            self.details.notice = Some("The Sheep backend is unavailable.".into());
+            self.details.notice = Some(Err("The Sheep backend is unavailable.".into()));
             cx.notify();
             return;
         };
@@ -71,18 +105,22 @@ impl Editor {
                 editor.details.loading = false;
                 match result {
                     Ok(data) => {
-                        if !editor.details.dirty(cx) {
+                        if editor.details.dirty(cx) {
+                            if let Some(current) = &mut editor.details.data {
+                                current.latest_log = data.latest_log;
+                            }
+                        } else {
                             editor
                                 .details
                                 .notes
                                 .update(cx, |draft, cx| draft.set_value(data.notes.clone(), cx));
+                            editor.details.data = Some(data);
                         }
-                        editor.details.data = Some(data);
                         if editor.page == Page::Logs && !editor.log.live {
                             editor.show_latest_log(cx);
                         }
                     }
-                    Err(error) => editor.details.notice = Some(error),
+                    Err(error) => editor.details.notice = Some(Err(error)),
                 }
                 cx.notify();
             });
@@ -91,7 +129,12 @@ impl Editor {
     }
 
     fn notes_editable(&self) -> bool {
-        self.available && self.details.data.is_some() && !self.running && !self.instance.locked
+        self.editable()
+            && self
+                .details
+                .data
+                .as_ref()
+                .is_some_and(|data| data.notes_complete)
     }
 
     fn save_notes(&mut self, cx: &mut Context<Self>) {
@@ -103,14 +146,16 @@ impl Editor {
             return;
         }
         let input = self.details.notes.read(cx);
-        if input.is_composing() || input.value().len() > NOTES_LIMIT {
+        if input.is_composing() || !notes_fit(input.value()) {
             return;
         }
         let Some(backend) = self.backend.clone() else {
-            self.details.notice = Some("The Sheep backend is unavailable.".into());
-            cx.notify();
             return;
         };
+        let Some(data) = self.details.data.as_ref() else {
+            return;
+        };
+        let revision = data.notes_revision.clone();
         let notes = input.value().to_owned();
         let id = self.instance.id.clone();
         self.details.saving = true;
@@ -120,24 +165,38 @@ impl Editor {
             let result = backend
                 .request(
                     "instances.notes",
-                    json!({ "instanceId": id, "notes": notes }),
+                    json!({ "instanceId": id, "notes": notes, "revision": revision }),
                 )
-                .await;
+                .await
+                .and_then(|value| {
+                    value["revision"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| "Couldn’t confirm the saved notes revision.".to_owned())
+                });
             let _ = editor.update(cx, |editor, cx| {
                 editor.details.saving = false;
                 match result {
-                    Ok(_) => {
+                    Ok(revision) => {
                         if let Some(data) = &mut editor.details.data {
                             data.notes = notes;
+                            data.notes_revision = revision;
                         }
-                        editor.details.notice = Some("Notes saved.".into());
+                        editor.details.notice = Some(Ok(()));
                     }
-                    Err(error) => editor.details.notice = Some(error),
+                    Err(error) => editor.details.notice = Some(Err(error)),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn copy_notes(&mut self, cx: &mut Context<Self>) {
+        let value = self.details.notes.read(cx).value();
+        if !value.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(value.to_owned()));
+        }
     }
 
     pub(super) fn try_close(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -172,20 +231,29 @@ impl Editor {
 
     pub(super) fn notes_panel(&self, cx: &Context<Self>) -> Div {
         let input = self.details.notes.read(cx);
-        let size = input.value().len();
+        let populated = !input.value().is_empty();
+        let fits = notes_fit(input.value());
         let can_edit = self.notes_editable();
+        let can_refresh = !self.details.loading && !self.details.saving;
         let can_save = can_edit
             && self.details.dirty(cx)
             && !self.details.loading
             && !self.details.saving
             && !input.is_composing()
-            && size <= NOTES_LIMIT;
+            && fits;
         let status = if self.details.loading {
             Some("Loading notes…")
         } else if self.details.saving {
             Some("Saving notes…")
         } else if !self.available {
             Some("The instance is unavailable. You can copy your notes.")
+        } else if self
+            .details
+            .data
+            .as_ref()
+            .is_some_and(|data| !data.notes_complete)
+        {
+            Some("The saved notes exceed the size this editor can open.")
         } else if !can_edit && self.details.data.is_some() {
             Some("Stop the instance and unlock it to edit notes.")
         } else {
@@ -216,36 +284,66 @@ impl Editor {
                         .items_center()
                         .flex_wrap()
                         .gap_2()
-                        .child(
-                            primary("save-instance-notes", "Save Notes", can_save)
-                                .on_click(cx.listener(|editor, _, _, cx| editor.save_notes(cx))),
-                        )
-                        .child(
-                            button(
-                                "refresh-instance-notes",
-                                "Refresh",
-                                !self.details.loading && !self.details.saving,
-                            )
-                            .on_click(cx.listener(|editor, _, _, cx| editor.refresh_details(cx))),
-                        )
-                        .when(!can_edit && size > 0, |row| {
-                            row.child(button("copy-instance-notes", "Copy Notes", true).on_click(
-                                cx.listener(|editor, _, _, cx| {
-                                    let notes = editor.details.notes.read(cx).value().to_owned();
-                                    cx.write_to_clipboard(ClipboardItem::new_string(notes));
-                                }),
+                        .child(notes_button(
+                            primary("save-instance-notes", "Save Notes", can_save),
+                            "instance-notes-save",
+                            can_save,
+                            Self::save_notes,
+                            cx,
+                        ))
+                        .child(notes_button(
+                            button("refresh-instance-notes", "Refresh", can_refresh),
+                            "instance-notes-refresh",
+                            can_refresh,
+                            Self::refresh_details,
+                            cx,
+                        ))
+                        .when(populated, |row| {
+                            row.child(notes_button(
+                                button("copy-instance-notes", "Copy Notes", true),
+                                "instance-notes-copy",
+                                true,
+                                Self::copy_notes,
+                                cx,
                             ))
                         })
-                        .when(size > NOTES_LIMIT, |row| {
-                            row.child(div().text_color(color("window.danger")).child(format!(
-                                "Notes exceed the 64 KiB limit by {} bytes.",
-                                size - NOTES_LIMIT
-                            )))
+                        .when(!fits, |row| {
+                            let message =
+                                "Shorten the notes or remove unsupported characters to save.";
+                            row.child(
+                                div()
+                                    .id("notes-size-error")
+                                    .accessibility_id("instance-notes-limit")
+                                    .role(Role::Alert)
+                                    .aria_label(message)
+                                    .text_color(color("window.danger"))
+                                    .child(message),
+                            )
                         }),
                 )
-                .when_some(status, |panel, status| panel.child(status))
+                .when_some(status, |panel, status| {
+                    panel.child(
+                        div()
+                            .id("notes-status")
+                            .accessibility_id("instance-notes-status")
+                            .role(Role::Status)
+                            .aria_label(status)
+                            .child(status),
+                    )
+                })
                 .when_some(self.details.notice.clone(), |panel, notice| {
-                    panel.child(notice)
+                    let (message, role) = match notice {
+                        Ok(()) => ("Notes saved.".into(), Role::Status),
+                        Err(error) => (error, Role::Alert),
+                    };
+                    panel.child(
+                        div()
+                            .id("notes-notice")
+                            .accessibility_id("instance-notes-result")
+                            .role(role)
+                            .aria_label(message.clone())
+                            .child(message),
+                    )
                 }),
         )
     }

@@ -45,6 +45,7 @@ class INISettingsObject : public SettingsObject {
     virtual void setFilePath(const QString& filePath);
 
     bool reload() override;
+    bool reloadFromSnapshot(const INIFile& snapshot);
 
     void suspendSave() override;
     void resumeSave() override;
@@ -56,6 +57,7 @@ class INISettingsObject : public SettingsObject {
    protected:
     virtual QVariant retrieveValue(const Setting& setting) override;
     void doSave();
+    bool refreshValues();
 
    protected:
     INIFile m_ini;

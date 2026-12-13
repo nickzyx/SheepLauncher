@@ -22,6 +22,7 @@ class Library : public QObject {
     QJsonArray groups() const;
     QJsonObject groupIcons() const;
     QJsonObject details(const QString& id, QString& error) const;
+    QJsonObject saveNotes(const QString& id, const QJsonObject& params, QString& error);
     QJsonObject shortcutOptions(const QString& id, QString& error) const;
     QJsonObject shortcut(const QString& id, const QJsonObject& params, QString& error);
     void editor(const QString& method, const QJsonObject& params, Reply reply);

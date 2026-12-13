@@ -142,9 +142,35 @@ bool ownsShortcut(const MinecraftInstance& instance, const ShortcutData& shortcu
 }
 
 constexpr qsizetype maxDetailEntries = 128;
-constexpr qsizetype maxNoteBytes = 64 * 1024;
+constexpr qsizetype maxNoteReadBytes = 2 * 1024 * 1024;
+constexpr qsizetype maxNoteWriteBytes = 1024 * 1024 - 4096;
 constexpr qsizetype maxLogBytes = 256 * 1024;
 constexpr int readDirectoryFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+
+bool readNoteConfig(const QString& folder, INIFile& config, QByteArray& bytes)
+{
+    if (folder.isEmpty())
+        return false;
+    const auto path = FS::PathCombine(folder, "instance.cfg");
+    QFile file;
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
+        return false;
+    if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        return false;
+    }
+    struct stat info {};
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode))
+        return false;
+    bytes = file.readAll();
+    return !bytes.isEmpty() && file.error() == QFileDevice::NoError && config.loadFile(bytes);
+}
+
+QString noteRevision(const QByteArray& notes)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(notes, QCryptographicHash::Sha256).toHex());
+}
 
 QString ownedGamePath(const MinecraftInstance& instance)
 {
@@ -598,8 +624,19 @@ QJsonObject Library::details(const QString& id, QString& error) const
         }
     }
 
+    INIFile config;
+    QByteArray bytes;
+    if (!readNoteConfig(ownedInstancePath(*instance), config, bytes)) {
+        error = tr("Could not read the instance configuration.");
+        return {};
+    }
+    const auto notes = config.get("notes", QString{}).toString();
+    const auto noteBytes = notes.toUtf8();
+    const auto notesComplete = noteBytes.size() <= maxNoteReadBytes;
     return {
-        {"notes", QString::fromUtf8(instance->notes().toUtf8().left(maxNoteBytes))},
+        {"notes", notesComplete ? notes : QString{}},
+        {"notesComplete", notesComplete},
+        {"notesRevision", notesComplete ? noteRevision(noteBytes) : QString{}},
         {"mods", mods},
         {"worlds", worlds},
         {"screenshots", screenshots},
@@ -806,6 +843,57 @@ void Library::finishVersionDownload(const QString& id, const QString& error)
     operation->reply({{"cancelled", operation->cancelRequested}}, error);
 }
 
+QJsonObject Library::saveNotes(const QString& id, const QJsonObject& params, QString& error)
+{
+    const auto lock = lockInstance(id, error);
+    if (!lock)
+        return {};
+    auto* instance = APPLICATION->instances()->getInstanceById(id);
+    const auto value = params.value("notes");
+    const auto notes = value.toString();
+    const auto noteBytes = notes.toUtf8();
+    if (!value.isString() || notes.contains(QChar::Null) || noteBytes.size() > maxNoteWriteBytes) {
+        error = tr("The notes contain unsupported characters or exceed the save size limit.");
+        return {};
+    }
+    const auto folder = ownedInstancePath(*instance);
+    if (folder.isEmpty()) {
+        error = tr("Could not locate the instance configuration.");
+        return {};
+    }
+    const auto path = FS::PathCombine(folder, "instance.cfg");
+    INIFile config;
+    QByteArray bytes;
+    auto* settings = qobject_cast<INISettingsObject*>(instance->settings());
+    if (!settings || !readNoteConfig(folder, config, bytes)) {
+        error = tr("Could not read the instance configuration.");
+        return {};
+    }
+    const auto saved = config.get("notes", QString{}).toString().toUtf8();
+    if (saved.size() > maxNoteReadBytes) {
+        error = tr("These notes are too large to edit safely.");
+        return {};
+    }
+    if (noteRevision(saved) != params.value("revision").toString()) {
+        settings->reloadFromSnapshot(config);
+        error = tr("The saved notes changed outside this editor. Reopen the instance before editing them.");
+        return {};
+    }
+    INIFile current;
+    QByteArray latest;
+    if (!lock->matches(folder) || !readNoteConfig(folder, current, latest) || latest != bytes) {
+        error = tr("The instance configuration changed. Reopen the instance before saving.");
+        return {};
+    }
+    config.set("notes", notes);
+    if (!config.saveFile(path)) {
+        error = tr("Could not save the instance notes.");
+        return {};
+    }
+    settings->reloadFromSnapshot(config);
+    return {{"revision", noteRevision(noteBytes)}};
+}
+
 QString Library::edit(const QString& id, const QJsonObject& params, const QString& method)
 {
     QString error;
@@ -852,19 +940,6 @@ QString Library::edit(const QString& id, const QJsonObject& params, const QStrin
         settings->set("OverrideMemory", true);
         settings->set("MinMemAlloc", minimum);
         settings->set("MaxMemAlloc", maximum);
-        return {};
-    }
-
-    if (method == "instances.notes") {
-        const auto value = params.value("notes");
-        const auto notes = value.toString();
-        if (instance->notes().toUtf8().size() > maxNoteBytes) {
-            return tr("The existing notes exceed 64 KiB. Editing this preview would discard text.");
-        }
-        if (!value.isString() || notes.contains(QChar::Null) || notes.toUtf8().size() > maxNoteBytes) {
-            return tr("Notes must be text of at most 64 KiB.");
-        }
-        instance->setNotes(notes);
         return {};
     }
 

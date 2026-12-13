@@ -484,6 +484,7 @@ impl Workspace {
                         TextInput::new("", "Add notes for this instance…", cx)
                             .visible_rows(11.)
                             .accessible_label("Instance notes")
+                            .accessible_id("instance-notes-field")
                     });
                     cx.observe(&notes, |_, _, cx| cx.notify()).detach();
                     let search = cx.new(|cx| {

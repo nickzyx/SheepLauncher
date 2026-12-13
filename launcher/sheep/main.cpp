@@ -291,8 +291,15 @@ class Server final : public QObject {
             return library.create(params, method == "instances.import", reply);
         } else if (method == "groups.create" || method == "groups.rename" || method == "groups.remove" || method == "groups.icon") {
             return reply({}, library.editGroup(params, method));
+        } else if (method == "instances.notes") {
+            const auto instanceId = params.value("instanceId").toString();
+            if (active.contains(instanceId))
+                return error(id, -32002, "Stop the instance before editing it");
+            QString failure;
+            const auto saved = library.saveNotes(instanceId, params, failure);
+            return reply(saved, failure);
         } else if (method == "instances.copy" || method == "instances.rename" || method == "instances.group" ||
-                   method == "instances.remove" || method == "instances.memory" || method == "instances.icon" || method == "instances.notes") {
+                   method == "instances.remove" || method == "instances.memory" || method == "instances.icon") {
             const auto instanceId = params.value("instanceId").toString();
             if (active.contains(instanceId))
                 return error(id, -32002, "Stop the instance before editing it");
