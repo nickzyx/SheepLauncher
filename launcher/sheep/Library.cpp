@@ -657,14 +657,16 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
         result = instanceContent(instance, params, error);
     else {
         result = instanceVersions(instance, params, error);
+        const auto action = params.value("action").toString();
+        const bool reload = action == "reload";
         // Prism resolves the new component graph asynchronously. Retain the
         // same writer lock as launch and downloads until it is safe to refresh.
-        if (error.isEmpty() && write && params.value("action") == "set") {
+        if (error.isEmpty() && write && (reload || action == "set")) {
             const auto task = instance->getPackProfile()->getCurrentTask();
             if (task && !task->isFinished()) {
                 ++pendingEdits;
                 connect(task.get(), &Task::finished, this,
-                        [this, task, guard = QPointer<MinecraftInstance>(instance), lock = std::move(lock),
+                        [this, task, reload, guard = QPointer<MinecraftInstance>(instance), lock = std::move(lock),
                          reply = std::move(reply)]() mutable {
                             --pendingEdits;
                             if (!guard)
@@ -672,8 +674,11 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
                             guard->saveNow();
                             QString error;
                             auto snapshot = instanceVersions(guard, {}, error);
-                            if (!task->wasSuccessful())
-                                snapshot.insert("warning", tr("Version saved. Prism could not resolve its dependencies. %1").arg(task->failReason()));
+                            if (!task->wasSuccessful()) {
+                                const auto failure = reload ? tr("Could not resolve the reloaded components. %1")
+                                                            : tr("Version saved. Prism could not resolve its dependencies. %1");
+                                snapshot.insert("warning", failure.arg(task->failReason()));
+                            }
                             lock.reset();
                             reply(snapshot, error);
                         }, Qt::SingleShotConnection);

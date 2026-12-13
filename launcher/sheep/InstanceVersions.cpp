@@ -528,6 +528,19 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
         error = QObject::tr("Wait for Prism to finish resolving the instance components before editing them.");
         return {};
     }
+    if (action == "reload") {
+        Task::Ptr resolution;
+        if (const auto result = profile->reload(Net::Mode::Online, &resolution); !result) {
+            error = QObject::tr("Could not reload the instance’s component profile.");
+            return {};
+        }
+        if (resolution && resolution->isFinished())
+            instance->saveNow();
+        auto updated = snapshot(instance, profile);
+        if (resolution && resolution->isFinished() && !resolution->wasSuccessful())
+            updated.insert("warning", QObject::tr("Could not resolve the reloaded components. %1").arg(resolution->failReason()));
+        return updated;
+    }
     const auto uid = params.value("uid").toString();
     if (action == "add-empty") {
         const auto name = params.value("name").toString().trimmed();

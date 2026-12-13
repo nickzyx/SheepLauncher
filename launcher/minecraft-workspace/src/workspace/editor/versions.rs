@@ -131,6 +131,12 @@ struct Picker {
     selected: Option<String>,
 }
 
+enum ReloadState {
+    Running,
+    Complete,
+    Failed(String),
+}
+
 #[derive(Clone, Copy)]
 enum LocalVersionAction {
     Empty,
@@ -214,6 +220,7 @@ pub(super) struct Versions {
     notice: Option<String>,
     folder_opening: bool,
     folder_error: Option<String>,
+    reload_state: Option<ReloadState>,
 }
 
 impl Versions {
@@ -275,6 +282,7 @@ impl Versions {
             notice: None,
             folder_opening: false,
             folder_error: None,
+            reload_state: None,
         }
     }
 
@@ -346,28 +354,30 @@ impl Editor {
         .detach();
     }
 
-    fn version_folder_button(
+    fn version_action_button(
         &self,
         id: &'static str,
         label: &'static str,
-        folder: &'static str,
+        enabled: bool,
         cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + Clone + 'static,
     ) -> gpui::Stateful<Div> {
-        let enabled = self.available && self.backend.is_some() && !self.versions.folder_opening;
         let control = button(id, label, enabled).accessibility_id(id);
         if !enabled {
             return super::super::view::disabled_control(control);
         }
+        let click = action.clone();
+        let keyboard = action.clone();
         let editor = cx.weak_entity();
         control
-            .on_click(cx.listener(move |editor, _, _, cx| editor.open_version_folder(folder, cx)))
+            .on_click(cx.listener(move |editor, _, _, cx| click(editor, cx)))
             .on_key_down(
                 cx.listener(move |editor, event: &KeyDownEvent, window, cx| {
                     if matches!(event.keystroke.key.as_str(), "space" | "enter")
                         && !event.keystroke.modifiers.modified()
                     {
                         if !event.is_held {
-                            editor.open_version_folder(folder, cx);
+                            keyboard(editor, cx);
                         }
                         window.prevent_default();
                         cx.stop_propagation();
@@ -375,34 +385,59 @@ impl Editor {
                 }),
             )
             .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                let _ = editor.update(cx, |editor, cx| editor.open_version_folder(folder, cx));
+                let _ = editor.update(cx, |editor, cx| action(editor, cx));
             })
     }
 
     pub(super) fn load_versions(&mut self, cx: &mut Context<Self>) {
+        self.fetch_version_profile(false, cx);
+    }
+
+    fn fetch_version_profile(&mut self, reload: bool, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             self.versions.notice = Some("The Prism backend is unavailable.".into());
             cx.notify();
             return;
         };
-        if self.versions.busy {
+        if self.versions.busy || (reload && !self.editable()) {
             return;
         }
-        let id = self.instance.id.clone();
+        let mut params = json!({ "instanceId": self.instance.id });
+        let method = if reload {
+            self.versions.reload_state = Some(ReloadState::Running);
+            params["action"] = json!("reload");
+            "instances.versions.update"
+        } else {
+            self.versions.reload_state = None;
+            "instances.versions"
+        };
         self.versions.busy = true;
         self.versions.notice = None;
         cx.notify();
         cx.spawn(async move |editor, cx| {
-            let result = backend
-                .request("instances.versions", json!({ "instanceId": id }))
-                .await
-                .and_then(|value| {
-                    serde_json::from_value::<Profile>(value).map_err(|error| error.to_string())
-                });
+            let result = backend.request(method, params).await.and_then(|value| {
+                serde_json::from_value::<Profile>(value).map_err(|error| error.to_string())
+            });
             let _ = editor.update(cx, |editor, cx| {
                 editor.versions.busy = false;
                 match result {
-                    Ok(profile) => editor.versions.set_profile(profile),
+                    Ok(profile) => {
+                        if reload {
+                            editor.versions.reload_state = Some(
+                                profile
+                                    .warning
+                                    .clone()
+                                    .map_or(ReloadState::Complete, ReloadState::Failed),
+                            );
+                        }
+                        editor.versions.set_profile(profile);
+                        if reload {
+                            editor.rediscover(cx);
+                        }
+                    }
+                    Err(error) if reload => {
+                        editor.versions.reload_state = Some(ReloadState::Failed(error));
+                    }
                     Err(error) => editor.versions.notice = Some(error),
                 }
                 cx.notify();
@@ -503,6 +538,7 @@ impl Editor {
         };
         params["instanceId"] = json!(self.instance.id);
         let uid = params["uid"].as_str().map(str::to_owned);
+        self.versions.reload_state = None;
         self.versions.busy = true;
         self.versions.notice = None;
         cx.notify();
@@ -775,6 +811,8 @@ impl Editor {
                 "No component data available."
             })
         };
+        let folders_enabled =
+            self.available && self.backend.is_some() && !self.versions.folder_opening;
         div()
             .flex_1()
             .min_h_0()
@@ -804,17 +842,26 @@ impl Editor {
                                         .child("Opening folder…"),
                                 )
                             })
-                            .child(self.version_folder_button(
+                            .child(self.version_action_button(
+                                "instance-version-reload",
+                                "Reload Components",
+                                self.editable() && !self.versions.busy,
+                                cx,
+                                |editor, cx| editor.fetch_version_profile(true, cx),
+                            ))
+                            .child(self.version_action_button(
                                 "instance-version-minecraft-folder",
                                 "Open Minecraft Folder",
-                                "minecraft",
+                                folders_enabled,
                                 cx,
+                                |editor, cx| editor.open_version_folder("minecraft", cx),
                             ))
-                            .child(self.version_folder_button(
+                            .child(self.version_action_button(
                                 "instance-version-libraries-folder",
                                 "Open Local Libraries",
-                                "libraries",
+                                folders_enabled,
                                 cx,
+                                |editor, cx| editor.open_version_folder("libraries", cx),
                             )),
                     )
                 },
@@ -829,6 +876,27 @@ impl Editor {
                         .px_5()
                         .text_color(color("window.warning"))
                         .child(error.clone()),
+                )
+            })
+            .when_some(self.versions.reload_state.as_ref(), |panel, state| {
+                let (role, message) = match state {
+                    ReloadState::Running => (Role::Status, "Reloading components…"),
+                    ReloadState::Complete => (Role::Status, "Components reloaded."),
+                    ReloadState::Failed(message) => (Role::Alert, message.as_str()),
+                };
+                panel.child(
+                    div()
+                        .id("instance-version-reload-status")
+                        .accessibility_id("instance-version-reload-status")
+                        .role(role)
+                        .aria_label(message.to_owned())
+                        .px_5()
+                        .text_color(color(if matches!(state, ReloadState::Failed(_)) {
+                            "window.danger"
+                        } else {
+                            "window.mutedText"
+                        }))
+                        .child(message.to_owned()),
                 )
             })
             .when_some(self.versions.notice.clone(), |panel, error| {

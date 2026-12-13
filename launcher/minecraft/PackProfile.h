@@ -104,13 +104,13 @@ class PackProfile : public QAbstractListModel {
     bool revertToBase(int index, bool fromDisk = false);
 
     /// reload the list, reload all components, resolve dependencies
-    Result<> reload(Net::Mode netmode);
+    Result<> reload(Net::Mode netmode, Task::Ptr* resolution = nullptr);
 
     /// Reload the component list from disk without resolving dependencies.
     Result<> reloadLocal();
 
     // reload all components, resolve dependencies
-    void resolve(Net::Mode netmode);
+    Task::Ptr resolve(Net::Mode netmode);
 
     /// get current running task...
     Task::Ptr getCurrentTask();
