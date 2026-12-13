@@ -1,0 +1,61 @@
+name: Sheep macOS build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          git submodule update --init libraries/libnbtplusplus
+          brew install cmake ninja qtbase qtnetworkauth extra-cmake-modules cmark \
+            qrencode tomlplusplus libarchive pkgconf openjdk@17
+          if ! xcrun -sdk macosx metal -v; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk macosx metal -v
+          rustup default stable
+
+      - name: Build the Sheep backend
+        run: |
+          JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
+          export JAVA_HOME
+          cmake -S . -B build/sheep -G Ninja \
+            -DSHEEP_BACKEND=ON -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix libarchive)" -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build/sheep --target sheep-backend --parallel 4
+
+      - name: Build the GPUI client
+        run: |
+          cargo build --locked --manifest-path launcher/minecraft-workspace/Cargo.toml \
+            --target-dir build/sheep/cargo --bin minecraft-workspace
+          install -m 755 build/sheep/cargo/debug/minecraft-workspace build/sheep/SheepLauncher
+
+      - name: Assemble and verify the macOS bundle
+        run: |
+          make -C branding/sheep/macos BUILD="$PWD/build/sheep" app
+          contents=build/sheep/SheepLauncher.app/Contents
+          plutil -lint "$contents/Info.plist"
+          for binary in SheepLauncher sheep-backend; do
+            test -x "$contents/MacOS/$binary"
+          done
+          for jar in JavaCheck NewLaunch NewLaunchLegacy; do
+            test -s "$contents/MacOS/jars/$jar.jar"
+          done

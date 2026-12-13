@@ -48,6 +48,27 @@ For subsequent launches, run `./build/sheep/SheepLauncher`. Keep `sheep-backend`
 
 JDK 17 builds the launcher’s Java helpers. Minecraft may need a different Java version depending on the instance.
 
+## Local quality checks
+
+With Git 2.54 or newer, run these commands once in a trusted clone. They add the local checks alongside existing hooks. The registrations apply to all worktrees and skip branches without the Sheep quality helpers.
+
+```sh
+brew install llvm
+rustup component add rustfmt clippy
+git config --local hook.sheep-index.command 'test ! -f .githooks/quality.py || .githooks/pre-commit'
+git config --local hook.sheep-index.event pre-commit
+git config --local hook.sheep-push.command 'test ! -f .githooks/quality.py || .githooks/pre-push'
+git config --local hook.sheep-push.event pre-push
+```
+
+Pre-commit checks the staged diff for local identifiers, whitespace errors and conflict markers. It enforces the workspace comment policy, runs rustfmt on staged Rust files and checks changed C++ lines with clang-format. It leaves partial staging intact.
+
+Pre-push runs Clippy for Rust changes and Clang-Tidy on changed C++ lines. Build the backend with Ninja first so Clang-Tidy can read `build/sheep/compile_commands.json`. Set `SHEEP_BUILD_DIR` for a different build directory. The Cargo-built Objective-C files and their headers are outside this compilation database. For a new branch, the hook compares against the common ancestor with the remote's `main` branch when available.
+
+## GitHub Actions
+
+The macOS workflow builds the Sheep backend, Java helpers and GPUI client, then checks the app bundle. CodeQL scans C/C++, Rust, Java, Python and GitHub Actions on pull requests, pushes to main and a weekly schedule. Tests stay local. The inherited workflows are archived in `.github/disabled-workflows`. No workflow signs, publishes or releases the application.
+
 ## How it works
 
 - The [Rust GPUI client](launcher/minecraft-workspace) draws the workspace and manages tabs, panes, themes, and keybindings. A [native macOS agent](launcher/minecraft-workspace/src/game_window_agent.m) in each JVM positions the game window and coordinates keyboard focus.
