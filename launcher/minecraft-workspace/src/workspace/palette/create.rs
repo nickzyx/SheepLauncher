@@ -312,16 +312,20 @@ impl Workspace {
         else {
             return;
         };
-        if self.busy || !action.enabled(*from_group, creation.source == "custom") {
+        if self.busy
+            || creation.icon_picker.is_some()
+            || !action.enabled(*from_group, creation.source == "custom")
+        {
             return;
         }
         let kind = match action {
             CreateAction::Group => ChoiceKind::Group,
             CreateAction::Version => ChoiceKind::Version,
             CreateAction::ImportPack => {
+                let icon = creation.icon.clone();
                 if self.take_command_palette(window, cx) {
                     self.publish_selection();
-                    self.choose_sheep_pack(cx);
+                    self.choose_sheep_pack_with_icon(icon, cx);
                 }
                 return;
             }
@@ -347,6 +351,9 @@ impl Workspace {
         else {
             return false;
         };
+        if creation.icon_picker.is_some() {
+            return false;
+        }
         let from_group = *from_group;
         let custom = creation.source == "custom";
         if !custom
@@ -447,7 +454,13 @@ impl Workspace {
                     CreateAction::Version => Some(version_label),
                     CreateAction::ImportPack => None,
                 };
-                self.palette_create_row(action, value, selected, !self.busy, cx)
+                self.palette_create_row(
+                    action,
+                    value,
+                    selected,
+                    !self.busy && creation.icon_picker.is_none(),
+                    cx,
+                )
             });
         let name = div()
             .min_w_0()
@@ -473,6 +486,7 @@ impl Workspace {
                     .gap_1()
                     .child(self.creation_sources(creation, cx))
                     .children(rows)
+                    .child(self.creation_icon_control(creation, cx))
                     .when(creation.editing_group, |body| {
                         body.child(creation.new_group.clone())
                     })

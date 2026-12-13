@@ -81,6 +81,7 @@ impl Workspace {
         form()
             .relative()
             .child(top)
+            .child(self.creation_icon_control(state, cx))
             .when(state.editing_group, |form| {
                 form.child(field("New group", state.new_group.clone()))
             })

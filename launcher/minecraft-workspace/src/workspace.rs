@@ -1120,7 +1120,11 @@ impl Workspace {
         if self.busy || self.sheep_backend().is_none() {
             return;
         }
-        let name = cx.new(|cx| TextInput::new("", "Instance name", cx));
+        let name = cx.new(|cx| {
+            TextInput::new("", "Instance name", cx)
+                .accessible_label("Instance name")
+                .accessible_id("creation-instance-name")
+        });
         let creation = Box::new(creation::Creation::new(cx));
         self.show_dialog(
             Dialog::Add {

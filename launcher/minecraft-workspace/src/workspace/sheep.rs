@@ -216,6 +216,14 @@ impl Workspace {
     }
 
     pub(super) fn choose_sheep_pack(&mut self, cx: &mut Context<Self>) {
+        self.choose_sheep_pack_with_icon(None, cx);
+    }
+
+    pub(super) fn choose_sheep_pack_with_icon(
+        &mut self,
+        icon: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy || self.dialog.is_some() || self.palette.is_some() {
             return;
         }
@@ -248,12 +256,11 @@ impl Workspace {
                             .report_error("The pack’s filename must be valid UTF-8.".into(), cx);
                         return;
                     };
-                    workspace.mutate_sheep(
-                        "instances.import",
-                        json!({ "path": path_string, "name": name }),
-                        true,
-                        cx,
-                    );
+                    let mut params = json!({ "path": path_string, "name": name });
+                    if let Some(icon) = icon {
+                        params["icon"] = json!(icon);
+                    }
+                    workspace.mutate_sheep("instances.import", params, true, cx);
                 }
                 Ok(Err(error)) => workspace.report_error(error.to_string(), cx),
                 _ => {}

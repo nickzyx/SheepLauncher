@@ -33,7 +33,7 @@ class Library : public QObject {
     QString editGroup(const QJsonObject& params, const QString& method);
 
    private:
-    void createPack(const QJsonObject& params, const QString& name, const QString& group, Reply reply);
+    void createPack(const QJsonObject& params, const QString& name, const QString& group, const QString& icon, Reply reply);
     void stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon = "default");
     bool creating = false;
     int pendingEdits = 0;

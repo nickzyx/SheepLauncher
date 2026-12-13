@@ -2,6 +2,7 @@ mod account_manager;
 mod add;
 mod backdrop;
 mod copy;
+mod creation_icon;
 mod groups;
 mod instance_icons;
 mod instance_sidebar;
@@ -239,6 +240,11 @@ impl Render for Workspace {
                 if event.keystroke.key == "escape" && this.tab_drag.is_some() {
                     cx.stop_active_drag(window);
                     this.end_tab_drag(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if event.keystroke.key == "escape" && this.finish_creation_icon(false, cx) {
+                    window.prevent_default();
                     cx.stop_propagation();
                     return;
                 }
@@ -925,7 +931,11 @@ impl Workspace {
                 import.on_click(cx.listener(|this, _, _, cx| {
                     this.choose_sheep_pack(cx);
                 })),
-                add.on_click(cx.listener(|this, _, _, cx| this.open_add(cx))),
+                add.on_workspace_action(cx, |this, _, cx| {
+                    if this.dialog.is_none() && this.palette.is_none() {
+                        this.open_add(cx);
+                    }
+                }),
                 settings.on_click(cx.listener(|this, _, _, cx| this.open_preferences(cx))),
             ]
         } else {
@@ -1525,12 +1535,16 @@ impl Workspace {
 
     pub(super) fn dialog(&self, dialog: &Dialog, cx: &Context<Self>) -> AnyElement {
         let ready = !self.busy;
+        let creation_dialog = matches!(dialog, Dialog::Add { .. });
         let shortcut_dialog = matches!(dialog, Dialog::Shortcut(_));
         let destructive_dialog = matches!(dialog, Dialog::Remove { .. } | Dialog::StopGame { .. });
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
-        let use_accessible_actions =
-            shortcut_dialog || destructive_dialog || account_dialog || icon_dialog;
+        let use_accessible_actions = creation_dialog
+            || shortcut_dialog
+            || destructive_dialog
+            || account_dialog
+            || icon_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { creation, version, .. } => (
@@ -1686,17 +1700,18 @@ impl Workspace {
             ),
         };
 
-        let (body_error, footer_error) = if shortcut_dialog || account_dialog || icon_dialog {
-            (
-                None,
-                self.dialog_error.as_deref().or_else(|| match dialog {
-                    Dialog::LaunchAccount(account) => account.issue(self),
-                    _ => None,
-                }),
-            )
-        } else {
-            (self.dialog_error.as_deref(), None)
-        };
+        let (body_error, footer_error) =
+            if creation_dialog || shortcut_dialog || account_dialog || icon_dialog {
+                (
+                    None,
+                    self.dialog_error.as_deref().or_else(|| match dialog {
+                        Dialog::LaunchAccount(account) => account.issue(self),
+                        _ => None,
+                    }),
+                )
+            } else {
+                (self.dialog_error.as_deref(), None)
+            };
         let (close_id, submit_id) = match dialog {
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
@@ -1706,6 +1721,7 @@ impl Workspace {
             _ => ("close-dialog", "confirm-dialog"),
         };
         let accessible_dialog = match dialog {
+            Dialog::Add { .. } => Some(("creation-dialog", title.to_owned())),
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
             Dialog::LaunchAccount(account) => Some((
@@ -1805,7 +1821,9 @@ impl Workspace {
                     )
                     .child(body)
                     .when_some(footer_error, |card, error| {
-                        let id = if icon_dialog {
+                        let id = if creation_dialog {
+                            "creation-error"
+                        } else if icon_dialog {
                             "instance-icon-error"
                         } else if account_dialog {
                             "launch-account-error"

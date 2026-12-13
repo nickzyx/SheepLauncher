@@ -268,6 +268,7 @@ impl Workspace {
                 "shortcut-error",
             ),
             Some(Dialog::Remove { .. }) => ("delete-instance-confirm", "palette-form-error"),
+            Some(Dialog::Add { .. }) => ("palette-form-submit", "creation-error"),
             _ => ("palette-form-submit", "palette-form-error"),
         };
         let action = palette_row(action_id, enabled && !secondary_selected)

@@ -1041,19 +1041,29 @@ void Library::packs(const QJsonObject& params, Reply reply)
     });
 }
 
-void Library::createPack(const QJsonObject& params, const QString& name, const QString& group, Reply reply)
+static bool isCreationIcon(const QString& key)
+{
+    return key == "default" || isBuiltInIcon(key) || isCustomInstanceIcon(key);
+}
+
+void Library::createPack(const QJsonObject& params, const QString& name, const QString& group, const QString& icon, Reply reply)
 {
     if (!validLabel(params.value("projectId")) || !validLabel(params.value("versionId")))
         return reply({}, tr("Choose a modpack and a version."));
     creating = true;
-    requestPack(params, this, [this, name, group, reply](QJsonObject, InstanceTask* task, QString error) {
+    requestPack(params, this, [this, name, group, icon, reply](QJsonObject, InstanceTask* task, QString error) {
         if (!task || !error.isEmpty()) {
             creating = false;
             if (task)
                 task->deleteLater();
             return reply({}, error.isEmpty() ? tr("Could not prepare the selected modpack.") : error);
         }
-        stage(task, name, group, reply);
+        if (!isCreationIcon(icon)) {
+            creating = false;
+            task->deleteLater();
+            return reply({}, tr("Choose a built-in or installed custom instance icon."));
+        }
+        stage(task, name, group, reply, icon);
     });
 }
 
@@ -1067,17 +1077,22 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
         (params.contains("group") && !validLabel(params.value("group"), true)))
         return reply({}, tr("Choose a valid instance name and group."));
 
+    const auto requestedIcon = params.value("icon");
+    const auto icon = requestedIcon.toString("default");
+    if (!requestedIcon.isUndefined() && (!requestedIcon.isString() || !isCreationIcon(icon)))
+        return reply({}, tr("Choose a built-in or installed custom instance icon."));
+
     if (params.contains("provider")) {
         if (importPack || params.contains("version") || params.contains("loader") || params.contains("loaderVersion"))
             return reply({}, tr("Choose either a modpack or a custom instance."));
-        return createPack(params, name, group, std::move(reply));
+        return createPack(params, name, group, icon, std::move(reply));
     }
     if (importPack) {
         const QFileInfo archive(params.value("path").toString());
         if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() || archive.suffix().toLower() != "mrpack")
             return reply({}, tr("Choose a readable local .mrpack file."));
         creating = true;
-        stage(new InstanceImportTask(QUrl::fromLocalFile(archive.absoluteFilePath()), false), name, group, std::move(reply));
+        stage(new InstanceImportTask(QUrl::fromLocalFile(archive.absoluteFilePath()), false), name, group, std::move(reply), icon);
         return;
     }
 
@@ -1085,11 +1100,15 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
     if (version.isEmpty())
         return reply({}, tr("Choose a Minecraft version."));
     creating = true;
-    catalog.versions([this, version, name, group, params, reply](QJsonObject, QString error) {
+    catalog.versions([this, version, name, group, icon, params, reply](QJsonObject, QString error) {
         const auto list = APPLICATION->metadataIndex()->get("net.minecraft");
         if (!error.isEmpty() || !list->hasVersion(version)) {
             creating = false;
             return reply({}, error.isEmpty() ? tr("Unknown Minecraft version.") : error);
+        }
+        if (!isCreationIcon(icon)) {
+            creating = false;
+            return reply({}, tr("Choose a built-in or installed custom instance icon."));
         }
         if (params.contains("loader") || params.contains("loaderVersion")) {
             const auto uid = params.value("loader").toString();
@@ -1098,9 +1117,9 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
                 creating = false;
                 return reply({}, tr("Choose a compatible mod loader version from the catalog."));
             }
-            return stage(new VanillaCreationTask(list->getVersion(version), uid, loader), name, group, reply);
+            return stage(new VanillaCreationTask(list->getVersion(version), uid, loader), name, group, reply, icon);
         }
-        stage(new VanillaCreationTask(list->getVersion(version)), name, group, reply);
+        stage(new VanillaCreationTask(list->getVersion(version)), name, group, reply, icon);
     });
 }
 

@@ -62,8 +62,15 @@ struct Results {
     versions: Vec<Choice>,
 }
 
+pub(super) struct CreationIconPicker {
+    pub selected: Option<String>,
+    pub scroll: ScrollHandle,
+}
+
 pub(super) struct Creation {
     pub source: &'static str,
+    pub icon: Option<String>,
+    pub icon_picker: Option<CreationIconPicker>,
     pub loaders: Vec<Loader>,
     pub loader: Option<Loader>,
     pub choices: Vec<Choice>,
@@ -92,6 +99,8 @@ impl Creation {
     pub fn new(cx: &mut Context<Workspace>) -> Self {
         Self {
             source: "custom",
+            icon: None,
+            icon_picker: None,
             loaders: Vec::new(),
             loader: None,
             choices: Vec::new(),
@@ -136,7 +145,7 @@ impl Creation {
     }
 
     pub fn ready(&self, version: Option<&str>, cx: &Context<Workspace>) -> bool {
-        if self.fetching || self.source == "curseforge" {
+        if self.fetching || self.source == "curseforge" || self.icon_picker.is_some() {
             return false;
         }
         let selected = self.choice().is_some();
@@ -232,6 +241,23 @@ impl Workspace {
         }
     }
 
+    pub(super) fn finish_creation_icon(&mut self, accept: bool, cx: &mut Context<Self>) -> bool {
+        if self.busy {
+            return false;
+        }
+        let Some(Dialog::Add { creation, .. }) = &mut self.dialog else {
+            return false;
+        };
+        let Some(picker) = creation.icon_picker.take() else {
+            return false;
+        };
+        if accept {
+            creation.icon = picker.selected;
+        }
+        cx.notify();
+        true
+    }
+
     pub(super) fn submit_creation(&mut self, cx: &mut Context<Self>) {
         let Some(Dialog::Add {
             name,
@@ -260,6 +286,9 @@ impl Workspace {
             }
         };
         let mut params = json!({"name":name,"group":group.unwrap_or_default()});
+        if let Some(icon) = &creation.icon {
+            params["icon"] = json!(icon);
+        }
         if creation.source == "custom" {
             params["version"] = json!(version);
             if let (Some(loader), Some(choice)) = (&creation.loader, creation.choice()) {
