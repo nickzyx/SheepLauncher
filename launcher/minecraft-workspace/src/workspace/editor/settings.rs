@@ -905,7 +905,22 @@ impl Editor {
         ))
     }
 
+    fn clear_environment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_locked()
+            || self.settings.env.is_empty()
+            || self.settings.draft["OverrideEnv"] != true
+        {
+            return;
+        }
+        window.focus(&self.focus, cx);
+        self.settings.env.clear();
+        self.settings.notice = None;
+        cx.notify();
+    }
+
     fn env_rows(&self, cx: &Context<Self>) -> Div {
+        let can_clear = !self.settings_locked() && !self.settings.env.is_empty();
+        let editor = cx.weak_entity();
         div()
             .flex()
             .flex_col()
@@ -928,18 +943,41 @@ impl Editor {
                     )
             }))
             .child(
-                div().flex().child(
-                    button("env-add", "Add Variable", true).on_click(cx.listener(
-                        |e, _, window, cx| {
-                            let k = input("Name", "", "Name", None, cx);
-                            window.focus(&k.read(cx).focus_handle(), cx);
-                            e.settings
-                                .env
-                                .push((k, input("Value", "", "Value", None, cx)));
-                            cx.notify();
-                        },
-                    )),
-                ),
+                div()
+                    .flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        button("env-add", "Add Variable", true).on_click(cx.listener(
+                            |e, _, window, cx| {
+                                let k = input("Name", "", "Name", None, cx);
+                                window.focus(&k.read(cx).focus_handle(), cx);
+                                e.settings
+                                    .env
+                                    .push((k, input("Value", "", "Value", None, cx)));
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
+                        button("env-clear", "Clear All", can_clear)
+                            .accessibility_id("instance-environment-clear")
+                            .when(!can_clear, crate::workspace::view::disabled_control)
+                            .when(can_clear, |button| {
+                                button
+                                    .on_click(cx.listener(|e, _, window, cx| {
+                                        e.clear_environment(window, cx)
+                                    }))
+                                    .on_a11y_action(
+                                        AccessibleAction::Click,
+                                        move |_, window, cx| {
+                                            let _ = editor.update(cx, |e, cx| {
+                                                e.clear_environment(window, cx)
+                                            });
+                                        },
+                                    )
+                            }),
+                    ),
             )
     }
 
