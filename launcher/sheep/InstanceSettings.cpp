@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "Application.h"
+#include "BuildConfig.h"
 #include "FileSystem.h"
 #include "HardwareInfo.h"
 #include "JavaCommon.h"
@@ -450,6 +451,7 @@ QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& par
                                         instanceHasTrait(instance, "alphaLaunch")},
             {"accountSelection", true},
             {"performance", performance},
+            {"javaDownloader", BuildConfig.JAVA_DOWNLOADER_ENABLED},
             {"gameMode", bool(capabilities & Application::SupportsGameMode)},
             {"mangoHud", bool(capabilities & Application::SupportsMangoHud)},
         }},

@@ -9,6 +9,8 @@
 
 #include "tasks/Task.h"
 
+class MinecraftInstance;
+
 namespace Sheep {
 
 class RuntimeCatalog : public QObject {
@@ -23,6 +25,7 @@ class RuntimeCatalog : public QObject {
     void detectJava(bool managed, Reply reply);
     void removeJava(const QString& id, Reply reply);
     void javaDownloads(const QJsonObject& params, Reply reply);
+    void javaRecommendations(MinecraftInstance* instance, Reply reply);
     void downloadJava(const QJsonObject& params, Reply reply);
     bool managingJava() const { return m_javaDownload; }
 

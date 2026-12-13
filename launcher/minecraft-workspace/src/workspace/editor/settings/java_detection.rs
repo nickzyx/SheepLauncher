@@ -9,7 +9,7 @@ pub(super) struct JavaDetection {
 }
 
 impl JavaDetection {
-    fn active(&self) -> bool {
+    pub(super) fn active(&self) -> bool {
         self.request.is_some() || self.results.is_some()
     }
 
@@ -24,6 +24,7 @@ impl Editor {
         if self.settings_locked()
             || !self.settings.enabled("OverrideJavaLocation")
             || self.settings.java_detection.active()
+            || self.settings.java_download.active()
         {
             return;
         }
@@ -99,7 +100,9 @@ impl Editor {
         Self::java_action(
             "instance-java-detect",
             "Detect",
-            !self.settings_locked() && !self.settings.java_detection.active(),
+            !self.settings_locked()
+                && !self.settings.java_detection.active()
+                && !self.settings.java_download.active(),
             Self::detect_java,
             cx,
         )

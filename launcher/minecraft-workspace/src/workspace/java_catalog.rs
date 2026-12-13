@@ -234,7 +234,7 @@ impl Catalog {
 pub(super) async fn load_catalog(
     backend: &Backend,
     query: CatalogQuery,
-    compatible: Option<Vec<u32>>,
+    instance_id: Option<&str>,
 ) -> Result<CatalogData, String> {
     let CatalogQuery {
         provider,
@@ -244,8 +244,13 @@ pub(super) async fn load_catalog(
     let mut available = load_majors(backend, provider, refresh).await?;
     available.sort_unstable();
     available.dedup();
-    let recommended = match compatible {
-        Some(majors) => Some(majors),
+    let recommended = match instance_id {
+        Some(id) => backend
+            .request("instances.java.recommended", json!({"instanceId": id}))
+            .await
+            .and_then(decode::<Majors>)
+            .ok()
+            .map(|data| data.majors),
         None if provider == MOJANG => Some(available.clone()),
         None => load_majors(backend, MOJANG, false).await.ok(),
     };

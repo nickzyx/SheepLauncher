@@ -701,6 +701,8 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
         return pingInstanceServers(instance, this, std::move(reply));
     if (method == "instances.content.uploadOptions" || method == "instances.content.upload")
         return instanceUpload(instance, params, method == "instances.content.upload", this, std::move(reply));
+    if (method == "instances.java.recommended")
+        return catalog.javaRecommendations(instance, std::move(reply));
 
     const bool write = method.endsWith(".update");
     const bool settings = method.startsWith("instances.settings");

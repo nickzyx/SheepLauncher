@@ -26,6 +26,8 @@
 #include "java/download/SymlinkTask.h"
 #endif
 #include "meta/Index.h"
+#include "minecraft/MinecraftInstance.h"
+#include "minecraft/PackProfile.h"
 #include "settings/SettingsObject.h"
 
 namespace Sheep {
@@ -388,11 +390,48 @@ void RuntimeCatalog::javaDownloads(const QJsonObject& params, Reply reply)
     });
 }
 
+void RuntimeCatalog::javaRecommendations(MinecraftInstance* instance, Reply reply)
+{
+    const auto recommend = [](const VersionFile& data) {
+        QJsonArray majors;
+        for (const auto major : data.compatibleJavaMajors)
+            majors.append(major);
+        return QJsonObject{{"majors", majors}};
+    };
+    auto* profile = instance->getPackProfile();
+    const QString uid = "net.minecraft";
+    const auto version = profile->storedComponentVersion(uid);
+    if (const auto component = profile->getComponent(uid)) {
+        if (const auto data = component->getVersionFile())
+            return reply(recommend(*data), {});
+    }
+    if (version.isEmpty())
+        return reply({}, tr("This instance has no Minecraft version."));
+
+    const auto list = APPLICATION->metadataIndex()->get(uid);
+    const auto task = list->isLoaded() ? Task::Ptr{} : list->getLoadTask();
+    afterLoad(task, this, [this, list, version, recommend, reply = std::move(reply)](const QString& error) {
+        if (!error.isEmpty())
+            return reply({}, error);
+        if (!list->hasVersion(version))
+            return reply({}, tr("Could not find metadata for this Minecraft version."));
+        const auto meta = list->getVersion(version);
+        const auto task = meta->isLoaded() ? Task::Ptr{} : meta->loadTask();
+        afterLoad(task, this, [meta, recommend, reply = std::move(reply)](const QString& error) {
+            const auto data = meta->data();
+            if (!error.isEmpty() || !data)
+                return reply({}, error.isEmpty() ? tr("Could not load Minecraft’s Java recommendations.") : error);
+            reply(recommend(*data), {});
+        });
+    });
+}
+
 void RuntimeCatalog::downloadJava(const QJsonObject& params, Reply reply)
 {
     const auto provider = params.value("provider").toString();
     const auto major = params.value("major").toInt();
     const auto id = params.value("id").toString();
+    const auto includeInstallations = params.value("includeInstallations").toBool(true);
     if (!BuildConfig.JAVA_DOWNLOADER_ENABLED || m_javaDownload || !knownProvider(provider) || major <= 0 || id.isEmpty())
         return reply({}, tr("Select an available Java download."));
     const auto version = APPLICATION->metadataIndex()->get(provider)->getVersion(QStringLiteral("java%1").arg(major));
@@ -430,12 +469,12 @@ void RuntimeCatalog::downloadJava(const QJsonObject& params, Reply reply)
     }
 
     m_javaDownload = true;
-    afterLoad(task, this, [this, temporaryPath, finalPath, staging, reply = std::move(reply)](const QString& error) {
+    afterLoad(task, this, [this, temporaryPath, finalPath, staging, includeInstallations, reply = std::move(reply)](const QString& error) {
         if (!error.isEmpty() || !QDir().rename(temporaryPath, finalPath)) {
             m_javaDownload = false;
             return reply({}, error.isEmpty() ? tr("Could not place Java in the managed Java directory.") : error);
         }
-        auto finish = [this, finalPath, reply = std::move(reply)](const QString& error) {
+        auto finish = [this, finalPath, includeInstallations, reply = std::move(reply)](const QString& error) {
             m_javaDownload = false;
             const QFileInfo executable(QDir(finalPath).filePath("bin/java"));
             if (!error.isEmpty() || !isJavaExecutable(executable) ||
@@ -446,7 +485,9 @@ void RuntimeCatalog::downloadJava(const QJsonObject& params, Reply reply)
             QFile marker(QDir(finalPath).filePath(".sheep-installed"));
             if (!marker.open(QIODevice::NewOnly | QIODevice::WriteOnly))
                 qWarning() << "Could not mark Java installation as managed";
-            detectJava(true, std::move(reply));
+            if (includeInstallations)
+                return detectJava(true, std::move(reply));
+            reply({{"installedPath", executable.absoluteFilePath()}}, {});
         };
 #ifdef Q_OS_MACOS
         afterLoad(makeShared<Java::SymlinkTask>(finalPath), this, std::move(finish));

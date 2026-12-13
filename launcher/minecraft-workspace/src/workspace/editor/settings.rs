@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 mod java_detection;
 use java_detection::JavaDetection;
+mod java_download;
 
 type Key = &'static str;
 type Object = Map<String, Value>;
@@ -365,6 +366,7 @@ pub(super) struct Settings {
     env: Vec<(Entity<TextInput>, Entity<TextInput>)>,
     world: bool,
     java_detection: JavaDetection,
+    java_download: java_download::InstanceJavaDownload,
     destinations: Vec<(String, String)>,
     loading: bool,
     pub(super) saving: bool,
@@ -415,6 +417,7 @@ impl Settings {
         }
         self.data = data;
         self.java_detection = JavaDetection::default();
+        self.java_download = java_download::InstanceJavaDownload::default();
         if let Some((tab, query)) = self.pending_reveal.take() {
             self.reveal(tab, &query);
         }
@@ -591,7 +594,11 @@ impl Editor {
     }
 
     pub(super) fn load_settings(&mut self, cx: &mut Context<Self>) {
-        if self.settings.loading || self.settings.saving || self.settings.dirty(cx) {
+        if self.settings.loading
+            || self.settings.saving
+            || self.settings.java_download.installing
+            || self.settings.dirty(cx)
+        {
             return;
         }
         let Some(backend) = self.backend.clone() else {
@@ -621,11 +628,7 @@ impl Editor {
     }
 
     fn apply_settings(&mut self, test: bool, cx: &mut Context<Self>) {
-        if !self.editable()
-            || self.settings.loading
-            || self.settings.saving
-            || self.settings.testing
-        {
+        if self.settings_locked() {
             return;
         }
         let Some(backend) = self.backend.clone() else {
@@ -792,8 +795,16 @@ impl Editor {
         .detach();
     }
 
+    pub(super) fn installing_instance_java(&self) -> bool {
+        self.settings.java_download.installing
+    }
+
     fn settings_locked(&self) -> bool {
-        !self.editable() || self.settings.loading || self.settings.saving || self.settings.testing
+        !self.editable()
+            || self.settings.loading
+            || self.settings.saving
+            || self.settings.testing
+            || self.settings.java_download.installing
     }
 
     fn setting_switch(&self, key: Key, label: Key, cx: &Context<Self>) -> Stateful<Div> {
@@ -821,6 +832,7 @@ impl Editor {
             editor.settings.draft.insert(key.into(), json!(!on));
             if key == "OverrideJavaLocation" {
                 editor.settings.java_detection = JavaDetection::default();
+                editor.settings.java_download = java_download::InstanceJavaDownload::default();
             }
             editor.settings.notice = None;
             cx.notify();
@@ -841,7 +853,11 @@ impl Editor {
     }
 
     fn revert_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.loading || self.settings.saving || self.settings.testing {
+        if self.settings.loading
+            || self.settings.saving
+            || self.settings.testing
+            || self.settings.java_download.installing
+        {
             return;
         }
         window.focus(&self.focus, cx);
@@ -1046,14 +1062,23 @@ impl Editor {
                     .w(relative(0.60))
                     .min_w_0()
                     .child(div().min_w_0().flex_1().child(field))
-                    .when(runtime, |r| r.child(self.detect_java_button(cx)))
+                    .when(runtime, |r| {
+                        r.child(self.detect_java_button(cx))
+                            .child(Self::java_action(
+                                "instance-java-browse",
+                                "Browse…",
+                                !self.settings_locked(),
+                                |editor, cx| editor.pick_setting_path("JavaPath", cx),
+                                cx,
+                            ))
+                    })
                     .when(target, |r| {
                         r.child(
                             button("quick-play-choose", "Choose…", true)
                                 .on_click(cx.listener(|e, _, _, cx| e.pick_destination(cx))),
                         )
                     })
-                    .when(browse, |r| {
+                    .when(browse && !runtime, |r| {
                         r.child(
                             button(SharedString::from(format!("pick-{key}")), "Browse…", true)
                                 .on_click(
@@ -1100,6 +1125,10 @@ impl Editor {
                         )
                     })
                     .when(runtime, |d| d.child(self.java_detection_panel(cx)))
+                    .when(
+                        runtime && s.data.capabilities["javaDownloader"] == true,
+                        |d| d.child(self.java_download_panel(cx)),
+                    )
             }
         }
     }
@@ -1411,7 +1440,7 @@ impl Editor {
     pub(super) fn settings_panel(&self, tab: Tab, cx: &Context<Self>) -> Div {
         let s = &self.settings;
         let dirty = s.dirty(cx);
-        let busy = s.loading || s.saving || s.testing;
+        let busy = s.loading || s.saving || s.testing || s.java_download.installing;
         let loaded = !s.data.values.is_empty();
         let can_apply = loaded && self.editable() && !busy;
         let can_save = dirty && can_apply;
@@ -1436,7 +1465,7 @@ impl Editor {
                         .map(|group| self.settings_group(group, cx)),
                 )
             })
-            .when(busy, |d| {
+            .when(s.loading || s.saving || s.testing, |d| {
                 d.opacity(0.65)
                     .capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
             });
