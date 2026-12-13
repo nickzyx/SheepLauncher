@@ -102,7 +102,11 @@ impl AccountsWindow {
             wardrobe: wardrobe::Wardrobe::new(),
         };
         if let Some(workspace) = workspace {
+            this.wardrobe
+                .set_directory(workspace.read(cx).sheep.skins_directory.clone(), cx);
             cx.observe(&workspace, |this, workspace, cx| {
+                this.wardrobe
+                    .set_directory(workspace.read(cx).sheep.skins_directory.clone(), cx);
                 this.set_backend(workspace.read(cx).sheep_backend().cloned(), cx);
             })
             .detach();

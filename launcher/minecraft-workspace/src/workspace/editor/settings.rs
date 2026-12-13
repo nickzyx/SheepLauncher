@@ -12,20 +12,16 @@ type Object = Map<String, Value>;
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::workspace) enum Tab {
     #[default]
+    Minecraft,
     Java,
-    Game,
-    Launch,
-    Advanced,
 }
 use Tab::*;
 
 impl Tab {
     pub(super) fn title(self) -> &'static str {
         match self {
+            Minecraft => "Minecraft",
             Java => "Java",
-            Game => "Minecraft",
-            Launch => "Launch",
-            Advanced => "Advanced",
         }
     }
 
@@ -60,13 +56,22 @@ impl Group {
     }
 
     fn matches(&self, query: &str) -> bool {
+        // Keep the old sidebar names searchable after merging the pages.
+        if matches!(query, "launch" | "advanced") {
+            return matches!(
+                (query, self.key),
+                ("launch", "OverrideCommands") | ("advanced", "OverrideNativeWorkarounds")
+            );
+        }
         let aliases = match self.key {
-            "OverrideJavaLocation" => "detect browse test java java test",
-            "OverrideMemory" => "ram mib low memory warning",
+            "OverrideJavaLocation" => "detect browse test java java test java runtime",
+            "OverrideMemory" => "ram mib low memory warning java memory",
+            "OverrideJavaArgs" => "jvm arguments additional arguments",
+            "OverrideGameTime" => "play time",
             "JoinServerOnLaunch" => "destination multiplayer singleplayer",
             "UseLatestMinecraftVersion" => "releases include snapshots",
             "OverrideConsole" => "logging",
-            "OverrideCommands" => "pre-load pre-launch post-exit",
+            "OverrideCommands" => "before loading before launch after exit",
             "GlobalDataPacksEnabled" => "datapacks",
             _ => "",
         };
@@ -82,35 +87,49 @@ impl Group {
 
 const GROUPS: &[Group] = &[
     Group {
-        tab: Java,
-        key: "OverrideJavaLocation",
-        name: "Java Runtime",
-        hint: "Choose a Java executable for this instance.",
+        tab: Minecraft,
+        key: "OverrideWindow",
+        name: "Game Window",
+        hint: "Live panes control window size and keep the launcher open. Prism stores these preferences for standalone play.",
         fields: &[
-            ("JavaPath", "Java executable"),
-            ("IgnoreJavaCompatibility", "Skip Java compatibility checks"),
+            ("LaunchMaximized", "Start Minecraft maximized"),
+            ("MinecraftWinWidth", "Window width (pixels)"),
+            ("MinecraftWinHeight", "Window height (pixels)"),
+            ("CloseAfterLaunch", "Hide the launcher when the game opens"),
+            (
+                "QuitAfterGameStop",
+                "Quit the launcher when the game closes",
+            ),
         ],
     },
     Group {
-        tab: Java,
-        key: "OverrideMemory",
-        name: "Memory",
-        hint: "Allocate memory for this instance in MiB.",
+        tab: Minecraft,
+        key: "OverrideConsole",
+        name: "Console Window",
+        hint: "",
         fields: &[
-            ("MinMemAlloc", "Minimum"),
-            ("MaxMemAlloc", "Maximum"),
-            ("LowMemWarning", "Warn when free memory is low"),
+            ("ShowConsole", "Show the console when the game launches"),
+            (
+                "ShowConsoleOnError",
+                "Show the console when the game crashes",
+            ),
+            ("AutoCloseConsole", "Hide the console when the game quits"),
+            ("LogPrePostOutput", "Log command output in the console"),
         ],
     },
     Group {
-        tab: Java,
-        key: "OverrideJavaArgs",
-        name: "JVM Arguments",
-        hint: "Memory limits are configured separately above.",
-        fields: &[("JvmArgs", "Additional arguments")],
+        tab: Minecraft,
+        key: "OverrideGameTime",
+        name: "Game Time",
+        hint: "",
+        fields: &[
+            ("ShowGameTime", "Show time spent playing instances"),
+            ("RecordGameTime", "Record time spent playing instances"),
+            ("CountGameTime", "Include in total play time"),
+        ],
     },
     Group {
-        tab: Game,
+        tab: Minecraft,
         key: "JoinServerOnLaunch",
         name: "Quick Play",
         hint: "Open a world or connect to a server when the game starts.",
@@ -120,83 +139,35 @@ const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        tab: Game,
+        tab: Minecraft,
         key: "UseLatestMinecraftVersion",
         name: "Minecraft Updates",
         hint: "Updates can make existing worlds and mods incompatible.",
         fields: &[("UseLatestMinecraftVersionType", "Channel")],
     },
     Group {
-        tab: Game,
-        key: "OverrideWindow",
-        name: "Game Window",
-        hint: "Live panes control window size and keep the launcher open. Prism stores these preferences for standalone play.",
-        fields: &[
-            ("LaunchMaximized", "Start maximized"),
-            ("MinecraftWinWidth", "Width in pixels"),
-            ("MinecraftWinHeight", "Height in pixels"),
-            ("CloseAfterLaunch", "Close launcher after launch"),
-            ("QuitAfterGameStop", "Quit when the game stops"),
-        ],
-    },
-    Group {
-        tab: Game,
-        key: "OverrideGameTime",
-        name: "Play Time",
-        hint: "",
-        fields: &[
-            ("RecordGameTime", "Record play time"),
-            ("ShowGameTime", "Show play time"),
-            ("CountGameTime", "Include in total play time"),
-        ],
-    },
-    Group {
-        tab: Launch,
-        key: "OverrideConsole",
-        name: "Console",
-        hint: "",
-        fields: &[
-            ("ShowConsole", "Open the console on launch"),
-            ("AutoCloseConsole", "Close the console when the game exits"),
-            ("ShowConsoleOnError", "Show the console on error"),
-            ("LogPrePostOutput", "Log command output"),
-        ],
-    },
-    Group {
-        tab: Launch,
-        key: "OverrideCommands",
-        name: "Custom Commands",
-        hint: "Only use commands you trust. They run with your permissions.",
-        fields: &[
-            ("PreLoadCommand", "Before loading"),
-            ("PreLaunchCommand", "Before launch"),
-            ("WrapperCommand", "Wrapper command"),
-            ("PostExitCommand", "After exit"),
-        ],
-    },
-    Group {
-        tab: Launch,
-        key: "OverrideEnv",
-        name: "Environment Variables",
-        hint: "These values are stored in the instance configuration.",
-        fields: &[("Env", "Variables")],
-    },
-    Group {
-        tab: Advanced,
+        tab: Minecraft,
         key: "OverrideModDownloadLoaders",
         name: "Mod Download Filters",
         hint: "Choose which loaders to include when filtering mods.",
         fields: &[("ModDownloadLoaders", "Loaders")],
     },
     Group {
-        tab: Advanced,
+        tab: Minecraft,
         key: "GlobalDataPacksEnabled",
         name: "Global Data Packs",
         hint: "Use a folder inside this instance’s game directory. Leave empty for datapacks.",
         fields: &[("GlobalDataPacksPath", "Data pack directory")],
     },
     Group {
-        tab: Advanced,
+        tab: Minecraft,
+        key: "OverrideLegacySettings",
+        name: "Legacy Versions",
+        hint: "",
+        fields: &[("OnlineFixes", "Enable online fixes (experimental)")],
+    },
+    Group {
+        tab: Minecraft,
         key: "OverrideNativeWorkarounds",
         name: "Native Libraries",
         hint: "Leave the path empty to use the system library.",
@@ -210,7 +181,7 @@ const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        tab: Advanced,
+        tab: Minecraft,
         key: "OverridePerformance",
         name: "Performance",
         hint: "",
@@ -222,11 +193,51 @@ const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        tab: Advanced,
-        key: "OverrideLegacySettings",
-        name: "Legacy Versions",
-        hint: "",
-        fields: &[("OnlineFixes", "Enable online fixes")],
+        tab: Minecraft,
+        key: "OverrideCommands",
+        name: "Custom Commands",
+        hint: "Only use commands you trust. They run with your permissions.",
+        fields: &[
+            ("PreLoadCommand", "Pre-load command"),
+            ("PreLaunchCommand", "Pre-launch command"),
+            ("WrapperCommand", "Wrapper command"),
+            ("PostExitCommand", "Post-exit command"),
+        ],
+    },
+    Group {
+        tab: Minecraft,
+        key: "OverrideEnv",
+        name: "Environment Variables",
+        hint: "These values are stored in the instance configuration.",
+        fields: &[("Env", "Variables")],
+    },
+    Group {
+        tab: Java,
+        key: "OverrideJavaLocation",
+        name: "Java Installation",
+        hint: "Choose a Java executable for this instance.",
+        fields: &[
+            ("JavaPath", "Java executable"),
+            ("IgnoreJavaCompatibility", "Skip Java compatibility checks"),
+        ],
+    },
+    Group {
+        tab: Java,
+        key: "OverrideMemory",
+        name: "Memory",
+        hint: "Allocate memory for this instance in MiB.",
+        fields: &[
+            ("MinMemAlloc", "Minimum memory usage (MiB)"),
+            ("MaxMemAlloc", "Maximum memory usage (MiB)"),
+            ("LowMemWarning", "Warn when there is not enough free memory"),
+        ],
+    },
+    Group {
+        tab: Java,
+        key: "OverrideJavaArgs",
+        name: "Java Arguments",
+        hint: "Memory limits are configured separately above.",
+        fields: &[("JvmArgs", "JVM arguments")],
     },
 ];
 
@@ -972,6 +983,43 @@ impl Editor {
             .child(rows)
     }
 
+    pub(super) fn section_menu(&self, tab: Tab, cx: &Context<Self>) -> Stateful<Div> {
+        button(
+            "instance-sections",
+            "Sections…",
+            !self.settings.data.values.is_empty(),
+        )
+        .on_click(
+            cx.listener(move |editor, event: &gpui::ClickEvent, window, cx| {
+                let labels: Vec<_> = editor
+                    .settings
+                    .visible_groups(tab)
+                    .map(|group| translate(group.name))
+                    .collect();
+                let items: Vec<_> = labels.iter().map(|label| (label.as_ref(), true)).collect();
+                let selected = active_section_index(&editor.settings.scroll);
+                if let Some(reply) = macos::show_checked_context_menu(
+                    window,
+                    event.position(),
+                    &items,
+                    Some(selected),
+                ) {
+                    cx.spawn(async move |editor, cx| {
+                        if let Ok(index) = reply.recv().await {
+                            let _ = editor.update(cx, |editor, cx| {
+                                if editor.page == Page::Settings(tab) {
+                                    editor.settings.scroll.jump_to(index);
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    })
+                    .detach();
+                }
+            }),
+        )
+    }
+
     pub(super) fn settings_panel(&self, tab: Tab, cx: &Context<Self>) -> Div {
         let s = &self.settings;
         let dirty = s.dirty(cx);
@@ -1101,11 +1149,11 @@ mod tests {
         let mut settings = Settings::default();
         for performance in [false, true] {
             settings.data.capabilities = json!({ "performance": performance });
-            settings.reveal(Advanced, "online fixes");
+            settings.reveal(Minecraft, "wrapper command");
             let index = active_section_index(&settings.scroll);
             assert_eq!(
-                settings.visible_groups(Advanced).nth(index).unwrap().key,
-                "OverrideLegacySettings"
+                settings.visible_groups(Minecraft).nth(index).unwrap().key,
+                "OverrideCommands"
             );
         }
     }

@@ -1,6 +1,6 @@
 use gpui::{Context, Div, Entity, PromptLevel, ScrollHandle, Window, div, prelude::*, px};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Editor, Page, Section, button, color, primary, with_scrollbar};
 use crate::workspace::input::TextInput;
@@ -28,7 +28,6 @@ struct Version {
     filename: String,
     release_type: String,
     required_dependencies: usize,
-    dependencies: Vec<Dependency>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -48,6 +47,22 @@ struct Versions {
 struct Installed {
     filename: String,
     backup_path: Option<String>,
+    installed_dependencies: usize,
+    #[serde(default)]
+    metadata_warning: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallPlan {
+    dependencies: Vec<PlannedFile>,
+    manual_dependencies: Vec<Dependency>,
+    manual_count: usize,
+}
+
+#[derive(Deserialize)]
+struct PlannedFile {
+    filename: String,
 }
 
 #[derive(Clone, Deserialize)]
@@ -309,90 +324,107 @@ impl Editor {
         if !self.editable() || self.downloads.busy {
             return;
         }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let mut params = json!({
+            "instanceId": self.instance.id,
+            "section": self.downloads.section,
+            "projectId": project,
+            "versionId": version.id,
+        });
         let replacement = self.downloads.identified.is_some();
+        if let Some(source) = &self.downloads.identified {
+            params["source"] = json!({"filename": source.filename, "sha512": source.sha512});
+        }
         if version.required_dependencies == 0 && !replacement {
-            self.install_download(project, version.id, false, cx);
+            self.install_download(params, None, cx);
             return;
         }
 
-        let mut details = if replacement {
-            "The installed file will keep its name and enabled state. Its current contents will be preserved in an instance-local backup.".to_owned()
-        } else {
-            String::new()
-        };
-        if version.required_dependencies > 0 {
-            if !details.is_empty() {
-                details.push_str("\n\n");
-            }
-            details.push_str(&format!(
-                "This version has {} required dependencies. Install or check them separately before launching.",
-                version.required_dependencies
-            ));
-            let references = dependency_references(&version.dependencies);
-            if !references.is_empty() {
-                details.push_str(&format!("\n\nModrinth references: {references}"));
-            }
-        }
-        let title = if replacement {
-            "Replace the installed version?"
-        } else {
-            "Install only the selected file?"
-        };
-        let confirm = if replacement {
-            "Replace Version"
-        } else {
-            "Install Selected File"
-        };
-        let prompt = window.prompt(
-            PromptLevel::Warning,
-            title,
-            Some(&details),
-            &[confirm, "Cancel"],
-            cx,
-        );
+        self.downloads.busy = true;
+        self.downloads.notice = None;
         let generation = self.downloads.generation;
-        cx.spawn(async move |editor, cx| {
-            if prompt.await == Ok(0) {
-                let _ = editor.update(cx, |editor, cx| {
-                    if editor.page == Page::Downloads
-                        && editor.downloads.generation == generation
-                        && editor
-                            .downloads
-                            .selected
-                            .as_ref()
-                            .is_some_and(|item| item.id == project)
-                    {
-                        editor.install_download(project, version.id, true, cx);
+        cx.notify();
+        cx.spawn_in(window, async move |editor, cx| {
+            let result = backend.request("instances.downloads", params.clone()).await;
+            let prompt = cx.update(|window, app| {
+                editor.update(app, |editor, cx| {
+                    if editor.downloads.generation != generation {
+                        return None;
                     }
+                    editor.downloads.busy = false;
+                    cx.notify();
+                    if !editor.current_download_project(&project, generation) {
+                        return None;
+                    }
+                    let (value, plan) = match result.and_then(|value| {
+                        let plan = serde_json::from_value::<InstallPlan>(value.clone())
+                            .map_err(|error| error.to_string())?;
+                        Ok((value, plan))
+                    }) {
+                        Ok(plan) => plan,
+                        Err(error) => {
+                            editor.downloads.notice = Some(error);
+                            return None;
+                        }
+                    };
+                    if !replacement && plan.dependencies.is_empty() && plan.manual_count == 0 {
+                        editor.install_download(params.clone(), Some(value), cx);
+                        return None;
+                    }
+                    let (title, details, confirm) = installation_prompt(&plan, replacement);
+                    Some((
+                        window.prompt(
+                            PromptLevel::Warning,
+                            title,
+                            Some(&details),
+                            &[confirm, "Cancel"],
+                            cx,
+                        ),
+                        value,
+                    ))
+                })
+            });
+            if let Ok(Ok(Some((prompt, plan)))) = prompt
+                && prompt.await == Ok(0)
+            {
+                let _ = cx.update(|_, app| {
+                    editor.update(app, |editor, cx| {
+                        if editor.current_download_project(&project, generation) {
+                            editor.install_download(params, Some(plan), cx);
+                        }
+                    })
                 });
             }
         })
         .detach();
     }
 
-    fn install_download(
-        &mut self,
-        project: String,
-        version: String,
-        acknowledge: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn current_download_project(&self, project: &str, generation: u64) -> bool {
+        self.page == Page::Downloads
+            && self.downloads.generation == generation
+            && self
+                .downloads
+                .selected
+                .as_ref()
+                .is_some_and(|item| item.id == project)
+    }
+
+    fn install_download(&mut self, mut params: Value, plan: Option<Value>, cx: &mut Context<Self>) {
         if !self.editable() || self.downloads.busy {
             return;
         }
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        let id = self.instance.id.clone();
-        let section = self.downloads.section;
-        let replacement = self.downloads.identified.clone();
-        let mut params = json!({
-            "instanceId": id, "section": section,
-            "action": if replacement.is_some() { "replace" } else { "install" },
-            "projectId": project, "versionId": version, "acknowledgeDependencies": acknowledge,
+        params["action"] = json!(if params.get("source").is_some() {
+            "replace"
+        } else {
+            "install"
         });
-        if let Some(source) = &replacement {
-            params["source"] = json!({"filename": source.filename, "sha512": source.sha512});
+        if let Some(plan) = plan {
+            params["confirmedPlan"] = plan;
         }
         self.downloads.busy = true;
         self.downloads.installing = true;
@@ -411,7 +443,7 @@ impl Editor {
                 match result {
                     Ok(installed) => {
                         let section = editor.downloads.section();
-                        let notice = if let Some(backup) = installed.backup_path {
+                        let mut notice = if let Some(backup) = installed.backup_path {
                             editor.downloads.identified = None;
                             editor.downloads.selected = None;
                             editor.downloads.versions.clear();
@@ -419,6 +451,18 @@ impl Editor {
                         } else {
                             format!("Installed {}.", installed.filename)
                         };
+                        if installed.installed_dependencies > 0 {
+                            let count = installed.installed_dependencies;
+                            let noun = if count == 1 {
+                                "dependency"
+                            } else {
+                                "dependencies"
+                            };
+                            notice.push_str(&format!(" Installed {count} required {noun}."));
+                        }
+                        if installed.metadata_warning {
+                            notice.push_str(" Some compatibility metadata could not be saved.");
+                        }
                         editor.downloads.notice = Some(notice);
                         editor.rediscover(cx);
                         if editor.page == Page::Files(section) {
@@ -585,7 +629,7 @@ impl Editor {
                 && state.notice.is_none()
             {
                 entries = entries.child(download_hint(
-                    "No compatible downloadable versions are available.",
+                    "No compatible downloadable versions match your update channels.",
                 ));
             }
         } else {
@@ -684,6 +728,50 @@ impl Editor {
             ))
             .child(footer)
     }
+}
+
+fn installation_prompt(
+    plan: &InstallPlan,
+    replacement: bool,
+) -> (&'static str, String, &'static str) {
+    let mut details = Vec::new();
+    if replacement {
+        details.push("The installed file will keep its name and enabled state. Its current contents will be backed up inside the instance.".to_owned());
+    }
+    if plan.manual_count > 0 {
+        let noun = if plan.manual_count == 1 {
+            "dependency"
+        } else {
+            "dependencies"
+        };
+        details.push(format!(
+            "This version has {} required {noun}. Install or check them separately before launching.",
+            plan.manual_count,
+        ));
+        let references = dependency_references(&plan.manual_dependencies);
+        if !references.is_empty() {
+            details.push(format!("Modrinth references: {references}"));
+        }
+    }
+    if !plan.dependencies.is_empty() {
+        let files = plan
+            .dependencies
+            .iter()
+            .map(|file| file.filename.as_str())
+            .collect::<Vec<_>>();
+        details.push(format!("Required files to install:\n{}", files.join("\n")));
+    }
+    let (title, confirm) = if replacement {
+        ("Replace the installed version?", "Replace Version")
+    } else if plan.manual_count > 0 {
+        ("Install only the selected file?", "Install Selected File")
+    } else {
+        (
+            "Install this version and its dependencies?",
+            "Install Files",
+        )
+    };
+    (title, details.join("\n\n"), confirm)
 }
 
 fn dependency_references(dependencies: &[Dependency]) -> String {

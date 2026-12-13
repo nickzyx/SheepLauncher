@@ -13,6 +13,7 @@
 #include <QUuid>
 #include <algorithm>
 #include <cerrno>
+#include <dirent.h>
 #include <fcntl.h>
 #include <memory>
 #include <sys/stat.h>
@@ -21,8 +22,11 @@
 
 #include "Application.h"
 #include "BuildConfig.h"
+#include "InstanceDownloadPolicy.h"
+#include "Json.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
+#include "minecraft/mod/MetadataHandler.h"
 #include "modplatform/modrinth/ModrinthAPI.h"
 #include "net/ChecksumValidator.h"
 #include "net/FileSink.h"
@@ -34,9 +38,12 @@ using Reply = std::function<void(QJsonObject, QString)>;
 using ModPlatform::IndexedPack;
 using ModPlatform::IndexedVersion;
 using ModPlatform::ResourceType;
+using InstanceDownloadPolicy::InstalledHashes;
 
 constexpr qsizetype maxVersions = 80;
 constexpr qsizetype maxArtifactBytes = 256 * 1024 * 1024;
+constexpr qsizetype maxDependencyProjects = 32;
+constexpr qsizetype maxDependencyEdges = 256;
 constexpr int directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 
 QString tr(const char* text)
@@ -50,6 +57,8 @@ struct Catalog {
     QSet<ModLoaderType> loaders;
     QString instanceRoot;
     QString destination;
+    std::vector<ModPlatform::IndexedVersionType> releaseTypes;
+    bool automaticDependencies = false;
 };
 
 const ResourceAPI& provider()
@@ -202,7 +211,9 @@ void fetchVersions(const Catalog& catalog, const QString& requestedProject, QObj
                     if (version && installableVersion(*version, catalog, projectId))
                         versions.append(std::move(*version));
                 }
-                std::ranges::sort(versions, [](const IndexedVersion& a, const IndexedVersion& b) { return a.date > b.date; });
+                std::ranges::sort(versions, [](const IndexedVersion& a, const IndexedVersion& b) {
+                    return a.date == b.date ? a.fileId.toString() < b.fileId.toString() : a.date > b.date;
+                });
                 return versions;
             },
         };
@@ -269,10 +280,11 @@ bool validHash(const QString& hash)
 
 struct Fingerprint {
     QString sha512;
+    QString sha1;
     struct stat info {};
 };
 
-std::optional<Fingerprint> fingerprint(int directory, const QString& filename)
+std::optional<Fingerprint> fingerprint(int directory, const QString& filename, bool includeSha1 = false)
 {
     const auto name = QFile::encodeName(filename);
     const int fd = ::openat(directory, name.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -285,16 +297,19 @@ std::optional<Fingerprint> fingerprint(int directory, const QString& filename)
     }
 
     Fingerprint result;
-    if (::fstat(fd, &result.info) != 0 || !S_ISREG(result.info.st_mode) || result.info.st_nlink != 1 ||
+    if (::fstat(fd, &result.info) != 0 || !S_ISREG(result.info.st_mode) || (!includeSha1 && result.info.st_nlink != 1) ||
         result.info.st_size <= 0 || result.info.st_size > maxArtifactBytes) {
         return {};
     }
     QCryptographicHash hash(QCryptographicHash::Sha512);
+    QCryptographicHash sha1(QCryptographicHash::Sha1);
     for (off_t remaining = result.info.st_size; remaining > 0;) {
         const auto chunk = file.read(qMin<off_t>(remaining, 256 * 1024));
         if (chunk.isEmpty())
             return {};
         hash.addData(chunk);
+        if (includeSha1)
+            sha1.addData(chunk);
         remaining -= chunk.size();
     }
     struct stat after {};
@@ -303,6 +318,8 @@ std::optional<Fingerprint> fingerprint(int directory, const QString& filename)
         return {};
     }
     result.sha512 = QString::fromLatin1(hash.result().toHex());
+    if (includeSha1)
+        result.sha1 = QString::fromLatin1(sha1.result().toHex());
     return result;
 }
 
@@ -324,6 +341,212 @@ void identifyVersion(const QString& sha512, QObject* context, std::function<void
     };
     publicRequest<IndexedVersion>(std::move(spec), context, std::move(reply));
 }
+
+struct InstallPlan {
+    QList<IndexedVersion> dependencies;
+    QJsonArray manualDependencies;
+    qsizetype manualCount = 0;
+
+    QJsonObject toJson() const
+    {
+        QJsonArray files;
+        for (const auto& item : dependencies) {
+            files.append(QJsonObject{{"projectId", item.addonId.toString()}, {"versionId", item.fileId.toString()},
+                                     {"name", item.version.left(128)}, {"filename", item.fileName}, {"hash", item.hash},
+                                     {"hashType", item.hashType}});
+        }
+        return {{"dependencies", files}, {"manualDependencies", manualDependencies}, {"manualCount", manualCount}};
+    }
+};
+
+Result<InstalledHashes> installedHashes(const Catalog& catalog)
+{
+    Directory folder;
+    if (!openDestination(catalog, folder, false)) {
+        if (QFileInfo::exists(catalog.destination) || QFileInfo(catalog.destination).isSymLink())
+            return std::unexpected(tr("The mods folder could not be checked safely."));
+        return InstalledHashes{};
+    }
+    const int scan = ::dup(folder.descriptor);
+    if (scan == -1)
+        return std::unexpected(tr("The mods folder could not be read."));
+    std::unique_ptr<DIR, decltype(&::closedir)> entries(::fdopendir(scan), ::closedir);
+    if (!entries) {
+        ::close(scan);
+        return std::unexpected(tr("The mods folder could not be read."));
+    }
+    InstalledHashes hashes;
+    constexpr off_t maxScanBytes = 1024 * 1024 * 1024;
+    off_t bytes = 0;
+    int count = 0;
+    for (;;) {
+        errno = 0;
+        const auto* entry = ::readdir(entries.get());
+        if (!entry) {
+            if (errno != 0)
+                return std::unexpected(tr("The mods folder could not be read."));
+            break;
+        }
+        const auto filename = QFile::decodeName(entry->d_name);
+        if (!artifactName(enabledName(filename), ResourceType::Mod))
+            continue;
+        struct stat info {};
+        if (::fstatat(folder.descriptor, entry->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(info.st_mode))
+            continue;
+        if (++count > 1024 || info.st_size > maxScanBytes - bytes)
+            return std::unexpected(tr("The mods folder is too large to check for installed dependencies."));
+        bytes += info.st_size;
+        const auto file = fingerprint(folder.descriptor, filename, true);
+        if (!file)
+            continue;
+        if (filename == enabledName(filename)) {
+            ++hashes.enabled[file->sha512];
+            ++hashes.enabled[file->sha1];
+        } else {
+            hashes.disabled.insert(file->sha512);
+            hashes.disabled.insert(file->sha1);
+        }
+    }
+    return hashes;
+}
+
+class DependencyResolver final : public std::enable_shared_from_this<DependencyResolver> {
+   public:
+    using Completion = std::function<void(InstallPlan, QString)>;
+
+    DependencyResolver(Catalog catalog, QObject* context, InstalledHashes hashes, Completion completion)
+        : m_catalog(std::move(catalog)), m_context(context), m_hashes(std::move(hashes)), m_completion(std::move(completion))
+    {}
+
+    void start(const IndexedVersion& selected)
+    {
+        m_selected.insert(selected.addonId.toString(), selected.fileId.toString());
+        m_projectsByVersion.insert(selected.fileId.toString(), selected.addonId.toString());
+        appendRequirements(selected);
+        advance();
+    }
+
+   private:
+    void appendRequirements(const IndexedVersion& version)
+    {
+        for (const auto& dependency : version.dependencies) {
+            if (dependency.type != ModPlatform::DependencyType::REQUIRED)
+                continue;
+            if (++m_edges > maxDependencyEdges)
+                break;
+            m_pending.append(dependency);
+        }
+    }
+
+    void advance()
+    {
+        while (!m_pending.isEmpty() && m_context) {
+            if (m_edges > maxDependencyEdges || m_selected.size() > maxDependencyProjects) {
+                m_completion({}, tr("This version has too many required dependencies to install together."));
+                return;
+            }
+            // Process known exact requirements before choosing among project-only requirements.
+            const auto exact = std::ranges::find_if(m_pending, [](const auto& edge) { return !edge.version.isEmpty(); });
+            auto dependency = m_pending.takeAt(exact == m_pending.end() ? 0 : std::distance(m_pending.begin(), exact));
+            auto project = dependency.addonId.toString();
+            const auto requiredVersion = dependency.version;
+            if ((!project.isEmpty() && !validId(project)) || (!requiredVersion.isEmpty() && !validId(requiredVersion)) ||
+                (project.isEmpty() && requiredVersion.isEmpty())) {
+                m_completion({}, tr("A required Modrinth dependency has no valid project or version reference."));
+                return;
+            }
+            if (project.isEmpty()) {
+                if (const auto known = m_projectsByVersion.constFind(requiredVersion); known != m_projectsByVersion.cend()) {
+                    project = *known;
+                } else {
+                    fetchProjectForVersion(dependency);
+                    return;
+                }
+            }
+            if (const auto chosen = m_selected.constFind(project); chosen != m_selected.cend()) {
+                if (!requiredVersion.isEmpty() && *chosen != requiredVersion) {
+                    m_completion({}, tr("Required dependencies specify conflicting versions of Modrinth project %1.").arg(project));
+                    return;
+                }
+                continue;
+            }
+            fetchVersions(m_catalog, project, m_context.data(),
+                          [self = shared_from_this(), project, requiredVersion](QList<IndexedVersion> versions, QString error) {
+                              self->selectVersion(project, requiredVersion, versions, error);
+                          });
+            return;
+        }
+        if (m_context)
+            m_completion(std::move(m_plan), {});
+    }
+
+    void fetchProjectForVersion(const ModPlatform::Dependency& dependency)
+    {
+        const auto versionId = dependency.version;
+        const auto url = provider().getDependencyURL({.dependency = dependency, .mcVersion = Version(m_catalog.gameVersion),
+                                                      .loader = m_catalog.loaders});
+        if (!url) {
+            m_completion({}, tr("Modrinth did not provide required version %1.").arg(versionId));
+            return;
+        }
+        Net::RPC::Spec<QString> spec{
+            {.url = QUrl(*url)},
+            [versionId](const QByteArray& bytes) -> Result<QString> {
+                const auto object = QJsonDocument::fromJson(bytes).object();
+                const auto project = object.value("project_id").toString();
+                if (!validId(project) || object.value("id").toString() != versionId)
+                    return std::unexpected(tr("Modrinth returned an invalid dependency version."));
+                return project;
+            },
+        };
+        publicRequest<QString>(std::move(spec), m_context.data(), [self = shared_from_this(), dependency](QString project, QString error) {
+            if (!error.isEmpty()) {
+                self->m_completion({}, tr("Could not resolve required version %1. %2").arg(dependency.version, error));
+                return;
+            }
+            self->m_projectsByVersion.insert(dependency.version, project);
+            self->m_pending.prepend(dependency);
+            self->advance();
+        });
+    }
+
+    void selectVersion(const QString& project, const QString& versionId, const QList<IndexedVersion>& versions, const QString& error)
+    {
+        if (!error.isEmpty()) {
+            m_completion({}, tr("Could not resolve required Modrinth project %1. %2").arg(project, error));
+            return;
+        }
+        const auto selection = InstanceDownloadPolicy::selectDependency(versions, versionId, m_catalog.releaseTypes, m_hashes);
+        if (!selection) {
+            const auto message = selection.error() == InstanceDownloadPolicy::DependencyError::InstalledConflict
+                ? tr("An installed file for required Modrinth project %1 is disabled or conflicts with the required version.")
+                : tr("No compatible version of required Modrinth project %1 is available for this instance and its update channels.");
+            m_completion({}, message.arg(project));
+            return;
+        }
+        const auto& selected = *selection->version;
+        m_selected.insert(project, selected.fileId.toString());
+        m_projectsByVersion.insert(selected.fileId.toString(), project);
+        if (!selection->installed)
+            m_plan.dependencies.append(selected);
+        appendRequirements(selected);
+        if (m_selected.size() > maxDependencyProjects || m_edges > maxDependencyEdges) {
+            m_completion({}, tr("This version has too many required dependencies to install together."));
+            return;
+        }
+        advance();
+    }
+
+    Catalog m_catalog;
+    QPointer<QObject> m_context;
+    InstalledHashes m_hashes;
+    Completion m_completion;
+    QHash<QString, QString> m_selected;
+    QHash<QString, QString> m_projectsByVersion;
+    QList<ModPlatform::Dependency> m_pending;
+    qsizetype m_edges = 0;
+    InstallPlan m_plan;
+};
 
 QString homepage(ResourceType type, const QString& project)
 {
@@ -377,7 +600,7 @@ QString replaceArtifact(const Catalog& catalog, int destination, const QByteArra
 }
 
 QString publishArtifact(const Catalog& catalog, const QString& temporary, const QString& filename,
-                        const std::optional<Source>& replacement, QString& backupPath)
+                        const std::optional<Source>& replacement, QString& backupPath, struct stat* published = nullptr)
 {
     Directory destination;
     if (!openDestination(catalog, destination, !replacement.has_value()))
@@ -422,6 +645,8 @@ QString publishArtifact(const Catalog& catalog, const QString& temporary, const 
         ::unlinkat(destination.descriptor, stage.constData(), 0);
         return error;
     }
+    if (copied && published)
+        copied = ::fstatat(destination.descriptor, stage.constData(), published, AT_SYMLINK_NOFOLLOW) == 0;
     const int installed = copied ? ::linkat(destination.descriptor, stage.constData(), destination.descriptor, encodedName.constData(), 0) : -1;
     const int installError = errno;
     ::unlinkat(destination.descriptor, stage.constData(), 0);
@@ -455,8 +680,50 @@ class ArtifactSink final : public Net::FileSink {
     qsizetype m_bytes = 0;
 };
 
-void downloadArtifact(const Catalog& catalog, const IndexedVersion& version, QObject* context, Reply reply,
-                      std::optional<Source> replacement)
+// Write Prism's Packwiz metadata only after the complete install succeeds.
+// Format it in our private staging directory, then publish through the same
+// no-follow directory handles used for the verified downloads.
+bool saveModIndex(const Catalog& catalog, const QDir& staging, IndexedVersion version, const QString& filename)
+{
+    Directory folder;
+    if (!openDestination(catalog, folder, false) ||
+        (::mkdirat(folder.descriptor, ".index", 0700) != 0 && errno != EEXIST))
+        return false;
+    Directory index;
+    index.descriptor = ::openat(folder.descriptor, ".index", directoryFlags);
+    if (index.descriptor < 0)
+        return false;
+    version.fileName = enabledName(filename);
+    IndexedPack pack{};
+    pack.addonId = version.addonId;
+    pack.provider = ModPlatform::ResourceProvider::MODRINTH;
+    pack.name = version.version;
+    // Updates can preserve a local filename, including the .disabled suffix.
+    pack.slug = "sheep-" + QString::fromLatin1(QCryptographicHash::hash(version.fileName.toUtf8(), QCryptographicHash::Sha256).toHex());
+    auto record = Metadata::create(staging, pack, version);
+    record.lockUpdate = false;
+    Metadata::update(staging, record);
+    const auto name = pack.slug + ".pw.toml";
+    QFile source(staging.filePath(name));
+    if (!source.open(QIODevice::ReadOnly))
+        return false;
+    const auto bytes = source.readAll();
+    if (bytes.isEmpty() || bytes.size() != source.size())
+        return false;
+    const auto temporary = QUuid::createUuid().toByteArray(QUuid::Id128);
+    const auto fd = ::openat(index.descriptor, temporary.constData(), O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_WRONLY, 0600);
+    if (fd < 0)
+        return false;
+    const bool written = ::write(fd, bytes.constData(), bytes.size()) == bytes.size();
+    if (::close(fd) == 0 && written &&
+        ::renameat(index.descriptor, temporary.constData(), index.descriptor, QFile::encodeName(name).constData()) == 0)
+        return true;
+    ::unlinkat(index.descriptor, temporary.constData(), 0);
+    return false;
+}
+
+void downloadInstallPlan(const Catalog& catalog, const IndexedVersion& selected, InstallPlan plan, QObject* context, Reply reply,
+                         std::optional<Source> replacement)
 {
     auto temporary = std::make_shared<QTemporaryDir>();
     if (!temporary->isValid()) {
@@ -464,31 +731,73 @@ void downloadArtifact(const Catalog& catalog, const IndexedVersion& version, QOb
         return;
     }
 
-    const auto filename = replacement ? replacement->filename : version.fileName;
-    if (replacement && QFileInfo(enabledName(filename)).suffix().compare(QFileInfo(version.fileName).suffix(), Qt::CaseInsensitive) != 0) {
+    const auto filename = replacement ? replacement->filename : selected.fileName;
+    if (replacement && QFileInfo(enabledName(filename)).suffix().compare(QFileInfo(selected.fileName).suffix(), Qt::CaseInsensitive) != 0) {
         reply({}, tr("The chosen file has a different extension and cannot replace this file safely."));
         return;
     }
-    const auto packagePath = temporary->filePath("modrinth-file");
-    auto request = Net::Request::makeFile(QUrl(version.downloadUrl), packagePath);
-    request->setSink(std::make_unique<ArtifactSink>(packagePath));
-    request->addValidator(new Net::ChecksumValidator(*artifactHash(version), version.hash));
+
+    struct Artifact {
+        QString filename;
+        QString temporaryPath;
+        IndexedVersion version;
+        struct stat published {};
+    };
+    QList<Artifact> artifacts;
     auto task = makeShared<NetJob>(tr("Downloading from Modrinth"), APPLICATION->network());
     task->setAskRetry(false);
-    task->addNetAction(request);
-    QObject::connect(task.get(), &Task::finished, context, [task, temporary, packagePath, catalog, filename, replacement = std::move(replacement), reply = std::move(reply)] {
+    const auto add = [&](const IndexedVersion& version, const QString& name) {
+        const auto path = temporary->filePath(QString::number(artifacts.size()));
+        auto request = Net::Request::makeFile(QUrl(version.downloadUrl), path);
+        request->setSink(std::make_unique<ArtifactSink>(path));
+        request->addValidator(new Net::ChecksumValidator(*artifactHash(version), version.hash));
+        task->addNetAction(request);
+        artifacts.append(Artifact{name, path, version});
+    };
+    for (const auto& dependency : plan.dependencies)
+        add(dependency, dependency.fileName);
+    add(selected, filename);
+
+    QObject::connect(task.get(), &Task::finished, context, [task, temporary, artifacts = std::move(artifacts), catalog, filename,
+                                                           replacement = std::move(replacement), reply = std::move(reply)]() mutable {
         if (!task->wasSuccessful()) {
             const auto reason = task->failReason();
             reply({}, reason.isEmpty() ? tr("The Modrinth download did not complete.") : reason);
             return;
         }
         QString backup;
-        const auto error = publishArtifact(catalog, packagePath, filename, replacement, backup);
-        if (!error.isEmpty()) {
-            reply({}, error);
+        qsizetype installed = 0;
+        for (; installed < artifacts.size(); ++installed) {
+            auto& item = artifacts[installed];
+            const bool selectedFile = installed == artifacts.size() - 1;
+            const auto error = publishArtifact(catalog, item.temporaryPath, item.filename,
+                                               selectedFile ? replacement : std::nullopt, backup, &item.published);
+            if (error.isEmpty())
+                continue;
+            QStringList remaining;
+            Directory folder;
+            const bool opened = openDestination(catalog, folder, false);
+            for (qsizetype i = 0; i < installed; ++i) {
+                const auto& published = artifacts[i];
+                const auto name = QFile::encodeName(published.filename);
+                if (!opened || !sameFileAt(folder.descriptor, name, published.published) ||
+                    ::unlinkat(folder.descriptor, name.constData(), 0) != 0) {
+                    remaining.append(published.filename);
+                }
+            }
+            auto message = tr("Could not install %1. %2").arg(item.filename, error);
+            if (!remaining.isEmpty())
+                message += tr(" Check these dependency files in the instance: %1").arg(remaining.join(", "));
+            reply({}, message);
             return;
         }
-        QJsonObject result{{"filename", filename}};
+        QJsonObject result{{"filename", filename}, {"installedDependencies", artifacts.size() - 1}};
+        if (catalog.type == ResourceType::Mod && !APPLICATION->settings()->get("ModMetadataDisabled").toBool()) {
+            for (const auto& artifact : std::as_const(artifacts)) {
+                if (!saveModIndex(catalog, QDir(temporary->path()), artifact.version, artifact.filename))
+                    result.insert("metadataWarning", true);
+            }
+        }
         if (!backup.isEmpty())
             result.insert("backupPath", backup);
         reply(result, {});
@@ -496,28 +805,72 @@ void downloadArtifact(const Catalog& catalog, const IndexedVersion& version, QOb
     task->start();
 }
 
-
-void fetchAndInstall(const Catalog& catalog, const QString& project, const QString& selected, bool acknowledge, QObject* context,
-                     Reply reply, std::optional<Source> replacement = {})
+void fetchInstallPlan(const Catalog& catalog, const QString& project, const QString& selected, bool preview,
+                      const QJsonObject& confirmedPlan, QObject* context, Reply reply, std::optional<Source> replacement = {})
 {
     const QPointer guardedContext(context);
     fetchVersions(catalog, project, context,
-        [catalog, selected, acknowledge, guardedContext, replacement = std::move(replacement), reply = std::move(reply)]
+        [catalog, selected, preview, confirmedPlan, guardedContext, replacement = std::move(replacement), reply = std::move(reply)]
         (QList<IndexedVersion> versions, QString error) mutable {
             if (!error.isEmpty()) {
                 reply({}, error);
                 return;
             }
-            const auto match = std::ranges::find_if(versions, [&selected](const IndexedVersion& item) {
-                return item.fileId.toString() == selected;
+            const auto match = std::ranges::find_if(versions, [&](const IndexedVersion& item) {
+                return item.fileId.toString() == selected && InstanceDownloadPolicy::allowedRelease(catalog.releaseTypes, item);
             });
             if (match == versions.cend()) {
-                reply({}, tr("That file version is no longer compatible or available."));
-            } else if (!requiredDependencies(*match).isEmpty() && !acknowledge) {
-                reply({}, tr("Confirm that you will manage this version’s required dependencies."));
-            } else if (guardedContext) {
-                downloadArtifact(catalog, *match, guardedContext.data(), std::move(reply), std::move(replacement));
+                reply({}, tr("That file version is unavailable for this instance and its update channels."));
+                return;
             }
+            const auto required = requiredDependencies(*match);
+            auto complete = [catalog, version = *match, preview, confirmedPlan, guardedContext,
+                                   replacement = std::move(replacement), reply = std::move(reply)](InstallPlan plan, QString failure) mutable {
+                if (!failure.isEmpty()) {
+                    reply({}, failure);
+                    return;
+                }
+                const auto fileKey = [](const QString& filename) {
+                    return enabledName(filename).toCaseFolded().normalized(QString::NormalizationForm_C);
+                };
+                QSet<QString> names{fileKey(replacement ? replacement->filename : version.fileName)};
+                for (const auto& item : plan.dependencies) {
+                    const auto key = fileKey(item.fileName);
+                    if (names.contains(key)) {
+                        reply({}, tr("The selected version and its dependencies contain conflicting filenames."));
+                        return;
+                    }
+                    names.insert(key);
+                }
+                auto currentPlan = plan.toJson();
+                currentPlan.insert("selectedHash", version.hash);
+                currentPlan.insert("selectedFilename", replacement ? replacement->filename : version.fileName);
+                currentPlan.insert("selectedVersionId", version.fileId.toString());
+                if (preview) {
+                    reply(currentPlan, {});
+                } else if ((replacement || !plan.dependencies.isEmpty() || !plan.manualDependencies.isEmpty() || !confirmedPlan.isEmpty()) &&
+                           confirmedPlan != currentPlan) {
+                    reply({}, tr("Review the installation plan again. The files or dependency settings have changed."));
+                } else if (guardedContext) {
+                    downloadInstallPlan(catalog, version, std::move(plan), guardedContext.data(), std::move(reply), std::move(replacement));
+                }
+            };
+            if (required.isEmpty() || !catalog.automaticDependencies) {
+                auto manual = required;
+                while (manual.size() > 20)
+                    manual.removeLast();
+                complete(InstallPlan{.manualDependencies = std::move(manual), .manualCount = required.size()}, {});
+                return;
+            }
+            if (!guardedContext)
+                return;
+            auto hashes = installedHashes(catalog);
+            if (!hashes) {
+                complete({}, hashes.error());
+                return;
+            }
+            auto resolver = std::make_shared<DependencyResolver>(catalog, guardedContext.data(), std::move(*hashes), std::move(complete));
+            resolver->start(*match);
         });
 }
 
@@ -531,25 +884,30 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
         return;
     }
     const auto action = params.value("action");
-    const bool replace = action == "replace";
-    const bool install = action == "install" || replace;
+    const bool install = action == "install" || action == "replace";
     const auto fileId = params.value("fileId");
     const auto source = params.value("source");
     const bool identify = !fileId.isUndefined();
     const auto project = params.value("projectId");
     const auto version = params.value("versionId");
-    const auto acknowledge = params.value("acknowledgeDependencies");
+    const bool preview = action.isUndefined() && !version.isUndefined();
+    const bool replace = action == "replace" || (preview && source.isObject());
+    const auto confirmedPlan = params.value("confirmedPlan");
+    const bool selecting = install || preview;
     if ((!action.isUndefined() && !install) || (!project.isUndefined() && !validId(project.toString())) ||
-        (!acknowledge.isUndefined() && !acknowledge.isBool()) ||
-        (install && (!validId(project.toString()) || !validId(version.toString()))) ||
-        (!install && (!version.isUndefined() || !acknowledge.isUndefined())) ||
-        (replace ? !source.isObject() : !source.isUndefined()) || (identify && (install || !project.isUndefined() || !artifactName(enabledName(fileId.toString()), type)))) {
+        (!confirmedPlan.isUndefined() && (!install || !confirmedPlan.isObject())) ||
+        (selecting && (!validId(project.toString()) || !validId(version.toString()))) ||
+        (replace ? !source.isObject() : !source.isUndefined()) ||
+        (identify && (selecting || !project.isUndefined() || !artifactName(enabledName(fileId.toString()), type)))) {
         reply({}, tr("Invalid Modrinth project or version request."));
         return;
     }
 
     Catalog catalog;
     catalog.type = type;
+    auto* settings = APPLICATION->settings();
+    catalog.releaseTypes = ModPlatform::IndexedVersionType::fromStringList(Json::toStringList(settings->get("ModUpdateReleaseTypes").toString()));
+    catalog.automaticDependencies = type == ResourceType::Mod && !settings->get("ModDependenciesDisabled").toBool();
     auto* profile = instance->getPackProfile();
     catalog.gameVersion = profile->storedComponentVersion("net.minecraft");
     static const QRegularExpression versionPattern(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_. -]{0,63}\\z"));
@@ -573,7 +931,7 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
         reply({}, tr("Enable the instance-wide data pack folder before browsing Modrinth data packs."));
         return;
     }
-    if (install && destinationParts(catalog).isEmpty()) {
+    if (selecting && destinationParts(catalog).isEmpty()) {
         reply({}, tr("Select an instance-owned content folder before installing."));
         return;
     }
@@ -598,7 +956,7 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
         }
         const QPointer guardedContext(context);
         identifyVersion(current->sha512, context, [catalog, identify, filename, sha512 = current->sha512, requestedProject = project.toString(),
-                                                  requestedVersion = version.toString(), confirmed = acknowledge.toBool(), guardedContext,
+                                                  requestedVersion = version.toString(), preview, confirmedPlan = confirmedPlan.toObject(), guardedContext,
                                                   reply = std::move(reply)](IndexedVersion found, QString error) mutable {
             if (!error.isEmpty()) {
                 reply({}, error);
@@ -616,13 +974,14 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
                 return;
             }
             if (guardedContext)
-                fetchAndInstall(catalog, projectId, requestedVersion, confirmed, guardedContext.data(), std::move(reply), Source{filename, sha512});
+                fetchInstallPlan(catalog, projectId, requestedVersion, preview, confirmedPlan, guardedContext.data(), std::move(reply),
+                                 Source{filename, sha512});
         });
         return;
     }
 
-    if (install) {
-        fetchAndInstall(catalog, project.toString(), version.toString(), acknowledge.toBool(), context, std::move(reply));
+    if (selecting) {
+        fetchInstallPlan(catalog, project.toString(), version.toString(), preview, confirmedPlan.toObject(), context, std::move(reply));
         return;
     }
 
@@ -662,13 +1021,15 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
         return;
     }
 
-    fetchVersions(catalog, project.toString(), context, [reply = std::move(reply)](QList<IndexedVersion> versions, QString error) {
+    fetchVersions(catalog, project.toString(), context, [catalog, reply = std::move(reply)](QList<IndexedVersion> versions, QString error) {
         if (!error.isEmpty()) {
             reply({}, error);
             return;
         }
         QJsonArray result;
         for (const auto& item : versions) {
+            if (!InstanceDownloadPolicy::allowedRelease(catalog.releaseTypes, item))
+                continue;
             auto dependencies = requiredDependencies(item);
             QJsonArray listed;
             for (qsizetype i = 0; i < qMin<qsizetype>(dependencies.size(), 20); ++i)

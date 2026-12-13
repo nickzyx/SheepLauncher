@@ -30,6 +30,7 @@ build
 
 # Local SheepLauncher scripts, GPUI build output and comparison suite
 /scripts/
+/tests/
 /launcher/minecraft-workspace/target/
 /launcher/minecraft-workspace/parity/
 

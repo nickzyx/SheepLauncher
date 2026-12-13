@@ -22,6 +22,7 @@
 #include "InstanceList.h"
 #include "LaunchSession.h"
 #include "Library.h"
+#include "settings/SettingsObject.h"
 
 namespace {
 constexpr int protocolVersion = 1;
@@ -172,6 +173,10 @@ class Server final : public QObject {
         } else if (method == "instances.list") {
             result.insert("instances", library.instances());
             result.insert("groups", library.groups());
+            const auto settings = APPLICATION->settings();
+            result.insert("modsDirectory", QDir(settings->get("CentralModsDir").toString()).absolutePath());
+            result.insert("skinsDirectory", QDir(settings->get("SkinsDir").toString()).absolutePath());
+            result.insert("showModIssues", settings->get("ShowModIncompat").toBool() && !settings->get("ModMetadataDisabled").toBool());
         } else if (method == "instances.details") {
             QString failure;
             const auto details = library.details(params.value("instanceId").toString(), failure);
@@ -196,6 +201,10 @@ class Server final : public QObject {
             if (!sessions.isEmpty())
                 return error(id, -32002, "Stop active instances before changing Java");
             return library.catalog.selectJava(params.value("path").toString(), reply, params.value("preserveAutomatic").toBool());
+        } else if (method == "instances.modpack.preview" || method == "instances.modpack.update") {
+            if (active.contains(params.value("instanceId").toString()))
+                return error(id, -32002, "Stop the instance before updating its modpack");
+            return library.managedPack(method, params, reply);
         } else if (method == "instances.create" || method == "instances.import") {
             return library.create(params, method == "instances.import", reply);
         } else if (method == "groups.create" || method == "groups.rename" || method == "groups.remove") {

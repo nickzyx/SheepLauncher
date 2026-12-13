@@ -11,9 +11,7 @@ impl Page {
                 tab.title(),
                 match tab {
                     Tab::Java => "java",
-                    Tab::Game => "game-windows",
-                    Tab::Launch => "custom-commands",
-                    Tab::Advanced => "miscellaneous",
+                    Tab::Minecraft => "minecraft",
                 },
             ),
             Self::Downloads => ("Download content", "download"),
@@ -25,10 +23,8 @@ impl Page {
 }
 
 const PAGES: &[Page] = &[
+    Page::MINECRAFT,
     Page::JAVA,
-    Page::Settings(Tab::Game),
-    Page::Settings(Tab::Launch),
-    Page::Settings(Tab::Advanced),
     Page::Overview,
     Page::Version,
     Page::Notes,
@@ -263,6 +259,9 @@ impl Editor {
                 )
             },
         )
+        .when(page == Page::MINECRAFT, |bar| {
+            bar.child(self.section_menu(Tab::Minecraft, cx))
+        })
         .when(
             matches!(page, Page::Version | Page::Files(_) | Page::Overview),
             |row| {
@@ -466,9 +465,16 @@ mod tests {
     fn sidebar_finds_controls_and_content_pages() {
         for (query, expected) in [
             ("ram", Page::JAVA),
-            ("quick play", Page::Settings(Tab::Game)),
-            ("wrapper command", Page::Settings(Tab::Launch)),
-            ("native libraries", Page::Settings(Tab::Advanced)),
+            ("java runtime", Page::JAVA),
+            ("jvm arguments", Page::JAVA),
+            ("launch", Page::MINECRAFT),
+            ("advanced", Page::MINECRAFT),
+            ("environment variables", Page::MINECRAFT),
+            ("console window", Page::MINECRAFT),
+            ("mod download filters", Page::MINECRAFT),
+            ("quick play", Page::MINECRAFT),
+            ("wrapper command", Page::MINECRAFT),
+            ("native libraries", Page::MINECRAFT),
             ("shader packs", Page::Files(Section::ShaderPacks)),
             ("other logs", Page::Files(Section::Logs)),
         ] {

@@ -95,12 +95,15 @@ struct Draft {
     original: [String; 3],
 }
 
+mod downloaded_mods;
 mod logs;
+use downloaded_mods::DownloadedMods;
 use logs::LogFile;
 
 pub(super) struct Content {
     section: Section,
     listing: Listing,
+    downloaded_mods: DownloadedMods,
     query: Entity<TextInput>,
     selected: BTreeSet<usize>,
     anchor: Option<usize>,
@@ -140,6 +143,7 @@ impl Content {
         Self {
             section: Mods,
             listing: Listing::default(),
+            downloaded_mods: DownloadedMods::default(),
             query,
             selected: BTreeSet::new(),
             anchor: None,
@@ -287,6 +291,12 @@ impl Editor {
                         }
                         if e.content.section == section {
                             e.load_content(section, false, cx);
+                            if section == Mods {
+                                e.content.downloaded_mods.refresh();
+                            }
+                            if let Some(warning) = result.get("warning").and_then(Value::as_str) {
+                                e.content.notice = Some(warning.into());
+                            }
                         }
                     }
                     Err(error) => e.content.notice = Some(error),
@@ -368,9 +378,35 @@ impl Editor {
         .detach();
     }
 
-    fn add_files(&mut self, cx: &mut Context<Self>) {
+    fn add_files(&mut self, window: &Window, cx: &mut Context<Self>) {
         let section = self.content.section;
         let generation = self.content.generation;
+        if section.is_mod()
+            && let Ok(owner) = self.home.read(cx)
+            && let Some(folder) = &owner.sheep.mods_directory
+        {
+            let pick = match crate::macos::pick_files_in(window, folder, "Add to instance", true) {
+                Ok(pick) => pick,
+                Err(error) => {
+                    self.content.notice = Some(error.to_string());
+                    cx.notify();
+                    return;
+                }
+            };
+            cx.spawn(async move |view, cx| {
+                if let Ok(paths) = pick.recv().await
+                    && !paths.is_empty()
+                {
+                    let _ = view.update(cx, |editor, cx| {
+                        if editor.content.generation == generation {
+                            editor.change_files(json!({"action":"add","paths":paths}), cx);
+                        }
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
         let pick = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: section != Screenshots,
@@ -543,6 +579,7 @@ impl Editor {
                 .join(" · "),
             ),
             Servers | Logs => item.detail.clone(),
+            _ if c.section.is_mod() && item.detail.is_some() => item.detail.clone(),
             _ if item.kind == "directory" => Some("Folder".into()),
             _ => item.size.map(|bytes| {
                 if bytes >= 1024 * 1024 {
@@ -634,7 +671,15 @@ impl Editor {
                         .when(!item.enabled, |r| r.text_color(color("window.mutedText")))
                         .child(item.name.clone()),
                 )
-                .when_some(subtitle, |d, v| d.child(muted(v).truncate())),
+                .when_some(subtitle, |d, v| {
+                    d.child(
+                        muted(v)
+                            .truncate()
+                            .when(c.section.is_mod() && item.detail.is_some(), |row| {
+                                row.text_color(color("window.warning"))
+                            }),
+                    )
+                }),
         )
         .when(item.can_toggle, |d| {
             d.child(
@@ -914,18 +959,28 @@ impl Editor {
             return panel.child(self.archived_log(log, width, cx));
         }
         if section.is_mod() {
-            panel = panel.child(div().flex().gap_1().children([Mods, CoreMods, NilMods].map(
-                |tab| {
-                    let title = tab.info().0;
-                    button(title, title, true)
-                        .aria_selected(section == tab)
-                        .when(section == tab, |b| {
-                            b.bg(color("window.selection"))
-                                .border_color(color("window.accent"))
-                        })
-                        .on_click(cx.listener(move |e, _, _, cx| e.select(Page::Files(tab), cx)))
-                },
-            )));
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children([Mods, CoreMods, NilMods].map(|tab| {
+                        let title = tab.info().0;
+                        button(title, title, true)
+                            .aria_selected(section == tab)
+                            .when(section == tab, |b| {
+                                b.bg(color("window.selection"))
+                                    .border_color(color("window.accent"))
+                            })
+                            .on_click(
+                                cx.listener(move |e, _, _, cx| e.select(Page::Files(tab), cx)),
+                            )
+                    }))
+                    .when(section == Mods, |row| {
+                        row.child(div().flex_1())
+                            .child(self.downloaded_mods_bar(cx))
+                    }),
+            );
         }
         if section == DataPacks {
             panel=panel.child(if let Some((_,name))=&c.world {
@@ -934,6 +989,9 @@ impl Editor {
                         e.content.world=None;e.load_content(DataPacks,true,cx);
                     })))
             }else{muted("Global packs · To edit one world’s packs, select it in Worlds and choose Data Packs.")});
+        }
+        if section == Mods && c.downloaded_mods.open {
+            return panel.child(self.downloaded_mods_panel(cx));
         }
         let can_download =
             matches!(section, Mods | ResourcePacks | ShaderPacks | DataPacks) && c.world.is_none();
@@ -995,7 +1053,7 @@ impl Editor {
                         if section == Servers {
                             e.edit_file("add", window, cx);
                         } else {
-                            e.add_files(cx);
+                            e.add_files(window, cx);
                         }
                     })),
                 )

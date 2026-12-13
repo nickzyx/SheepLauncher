@@ -342,17 +342,18 @@ Result<> PackProfile::reload(Net::Mode netmode)
         d->m_updateTask.reset();
     }
 
-    // flush any scheduled saves to not lose state
-    saveNow();
-
-    // FIXME: differentiate when a reapply is required by propagating state from components
-    invalidateLaunchProfile();
-
-    if (auto result = load(); !result) {
+    if (auto result = reloadLocal(); !result) {
         return result;
     }
     resolve(netmode);
     return {};
+}
+
+Result<> PackProfile::reloadLocal()
+{
+    saveNow();
+    invalidateLaunchProfile();
+    return load();
 }
 
 Task::Ptr PackProfile::getCurrentTask()

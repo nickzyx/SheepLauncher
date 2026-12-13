@@ -495,6 +495,12 @@ pub struct Library {
     pub instances: Vec<InstanceRecord>,
     #[serde(default)]
     pub groups: Vec<String>,
+    #[serde(rename = "modsDirectory")]
+    pub mods_directory: Option<PathBuf>,
+    #[serde(rename = "skinsDirectory")]
+    pub skins_directory: Option<PathBuf>,
+    #[serde(default, rename = "showModIssues")]
+    pub show_mod_issues: bool,
 }
 
 #[derive(Deserialize)]

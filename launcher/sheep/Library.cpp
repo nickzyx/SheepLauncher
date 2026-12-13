@@ -2,7 +2,9 @@
 
 #include "Library.h"
 
+#include <QCryptographicHash>
 #include <QDirIterator>
+#include <QJsonDocument>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -22,6 +24,7 @@
 #include "InstanceImportTask.h"
 #include "InstanceList.h"
 #include "NullInstance.h"
+#include "archive/ArchiveReader.h"
 #include "icons/IconList.h"
 #include "meta/Index.h"
 #include "meta/VersionList.h"
@@ -549,6 +552,78 @@ void Library::copy(const QString& id, const QJsonObject& params, Reply reply)
         }
         reply(std::move(result), std::move(error));
     }, original->iconKey());
+}
+
+void Library::managedPack(const QString& method, const QJsonObject& params, Reply reply)
+{
+#if !defined(Q_OS_MACOS)
+    return reply({}, tr("Managed modpack updates are unavailable on this platform."));
+#else
+    if (creating)
+        return reply({}, tr("Another instance operation is in progress."));
+
+    const QFileInfo archive(params.value("path").toString());
+    if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() || archive.suffix().compare("mrpack", Qt::CaseInsensitive) != 0)
+        return reply({}, tr("Choose a readable local .mrpack file."));
+
+    const auto id = params.value("instanceId").toString();
+    QString error;
+    const auto lock = lockInstance(id, error);
+    if (!lock)
+        return reply({}, error);
+    auto* list = APPLICATION->instances();
+    auto* instance = list->getInstanceById(id);
+    if (!instance->isManagedPack() || instance->getManagedPackType() != "modrinth")
+        return reply({}, tr("Choose a managed Modrinth instance."));
+    if (auto task = instance->getPackProfile()->getCurrentTask(); task && task->isRunning())
+        return reply({}, tr("Wait for the current instance operation to finish."));
+
+    const auto bytes = MMCZip::ArchiveReader(archive.absoluteFilePath()).readFile("modrinth.index.json");
+    if (!bytes)
+        return reply({}, tr("The selected archive does not contain a Modrinth pack index."));
+    const auto manifest = QJsonDocument::fromJson(*bytes).object();
+    const auto packName = manifest.value("name").toString().trimmed();
+    const auto version = manifest.value("versionId").toString();
+    if (packName.isEmpty() || version.trimmed().isEmpty() || manifest.value("game").toString() != "minecraft" ||
+        manifest.value("formatVersion").toInt() != 1)
+        return reply({}, tr("The selected archive has an invalid Modrinth pack index."));
+
+    const auto path = ownedInstancePath(*instance);
+    const QFileInfo oldIndexFolder(FS::PathCombine(path, "mrpack"));
+    QString installedName;
+    if (oldIndexFolder.isDir() && !oldIndexFolder.isSymLink() && !containsSymlink(oldIndexFolder.absoluteFilePath())) {
+        QFile oldIndex(FS::PathCombine(oldIndexFolder.absoluteFilePath(), "modrinth.index.json"));
+        if (oldIndex.open(QIODevice::ReadOnly))
+            installedName = QJsonDocument::fromJson(oldIndex.readAll()).object().value("name").toString().trimmed();
+    }
+    const auto hash = QString::fromLatin1(QCryptographicHash::hash(*bytes, QCryptographicHash::Sha256).toHex());
+
+    // Local Modrinth archives do not include a project ID. Compare the names in the two manifests.
+    if (method == "instances.modpack.preview") {
+        return reply({ { "matches", !installedName.isEmpty() && packName == installedName },
+                       { "version", version },
+                       { "manifestHash", hash },
+                       { "skipConfirmation", APPLICATION->settings()->get("SkipModpackUpdatePrompt").toBool() } }, {});
+    }
+    if (installedName.isEmpty() || packName != installedName)
+        return reply({}, tr("The archive does not match the installed Modrinth pack."));
+    if (hash != params.value("manifestHash").toString())
+        return reply({}, tr("The selected pack changed. Choose it again."));
+    if (containsSymlink(path))
+        return reply({}, tr("Instances containing symbolic links cannot be updated."));
+
+    QMap<QString, QString> info{ { "pack_id", instance->getManagedPackID() },
+                                 { "original_instance_id", id },
+                                 { "update_manifest_sha256", hash } };
+    auto* task = new InstanceImportTask(QUrl::fromLocalFile(archive.absoluteFilePath()), false, nullptr, std::move(info));
+    task->setTargetDir(QFileInfo(path).absolutePath());
+    task->setConfirmUpdate(false);
+    const auto icon = instance->iconKey();
+    creating = true;
+    stage(task, instance->name(), {}, [lock, reply = std::move(reply)](QJsonObject result, QString error) {
+        reply(std::move(result), std::move(error));
+    }, icon);
+#endif
 }
 
 void Library::create(const QJsonObject& params, bool importPack, Reply reply)

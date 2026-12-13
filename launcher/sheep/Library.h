@@ -23,6 +23,7 @@ class Library : public QObject {
     void editor(const QString& method, const QJsonObject& params, Reply reply);
     std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error) const;
     void create(const QJsonObject& params, bool importPack, Reply reply);
+    void managedPack(const QString& method, const QJsonObject& params, Reply reply);
     void copy(const QString& id, const QJsonObject& params, Reply reply);
     QJsonObject rename(const QString& id, const QJsonObject& params, QString& error);
     QString edit(const QString& id, const QJsonObject& params, const QString& method);

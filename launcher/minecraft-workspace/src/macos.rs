@@ -64,6 +64,13 @@ unsafe extern "C" {
     fn mw_focus_tabs();
     fn mw_keybindings_changed();
     fn notify_post(name: *const libc::c_char) -> u32;
+    fn mw_pick_files(
+        view: *mut c_void,
+        directory: *const libc::c_char,
+        prompt: *const libc::c_char,
+        multiple: bool,
+        on_path: &Block<dyn Fn(*const libc::c_char)>,
+    );
     fn mw_show_context_menu(
         view: *mut c_void,
         x: f32,
@@ -166,6 +173,41 @@ pub(crate) fn system_accent() -> Option<u32> {
 
 pub(crate) fn system_light() -> bool {
     unsafe { mw_system_light() }
+}
+
+pub(crate) fn pick_files_in(
+    window: &Window,
+    directory: &Path,
+    prompt: &str,
+    multiple: bool,
+) -> io::Result<Receiver<Vec<PathBuf>>> {
+    let view = native_view(window).ok_or_else(|| io::Error::other("No active window."))?;
+    fs::create_dir_all(directory)?;
+    let directory = CString::new(directory.as_os_str().as_bytes())?;
+    let prompt = CString::new(prompt)?;
+    let (send, receive) = async_channel::bounded(1);
+    let paths = std::cell::RefCell::new(Vec::new());
+    let on_path = RcBlock::new(move |path: *const libc::c_char| {
+        if path.is_null() {
+            let _ = send.try_send(paths.take());
+        } else {
+            // AppKit owns this pointer for the duration of the callback.
+            let bytes = unsafe { std::ffi::CStr::from_ptr(path) }.to_bytes();
+            paths
+                .borrow_mut()
+                .push(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)));
+        }
+    });
+    unsafe {
+        mw_pick_files(
+            view,
+            directory.as_ptr(),
+            prompt.as_ptr(),
+            multiple,
+            &on_path,
+        )
+    }
+    Ok(receive)
 }
 
 pub fn show_context_menu(

@@ -19,6 +19,9 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct Connection {
+    pub(super) mods_directory: Option<PathBuf>,
+    pub(super) skins_directory: Option<PathBuf>,
+    pub(super) show_mod_issues: bool,
     backend: Option<Arc<Backend>>,
     profiles: Vec<backend::Account>,
     active_id: String,
@@ -332,6 +335,9 @@ impl Workspace {
         Library {
             instances: mut records,
             groups,
+            mods_directory,
+            skins_directory,
+            show_mod_issues,
         }: Library,
         cx: &mut Context<Self>,
     ) {
@@ -339,6 +345,18 @@ impl Workspace {
             .workspace_store()
             .and_then(|launcher| launcher.read_preferences().ok())
             .unwrap_or_default();
+        self.sheep.mods_directory = mods_directory;
+        // Retain existing wardrobe imports at the legacy default. An explicit
+        // custom directory always wins and never moves the user's old files.
+        self.sheep.skins_directory = skins_directory.filter(|path| {
+            !self.sheep_backend().is_some_and(|backend| {
+                backend.data_directory().join("skins") == *path
+                    && self
+                        .workspace_store()
+                        .is_some_and(|store| store.root.join("skins").is_dir())
+            })
+        });
+        self.sheep.show_mod_issues = show_mod_issues;
         let sort_mode = setting(&defaults, "InstSortMode");
         let enabled = |key| {
             setting(&defaults, key)

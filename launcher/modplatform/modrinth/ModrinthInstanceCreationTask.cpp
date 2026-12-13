@@ -26,9 +26,37 @@
 #include "ui/pages/modplatform/OptionalModDialog.h"
 
 #include <QAbstractButton>
+#include <QDirListing>
 #include <QFileInfo>
+#include <QTemporaryDir>
 #include <QHash>
 #include <vector>
+
+namespace {
+
+bool isSavePath(const QString& path)
+{
+    return path.section('/', 0, 0).compare("saves", Qt::CaseInsensitive) == 0;
+}
+
+bool safePackPath(const QString& path)
+{
+    return !path.isEmpty() && !QDir::isAbsolutePath(path) && QDir::cleanPath(path) == path &&
+           path != ".." && !path.startsWith("../") && path != "." && !path.contains('\\');
+}
+
+bool regularContents(const QString& path)
+{
+    using Flag = QDirListing::IteratorFlag;
+    for (const auto& entry : QDirListing(path, Flag::Recursive | Flag::IncludeHidden)) {
+        const auto info = entry.fileInfo();
+        if (info.isSymLink() || (!info.isFile() && !info.isDir()))
+            return false;
+    }
+    return true;
+}
+
+}  // namespace
 
 bool ModrinthCreationTask::abort()
 {
@@ -44,8 +72,8 @@ bool ModrinthCreationTask::abort()
 
 void ModrinthCreationTask::executeTask()
 {
-    if (APPLICATION->isHeadless()) {
-        // The GPUI importer creates a separate instance, even for the same pack.
+    const bool headlessUpdate = !m_expectedUpdateManifest.isEmpty();
+    if (APPLICATION->isHeadless() && !headlessUpdate) {
         createInstance();
         return;
     }
@@ -55,7 +83,10 @@ void ModrinthCreationTask::executeTask()
     BaseInstance* inst = nullptr;
     if (auto originalId = originalInstanceID(); !originalId.isEmpty()) {
         inst = instanceList->getInstanceById(originalId);
-        Q_ASSERT(inst);
+        if (!inst || inst->isRunning()) {
+            emitFailed(tr("The instance is unavailable or running."));
+            return;
+        }
     } else {
         inst = instanceList->getInstanceByManagedName(originalName());
 
@@ -70,6 +101,25 @@ void ModrinthCreationTask::executeTask()
     }
 
     QString indexPath = FS::PathCombine(m_stagingPath, "modrinth.index.json");
+    if (headlessUpdate) {
+        QFile index(indexPath);
+        if (!index.open(QIODevice::ReadOnly) ||
+            QCryptographicHash::hash(index.readAll(), QCryptographicHash::Sha256).toHex() != m_expectedUpdateManifest) {
+            emitFailed(tr("The selected pack changed. Choose it again."));
+            return;
+        }
+        if (!regularContents(m_stagingPath)) {
+            emitFailed(tr("The archive contains links or special files."));
+            return;
+        }
+        for (const auto& path : { QString("instance.cfg"), QString("mmc-pack.json"), QString("mrpack"),
+                                  QFileInfo(inst->gameRoot()).fileName() }) {
+            if (QFileInfo::exists(FS::PathCombine(m_stagingPath, path))) {
+                emitFailed(tr("The archive contains an unexpected instance file: %1").arg(path));
+                return;
+            }
+        }
+    }
     if (!parseManifest(indexPath, m_files, true, false)) {
         return;
     }
@@ -78,7 +128,7 @@ void ModrinthCreationTask::executeTask()
     m_rootPath = QFileInfo(inst->gameRoot()).fileName();
     auto versionStr = !versionName.isEmpty() ? tr(" (version %1)").arg(versionName) : "";
 
-    if (shouldConfirmUpdate()) {
+    if (!headlessUpdate && shouldConfirmUpdate()) {
         auto shouldUpdate = askIfShouldUpdate(m_parent, versionStr);
         if (shouldUpdate == ShouldUpdate::SkipUpdating) {
             createInstance();
@@ -99,7 +149,8 @@ void ModrinthCreationTask::executeTask()
     QFileInfo oldIndexFile(oldIndexPath);
     if (oldIndexFile.exists()) {
         std::vector<File> oldFiles;
-        parseManifest(oldIndexPath, oldFiles, false, false);
+        if (!parseManifest(oldIndexPath, oldFiles, false, false))
+            return;
 
         // Let's remove all duplicated, identical resources!
         for (auto filesIterator = m_files.begin(); filesIterator != m_files.end();) {
@@ -109,15 +160,23 @@ void ModrinthCreationTask::executeTask()
             for (auto oldFilesIterator = oldFiles.begin(); oldFilesIterator != oldFiles.end();) {
                 const auto& oldFile = *oldFilesIterator;
 
-                if (oldFile.hash == file.hash) {
-                    qDebug() << "Removed file at" << file.path << "from list of downloads";
-                    filesIterator = m_files.erase(filesIterator);
-                    oldFilesIterator = oldFiles.erase(oldFilesIterator);
-                    erased = true;
-                    break;
+                if (oldFile.hash != file.hash || (headlessUpdate && oldFile.path != file.path)) {
+                    ++oldFilesIterator;
+                    continue;
                 }
-
-                ++oldFilesIterator;
+                if (headlessUpdate) {
+                    const auto oldPath = FS::PathCombine(inst->gameRoot(), oldFile.path);
+                    auto alternatePath = oldPath.endsWith(".disabled") ? oldPath.chopped(9) : oldPath + ".disabled";
+                    if (!QFileInfo::exists(oldPath) && !QFileInfo::exists(alternatePath)) {
+                        ++oldFilesIterator;
+                        continue;
+                    }
+                }
+                qDebug() << "Removed file at" << file.path << "from list of downloads";
+                filesIterator = m_files.erase(filesIterator);
+                oldFiles.erase(oldFilesIterator);
+                erased = true;
+                break;
             }
 
             if (!erased) {
@@ -125,13 +184,18 @@ void ModrinthCreationTask::executeTask()
             }
         }
 
-        QDir oldMinecraftDir(inst->gameRoot());
+        QDir oldMinecraftDir(headlessUpdate ? QDir(m_stagingPath).filePath(m_rootPath) : inst->gameRoot());
+        auto scheduleRemoval = [this, &oldMinecraftDir, headlessUpdate](const QString& path, bool disabled = false) {
+            if (headlessUpdate && (!safePackPath(path) || isSavePath(path)))
+                return;
+            scheduleToDelete(m_parent, oldMinecraftDir, path, disabled);
+        };
 
         // Some files were removed from the old version, and some will be downloaded in an updated version,
         // so we're fine removing them!
         if (!oldFiles.empty()) {
             for (const auto& file : oldFiles) {
-                scheduleToDelete(m_parent, oldMinecraftDir, file.path, true);
+                scheduleRemoval(file.path, true);
             }
         }
 
@@ -140,14 +204,18 @@ void ModrinthCreationTask::executeTask()
         // FIXME: We may want to do something about disabled mods.
         auto oldOverrides = Override::readOverrides("overrides", oldIndexFolder);
         for (const auto& entry : oldOverrides) {
-            scheduleToDelete(m_parent, oldMinecraftDir, entry);
+            scheduleRemoval(entry);
         }
 
         auto oldClientOverrides = Override::readOverrides("client-overrides", oldIndexFolder);
         for (const auto& entry : oldClientOverrides) {
-            scheduleToDelete(m_parent, oldMinecraftDir, entry);
+            scheduleRemoval(entry);
         }
     } else {
+        if (headlessUpdate) {
+            emitFailed(tr("The installed pack index is missing."));
+            return;
+        }
         // We don't have an old index file, so we may duplicate stuff!
         auto* dialog = CustomMessageBox::selectable(m_parent, tr("No index file."),
                                                     tr("We couldn't find a suitable index file for the older version. This may cause some "
@@ -175,14 +243,17 @@ void ModrinthCreationTask::createInstance()
     QString parentFolder(FS::PathCombine(m_stagingPath, "mrpack"));
 
     QString indexPath = FS::PathCombine(m_stagingPath, "modrinth.index.json");
-    if (m_files.empty() && !parseManifest(indexPath, m_files, true, !APPLICATION->isHeadless())) {
+    if (m_minecraftVersion.isEmpty() && !parseManifest(indexPath, m_files, true, !APPLICATION->isHeadless())) {
         return;
     }
 
     // Keep index file in case we need it some other time (like when changing versions)
     QString newIndexPlace(FS::PathCombine(parentFolder, "modrinth.index.json"));
     FS::ensureFilePathExists(newIndexPlace);
-    FS::move(indexPath, newIndexPlace);
+    if (!FS::move(indexPath, newIndexPlace)) {
+        emitFailed(tr("Could not save the pack index."));
+        return;
+    }
 
     auto mcPath = FS::PathCombine(m_stagingPath, m_rootPath);
 
@@ -209,6 +280,17 @@ void ModrinthCreationTask::createInstance()
             emitFailed(tr("Could not rename the client overrides folder:\n") + "client overrides");
             return;
         }
+    }
+
+    if (!m_expectedUpdateManifest.isEmpty()) {
+        // A pack update cannot overwrite an existing world, including on case-insensitive volumes.
+        for (const auto& entry : QDirListing(mcPath)) {
+            if (isSavePath(entry.fileName()) && !FS::deletePath(entry.absoluteFilePath())) {
+                emitFailed(tr("Could not remove saves bundled with the update."));
+                return;
+            }
+        }
+        std::erase_if(m_files, [](const File& file) { return isSavePath(file.path); });
     }
 
     if (!promptForUntrustedMods()) {
@@ -339,6 +421,7 @@ bool ModrinthCreationTask::parseManifest(const QString& indexPath, std::vector<F
                 m_managedVersionId = obj.value("versionId").toString();
             }
             m_managedName = obj.value("name").toString();
+            m_manifestVersion = obj.value("versionId").toString();
         }
 
         TRY_INTO(const auto& jsonFiles, Json::requireIsArrayOf<QJsonObject>(obj, "files", "modrinth.index.json"))
@@ -346,6 +429,10 @@ bool ModrinthCreationTask::parseManifest(const QString& indexPath, std::vector<F
             File file;
             TRY_INTO(auto path, Json::requireString(modInfo, "path"))
             file.path = path.replace("\\", "/");
+            if (!m_expectedUpdateManifest.isEmpty() &&
+                (!safePackPath(file.path) || file.path != FS::RemoveInvalidPathChars(file.path))) {
+                return std::unexpected(tr("Invalid file path in pack index: %1").arg(file.path));
+            }
 
             auto env = modInfo["env"].toObject();
             // 'env' field is optional
@@ -411,6 +498,8 @@ bool ModrinthCreationTask::parseManifest(const QString& indexPath, std::vector<F
                 TRY_INTO(const auto& loaderVersion, Json::requireString(*it, modLoader.displayName() + " version"));
                 m_loaderVersions.append({ modLoader, loaderVersion });
             }
+            if (m_minecraftVersion.isEmpty())
+                return std::unexpected(tr("The pack index is missing a Minecraft version."));
         }
         return {};
     };
@@ -535,15 +624,69 @@ ModrinthCreationTask::~ModrinthCreationTask()
 void ModrinthCreationTask::setManagedPack(BaseInstance* instance)
 {
     // Don't add managed info to packs without an ID (most likely imported from ZIP)
-    if (!m_managedId.isEmpty()) {
+    if (APPLICATION->isHeadless()) {
+        instance->setManagedPack("modrinth", m_managedId, m_managedName, "", m_manifestVersion);
+    } else if (!m_managedId.isEmpty()) {
         instance->setManagedPack("modrinth", m_managedId, m_managedName, m_managedVersionId, version());
     } else {
         instance->setManagedPack("modrinth", "", name(), "", "");
     }
 }
 
+void ModrinthCreationTask::prepareHeadlessReplacement()
+{
+    setAbortable(false);
+    setStatus(tr("Preparing updated instance…"));
+    auto* original = APPLICATION->instances()->getInstanceById(originalInstanceID());
+    if (!original || original->isRunning() || !regularContents(original->instanceRoot())) {
+        emitFailed(tr("The instance is unavailable, running, or contains links or special files."));
+        return;
+    }
+    original->saveNow();
+
+    QTemporaryDir replacement(FS::PathCombine(m_stagingPath, "replacement-XXXXXX"));
+    if (!replacement.isValid() || !FS::overrideFolder(replacement.path(), original->instanceRoot())) {
+        emitFailed(tr("Could not stage a copy of the instance."));
+        return;
+    }
+
+    const auto stagedGame = FS::PathCombine(m_stagingPath, m_rootPath);
+    const auto updatedGame = FS::PathCombine(replacement.path(), m_rootPath);
+    const QDir stagedGameDir(stagedGame);
+    for (const auto& path : m_filesToRemove) {
+        const auto target = FS::PathCombine(updatedGame, stagedGameDir.relativeFilePath(path));
+        if (QFileInfo(target).isFile() && !QFile::remove(target)) {
+            emitFailed(tr("Could not replace a file from the installed modpack."));
+            return;
+        }
+    }
+
+    const auto newIndexFolder = FS::PathCombine(m_stagingPath, "mrpack");
+    const auto oldIndexFolder = FS::PathCombine(replacement.path(), "mrpack");
+    const auto currentProfile = FS::PathCombine(replacement.path(), "mmc-pack.json");
+    if ((QFileInfo::exists(stagedGame) && !FS::overrideFolder(updatedGame, stagedGame)) ||
+        !FS::deletePath(oldIndexFolder) || !FS::move(newIndexFolder, oldIndexFolder) ||
+        (QFileInfo::exists(currentProfile) && !QFile::remove(currentProfile)) ||
+        !QFile::copy(FS::PathCombine(m_stagingPath, "mmc-pack.json"), currentProfile)) {
+        emitFailed(tr("Could not assemble the updated modpack."));
+        return;
+    }
+
+    const auto settingsPath = FS::PathCombine(replacement.path(), "instance.cfg");
+    MinecraftInstance updated(m_globalSettings, std::make_unique<INISettingsObject>(settingsPath), replacement.path());
+    setManagedPack(&updated);
+
+    m_replacementPath = replacement.path();
+    replacement.setAutoRemove(false);
+    emitSucceeded();
+}
+
 void ModrinthCreationTask::finishInstall()
 {
+    if (!m_expectedUpdateManifest.isEmpty()) {
+        prepareHeadlessReplacement();
+        return;
+    }
     // Update information of the already installed instance, if any.
     if (m_oldInstance) {
         setAbortable(false);

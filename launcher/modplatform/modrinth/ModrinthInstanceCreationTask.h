@@ -39,6 +39,7 @@ class ModrinthCreationTask final : public InstanceTask {
     ~ModrinthCreationTask() override;
 
     bool abort() override;
+    void setExpectedUpdateManifest(const QByteArray& hash) { m_expectedUpdateManifest = hash; }
 
     void createInstance();
     void executeTask() override;
@@ -50,6 +51,7 @@ class ModrinthCreationTask final : public InstanceTask {
     bool parseManifest(const QString&, std::vector<File>&, bool setInternalData = true, bool showOptionalDialog = true);
 
     void ensureMetaLoop();
+    void prepareHeadlessReplacement();
     void setManagedPack(BaseInstance* instance);
 
     [[nodiscard]] bool promptForUntrustedMods();
@@ -57,6 +59,8 @@ class ModrinthCreationTask final : public InstanceTask {
    private:
     QWidget* m_parent = nullptr;
     bool m_trustedSource;
+    QByteArray m_expectedUpdateManifest;
+    QString m_manifestVersion;
 
     QString m_minecraftVersion;
     QList<std::pair<ModLoaderType, QString>> m_loaderVersions;

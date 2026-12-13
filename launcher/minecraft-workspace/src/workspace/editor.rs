@@ -294,6 +294,7 @@ pub(super) enum Page {
 }
 
 impl Page {
+    const MINECRAFT: Self = Self::Settings(settings::Tab::Minecraft);
     const JAVA: Self = Self::Settings(settings::Tab::Java);
     pub(super) const MODS: Self = Self::Files(Section::Mods);
 }
@@ -346,7 +347,7 @@ impl Workspace {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_editor(id, Some(Page::JAVA), cx);
+        self.open_editor(id, Some(Page::MINECRAFT), cx);
     }
 
     pub(super) fn open_instance_console(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -421,30 +422,45 @@ impl Workspace {
             move |window, app| {
                 macos::configure_settings_window(window);
                 app.new(|cx| {
-                    cx.observe_in(&owner, window, |editor: &mut Editor, owner, window, cx| {
-                        let workspace = owner.read(cx);
-                        editor.backend = workspace.sheep_backend().cloned();
-                        let Some(current) = workspace
-                            .instances
-                            .iter()
-                            .find(|instance| instance.id == editor.instance.id)
-                        else {
-                            editor.available = false;
-                            if workspace.sheep_backend().is_some() && !editor.has_drafts(cx) {
-                                window.remove_window();
-                            } else {
-                                cx.notify();
+                    let mut show_mod_issues = owner.read(cx).sheep.show_mod_issues;
+                    cx.observe_in(
+                        &owner,
+                        window,
+                        move |editor: &mut Editor, owner, window, cx| {
+                            let workspace = owner.read(cx);
+                            editor.backend = workspace.sheep_backend().cloned();
+                            let Some(current) = workspace
+                                .instances
+                                .iter()
+                                .find(|instance| instance.id == editor.instance.id)
+                            else {
+                                editor.available = false;
+                                if workspace.sheep_backend().is_some() && !editor.has_drafts(cx) {
+                                    window.remove_window();
+                                } else {
+                                    cx.notify();
+                                }
+                                return;
+                            };
+                            editor.available = workspace.sheep_backend().is_some();
+                            if current.name != editor.instance.name {
+                                window
+                                    .set_window_title(&format!("Edit Instance — {}", current.name));
                             }
-                            return;
-                        };
-                        editor.available = workspace.sheep_backend().is_some();
-                        if current.name != editor.instance.name {
-                            window.set_window_title(&format!("Edit Instance — {}", current.name));
-                        }
-                        editor.instance = current.clone();
-                        editor.running = workspace.session_for(&editor.instance.id).is_some();
-                        cx.notify();
-                    })
+                            editor.instance = current.clone();
+                            editor.running = workspace.session_for(&editor.instance.id).is_some();
+                            if show_mod_issues != workspace.sheep.show_mod_issues {
+                                show_mod_issues = workspace.sheep.show_mod_issues;
+                                if let Page::Files(section) = editor.page
+                                    && section.is_mod()
+                                    && !editor.content.saving
+                                {
+                                    editor.load_content(section, false, cx);
+                                }
+                            }
+                            cx.notify();
+                        },
+                    )
                     .detach();
                     cx.observe_release_in(&owner, window, |_, _, window, _| window.remove_window())
                         .detach();
@@ -493,6 +509,8 @@ impl Workspace {
                                         editor.refresh_log(cx);
                                     } else if editor.page == Page::Files(Section::Logs) {
                                         editor.poll_archived_log(cx);
+                                    } else if editor.page == Page::Files(Section::Mods) {
+                                        editor.poll_download_candidates(cx);
                                     }
                                 })
                                 .is_err()

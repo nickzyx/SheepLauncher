@@ -32,6 +32,7 @@ class InstanceTask : public Task {
 
     void setTargetDir(const QString& dir) { m_targetDir = dir; }
     QString targetDir() const { return m_targetDir; }
+    QString replacementPath() const { return m_replacementPath; }
 
     bool shouldConfirmUpdate() const { return m_confirmUpdate; }
     void setConfirmUpdate(bool confirm) { m_confirmUpdate = confirm; }
@@ -64,6 +65,7 @@ class InstanceTask : public Task {
     QString m_instGroup;
     QString m_targetDir;
     QString m_stagingPath;
+    QString m_replacementPath;
 
     bool m_overrideExisting = false;
     bool m_confirmUpdate = true;

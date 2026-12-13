@@ -363,13 +363,14 @@ fn global_settings_are_validated_redacted_and_persisted() {
         json!({"changes":{
             "RequestTimeout":"27", "ProxyType":"None", "ProxyPass":"synthetic-password",
             "InstanceDir":"primary", "AdditionalInstanceDirs":"[\"secondary\"]",
+            "CentralModsDir":"shared/mods", "SkinsDir":root.join("custom-skins"),
             "MaxMemAlloc":"4096", "RecordGameTime":"false"
         }}),
     );
-    assert_eq!(
-        instance(&complete(backend.instances()).unwrap(), "Seed").name,
-        "Seed"
-    );
+    let library = complete(backend.instances()).unwrap();
+    assert_eq!(instance(&library, "Seed").name, "Seed");
+    assert_eq!(library.mods_directory, Some(root.join("data/shared/mods")));
+    assert_eq!(library.skins_directory, Some(root.join("custom-skins")));
     assert!(!updated.to_string().contains("synthetic-password"));
     assert_eq!(updated["values"]["ProxyPass"], "••••••••");
     for invalid in [
@@ -726,6 +727,59 @@ fn verify_editor(backend: &Backend, source: &Path) {
         json!({"instanceId":"Seed","section":"mods"}),
     );
     assert_eq!(listed["items"][0]["enabled"], false);
+    let index = mods.join(".index");
+    fs::create_dir_all(&index).unwrap();
+    let metadata = |version: &str| {
+        format!(
+            r#"
+name = "Test"
+filename = "test.jar"
+side = "both"
+x-prismlauncher-mc-versions = ["{version}"]
+[download]
+mode = "url"
+url = "https://example.invalid/test.jar"
+hash-format = "sha1"
+hash = "fixture"
+[update.modrinth]
+mod-id = "fixture"
+version = "v1"
+"#
+        )
+    };
+    fs::write(index.join("test.pw.toml"), metadata("1.19.4")).unwrap();
+    let issue = || {
+        request(
+            backend,
+            "instances.content",
+            json!({"instanceId":"Seed","section":"mods"}),
+        )["items"][0]["detail"]
+            .clone()
+    };
+    assert!(issue().is_null());
+    request(
+        backend,
+        "settings.update",
+        json!({"changes":{"ShowModIncompat":"true"}}),
+    );
+    assert!(
+        issue()
+            .as_str()
+            .is_some_and(|label| label.contains("1.21.1"))
+    );
+    request(
+        backend,
+        "settings.update",
+        json!({"changes":{"ModMetadataDisabled":"true"}}),
+    );
+    assert!(issue().is_null());
+    fs::write(index.join("test.pw.toml"), metadata("1.21.1")).unwrap();
+    request(
+        backend,
+        "settings.update",
+        json!({"changes":{"ModMetadataDisabled":"false"}}),
+    );
+    assert!(issue().is_null());
     assert_eq!(
         fs::read_to_string(mods.join("test.jar.disabled")).unwrap(),
         "fixture"

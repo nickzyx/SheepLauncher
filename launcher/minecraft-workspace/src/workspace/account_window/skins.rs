@@ -100,14 +100,17 @@ pub(super) const BUNDLED: [Skin; 9] = [
     skin!("Zuri", Classic),
 ];
 
-pub(super) fn folder() -> io::Result<PathBuf> {
-    let directory = WorkspaceStore::root_path()?.join("Sheep/workspace/skins");
+pub(super) fn folder(configured: Option<&Path>) -> io::Result<PathBuf> {
+    let directory = match configured {
+        Some(path) => path.to_owned(),
+        None => WorkspaceStore::root_path()?.join("Sheep/workspace/skins"),
+    };
     fs::create_dir_all(&directory)?;
     Ok(directory)
 }
 
-pub(super) fn local_skins() -> io::Result<Vec<Skin>> {
-    let mut paths = fs::read_dir(folder()?)?
+pub(super) fn local_skins(configured: Option<&Path>) -> io::Result<Vec<Skin>> {
+    let mut paths = fs::read_dir(folder(configured)?)?
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .collect::<Vec<_>>();
@@ -118,9 +121,9 @@ pub(super) fn local_skins() -> io::Result<Vec<Skin>> {
         .collect())
 }
 
-pub(super) fn import(path: &Path) -> io::Result<Skin> {
+pub(super) fn import(path: &Path, configured: Option<&Path>) -> io::Result<Skin> {
     let skin = read(path)?;
-    let directory = folder()?;
+    let directory = folder(configured)?;
     let file = directory.join(format!("{}.png", skin.name));
     if let Ok(existing) = read(&file)
         && existing == skin
@@ -179,4 +182,29 @@ fn png_name(path: &Path) -> io::Result<&str> {
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
         })
         .ok_or_else(|| io::Error::other("Choose a skin file with a .png extension."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_skin_directory_is_used_for_import_listing_and_export() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("custom-slim.png");
+        let directory = temp.path().join("wardrobe");
+        fs::write(&input, BUNDLED[1].png(Model::Slim)).unwrap();
+        let imported = import(&input, Some(&directory)).unwrap();
+        let loaded = local_skins(Some(&directory)).unwrap();
+        assert!(loaded.len() == 1 && loaded[0] == imported);
+        assert!(
+            local_skins(Some(&temp.path().join("another")))
+                .unwrap()
+                .is_empty()
+        );
+        let copy = folder(Some(&directory)).unwrap().join("copy.png");
+        export(&imported, Model::Slim, &copy).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), fs::read(&input).unwrap());
+        assert!(directory.join("custom-slim.png").is_file());
+    }
 }

@@ -1297,6 +1297,30 @@ bool mw_register_tabs_hotkey(const char *binding) {
 }
 @end
 
+// GPUI's open panel options don't expose an initial directory. Keep this
+// sheet attached to the editor that requested it, even with a game running.
+void mw_pick_files(void *nativeView, const char *directory, const char *prompt,
+                   bool multiple, void (^onPath)(const char *)) {
+    NSWindow *window = [(__bridge NSView *)nativeView window];
+    if (!window) {
+        onPath(NULL);
+        return;
+    }
+    NSOpenPanel *panel = NSOpenPanel.openPanel;
+    panel.directoryURL = [NSURL fileURLWithFileSystemRepresentation:directory isDirectory:YES relativeToURL:nil];
+    panel.prompt = [NSString stringWithUTF8String:prompt];
+    panel.canChooseFiles = YES;
+    panel.canChooseDirectories = multiple;
+    panel.allowsMultipleSelection = multiple;
+    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
+        if (result == NSModalResponseOK) {
+            for (NSURL *url in panel.URLs)
+                onPath(url.fileSystemRepresentation);
+        }
+        onPath(NULL);
+    }];
+}
+
 void mw_show_context_menu(void *nativeView, float x, float y,
     const char *const *titles, const bool *enabled, size_t count, size_t checked,
     void (^onSelect)(size_t)) {

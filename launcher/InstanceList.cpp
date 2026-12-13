@@ -59,7 +59,12 @@
 #include "InstanceTask.h"
 #include "WatchLock.h"
 #include "minecraft/MinecraftInstance.h"
+#include "minecraft/PackProfile.h"
 #include "settings/INISettingsObject.h"
+
+#if defined(Q_OS_MACOS)
+#include <stdio.h>
+#endif
 
 #ifdef Q_OS_WIN32
 #include <windows.h>
@@ -1064,6 +1069,8 @@ class InstanceStaging : public Task {
         // we actually failed, retry?
         if (sleepTime == m_maxBackoff) {
             m_backoffTimer.stop();
+            if (!m_child->replacementPath().isEmpty())
+                FS::deletePath(m_stagingPath);
             emitFailed(tr("Failed to commit instance, even after multiple retries. It is being blocked by something."));
             return;
         }
@@ -1170,7 +1177,22 @@ bool InstanceList::commitStagedInstance(const QString& path, const InstanceTask&
         WatchLock lock(m_watcher, targetDir);
         QString destination = FS::PathCombine(targetDir, instID);
 
-        if (shouldOverride) {
+        if (!instanceTask.replacementPath().isEmpty()) {
+#if defined(Q_OS_MACOS)
+            auto* original = getInstanceById(instID);
+            if (!original || original->isRunning() ||
+                ::renamex_np(QFile::encodeName(instanceTask.replacementPath()).constData(),
+                             QFile::encodeName(destination).constData(), RENAME_SWAP) != 0) {
+                return false;
+            }
+            original->reloadSettings();
+            if (const auto result = original->getPackProfile()->reloadLocal(); !result)
+                qWarning() << "Could not reload updated pack profile:" << result.error();
+            FS::deletePath(path);
+#else
+            return false;
+#endif
+        } else if (shouldOverride) {
             if (!FS::overrideFolder(destination, path)) {
                 qWarning() << "Failed to override" << path << "to" << destination;
                 return false;

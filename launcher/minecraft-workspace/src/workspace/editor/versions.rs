@@ -704,7 +704,7 @@ impl Editor {
             .filter(|value| !value.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
-        let enabled = self.available && self.backend.is_some() && !self.versions.busy;
+        let enabled = self.editable() && !self.versions.busy;
         div()
             .flex_none()
             .flex()
@@ -763,7 +763,7 @@ impl Editor {
                     })
                     .when(pack.platform == "modrinth", |row| {
                         row.child(
-                            button("managed-pack-import", "Import Separate Copy…", enabled)
+                            button("managed-pack-import", "Update or Import Pack…", enabled)
                                 .on_click(cx.listener(|editor, _, window, cx| {
                                     editor.choose_managed_pack(window, cx)
                                 })),
@@ -773,100 +773,136 @@ impl Editor {
     }
 
     fn choose_managed_pack(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.available || self.backend.is_none() || self.versions.busy {
+        if !self.editable() || self.versions.busy {
             return;
         }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let instance_id = self.instance.id.clone();
+        let group = self.instance.group.clone();
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: Some("Choose a local Modrinth .mrpack file".into()),
         });
-        cx.spawn_in(window, async move |editor, cx| {
-            let path = match selection.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Err(error)) => {
-                    let _ = cx.update(|_, app| editor.update(app, |editor, cx| {
-                        editor.versions.notice = Some(error.to_string());
-                        cx.notify();
-                    }));
-                    return;
-                }
-                _ => return,
-            };
-            let Some(path) = path else { return; };
-            if !path.extension().and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("mrpack"))
-            {
-                let _ = cx.update(|_, app| editor.update(app, |editor, cx| {
-                    editor.versions.notice = Some("Choose a local Modrinth .mrpack file.".into());
-                    cx.notify();
-                }));
-                return;
-            }
-            let confirmation = cx.update(|window, app| window.prompt(
-                PromptLevel::Warning,
-                "Import as a separate instance?",
-                Some("The selected pack will create its own instance. Your current instance and saves stay in place."),
-                &["Cancel", "Import Separate Copy"],
-                app,
-            ));
-            if let Ok(confirmation) = confirmation && confirmation.await == Ok(1) {
-                let _ = cx.update(|_, app| editor.update(app, |editor, cx| editor.import_managed_pack(path, cx)));
-            }
-        }).detach();
-    }
-
-    fn import_managed_pack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !self.available || self.versions.busy {
-            return;
-        }
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(path_string) = path.to_str() else {
-            self.versions.notice = Some("The selected filename must be valid UTF-8.".into());
-            cx.notify();
-            return;
-        };
-        let stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or_default();
-        let name = stem
-            .chars()
-            .filter(|character| !character.is_control())
-            .take(96)
-            .collect::<String>();
-        let name = match name.trim() {
-            "" | "." | ".." => "Imported Modrinth Pack",
-            name => name,
-        };
-        let mut params = json!({ "path": path_string, "name": name });
-        if let Some(group) = &self.instance.group {
-            params["group"] = json!(group);
-        }
         self.versions.busy = true;
-        self.versions.notice = Some("Importing the pack as a separate instance…".into());
+        self.versions.notice = None;
         cx.notify();
-        cx.spawn(async move |editor, cx| {
-            let result = backend.request("instances.import", params).await;
-            let _ = editor.update(cx, |editor, cx| {
-                editor.versions.busy = false;
-                editor.versions.notice = Some(match result {
-                    Ok(result) => {
-                        editor.rediscover(cx);
-                        result["warning"]
-                            .as_str()
-                            .unwrap_or("Imported the pack as a separate instance.")
-                            .into()
+        cx.spawn_in(window, async move |editor, cx| {
+            let operation = async {
+                let path = match selection.await {
+                    Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                    Ok(Err(error)) => return Err(error.to_string()),
+                    _ => None,
+                };
+                let Some(path) = path else { return Ok(None) };
+                let Some(path_string) = path.to_str() else {
+                    return Err("The selected filename must be valid UTF-8.".into());
+                };
+                let params = json!({ "instanceId": instance_id, "path": path_string });
+                let preview = backend.request("instances.modpack.preview", params.clone()).await?;
+                let matches = preview["matches"].as_bool().unwrap_or(false);
+                let actions = if matches {
+                    &["Cancel", "Import Separate Copy", "Update This Instance"][..]
+                } else {
+                    &["Cancel", "Import Separate Copy"][..]
+                };
+                let choice = cx.update(|window, app| window.prompt(
+                    PromptLevel::Info,
+                    if matches { "Import or update this modpack?" } else { "Import as a separate instance?" },
+                    if matches {
+                        Some("The pack names match. Updating replaces managed files and keeps your worlds.")
+                    } else {
+                        Some("The selected archive is for a different pack.")
+                    },
+                    actions,
+                    app,
+                )).map_err(|error| error.to_string())?.await;
+
+                let result = match choice {
+                    Ok(1) => {
+                        let stem = path
+                            .file_stem()
+                            .and_then(|stem| stem.to_str())
+                            .unwrap_or_default();
+                        let name = stem
+                            .chars()
+                            .filter(|character| !character.is_control())
+                            .take(96)
+                            .collect::<String>();
+                        let name = match name.trim() {
+                            "" | "." | ".." => "Imported Modrinth Pack",
+                            name => name,
+                        };
+                        let mut params = json!({ "path": path_string, "name": name });
+                        if let Some(group) = &group {
+                            params["group"] = json!(group);
+                        }
+                        cx.update(|_, app| editor.update(app, |editor, cx| {
+                            editor.versions.notice = Some("Importing a separate copy of the pack…".into());
+                            cx.notify();
+                        })).map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
+                        (false, backend.request("instances.import", params).await?)
                     }
-                    Err(error) => error,
-                });
+                    Ok(2) if matches => {
+                        if preview["skipConfirmation"].as_bool() != Some(true) {
+                            let version = preview["version"].as_str().unwrap_or_default();
+                            let message = format!(
+                                "Install version {version}? This can replace pack files and settings. Existing worlds will be preserved."
+                            );
+                            let confirmation = cx.update(|window, app| window.prompt(
+                                PromptLevel::Warning,
+                                "Confirm Modpack Update",
+                                Some(&message),
+                                &["Cancel", "Update Modpack"],
+                                app,
+                            )).map_err(|error| error.to_string())?.await;
+                            if confirmation != Ok(1) {
+                                return Ok(None);
+                            }
+                        }
+                        cx.update(|_, app| editor.update(app, |editor, cx| {
+                            editor.versions.notice = Some("Updating the modpack…".into());
+                            cx.notify();
+                        })).map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
+                        let mut params = params;
+                        params["manifestHash"] = preview["manifestHash"].clone();
+                        (true, backend.request("instances.modpack.update", params).await?)
+                    }
+                    _ => return Ok(None),
+                };
+                Ok::<_, String>(Some(result))
+            }.await;
+
+            let profile = if matches!(&operation, Ok(Some((true, _)))) {
+                backend.request("instances.versions", json!({ "instanceId": instance_id })).await
+                    .and_then(|value| serde_json::from_value::<Profile>(value).map_err(|err| err.to_string()))
+                    .ok()
+            } else {
+                None
+            };
+            let _ = cx.update(|_, app| editor.update(app, |editor, cx| {
+                editor.versions.busy = false;
+                if let Some(profile) = profile {
+                    editor.versions.set_profile(profile);
+                }
+                editor.versions.notice = match operation {
+                    Ok(Some((updated, result))) => {
+                        editor.rediscover(cx);
+                        Some(result["warning"].as_str().unwrap_or(if updated {
+                            "Updated the modpack."
+                        } else {
+                            "Imported the pack as a separate instance."
+                        }).into())
+                    }
+                    Ok(None) => None,
+                    Err(error) => Some(error),
+                };
                 cx.notify();
-            });
-        })
-        .detach();
+            }));
+        }).detach();
     }
 
     fn version_components(&self, profile: &Profile, cx: &Context<Self>) -> Div {

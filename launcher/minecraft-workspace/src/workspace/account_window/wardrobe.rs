@@ -13,8 +13,8 @@ use crate::{
 };
 use gpui::{
     App, Context, CursorStyle, DispatchPhase, Div, FontWeight, IntoElement, MouseButton,
-    MouseMoveEvent, ObjectFit, PathPromptOptions, Pixels, Point, RenderImage, Role, ScrollHandle,
-    Task, Window, canvas, div, img, point, prelude::*, px, relative,
+    MouseMoveEvent, ObjectFit, Pixels, Point, RenderImage, Role, ScrollHandle, Task, Window,
+    canvas, div, img, point, prelude::*, px, relative,
 };
 use preview::Orbit;
 use std::{collections::HashMap, f32::consts::PI, path::PathBuf, sync::Arc, time::Duration};
@@ -133,6 +133,7 @@ impl Capes {
 pub(super) struct Wardrobe {
     gallery: Vec<Tile>,
     imported: Vec<Tile>,
+    directory: Option<PathBuf>,
     loaded_imports: bool,
     profile_id: Option<String>,
     profile_texture: Option<String>,
@@ -155,6 +156,7 @@ impl Wardrobe {
         Self {
             gallery: BUNDLED.into_iter().map(Tile::new).collect(),
             imported: Vec::new(),
+            directory: None,
             loaded_imports: false,
             profile_id: None,
             profile_texture: None,
@@ -171,6 +173,22 @@ impl Wardrobe {
             frame: None,
             notice: None,
         }
+    }
+
+    pub(super) fn set_directory(
+        &mut self,
+        directory: Option<PathBuf>,
+        cx: &mut Context<AccountsWindow>,
+    ) {
+        if self.directory == directory {
+            return;
+        }
+        self.directory = directory;
+        self.loaded_imports = false;
+        for image in self.imported.drain(..).filter_map(|tile| tile.thumbnail) {
+            cx.drop_image(image, None);
+        }
+        cx.notify();
     }
 
     fn set_profile(&mut self, profile: Option<&Account>, cx: &mut App) {
@@ -366,12 +384,17 @@ impl AccountsWindow {
         self.load_capes(profile, cx);
         if !self.wardrobe.loaded_imports {
             self.wardrobe.loaded_imports = true;
+            let directory = self.wardrobe.directory.clone();
             cx.spawn(async move |view, cx| {
+                let source = directory.clone();
                 let imported = cx
                     .background_executor()
-                    .spawn(async { skins::local_skins() })
+                    .spawn(async move { skins::local_skins(source.as_deref()) })
                     .await;
                 let _ = view.update(cx, |this, cx| {
+                    if this.wardrobe.directory != directory {
+                        return;
+                    }
                     if let Ok(imported) = imported {
                         for skin in imported.into_iter().rev() {
                             this.wardrobe.add_import(skin);
@@ -621,7 +644,7 @@ impl AccountsWindow {
                                 true,
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                match skins::folder() {
+                                match skins::folder(this.wardrobe.directory.as_deref()) {
                                     Ok(directory) => cx.open_with_system(&directory),
                                     Err(error) => {
                                         this.wardrobe.notice = Some(error.to_string());
@@ -632,7 +655,9 @@ impl AccountsWindow {
                         )
                         .child(
                             tool("import-skin", "Import Skin", Symbol::Import, !compact, true)
-                                .on_click(cx.listener(|this, _, _, cx| this.browse_skin(cx))),
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.browse_skin(window, cx)),
+                                ),
                         ),
                 )
             })
@@ -784,19 +809,28 @@ impl AccountsWindow {
             ))
     }
 
-    fn browse_skin(&mut self, cx: &mut Context<Self>) {
-        let prompt = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(translate("Import Skin")),
+    fn browse_skin(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let directory = self.wardrobe.directory.clone();
+        let pick = skins::folder(directory.as_deref()).and_then(|dir| {
+            crate::macos::pick_files_in(window, &dir, &translate("Import Skin"), false)
         });
-        cx.spawn(async move |view, cx| {
-            let Ok(Ok(Some(paths))) = prompt.await else {
+        let prompt = match pick {
+            Ok(prompt) => prompt,
+            Err(error) => {
+                self.wardrobe.notice = Some(error.to_string());
+                cx.notify();
                 return;
-            };
-            if let [path] = paths.as_slice() {
-                let _ = view.update(cx, |this, cx| this.import_skin(path.clone(), cx));
+            }
+        };
+        cx.spawn(async move |view, cx| {
+            if let Ok(paths) = prompt.recv().await
+                && let [path] = paths.as_slice()
+            {
+                let _ = view.update(cx, |this, cx| {
+                    if directory == this.wardrobe.directory {
+                        this.import_skin(path.clone(), cx);
+                    }
+                });
             }
         })
         .detach();
@@ -804,14 +838,19 @@ impl AccountsWindow {
 
     fn import_skin(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let selection = self.wardrobe.profile_id.clone();
+        let directory = self.wardrobe.directory.clone();
         cx.spawn(async move |view, cx| {
+            let destination = directory.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { skins::import(&path) })
+                .spawn(async move { skins::import(&path, destination.as_deref()) })
                 .await;
             let _ = view.update(cx, |this, cx| {
                 match result {
                     Ok(skin) => {
+                        if this.wardrobe.directory != directory {
+                            return;
+                        }
                         this.wardrobe.add_import(skin.clone());
                         if this.wardrobe.profile_id == selection {
                             this.wardrobe.set_tab(false);
@@ -827,7 +866,7 @@ impl AccountsWindow {
     }
 
     fn save_skin(&mut self, skin: Skin, model: Model, cx: &mut Context<Self>) {
-        let directory = match skins::folder() {
+        let directory = match skins::folder(self.wardrobe.directory.as_deref()) {
             Ok(directory) => directory,
             Err(error) => {
                 self.wardrobe.notice = Some(error.to_string());

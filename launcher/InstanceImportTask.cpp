@@ -413,10 +413,12 @@ void InstanceImportTask::processModrinth()
         instCreationTask = makeShared<ModrinthCreationTask>(m_stagingPath, m_trustedSource, m_globalSettings, m_parent, packId);
     }
 
+    const auto updateManifest = m_extraInfo.value("update_manifest_sha256").toLatin1();
+    instCreationTask->setExpectedUpdateManifest(updateManifest);
     instCreationTask->setName(modifiedName());
     instCreationTask->setOriginalName(originalName(), version());
     // if the icon was specified by user, use that. otherwise pull icon from the pack
-    if (m_instIcon == "default") {
+    if (m_instIcon == "default" && updateManifest.isEmpty()) {
         auto iconKey = QString("Modrinth_%1_Icon").arg(name());
 
         if (installIcon(m_stagingPath, iconKey)) {
@@ -431,6 +433,7 @@ void InstanceImportTask::processModrinth()
     connect(instCreationTask.get(), &Task::succeeded, this, [this, weak] {
         if (auto sp = weak.lock()) {
             setOverride(sp->shouldOverride(), sp->originalInstanceID());
+            m_replacementPath = sp->replacementPath();
         }
         emitSucceeded();
     });
