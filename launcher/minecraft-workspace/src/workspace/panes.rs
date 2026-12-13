@@ -324,6 +324,9 @@ impl Workspace {
     }
 
     pub(super) fn workspace_panes(&self, cx: &mut Context<Self>) -> Div {
+        self.library_keyboard
+            .borrow_mut()
+            .retain(|pane, _| self.tabs.tab_id(&Tab::Library(*pane)).is_some());
         self.library_scrolls
             .borrow_mut()
             .retain(|pane, _| self.tabs.tab_id(&Tab::Library(*pane)).is_some());

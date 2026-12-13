@@ -8,6 +8,8 @@ mod groups;
 mod instance_icons;
 mod instance_sidebar;
 mod launch_account;
+mod library_keyboard;
+pub(super) use library_keyboard::LibraryKeyboard;
 mod shortcut;
 mod tab_motion;
 mod tab_preview;
@@ -1070,6 +1072,7 @@ impl Workspace {
         pane: u64,
         ready: bool,
         cx: Option<&Context<Self>>,
+        keyboard_rows: &library_keyboard::CardRows,
     ) -> Stateful<Div> {
         let id = instance.id.clone();
         let tile_id = if self.tabs.has_split() {
@@ -1154,10 +1157,12 @@ impl Workspace {
         let keyboard_anchor = anchor.clone();
         let a11y_id = id.clone();
         let workspace = cx.weak_entity();
+        let focus = self.library_card_focus(pane, &id, cx);
+        let keyboard_rows = keyboard_rows.clone();
         groups::draggable_tile(tile, instance)
-            .focusable()
+            .track_focus(&focus)
             .tab_stop(true)
-            .aria_keyshortcuts("Shift+F10")
+            .aria_keyshortcuts("ArrowLeft ArrowRight ArrowUp ArrowDown Home End Shift+F10")
             .cursor_pointer()
             .when(!selected, |tile| {
                 tile.hover(|tile| tile.bg(color("window.hover")))
@@ -1193,6 +1198,15 @@ impl Workspace {
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
+                if !key.modifiers.modified()
+                    && matches!(key.key.as_str(), "left" | "right" | "up" | "down" | "home" | "end")
+                    && this.dialog.is_none() && this.palette.is_none() && !this.busy
+                {
+                    this.move_library_selection(pane, &keyboard_id, &key.key, &keyboard_rows, window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if !event.is_held
                     && key.key == "f10"
                     && key.modifiers.shift

@@ -6,8 +6,11 @@ use gpui::{
 };
 
 use super::{
-    IconLocation, creation_icon::picker_builtin_icons, disabled_control, icon_button, pane_units,
-    workspace_action,
+    IconLocation,
+    creation_icon::picker_builtin_icons,
+    disabled_control, icon_button,
+    library_keyboard::{CardGeometry, CardRows},
+    pane_units, workspace_action,
 };
 use crate::{
     client::Instance,
@@ -53,6 +56,12 @@ impl Workspace {
         ready: bool,
         cx: Option<&Context<Self>>,
     ) -> Vec<AnyElement> {
+        let keyboard_rows = CardRows::default();
+        if cx.is_some()
+            && let Some(navigation) = self.library_keyboard.borrow_mut().get_mut(&pane)
+        {
+            navigation.retain_cards(&self.instances);
+        }
         let mut sections: BTreeMap<&str, Vec<&Instance>> = self
             .groups
             .keys()
@@ -68,7 +77,7 @@ impl Workspace {
             return sections
                 .remove("")
                 .map(|instances| {
-                    self.instance_grid(&instances, pane, ready, cx)
+                    self.instance_grid(&instances, pane, ready, cx, &keyboard_rows)
                         .into_any_element()
                 })
                 .into_iter()
@@ -82,7 +91,7 @@ impl Workspace {
             .into_iter()
             .enumerate()
             .map(|(index, (name, instances))| {
-                self.library_group(index, name, &instances, pane, ready, cx)
+                self.library_group(index, name, &instances, pane, ready, cx, &keyboard_rows)
                     .into_any_element()
             })
             .collect()
@@ -94,12 +103,39 @@ impl Workspace {
         pane: u64,
         ready: bool,
         cx: Option<&Context<Self>>,
+        keyboard_rows: &CardRows,
     ) -> Div {
-        div().flex().flex_none().flex_wrap().gap_2().children(
-            instances
-                .iter()
-                .map(|instance| self.instance_tile(instance, pane, ready, cx)),
-        )
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .gap_2()
+            .when(cx.is_some() && ready, |grid| {
+                let ids: Vec<_> = instances
+                    .iter()
+                    .map(|instance| instance.id.clone())
+                    .collect();
+                let rows = keyboard_rows.clone();
+                grid.on_children_prepainted(move |bounds, _, _| {
+                    let mut rows = rows.borrow_mut();
+                    let cards: Vec<_> = ids
+                        .iter()
+                        .cloned()
+                        .zip(bounds)
+                        .map(|(id, bounds)| CardGeometry { id, bounds })
+                        .collect();
+                    rows.extend(
+                        cards
+                            .chunk_by(|left, right| left.bounds.origin.y == right.bounds.origin.y)
+                            .map(<[_]>::to_vec),
+                    );
+                })
+            })
+            .children(
+                instances
+                    .iter()
+                    .map(|instance| self.instance_tile(instance, pane, ready, cx, keyboard_rows)),
+            )
     }
 
     fn library_group(
@@ -110,6 +146,7 @@ impl Workspace {
         pane: u64,
         ready: bool,
         cx: Option<&Context<Self>>,
+        keyboard_rows: &CardRows,
     ) -> Stateful<Div> {
         let title = if name.is_empty() {
             translate("Ungrouped")
@@ -272,7 +309,7 @@ impl Workspace {
                     ),
             )
             .when(!collapsed && !instances.is_empty(), |section| {
-                section.child(self.instance_grid(instances, pane, ready, cx))
+                section.child(self.instance_grid(instances, pane, ready, cx, keyboard_rows))
             })
     }
 

@@ -67,6 +67,9 @@ impl Workspace {
         if self.library_selection(pane) != Some(id) {
             self.sidebar_scroll.set_offset(Point::default());
         }
+        if let Some(navigation) = self.library_keyboard.borrow_mut().get_mut(&pane) {
+            navigation.preferred_column = None;
+        }
         self.selected_instances.insert(pane, id.to_owned());
         self.remember_instance(Some(id), cx);
         cx.notify();
