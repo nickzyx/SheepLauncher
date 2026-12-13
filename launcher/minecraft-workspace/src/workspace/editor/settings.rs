@@ -81,7 +81,7 @@ impl Group {
             "JoinServerOnLaunch" => "destination multiplayer singleplayer",
             "UseLatestMinecraftVersion" => "releases include snapshots",
             "OverrideConsole" => "logging",
-            "OverrideCommands" => "before loading before launch after exit",
+            "OverrideCommands" => "before loading before launch after exit command variables",
             "GlobalDataPacksEnabled" => "datapacks",
             _ => "",
         };
@@ -257,6 +257,55 @@ const GROUPS: &[Group] = &[
         fields: &[("JvmArgs", "JVM arguments")],
     },
 ];
+
+fn command_variables() -> Stateful<Div> {
+    let title = translate("Command variables");
+    let variables = [
+        ("instance-command-var-name", "$INST_NAME", "Instance name"),
+        (
+            "instance-command-var-id",
+            "$INST_ID",
+            "Instance ID (its folder name)",
+        ),
+        (
+            "instance-command-var-dir",
+            "$INST_DIR",
+            "Absolute path to the instance folder",
+        ),
+        (
+            "instance-command-var-mc-dir",
+            "$INST_MC_DIR",
+            "Absolute path to the Minecraft game folder",
+        ),
+        (
+            "instance-command-var-java",
+            "$INST_JAVA",
+            "Java executable used for launch",
+        ),
+        (
+            "instance-command-var-java-args",
+            "$INST_JAVA_ARGS",
+            "Space-separated Java arguments. Arguments that contain spaces may split incorrectly.",
+        ),
+    ];
+    div()
+        .id("instance-command-variables")
+        .accessibility_id("instance-command-variables")
+        .role(Role::Group)
+        .aria_label(title.clone())
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(title)
+        .children(variables.into_iter().map(|(id, variable, description)| {
+            let label = SharedString::from(format!("{variable} — {}", translate(description)));
+            muted(label.clone())
+                .id(id)
+                .accessibility_id(id)
+                .role(Role::Label)
+                .aria_label(label)
+        }))
+}
 
 #[derive(Deserialize)]
 struct Loader {
@@ -1278,6 +1327,9 @@ impl Editor {
                         card.child(card_row(true).child(notice))
                     })
                 })
+            })
+            .when(g.key == "OverrideCommands", |card| {
+                card.child(card_row(true).child(command_variables()))
             });
         div()
             .flex_none()

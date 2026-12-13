@@ -473,6 +473,7 @@ impl Workspace {
                         TextInput::new("", "Search Settings", cx)
                             .inline()
                             .accessible_label("Search instance settings")
+                            .accessible_id("editor-settings-search")
                     });
                     cx.observe(&navigation_search, |editor: &mut Editor, _, cx| {
                         editor.navigation.scroll_to_item(0);
