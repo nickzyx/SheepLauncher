@@ -1017,6 +1017,7 @@ impl Editor {
                 Some("instance-window-override"),
                 "Override launcher game window settings",
             ),
+            "CloseAfterLaunch" => (Some("instance-hide-launcher"), label),
             _ => (None, label),
         };
         let control = shell::toggle(key, translate(accessible_label), on);

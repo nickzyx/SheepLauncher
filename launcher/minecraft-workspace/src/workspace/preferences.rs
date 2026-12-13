@@ -641,11 +641,22 @@ impl Preferences {
             Field::Toggle(key, _, _) => {
                 let value = self.get(key, cx);
                 let on = value.eq_ignore_ascii_case("true") || value == "1";
-                shell::toggle(key, translate(label), on)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set(key, if on { "false" } else { "true" }, cx)
-                    }))
-                    .into_any_element()
+                let toggle = move |this: &mut Self, cx: &mut Context<Self>| {
+                    this.set(key, if on { "false" } else { "true" }, cx);
+                };
+                let control = shell::toggle(key, translate(label), on)
+                    .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)));
+                if key == "CloseAfterLaunch" {
+                    let preferences = cx.weak_entity();
+                    control
+                        .accessibility_id("preferences-hide-launcher")
+                        .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                            let _ = preferences.update(cx, toggle);
+                        })
+                        .into_any_element()
+                } else {
+                    control.into_any_element()
+                }
             }
             Field::Secret(key, _, _) | Field::Text(key, _, _) | Field::Number(key, _, _) => div()
                 .w(gpui::relative(0.60))

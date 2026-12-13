@@ -69,6 +69,7 @@ struct Session {
     progress: Option<String>,
     replaced_tab: Option<Tab>,
     console: ConsoleBehavior,
+    hide_launcher_pending: bool,
     quit_after_game_stop: bool,
 }
 
@@ -217,6 +218,7 @@ struct TabStripDrag {
 }
 
 pub struct Workspace {
+    game_only: Option<u32>,
     accounts_window: Option<WindowHandle<account_window::AccountsWindow>>,
     opening_accounts: bool,
     preferences: Option<WindowHandle<preferences::Preferences>>,
@@ -307,6 +309,7 @@ impl Workspace {
                         workspace.refresh(cx);
                     }
                     let watch_games = workspace.tabs.has_split()
+                        && workspace.game_only.is_none()
                         && !workspace.tabs.is_zoomed()
                         && !workspace.game_overlay_open()
                         && workspace
@@ -386,6 +389,7 @@ impl Workspace {
             });
         });
         let mut workspace = Self {
+            game_only: None,
             accounts_window: None,
             opening_accounts: false,
             preferences: None,
@@ -536,6 +540,7 @@ impl Workspace {
             false
         });
         if exited.is_empty() {
+            self.refresh_game_only(cx);
             return;
         }
         if let Some(Dialog::StopGame { launch_id, .. }) = &self.dialog
@@ -578,6 +583,34 @@ impl Workspace {
             cx.quit();
         }
         cx.notify();
+    }
+
+    fn refresh_game_only(&mut self, cx: &mut Context<Self>) {
+        if self.game_overlay_open() || self.game_only.is_some() {
+            return;
+        }
+        let Tab::Game(key) = self.tabs.selected() else {
+            return;
+        };
+        let Some(session) = self.sessions.iter_mut().find(|session| &session.key == key) else {
+            return;
+        };
+        let Some(pid) = session.game.as_ref().map(RunningGame::id) else {
+            return;
+        };
+        if session.hide_launcher_pending
+            && self
+                .selection
+                .as_ref()
+                .is_ok_and(|selection| selection.has_presented_pane(pid))
+        {
+            session.hide_launcher_pending = false;
+            self.game_only = Some(pid);
+            self.hovered_game = None;
+            self.tooltip = None;
+            self.publish_game_layout(macos::frontmost_pid() == pid);
+            cx.notify();
+        }
     }
 
     fn selected_session(&self) -> Option<&Session> {
@@ -654,11 +687,14 @@ impl Workspace {
             .selected_session()
             .and_then(|session| session.game.as_ref())
             .map(RunningGame::id);
+        let overlay = self.game_overlay_open();
+        if self.game_only != pid || overlay {
+            self.game_only = None;
+        }
         if activate_game && pid.is_some() {
             self.tooltip = None;
         }
         let panes = self.visible_games();
-        let overlay = self.game_overlay_open();
         let result = self
             .selection
             .as_mut()
@@ -679,6 +715,12 @@ impl Workspace {
     }
 
     fn focus_tab_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.game_only = None;
+        if let Tab::Game(key) = self.tabs.selected()
+            && let Some(session) = self.sessions.iter_mut().find(|session| &session.key == key)
+        {
+            session.hide_launcher_pending = false;
+        }
         self.publish_launcher_focus();
         macos::focus_tabs();
         window.focus(&self.tab_bar_focus, cx);
@@ -998,6 +1040,7 @@ impl Workspace {
             progress: None,
             replaced_tab,
             console,
+            hide_launcher_pending: false,
             quit_after_game_stop: false,
         });
         self.tab_selected(cx);

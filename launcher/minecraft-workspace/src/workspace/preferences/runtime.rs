@@ -350,7 +350,7 @@ impl Preferences {
                 "Embedded games use the pane dimensions. Maximizing applies to standalone game windows.",
             ),
             "Embedded game window visibility" => runtime_notice(
-                "The launcher remains visible when Minecraft runs in an embedded window.",
+                "The game fills the workspace. Select Show Launcher to bring back its tabs and panels.",
             ),
             "Memory allocation limits" => runtime_notice(self.memory_notice(cx)?),
             AUTO_DETECT => self.automatic_java_toggle("AutomaticJavaSwitch", label, true, cx),

@@ -209,6 +209,9 @@ impl Workspace {
     }
 
     pub(super) fn visible_games(&self) -> Vec<(u32, [f32; 4])> {
+        if let Some(pid) = self.game_only {
+            return vec![(pid, [0., 0., 1., 1.])];
+        }
         let [w, h] = self.content_size();
         let layout = self.tabs.layout(w, h);
         layout
@@ -222,7 +225,7 @@ impl Workspace {
     }
 
     pub(super) fn reflect_game_focus(&mut self, pid: u32, cx: &mut Context<Self>) {
-        if self.game_overlay_open() || !self.tabs.has_split() {
+        if self.game_only.is_some() || self.game_overlay_open() || !self.tabs.has_split() {
             return;
         }
         let [w, h] = self.content_size();

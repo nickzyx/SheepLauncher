@@ -641,6 +641,8 @@ pub enum LaunchState {
     },
     Started {
         pid: u32,
+        #[serde(default, rename = "hideLauncher")]
+        hide_launcher: bool,
         #[serde(default, rename = "quitAfterGameStop")]
         quit_after_game_stop: bool,
     },

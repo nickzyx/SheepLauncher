@@ -402,6 +402,17 @@ bool prepareChanges(MinecraftInstance* instance, State& state, const QJsonValue&
             state.changes.insert("InstanceAccountId", accounts->at(index)->profileId());
     }
 
+    bool windowEdited = state.changes.contains("OverrideWindow");
+    for (auto it = state.changes.constBegin(); it != state.changes.constEnd(); ++it)
+        windowEdited |= state.gates.value(it.key()) == "OverrideWindow";
+    if (windowEdited && state.values.value("OverrideWindow").toBool()) {
+        state.changes.insert("OverrideWindow", true);
+        for (const auto& field : fields) {
+            if (state.gates.value(field.key) == "OverrideWindow")
+                state.changes.insert(field.key, state.values.value(field.key));
+        }
+    }
+
     if (state.values.value("OverrideMemory").toBool() &&
         (state.changes.contains("MinMemAlloc") || state.changes.contains("MaxMemAlloc"))) {
         orderMemory(state.values);
@@ -415,6 +426,8 @@ void saveChanges(MinecraftInstance* instance, const State& state)
 {
     auto* settings = instance->settings();
     const SettingsObject::Lock lock(settings);
+    if (state.changes.contains("OverrideWindow"))
+        settings->set("OverrideMiscellaneous", state.values.value("OverrideWindow").toBool());
     for (const auto& field : fields) {
         const auto value = state.changes.value(field.key);
         const auto gate = state.gates.value(field.key);
@@ -426,8 +439,6 @@ void saveChanges(MinecraftInstance* instance, const State& state)
         if (!value.isUndefined())
             settings->set(field.key, toSetting(field.kind, value));
     }
-    if (state.changes.contains("OverrideWindow"))
-        settings->set("OverrideMiscellaneous", state.values.value("OverrideWindow").toBool());
     if (state.changes.contains("JavaPath") && state.values.value("OverrideJavaLocation").toBool())
         settings->set("AutomaticJava", false);
 }

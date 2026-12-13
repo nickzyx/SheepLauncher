@@ -764,8 +764,10 @@ impl Workspace {
             }
             LaunchState::Started {
                 pid,
+                hide_launcher,
                 quit_after_game_stop,
             } if pid > 0 && session.game.is_none() => {
+                session.hide_launcher_pending = hide_launcher;
                 session.quit_after_game_stop = quit_after_game_stop;
                 let key = session.key.clone();
                 self.finish_start(&key, Ok(RunningGame { pid, result: None }), cx);

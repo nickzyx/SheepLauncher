@@ -10,6 +10,9 @@ impl Workspace {
             return Vec::new();
         }
         let [w, h] = self.pane_size;
+        if self.game_only.is_some() {
+            return vec![[1., 0., 1. + w, h]];
+        }
         self.visible_games()
             .into_iter()
             .filter(|(pid, _)| self.presented_backdrops.contains(pid))

@@ -258,6 +258,7 @@ void LaunchSession::observeLaunch(LaunchTask* launch)
     connect(launch, &LaunchTask::stepStarted, this, &LaunchSession::observeStep);
     connect(launch, &LaunchTask::processStarted, this, [this](qint64 pid) {
         emit launchEvent({{"type", "started"}, {"pid", pid},
+                          {"hideLauncher", m_instance->settings()->get("CloseAfterLaunch").toBool()},
                           {"quitAfterGameStop", m_instance->settings()->get("QuitAfterGameStop").toBool()}});
     });
     connect(launch, &LaunchTask::logMessage, this, [this, launch](const QString& line, MessageLevel level) {

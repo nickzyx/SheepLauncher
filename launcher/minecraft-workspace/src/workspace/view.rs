@@ -161,13 +161,18 @@ impl Render for Workspace {
         let was_showing_games = !self.presented_backdrops.is_empty();
         self.presented_backdrops = backdrops;
         let openings = self.game_openings();
+        let game_only = self.game_only.is_some();
         if background == WindowBackgroundAppearance::Blurred
             && (was_showing_games || show_game_backdrop)
         {
             macos::mask_game_blur(
                 &openings,
                 TAB_BAR_HEIGHT + fullscreen_inset,
-                super::panes::GAME_RADIUS,
+                if game_only {
+                    0.
+                } else {
+                    super::panes::GAME_RADIUS
+                },
             );
         }
         if show_game_backdrop {
@@ -273,7 +278,12 @@ impl Render for Workspace {
             .on_drop(cx.listener(|this, drag: &TabDrag, window, cx| {
                 this.drop_tab(drag.id, window, cx);
             }))
-            .child(self.tab_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx))
+            .when(game_only, |root| {
+                root.child(self.game_only_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx))
+            })
+            .when(!game_only, |root| {
+                root.child(self.tab_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx))
+            })
             .child(
                 div()
                     .flex()
@@ -282,14 +292,18 @@ impl Render for Workspace {
                     .min_w_0()
                     .relative()
                     .map(|row| {
-                        if openings.is_empty() {
+                        if game_only {
+                            row
+                        } else if openings.is_empty() {
                             row.bg(theme::launcher_color())
                         } else {
                             row.child(backdrop::chrome(openings))
                         }
                     })
-                    .child(self.workspace_panes(cx))
-                    .children(self.instance_sidebar(cx)),
+                    .when(!game_only, |row| {
+                        row.child(self.workspace_panes(cx))
+                            .children(self.instance_sidebar(cx))
+                    }),
             )
             .when(self.tab_drag.is_none(), |root| {
                 root.when_some(self.tab_preview.as_ref(), |root, (_, preview)| {
@@ -417,6 +431,30 @@ fn fullscreen_window_controls() -> impl IntoElement {
 }
 
 impl Workspace {
+    fn game_only_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .id("game-only-presentation")
+            .accessibility_id("game-only-presentation")
+            .role(Role::Group)
+            .aria_label(super::preferences::translate("Game-only view"))
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_end()
+            .h(px(TAB_BAR_HEIGHT))
+            .pl(px(88.))
+            .pr_3()
+            .bg(theme::launcher_color())
+            .when(show_window_controls, |bar| {
+                bar.child(fullscreen_window_controls())
+            })
+            .child(
+                control("game-only-show-launcher", "Show Launcher", true)
+                    .on_workspace_action(cx, Workspace::focus_tab_bar),
+            )
+    }
+
     fn tab_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> impl IntoElement {
         let can_cycle = self.tabs.iter().nth(1).is_some();
         let action = |id, label: &'static str, icon, shortcut| {
