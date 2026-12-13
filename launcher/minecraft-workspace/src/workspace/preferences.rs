@@ -132,9 +132,31 @@ pub(super) struct Preferences {
 
 impl Workspace {
     pub(super) fn open_preferences(&mut self, cx: &mut Context<Self>) {
+        self.open_preferences_at(None, cx);
+    }
+
+    pub(super) fn open_preferences_at(
+        &mut self,
+        tab: Option<editor::settings::Tab>,
+        cx: &mut Context<Self>,
+    ) {
+        let target = tab.map(|tab| match tab {
+            editor::settings::Tab::Minecraft => &runtime::MINECRAFT_PAGE,
+            editor::settings::Tab::Java => &runtime::JAVA_PAGE,
+        });
         if let Some(handle) = self.preferences
             && handle
-                .update(cx, |_, window, cx| {
+                .update(cx, |prefs, window, cx| {
+                    if let Some(page) = target {
+                        window.focus(&prefs.focus, cx);
+                        prefs
+                            .search
+                            .update(cx, |input, cx| input.set_value(String::new(), cx));
+                        prefs.select(page, None, cx);
+                        if let Some(index) = pages().position(|p| p.label == page.label) {
+                            prefs.navigation.scroll_to_item(index);
+                        }
+                    }
                     cx.activate(true);
                     window.activate_window();
                 })
@@ -230,6 +252,7 @@ impl Workspace {
                         TextInput::new("", "Search Settings", cx)
                             .inline()
                             .accessible_label("Search launcher settings")
+                            .accessible_id("launcher-settings-search")
                     });
                     cx.observe(&search, |_, _, cx| cx.notify()).detach();
                     for (&key, field) in &inputs {
@@ -289,7 +312,7 @@ impl Workspace {
                         search,
                         scroll: editor::SectionScroll::default(),
                         navigation: ScrollHandle::new(),
-                        page: &launcher::LAUNCHER_PAGE,
+                        page: target.unwrap_or(&launcher::LAUNCHER_PAGE),
                         back: Vec::new(),
                         forward: Vec::new(),
                         initial: values.clone(),
@@ -303,6 +326,7 @@ impl Workspace {
                         icon_gallery: launcher::IconGallery::new(cx),
                     };
                     prefs.load_global_settings(cx);
+                    prefs.prepare_java_page(cx);
                     prefs
                 })
             },
@@ -735,15 +759,21 @@ impl Render for Preferences {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(shell::header(
-                    translate(self.page.label),
-                    editor::history_buttons(
-                        !self.back.is_empty(),
-                        !self.forward.is_empty(),
-                        cx,
-                        Self::navigate_history,
-                    ),
-                ))
+                .child(
+                    shell::header(
+                        translate(self.page.label),
+                        editor::history_buttons(
+                            !self.back.is_empty(),
+                            !self.forward.is_empty(),
+                            cx,
+                            Self::navigate_history,
+                        ),
+                    )
+                    .id("launcher-settings-page")
+                    .accessibility_id("launcher-settings-page")
+                    .role(gpui::Role::Group)
+                    .aria_label(translate(self.page.label)),
+                )
                 .child(body)
                 .when_some(
                     self.save_error.clone().or_else(|| self.notice.clone()),

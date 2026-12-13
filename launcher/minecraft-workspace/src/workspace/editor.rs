@@ -2,7 +2,7 @@ mod content;
 mod details;
 mod downloads;
 mod navigation;
-mod settings;
+pub(super) mod settings;
 mod versions;
 use content::Section;
 

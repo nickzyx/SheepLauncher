@@ -1377,6 +1377,21 @@ impl Editor {
         )
     }
 
+    fn global_settings_link(&self, tab: Tab, cx: &Context<Self>) -> Stateful<Div> {
+        let home = self.home;
+        let open = move |cx: &mut gpui::App| {
+            cx.defer(move |cx| {
+                let _ = home.update(cx, |workspace, _, cx| {
+                    workspace.open_preferences_at(Some(tab), cx);
+                });
+            });
+        };
+        button("global-settings", "Open Global Settings", true)
+            .accessibility_id("instance-open-global-settings")
+            .on_click(cx.listener(move |_, _, _, cx| open(cx)))
+            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| open(cx))
+    }
+
     pub(super) fn settings_panel(&self, tab: Tab, cx: &Context<Self>) -> Div {
         let s = &self.settings;
         let dirty = s.dirty(cx);
@@ -1461,6 +1476,7 @@ impl Editor {
                     .border_color(color("controls.divider"))
                     .px_5()
                     .py_3()
+                    .child(self.global_settings_link(tab, cx))
                     .when(tab == Java, |d| {
                         d.child(
                             button(
