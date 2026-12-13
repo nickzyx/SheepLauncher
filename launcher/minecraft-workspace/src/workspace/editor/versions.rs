@@ -27,9 +27,43 @@ struct Component {
     move_up: bool,
     move_down: bool,
     override_path: Option<PathBuf>,
+    #[serde(default)]
+    problems: Vec<ComponentProblem>,
+}
+
+#[derive(Deserialize)]
+struct ComponentProblem {
+    severity: ProblemSeverity,
+    description: String,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+enum ProblemSeverity {
+    Warning,
+    Error,
+}
+
+impl ProblemSeverity {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Warning => "Warning",
+            Self::Error => "Error",
+        }
+    }
+    fn color_role(self) -> &'static str {
+        match self {
+            Self::Warning => "window.warning",
+            Self::Error => "window.danger",
+        }
+    }
 }
 
 impl Component {
+    fn severity(&self) -> Option<ProblemSeverity> {
+        self.problems.iter().map(|problem| problem.severity).max()
+    }
+
     fn status(&self) -> &'static str {
         if !self.enabled {
             "Disabled"
@@ -1055,6 +1089,9 @@ impl Editor {
                 .accessibility_id(id)
                 .role(Role::ListBoxOption)
                 .aria_label(label)
+                .when_some(component.severity(), |row, severity| {
+                    row.aria_description(severity.label())
+                })
                 .aria_selected(selected)
                 .focusable()
                 .tab_stop(true)
@@ -1099,8 +1136,19 @@ impl Editor {
                 .child(
                     div()
                         .w(px(69.))
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .text_size(px(11.))
                         .text_color(color("window.mutedText"))
+                        .when_some(component.severity(), |status, severity| {
+                            status.child(
+                                div()
+                                    .size(px(7.))
+                                    .rounded_full()
+                                    .bg(color(severity.color_role())),
+                            )
+                        })
                         .child(status),
                 )
                 .on_click(cx.listener(move |editor, _, _, cx| select_with_click(editor, cx)))
@@ -1190,6 +1238,10 @@ impl Editor {
                             .flex_1()
                             .min_h_0(),
                     ),
+            )
+            .when_some(
+                selected.filter(|component| !component.problems.is_empty()),
+                |panel, component| panel.child(self.component_problem_details(component)),
             )
             .child(
                 div()
@@ -1333,6 +1385,46 @@ impl Editor {
                                 cx,
                             ))
                         })
+                    }),
+            )
+    }
+
+    fn component_problem_details(&self, component: &Component) -> gpui::Stateful<Div> {
+        let heading = format!("Issues with {}", component.name);
+        div()
+            .id("instance-version-component-problems")
+            .accessibility_id("instance-version-component-problems")
+            .role(Role::Group)
+            .aria_label(heading.clone())
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .max_h(px(112.))
+            .overflow_y_scroll()
+            .rounded_md()
+            .border_1()
+            .border_color(color("controls.divider"))
+            .px_3()
+            .py_2()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
+            .children(
+                component
+                    .problems
+                    .iter()
+                    .enumerate()
+                    .map(|(index, problem)| {
+                        let id: SharedString =
+                            format!("instance-version-component-problem/{index}").into();
+                        let detail =
+                            format!("{}: {}", problem.severity.label(), problem.description);
+                        div()
+                            .id(id.clone())
+                            .accessibility_id(id)
+                            .role(Role::Label)
+                            .aria_label(detail.clone())
+                            .text_color(color(problem.severity.color_role()))
+                            .child(detail)
                     }),
             )
     }

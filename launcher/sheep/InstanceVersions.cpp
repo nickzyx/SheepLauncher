@@ -320,6 +320,40 @@ bool loadCachedComponent(const ComponentPtr& component)
     return document.isObject() && component->loadLocalVersionData(document.object());
 }
 
+QJsonArray componentProblems(const ComponentPtr& component, const QFileInfo& override)
+{
+    QList<PatchProblem> problems;
+    if (component->getVersionFile()) {
+        problems = component->getProblems();
+    } else {
+        const auto source = override.isFile() ? override : cachedVersionFile(component);
+        if (source.filePath().isEmpty()) {
+            problems = component->getProblems();
+        } else {
+            const auto document = readComponentDocument(source);
+            if (document.isObject()) {
+                const auto payload = OneSixVersionFormat::versionFileFromJson(document, source.fileName(), document.object().contains("order"));
+                if (payload)
+                    problems = (*payload)->getProblems();
+                else
+                    problems.append({ProblemSeverity::Error, QObject::tr("Could not read component metadata.")});
+            } else {
+                problems.append({ProblemSeverity::Error, QObject::tr("Could not read component metadata.")});
+            }
+        }
+    }
+    QJsonArray result;
+    for (const auto& problem : problems) {
+        if (problem.m_severity != ProblemSeverity::None) {
+            result.append(QJsonObject{
+                {"severity", problem.m_severity == ProblemSeverity::Error ? "error" : "warning"},
+                {"description", problem.m_description},
+            });
+        }
+    }
+    return result;
+}
+
 QJsonObject snapshot(MinecraftInstance* instance, PackProfile* profile)
 {
     QJsonArray components;
@@ -351,6 +385,7 @@ QJsonObject snapshot(MinecraftInstance* instance, PackProfile* profile)
             {"revertible", managed && custom && official && file.size() <= maxPatchBytes},
             {"moveUp", managed && row > 0 && component->isMoveable() && profile->getComponent(row - 1)->isMoveable()},
             {"moveDown", managed && row + 1 < profile->rowCount() && component->isMoveable() && profile->getComponent(row + 1)->isMoveable()},
+            {"problems", componentProblems(component, file)},
         };
         if (custom && file.isFile())
             record.insert("overridePath", file.absoluteFilePath());
