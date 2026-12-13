@@ -6,7 +6,7 @@ use super::{Page, PaletteSearch};
 use crate::{
     client::Instance,
     keybindings::{GroupAction, InstanceAction, TabCommand},
-    workspace::{GroupChoice, NameAction, Workspace},
+    workspace::{GroupChoice, Workspace},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,7 +333,7 @@ impl Workspace {
                         self.open_instance_editor(&id, window, cx);
                     }
                     InstanceCommand::Copy => self.open_palette_form(window, cx, |this, cx| {
-                        this.open_name(NameAction::Copy, instance, cx)
+                        this.open_instance_copy(instance, cx)
                     }),
                     InstanceCommand::Memory => {
                         self.open_palette_form(window, cx, |this, cx| this.open_edit(instance, cx))

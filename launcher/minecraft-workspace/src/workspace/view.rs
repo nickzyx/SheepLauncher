@@ -1,6 +1,7 @@
 mod account_manager;
 mod add;
 mod backdrop;
+mod copy;
 mod groups;
 mod instance_sidebar;
 mod tab_motion;
@@ -33,8 +34,8 @@ use crate::{
 };
 
 use super::{
-    CloseTab, Dialog, FocusTabBar, GroupChoice, NameAction, NewTab, OpenCommandPalette,
-    RenameFolder, TAB_BAR_HEIGHT, Tab, Workspace, scrollbar::with_scrollbar, version_list,
+    CloseTab, Dialog, FocusTabBar, GroupChoice, NewTab, OpenCommandPalette, RenameFolder,
+    TAB_BAR_HEIGHT, Tab, Workspace, scrollbar::with_scrollbar, version_list,
 };
 
 pub(super) struct LibraryBackground {
@@ -1378,12 +1379,37 @@ impl Workspace {
         scroll: &ScrollHandle,
         cx: &Context<Self>,
     ) -> Div {
+        let id = instance.id.clone();
+        self.icon_strip(
+            &instance.icon_key,
+            enabled,
+            scroll,
+            cx,
+            move |this, icon, cx| {
+                if !this.busy && this.session_for(&id).is_none() {
+                    this.mutate_sheep(
+                        "instances.icon",
+                        serde_json::json!({"instanceId": id, "icon": icon}),
+                        false,
+                        cx,
+                    );
+                }
+            },
+        )
+    }
+
+    fn icon_strip(
+        &self,
+        current_icon: &str,
+        enabled: bool,
+        scroll: &ScrollHandle,
+        cx: &Context<Self>,
+        activate: impl Fn(&mut Self, &str, &mut Context<Self>) + Clone + 'static,
+    ) -> Div {
         let choices = instance_icon_choices();
         let count = choices.len();
         if scroll.bounds().size.width == px(0.0)
-            && let Some(index) = choices
-                .iter()
-                .position(|(key, _)| key == &instance.icon_key)
+            && let Some(index) = choices.iter().position(|(key, _)| key == current_icon)
         {
             scroll.scroll_to_item(index);
         }
@@ -1391,9 +1417,9 @@ impl Workspace {
             .into_iter()
             .enumerate()
             .map(|(index, (icon_key, label))| {
-                let selected = instance.icon_key == icon_key;
+                let selected = current_icon == icon_key;
                 let active = enabled && !selected;
-                let id = instance.id.clone();
+                let activate = activate.clone();
                 let gradient_start = [0x23364a, 0x263348, 0x24453f, 0x34334e, 0x4a3149][index % 5];
                 let tile = div()
                     .id(format!("general-icon/{icon_key}"))
@@ -1448,15 +1474,8 @@ impl Workspace {
                             .child(label),
                     );
                 let tile = general_click(tile, enabled, cx, move |this, _, cx| {
-                    if active && !this.busy && this.session_for(&id).is_none() {
-                        let id = id.clone();
-                        let icon_key = icon_key.clone();
-                        this.mutate_sheep(
-                            "instances.icon",
-                            serde_json::json!({"instanceId": id, "icon": icon_key}),
-                            false,
-                            cx,
-                        );
+                    if active {
+                        activate(this, &icon_key, cx);
                     }
                 });
                 icon_navigation(tile, scroll, index, count, enabled)
@@ -1521,8 +1540,16 @@ impl Workspace {
                     Some(("Save Memory", ready, false)),
                 )
             }
-            Dialog::Name { action, value, rename_folder, .. } => (
-                action.title(),
+            Dialog::Copy(copy) => (
+                "Copy Instance",
+                form()
+                    .child(field("Name", copy.name.clone()))
+                    .child(self.copy_body(copy, cx))
+                    .into_any_element(),
+                Some(("Copy Instance", ready && copy.ready(cx), false)),
+            ),
+            Dialog::Rename { value, rename_folder, .. } => (
+                "Rename Instance",
                 form()
                     .child(field("Name", value.clone()))
                     .when_some(match rename_folder {
@@ -1531,7 +1558,7 @@ impl Workspace {
                     }, |form, checked| form.child(
                         toggle("rename-instance-folder", "Rename the instance folder too", checked, ready)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(Dialog::Name { rename_folder: RenameFolder::Ask(checked), .. }) = &mut this.dialog {
+                                if let Some(Dialog::Rename { rename_folder: RenameFolder::Ask(checked), .. }) = &mut this.dialog {
                                     *checked = !*checked;
                                     this.dialog_error = None;
                                     cx.notify();
@@ -1539,10 +1566,7 @@ impl Workspace {
                             })),
                     ))
                     .into_any_element(),
-                Some((match action {
-                    NameAction::Rename => "Rename",
-                    NameAction::Copy => "Copy Instance",
-                }, ready, false)),
+                Some(("Rename", ready, false)),
             ),
             Dialog::Remove { name, .. } => (
                 "Remove Instance",

@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include "Application.h"
 #include "FileSystem.h"
+#include "InstanceCopyPrefs.h"
 #include "InstanceCopyTask.h"
 #include "InstanceContent.h"
 #include "InstanceDownloads.h"
@@ -123,6 +124,19 @@ QString ownedGamePath(const MinecraftInstance& instance)
     return FS::PathCombine(instancePath, game.fileName());
 }
 
+class CopySource final : public NullInstance {
+   public:
+    CopySource(const QString& path, const QString& gameRoot)
+        : NullInstance(APPLICATION->settings(), std::make_unique<INISettingsObject>(FS::PathCombine(path, "instance.cfg")), path)
+        , m_gameRoot(gameRoot)
+    {}
+
+    QString gameRoot() const override { return m_gameRoot; }
+
+   private:
+    QString m_gameRoot;
+};
+
 QFileInfoList contentEntries(const QString& gamePath, const QString& subfolder, QDir::Filter type)
 {
     const QFileInfo directory(FS::PathCombine(gamePath, subfolder));
@@ -203,6 +217,7 @@ QJsonArray Library::instances() const
 {
     QJsonArray result;
     auto list = APPLICATION->instances();
+    const auto destination = FS::statFS(FS::PathCombine(list->primaryDir(), ".tmp"));
     for (int i = 0; i < list->count(); ++i) {
         auto instance = list->at(i);
         auto profile = instance->getPackProfile();
@@ -216,6 +231,9 @@ QJsonArray Library::instances() const
         // Reading the stored version loads the local component index without resolving downloads.
         const auto version = profile->storedComponentVersion("net.minecraft");
         const auto installed = profile->getModLoaders();
+        const auto filesystem = FS::statFS(instance->instanceRoot());
+        const bool canLink = FS::canLinkOnFS(filesystem) && FS::canLinkOnFS(destination);
+        const bool sameVolume = filesystem.rootPath == destination.rootPath;
         QJsonArray loaders;
         for (const auto loader : ModLoaderType::all()) {
             if (installed.contains(loader))
@@ -240,6 +258,9 @@ QJsonArray Library::instances() const
             { "showConsoleOnError", settings->get("ShowConsoleOnError").toBool() },
             { "autoCloseConsole", settings->get("AutoCloseConsole").toBool() },
             { "locked", locked }, { "running", instance->isRunning() },
+            { "fileSystem", FS::getFilesystemTypeName(filesystem.fsType) },
+            { "canLink", canLink }, { "canHardLink", canLink && sameVolume },
+            { "canClone", sameVolume && FS::canCloneOnFS(filesystem) && FS::canCloneOnFS(destination) },
         });
     }
     return result;
@@ -250,6 +271,13 @@ static bool validLabel(const QJsonValue& value, bool allowEmpty = false)
     const auto text = value.toString().trimmed();
     static const QRegularExpression controls(QStringLiteral("[\\x00-\\x1f]"));
     return value.isString() && (allowEmpty || !text.isEmpty()) && text.size() <= 128 && !text.contains(controls);
+}
+
+static bool isBuiltInIcon(const QString& key)
+{
+    const auto* icon = APPLICATION->icons()->icon(key);
+    // The pane library also ships these legacy MultiMC icons.
+    return (icon && icon->has(IconType::Builtin)) || key == "ftb_glow" || key == "infinity";
 }
 
 QJsonArray Library::groups() const
@@ -442,10 +470,7 @@ QString Library::edit(const QString& id, const QJsonObject& params, const QStrin
 
     if (method == "instances.icon") {
         const auto key = params.value("icon").toString();
-        const auto* icon = APPLICATION->icons()->icon(key);
-        // The pane library also ships these legacy MultiMC icons.
-        const bool legacyIcon = key == "ftb_glow" || key == "infinity";
-        if ((!icon || !icon->has(IconType::Builtin)) && !legacyIcon) {
+        if (!isBuiltInIcon(key)) {
             return tr("Choose a built-in instance icon.");
         }
         instance->setIconKey(key);
@@ -562,45 +587,119 @@ QString Library::editGroup(const QJsonObject& params, const QString& method)
     return {};
 }
 
+static QString parseCopyPreferences(const QJsonValue& value, InstanceCopyPrefs& preferences)
+{
+    if (value.isUndefined()) {
+        preferences.keepPlaytime = false;
+        return {};
+    }
+    if (!value.isObject())
+        return QObject::tr("Copy options must be an object.");
+
+    static const QHash<QString, bool InstanceCopyPrefs::*> fields{
+        { "copySaves", &InstanceCopyPrefs::copySaves },
+        { "keepPlaytime", &InstanceCopyPrefs::keepPlaytime },
+        { "copyGameOptions", &InstanceCopyPrefs::copyGameOptions },
+        { "copyResourcePacks", &InstanceCopyPrefs::copyResourcePacks },
+        { "copyShaderPacks", &InstanceCopyPrefs::copyShaderPacks },
+        { "copyServers", &InstanceCopyPrefs::copyServers },
+        { "copyMods", &InstanceCopyPrefs::copyMods },
+        { "copyScreenshots", &InstanceCopyPrefs::copyScreenshots },
+        { "useSymLinks", &InstanceCopyPrefs::useSymLinks },
+        { "linkRecursively", &InstanceCopyPrefs::linkRecursively },
+        { "useHardLinks", &InstanceCopyPrefs::useHardLinks },
+        { "dontLinkSaves", &InstanceCopyPrefs::dontLinkSaves },
+        { "useClone", &InstanceCopyPrefs::useClone },
+    };
+    const auto options = value.toObject();
+    for (auto it = options.constBegin(); it != options.constEnd(); ++it) {
+        auto field = fields.constFind(it.key());
+        if (field == fields.constEnd() || !it.value().isBool())
+            return QObject::tr("Invalid copy option: %1.").arg(it.key());
+        preferences.*field.value() = it.value().toBool();
+    }
+
+    const bool links = preferences.useSymLinks || preferences.useHardLinks;
+    if ((preferences.useSymLinks && preferences.useHardLinks) || (preferences.useClone && links))
+        return QObject::tr("Choose only one copy mode.");
+    if (!links && (preferences.linkRecursively || preferences.dontLinkSaves))
+        return QObject::tr("Choose symbolic links or hard links to use link options.");
+    if (preferences.dontLinkSaves && !preferences.copySaves)
+        return QObject::tr("Include saves to copy them separately.");
+    const bool excludesContent = !preferences.getSelectedFiltersAsRegex().isEmpty();
+    if ((preferences.useHardLinks || preferences.dontLinkSaves || (preferences.useSymLinks && excludesContent)) &&
+        !preferences.linkRecursively)
+        return QObject::tr("Enable recursive links to use hard links, omit content, or copy saves separately.");
+    return {};
+}
+
 void Library::copy(const QString& id, const QJsonObject& params, Reply reply)
 {
     if (creating) {
         return reply({}, tr("Another instance is being created."));
     }
     const auto name = params.value("name").toString().trimmed();
-    if (!validLabel(params.value("name")) || name == "." || name == ".." ||
+    const auto basename = FS::RemoveInvalidFilenameChars(name, '-');
+    if (!validLabel(params.value("name")) || basename == "." || basename == ".." || basename.compare(".tmp", Qt::CaseInsensitive) == 0 ||
         (params.contains("group") && !validLabel(params.value("group"), true))) {
         return reply({}, tr("Choose a valid instance name and group."));
     }
-    QString error;
-    const auto lock = lockInstance(id, error);
-    if (!lock) {
+    const auto icon = params.value("icon");
+    if (!icon.isUndefined() && (!validLabel(icon) || !isBuiltInIcon(icon.toString())))
+        return reply({}, tr("Choose a built-in instance icon."));
+
+    InstanceCopyPrefs preferences;
+    if (const auto error = parseCopyPreferences(params.value("options"), preferences); !error.isEmpty())
         return reply({}, error);
-    }
+
+    QString error;
+    auto lock = lockInstance(id, error);
+    if (!lock)
+        return reply({}, error);
     auto* list = APPLICATION->instances();
     auto* original = list->getInstanceById(id);
     const auto path = ownedInstancePath(*original);
-    if (path.isEmpty() || containsSymlink(path)) {
+    const auto gameRoot = ownedGamePath(*original);
+    if (path.isEmpty() || gameRoot.isEmpty() || containsSymlink(path))
         return reply({}, tr("Instances containing symbolic links cannot be copied."));
+
+    const auto target = list->primaryDir();
+    const QFileInfo targetRoot(target);
+    const QFileInfo staging(FS::PathCombine(target, ".tmp"));
+    const auto dataRoot = QDir::current().canonicalPath();
+    if (dataRoot.isEmpty() || !targetRoot.canonicalFilePath().startsWith(dataRoot + "/") || !targetRoot.isDir() ||
+        targetRoot.isSymLink() || staging.isSymLink() || (staging.exists() && !staging.isDir())) {
+        return reply({}, tr("The copy destination must be a regular directory inside the SheepLauncher library."));
     }
+    const auto newId = FS::DirNameFromString(name, list->instanceDirs());
+    if (newId.isEmpty() || QFileInfo(FS::PathCombine(target, newId)).isSymLink())
+        return reply({}, tr("Choose a name that can be used for the instance folder."));
+
+    const auto destination = staging.absoluteFilePath();
+    if (preferences.useClone && !FS::canClone(path, destination))
+        return reply({}, tr("Reflinks are unavailable between these instance directories."));
+    if ((preferences.useSymLinks || preferences.useHardLinks) && !FS::canLink(path, destination))
+        return reply({}, tr("Links are unavailable between these instance directories."));
+    if (preferences.useHardLinks && FS::statFS(path).rootPath != FS::statFS(destination).rootPath)
+        return reply({}, tr("Hard links require the source and destination to be on the same filesystem."));
+
     original->saveNow();
-    // Hold an independent snapshot for the worker even if an external process
-    // removes the original from the library while the copy is in flight.
-    auto source = std::make_shared<NullInstance>(
-        APPLICATION->settings(), std::make_unique<INISettingsObject>(FS::PathCombine(path, "instance.cfg")), path);
+    // Hold an independent snapshot for the worker if the original is removed while the copy is in flight.
+    auto source = std::make_shared<CopySource>(path, gameRoot);
     const auto group = params.contains("group") ? params.value("group").toString().trimmed() : list->getInstanceGroup(id);
-    InstanceCopyPrefs preferences;
-    preferences.keepPlaytime = false;
+    const auto iconKey = icon.toString(original->iconKey());
     creating = true;
-    stage(new InstanceCopyTask(source.get(), preferences), name, group, [source, lock, reply = std::move(reply)](QJsonObject result, QString error) {
-        if (error.isEmpty()) {
-            auto* copy = APPLICATION->instances()->getInstanceById(result.value("id").toString());
-            if (copy) {
-                copy->setLastLaunch(0);
-            }
-        }
-        reply(std::move(result), std::move(error));
-    }, original->iconKey());
+    stage(new InstanceCopyTask(source.get(), preferences), name, group,
+          [source, lock = std::move(lock), reply = std::move(reply)](QJsonObject result, QString error) mutable {
+              if (error.isEmpty()) {
+                  auto* copy = APPLICATION->instances()->getInstanceById(result.value("id").toString());
+                  if (copy)
+                      copy->setLastLaunch(0);
+              }
+              lock.reset();
+              reply(std::move(result), std::move(error));
+          },
+          iconKey);
 }
 
 void Library::managedPack(const QString& method, const QJsonObject& params, Reply reply)

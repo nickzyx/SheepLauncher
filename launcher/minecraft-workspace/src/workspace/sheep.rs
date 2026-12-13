@@ -413,6 +413,10 @@ impl Workspace {
                     ]),
                     version: record.version,
                     group,
+                    can_link: record.can_link,
+                    can_hard_link: record.can_hard_link,
+                    can_clone: record.can_clone,
+                    file_system: record.file_system,
                 })
             })
             .collect();

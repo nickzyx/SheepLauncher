@@ -33,6 +33,10 @@ pub struct Instance {
     pub console: Option<[bool; 3]>,
     pub version: Option<String>,
     pub group: Option<String>,
+    pub can_link: bool,
+    pub can_hard_link: bool,
+    pub can_clone: bool,
+    pub file_system: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]

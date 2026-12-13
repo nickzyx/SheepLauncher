@@ -3,6 +3,7 @@
 //
 
 #include "InstanceCopyPrefs.h"
+#include <QRegularExpression>
 
 bool InstanceCopyPrefs::allTrue() const
 {
@@ -49,12 +50,10 @@ QString InstanceCopyPrefs::getSelectedFiltersAsRegex(const QStringList& addition
         filters << filter;
     }
 
-    // If we have any filters to add, join them as a single regex string to return:
-    if (!filters.isEmpty()) {
-        const QString MC_ROOT = "[.]?minecraft/";
-        // Ensure first filter starts with root, then join other filters with OR regex before root (ex: ".minecraft/saves|.minecraft/mods"):
-        return MC_ROOT + filters.join("|" + MC_ROOT);
-    }
-
-    return {};
+    // Match whole entries only. For example, excluding mods must leave mods-backup intact.
+    if (filters.isEmpty())
+        return {};
+    for (auto& filter : filters)
+        filter = QRegularExpression::escape(filter);
+    return "^[.]?minecraft/(?:" + filters.join('|') + ")(?:/|$)";
 }

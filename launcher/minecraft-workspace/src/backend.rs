@@ -556,6 +556,14 @@ pub struct InstanceRecord {
     pub pack_platform: String,
     #[serde(default)]
     pub pack_id: String,
+    #[serde(default)]
+    pub can_link: bool,
+    #[serde(default)]
+    pub can_hard_link: bool,
+    #[serde(default)]
+    pub can_clone: bool,
+    #[serde(default)]
+    pub file_system: String,
 }
 
 pub enum Event {

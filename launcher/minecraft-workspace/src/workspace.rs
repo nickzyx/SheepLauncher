@@ -1,4 +1,5 @@
 mod account_window;
+mod copy;
 mod creation;
 mod editor;
 mod input;
@@ -97,25 +98,10 @@ impl ConsoleBehavior {
     }
 }
 
-#[derive(Clone, Copy)]
-enum NameAction {
-    Rename,
-    Copy,
-}
-
 enum RenameFolder {
     DisplayNameOnly,
     Ask(bool),
     Always,
-}
-
-impl NameAction {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Rename => "Rename Instance",
-            Self::Copy => "Copy Instance",
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -150,12 +136,12 @@ enum Dialog {
         maximum: Entity<TextInput>,
         override_memory: bool,
     },
-    Name {
-        action: NameAction,
+    Rename {
         id: String,
         value: Entity<TextInput>,
         rename_folder: RenameFolder,
     },
+    Copy(Box<copy::CopyDialog>),
     Remove {
         id: String,
         name: String,
@@ -189,7 +175,8 @@ impl Dialog {
                 name,
                 ..
             } => name,
-            Self::Name { value, .. } => value,
+            Self::Rename { value, .. } => value,
+            Self::Copy(copy) => &copy.name,
             Self::Edit { minimum, .. } => minimum,
             _ => return None,
         })
@@ -1113,37 +1100,21 @@ impl Workspace {
     }
 
     fn open_instance_rename(&mut self, instance: Instance, cx: &mut Context<Self>) {
-        self.open_name(NameAction::Rename, instance, cx);
-    }
-
-    fn open_name(&mut self, action: NameAction, instance: Instance, cx: &mut Context<Self>) {
-        if self.busy
-            || matches!(action, NameAction::Copy) && self.session_for(&instance.id).is_some()
-        {
+        if self.busy {
             return;
         }
-        let rename_folder = match action {
-            NameAction::Copy => RenameFolder::DisplayNameOnly,
-            NameAction::Rename => {
-                let mode = self
-                    .workspace_store()
-                    .and_then(|store| store.read_preferences().ok())
-                    .and_then(|settings| crate::client::setting(&settings, "InstRenamingMode"));
-                match mode.as_deref() {
-                    Some("MetadataOnly") => RenameFolder::DisplayNameOnly,
-                    Some("PhysicalDir") => RenameFolder::Always,
-                    _ => RenameFolder::Ask(false),
-                }
-            }
+        let mode = self
+            .workspace_store()
+            .and_then(|store| store.read_preferences().ok())
+            .and_then(|settings| crate::client::setting(&settings, "InstRenamingMode"));
+        let rename_folder = match mode.as_deref() {
+            Some("MetadataOnly") => RenameFolder::DisplayNameOnly,
+            Some("PhysicalDir") => RenameFolder::Always,
+            _ => RenameFolder::Ask(false),
         };
-        let initial = match action {
-            NameAction::Copy => format!("{} - Copy", instance.name),
-            NameAction::Rename => instance.name,
-        };
-        let value = cx.new(|cx| TextInput::new(initial, "Name", cx));
+        let value = cx.new(|cx| TextInput::new(instance.name, "Name", cx));
         self.show_dialog(
-            Dialog::Name {
-                action,
+            Dialog::Rename {
                 id: instance.id,
                 value,
                 rename_folder,
@@ -1257,13 +1228,12 @@ impl Workspace {
                     "instanceId": id, "minMiB": memory.map(|v| v.0), "maxMiB": memory.map(|v| v.1)
                 }), false, cx);
             }
-            Some(Dialog::Name {
-                action,
+            Some(Dialog::Copy(_)) => self.submit_copy(cx),
+            Some(Dialog::Rename {
                 id,
                 value,
                 rename_folder,
             }) => {
-                let copy = matches!(action, NameAction::Copy);
                 let rename_folder = matches!(
                     rename_folder,
                     RenameFolder::Always | RenameFolder::Ask(true)
@@ -1275,19 +1245,14 @@ impl Workspace {
                     );
                     return;
                 }
-                let mut params =
-                    serde_json::json!({ "instanceId": id, "name": value.read(cx).value().trim() });
-                if !copy {
-                    params["renameFolder"] = serde_json::json!(rename_folder);
-                }
                 self.mutate_sheep(
-                    if copy {
-                        "instances.copy"
-                    } else {
-                        "instances.rename"
-                    },
-                    params,
-                    copy,
+                    "instances.rename",
+                    serde_json::json!({
+                        "instanceId": id,
+                        "name": value.read(cx).value().trim(),
+                        "renameFolder": rename_folder,
+                    }),
+                    false,
                     cx,
                 );
             }

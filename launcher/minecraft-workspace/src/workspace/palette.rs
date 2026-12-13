@@ -489,7 +489,7 @@ impl Workspace {
         let mut form = PaletteForm::default();
         if let Some(input) = dialog.input().cloned() {
             let label = match dialog {
-                Dialog::Add { .. } | Dialog::Name { .. } => "Instance name",
+                Dialog::Add { .. } | Dialog::Rename { .. } | Dialog::Copy(_) => "Instance name",
                 Dialog::RenameTab { .. } => "Tab title",
                 Dialog::Edit { .. } => "Minimum memory (MiB)",
                 _ => "Group name",
@@ -922,7 +922,7 @@ impl Workspace {
                         .w_full()
                         .max_w(px(
                             if palette.form.is_some()
-                                && matches!(self.dialog, Some(Dialog::Add { .. }))
+                                && matches!(self.dialog, Some(Dialog::Add { .. } | Dialog::Copy(_)))
                                 && !matches!(palette.search().page, Page::CreateChoice(_))
                             {
                                 500.

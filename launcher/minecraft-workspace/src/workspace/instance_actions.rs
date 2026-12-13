@@ -1,4 +1,4 @@
-use super::{NameAction, Workspace, editor::Page};
+use super::{Workspace, editor::Page};
 use crate::client::Instance;
 use gpui::{Context, Window};
 
@@ -118,7 +118,7 @@ impl Workspace {
             ConfigFolder => self.open_instance_folder(id, Some("config"), cx),
             InstanceFolder => self.open_instance_folder(id, None, cx),
             Rename => self.open_instance_rename(instance.clone(), cx),
-            Copy => self.open_name(NameAction::Copy, instance.clone(), cx),
+            Copy => self.open_instance_copy(instance.clone(), cx),
             Delete => self.open_instance_delete(instance.clone(), cx),
         }
     }

@@ -17,7 +17,8 @@ impl Workspace {
         match &self.dialog {
             Some(Dialog::Add { .. }) => "New Instance",
             Some(Dialog::RenameTab { .. }) => "Rename Tab",
-            Some(Dialog::Name { action, .. }) => action.title(),
+            Some(Dialog::Rename { .. }) => "Rename Instance",
+            Some(Dialog::Copy(_)) => "Copy Instance",
             Some(Dialog::Remove { .. }) => "Delete Instance",
             Some(Dialog::Edit { .. }) => "Java Memory",
             Some(Dialog::CreateGroup { .. }) => "Create Group",
@@ -32,14 +33,20 @@ impl Workspace {
         }
     }
 
-    pub(super) fn palette_form(&self, _window: &Window, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn palette_form(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let Some(palette) = self.palette.as_ref() else {
             return div().into_any_element();
         };
         let title = self.palette_form_title();
         let (input, body, action, danger) = match &self.dialog {
             Some(Dialog::Add { .. }) => return self.palette_create(cx),
-            Some(Dialog::Name { value, .. }) => (Some(value), None, title, false),
+            Some(Dialog::Rename { value, .. }) => (Some(value), None, title, false),
+            Some(Dialog::Copy(copy)) => (
+                Some(&copy.name),
+                Some(self.copy_body(copy, cx)),
+                "Copy Instance",
+                false,
+            ),
             Some(Dialog::Edit { minimum, maximum, override_memory, .. }) => (
                 None,
                 Some(div().flex().flex_col().gap_2()
@@ -131,9 +138,25 @@ impl Workspace {
                 cx,
             ))
             .when_some(body, |form, body| {
-                form.child(palette_form_body().child(body))
+                let body = palette_form_body().child(body);
+                if matches!(self.dialog, Some(Dialog::Copy(_))) {
+                    form.child(
+                        div()
+                            .id("palette-copy-body")
+                            .max_h((window.viewport_size().height - px(174.)).max(px(40.)))
+                            .overflow_y_scroll()
+                            .child(body),
+                    )
+                } else {
+                    form.child(body)
+                }
             })
-            .child(self.palette_form_footer(action, true, danger, cx))
+            .child(self.palette_form_footer(
+                action,
+                !matches!(&self.dialog, Some(Dialog::Copy(copy)) if !copy.ready(cx)),
+                danger,
+                cx,
+            ))
             .into_any_element()
     }
 
