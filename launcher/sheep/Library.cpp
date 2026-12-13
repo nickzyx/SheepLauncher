@@ -1299,12 +1299,50 @@ static bool isCreationIcon(const QString& key)
     return key == "default" || isBuiltInIcon(key) || isCustomInstanceIcon(key);
 }
 
-void Library::createPack(const QJsonObject& params, const QString& name, const QString& group, const QString& icon, Reply reply)
+QString Library::templateRevision() const
+{
+    const auto configured = APPLICATION->settings()->get("TemplateDir").toString();
+    const QFileInfo folder(configured);
+    const auto path = folder.canonicalFilePath();
+    struct stat info {};
+    if (configured.isEmpty() || folder.isSymLink() || !folder.isDir() || !folder.isReadable() || path.isEmpty() ||
+        ::lstat(QFile::encodeName(path).constData(), &info) != 0 || !S_ISDIR(info.st_mode))
+        return {};
+    const auto prefix = path.endsWith('/') ? path : path + '/';
+    for (const auto& root : APPLICATION->instances()->instanceDirs()) {
+        const auto directory = QFileInfo(root).canonicalFilePath();
+        const QFileInfo staging(QDir(directory).filePath(".tmp"));
+        const auto temp = staging.canonicalFilePath();
+        if (directory.isEmpty() || directory == path || directory.startsWith(prefix) || staging.isSymLink() ||
+            (!temp.isEmpty() && (temp == path || temp.startsWith(prefix) || path.startsWith(temp + '/'))))
+            return {};
+    }
+    const auto identity = path.toUtf8() + ':' + QByteArray::number(qulonglong(info.st_dev)) + ':' + QByteArray::number(qulonglong(info.st_ino));
+    return QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex());
+}
+
+static bool safeTemplateTree(const QString& path, bool destination)
+{
+    const QFileInfo root(path);
+    if (root.isSymLink() || !root.isDir())
+        return false;
+    QDirIterator entries(path, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (entries.hasNext()) {
+        const auto file = entries.nextFileInfo();
+        struct stat info {};
+        if (file.isSymLink() || ::lstat(QFile::encodeName(file.filePath()).constData(), &info) != 0 ||
+            (!S_ISDIR(info.st_mode) && (!S_ISREG(info.st_mode) || (destination && info.st_nlink != 1))))
+            return false;
+    }
+    return true;
+}
+
+void Library::createPack(const QJsonObject& params, const QString& name, const QString& group, const QString& icon, const QString& templateId, Reply reply)
 {
     if (!validLabel(params.value("projectId")) || !validLabel(params.value("versionId")))
         return reply({}, tr("Choose a modpack and a version."));
     creating = true;
-    requestPack(params, this, [this, name, group, icon, reply](QJsonObject, InstanceTask* task, QString error) {
+    requestPack(params, this, [this, name, group, icon, templateId, reply](QJsonObject, InstanceTask* task, QString error) {
         if (!task || !error.isEmpty()) {
             creating = false;
             if (task)
@@ -1316,6 +1354,8 @@ void Library::createPack(const QJsonObject& params, const QString& name, const Q
             task->deleteLater();
             return reply({}, tr("Choose a built-in or installed custom instance icon."));
         }
+        task->setCopyTemplateDir(!templateId.isEmpty());
+        task->setProperty("templateId", templateId);
         stage(task, name, group, reply, icon);
     });
 }
@@ -1335,17 +1375,28 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
     if (!requestedIcon.isUndefined() && (!requestedIcon.isString() || !isCreationIcon(icon)))
         return reply({}, tr("Choose a built-in or installed custom instance icon."));
 
+    const auto templateOption = params.value("useTemplate");
+    if (!templateOption.isUndefined() && !templateOption.isBool())
+        return reply({}, tr("Choose whether to use the instance template."));
+    const bool useTemplate = templateOption.toBool();
+    const auto templateId = useTemplate ? params.value("templateId").toString() : QString{};
+    if (useTemplate && (templateId.isEmpty() || templateId != templateRevision()))
+        return reply({}, tr("The configured instance template is unavailable."));
+
     if (params.contains("provider")) {
         if (importPack || params.contains("version") || params.contains("loader") || params.contains("loaderVersion"))
             return reply({}, tr("Choose either a modpack or a custom instance."));
-        return createPack(params, name, group, icon, std::move(reply));
+        return createPack(params, name, group, icon, templateId, std::move(reply));
     }
     if (importPack) {
         const QFileInfo archive(params.value("path").toString());
         if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() || archive.suffix().toLower() != "mrpack")
             return reply({}, tr("Choose a readable local .mrpack file."));
         creating = true;
-        stage(new InstanceImportTask(QUrl::fromLocalFile(archive.absoluteFilePath()), false), name, group, std::move(reply), icon);
+        auto* task = new InstanceImportTask(QUrl::fromLocalFile(archive.absoluteFilePath()), false);
+        task->setCopyTemplateDir(!templateId.isEmpty());
+        task->setProperty("templateId", templateId);
+        stage(task, name, group, std::move(reply), icon);
         return;
     }
 
@@ -1353,7 +1404,7 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
     if (version.isEmpty())
         return reply({}, tr("Choose a Minecraft version."));
     creating = true;
-    catalog.versions([this, version, name, group, icon, params, reply](QJsonObject, QString error) {
+    catalog.versions([this, version, name, group, icon, params, templateId, reply](QJsonObject, QString error) {
         const auto list = APPLICATION->metadataIndex()->get("net.minecraft");
         if (!error.isEmpty() || !list->hasVersion(version)) {
             creating = false;
@@ -1363,6 +1414,7 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
             creating = false;
             return reply({}, tr("Choose a built-in or installed custom instance icon."));
         }
+        VanillaCreationTask* task;
         if (params.contains("loader") || params.contains("loaderVersion")) {
             const auto uid = params.value("loader").toString();
             const auto loader = selectedLoaderVersion(uid, params.value("loaderVersion").toString(), version);
@@ -1370,14 +1422,32 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
                 creating = false;
                 return reply({}, tr("Choose a compatible mod loader version from the catalog."));
             }
-            return stage(new VanillaCreationTask(list->getVersion(version), uid, loader), name, group, reply, icon);
+            task = new VanillaCreationTask(list->getVersion(version), uid, loader);
+        } else {
+            task = new VanillaCreationTask(list->getVersion(version));
         }
-        stage(new VanillaCreationTask(list->getVersion(version)), name, group, reply, icon);
+        task->setCopyTemplateDir(!templateId.isEmpty());
+        task->setProperty("templateId", templateId);
+        stage(task, name, group, reply, icon);
     });
 }
 
 void Library::stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon)
 {
+    const auto templateId = task->property("templateId").toString();
+    if (task->shouldCopyTemplateDir() && (templateId.isEmpty() || templateId != templateRevision())) {
+        creating = false;
+        task->deleteLater();
+        return reply({}, tr("The configured instance template is unavailable."));
+    }
+    if (task->shouldCopyTemplateDir()) {
+        task->validateTemplate = [this, templateId](const QString& staging) {
+            const auto source = QFileInfo(APPLICATION->settings()->get("TemplateDir").toString()).canonicalFilePath();
+            const auto destination = QFileInfo(staging).canonicalFilePath();
+            return templateId == templateRevision() && !destination.isEmpty() && !destination.startsWith(source + '/') &&
+                   !QFileInfo(staging).isSymLink() && safeTemplateTree(source, false) && safeTemplateTree(destination, true);
+        };
+    }
     task->setName(name);
     task->setIcon(icon);
     auto* list = APPLICATION->instances();

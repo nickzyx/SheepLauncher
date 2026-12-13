@@ -1,7 +1,45 @@
 use super::*;
-use crate::workspace::creation::{CURSEFORGE_NOTICE, Creation, FILTERS, SOURCES};
+use crate::workspace::creation::{CURSEFORGE_NOTICE, Creation, FILTERS, SOURCES, Template};
 
 impl Workspace {
+    pub(in crate::workspace) fn creation_template_control(
+        &self,
+        state: &Creation,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let id = "creation-use-template";
+        let label = "Use instance template";
+        let checked = matches!(state.template, Template::Ready(true));
+        let enabled = matches!(state.template, Template::Ready(_)) && !self.busy;
+        let mut checkbox = toggle(id, label, checked, enabled);
+        checkbox.element = checkbox
+            .element
+            .accessibility_id(id)
+            .role(Role::CheckBox)
+            .aria_label(super::super::preferences::translate(label))
+            .aria_toggled(if checked {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            });
+        if !enabled {
+            let reason = match state.template {
+                Template::Loading => "Checking the configured template…",
+                Template::Unavailable => "The configured template is unavailable.",
+                Template::Ready(_) => "Creating instance…",
+            };
+            return disabled_control(checkbox.visual().aria_description(reason));
+        }
+        checkbox.on_workspace_action(cx, |workspace, _, cx| {
+            if let Some(Dialog::Add { creation, .. }) = &mut workspace.dialog
+                && let Template::Ready(checked) = &mut creation.template
+            {
+                *checked = !*checked;
+                cx.notify();
+            }
+        })
+    }
+
     pub(in crate::workspace) fn creation_body(&self, cx: &Context<Self>) -> Div {
         let Some(Dialog::Add {
             name,
@@ -82,6 +120,7 @@ impl Workspace {
             .relative()
             .child(top)
             .child(self.creation_icon_control(state, cx))
+            .child(self.creation_template_control(state, cx))
             .when(state.editing_group, |form| {
                 form.child(field("New group", state.new_group.clone()))
             })
@@ -156,8 +195,16 @@ impl Workspace {
             .gap_1()
             .text_size(px(12.))
             .children(SOURCES.into_iter().map(|(id, label)| {
-                pick(id, label, state.source == id)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_source(id, cx)))
+                let button = pick(id, label, state.source == id)
+                    .accessibility_id(format!("creation-source/{id}"))
+                    .aria_selected(state.source == id)
+                    .when(state.source == id, |button| {
+                        button.aria_label(format!("{label}, {}", super::super::preferences::translate("selected")))
+                    });
+                if self.busy {
+                    return disabled_control(button);
+                }
+                workspace_button_action(button, cx, move |this, _, cx| this.set_source(id, cx))
             }))
     }
 
@@ -171,6 +218,10 @@ impl Workspace {
         if state.source == "curseforge" {
             return body.child(
                 div()
+                    .id("creation-curseforge-notice")
+                    .accessibility_id("creation-curseforge-notice")
+                    .role(Role::Status)
+                    .aria_label(CURSEFORGE_NOTICE)
                     .py_3()
                     .text_color(color("window.mutedText"))
                     .child(CURSEFORGE_NOTICE),

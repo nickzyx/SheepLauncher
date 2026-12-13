@@ -290,6 +290,8 @@ class Server final : public QObject {
             if (active.contains(params.value("instanceId").toString()))
                 return error(id, -32002, "Stop the instance before updating its modpack");
             return library.managedPack(method, params, reply);
+        } else if (method == "instances.template") {
+            result.insert("revision", library.templateRevision());
         } else if (method == "instances.create" || method == "instances.import") {
             return library.create(params, method == "instances.import", reply);
         } else if (method == "groups.create" || method == "groups.rename" || method == "groups.remove" || method == "groups.icon") {

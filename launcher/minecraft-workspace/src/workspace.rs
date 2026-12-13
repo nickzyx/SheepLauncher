@@ -1163,6 +1163,7 @@ impl Workspace {
             cx,
         );
         self.load_instance_versions(false, cx);
+        self.load_creation_template(cx);
     }
 
     fn load_instance_versions(&mut self, refresh: bool, cx: &mut Context<Self>) {

@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <cstdint>
+#include <functional>
 #include "settings/SettingsObject.h"
 #include "tasks/Task.h"
 
@@ -27,6 +28,7 @@ class InstanceTask : public Task {
 
     void setIcon(const QString& icon) { m_instIcon = icon; }
     void setCopyTemplateDir(const bool copyTemplateDir) { m_copyTemplateDir = copyTemplateDir; };
+    std::function<bool(const QString&)> validateTemplate;
     void setGroup(const QString& group) { m_instGroup = group; }
     QString group() const { return m_instGroup; }
 

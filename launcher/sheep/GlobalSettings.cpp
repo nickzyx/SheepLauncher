@@ -130,6 +130,8 @@ QString updateGlobalSettings(const QJsonObject& changes, bool busy)
     if ((changes.contains("MaxMemAlloc") || changes.contains("MinMemAlloc")) &&
         effective("MinMemAlloc").toInt() > effective("MaxMemAlloc").toInt())
         return QStringLiteral("Minimum memory cannot exceed maximum memory.");
+    if (busy && changes.contains("TemplateDir"))
+        return QStringLiteral("Finish instance operations before changing the template directory.");
     const bool updateRoots = changes.contains("InstanceDir") || changes.contains("AdditionalInstanceDirs");
     if (updateRoots) {
         if (busy)

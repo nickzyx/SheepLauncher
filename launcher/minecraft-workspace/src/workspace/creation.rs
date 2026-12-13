@@ -70,7 +70,17 @@ pub(super) struct CreationIconPicker {
     pub scroll: ScrollHandle,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) enum Template {
+    #[default]
+    Loading,
+    Unavailable,
+    Ready(bool),
+}
+
 pub(super) struct Creation {
+    pub template: Template,
+    template_id: String,
     pub source: &'static str,
     pub icon: Option<String>,
     pub icon_picker: Option<CreationIconPicker>,
@@ -103,6 +113,8 @@ impl Creation {
     pub fn new(cx: &mut Context<Workspace>) -> Self {
         Self {
             source: "custom",
+            template: Template::Loading,
+            template_id: String::new(),
             icon: None,
             icon_picker: None,
             loaders: Vec::new(),
@@ -150,7 +162,11 @@ impl Creation {
     }
 
     pub fn ready(&self, version: Option<&str>, cx: &Context<Workspace>) -> bool {
-        if self.fetching || self.source == "curseforge" || self.icon_picker.is_some() {
+        if matches!(self.template, Template::Loading)
+            || self.fetching
+            || self.source == "curseforge"
+            || self.icon_picker.is_some()
+        {
             return false;
         }
         let selected = self.choice().is_some();
@@ -287,6 +303,41 @@ impl Workspace {
         true
     }
 
+    pub(super) fn load_creation_template(&self, cx: &mut Context<Self>) {
+        let (Some(backend), Some(Dialog::Add { name, .. })) =
+            (self.sheep_backend().cloned(), &self.dialog)
+        else {
+            return;
+        };
+        let name = name.clone();
+        cx.spawn(async move |workspace, cx| {
+            let result = backend.request("instances.template", json!({})).await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                let Some(Dialog::Add {
+                    name: active_name,
+                    creation,
+                    ..
+                }) = &mut workspace.dialog
+                else {
+                    return;
+                };
+                if *active_name != name {
+                    return;
+                }
+                creation.template_id = result.ok()
+                    .and_then(|value| value["revision"].as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                creation.template = if !creation.template_id.is_empty() {
+                    Template::Ready(true)
+                } else {
+                    Template::Unavailable
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn submit_creation(&mut self, cx: &mut Context<Self>) {
         let Some(Dialog::Add {
             name,
@@ -314,7 +365,9 @@ impl Workspace {
                 return;
             }
         };
-        let mut params = json!({"name":name,"group":group.unwrap_or_default()});
+        let use_template = matches!(creation.template, Template::Ready(true));
+        let mut params =
+            json!({"name":name,"group":group.unwrap_or_default(),"useTemplate":use_template,"templateId":creation.template_id});
         if let Some(icon) = &creation.icon {
             params["icon"] = json!(icon);
         }

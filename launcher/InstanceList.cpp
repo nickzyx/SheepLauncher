@@ -1050,6 +1050,8 @@ class InstanceStaging : public Task {
     void childSucceeded()
     {
         if (m_child->shouldCopyTemplateDir()) {
+            if (m_child->validateTemplate && !m_child->validateTemplate(m_stagingPath))
+                return childFailed(tr("The configured instance template is unavailable or unsafe to copy."));
             QString templateDir = APPLICATION->settings()->get("TemplateDir").toString();
             if (!templateDir.isEmpty() && QDir(templateDir).exists()) {
                 qDebug() << "trying to copy instance template directory";
