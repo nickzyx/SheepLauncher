@@ -340,17 +340,10 @@ pub(crate) fn library_icon_source(
     launcher: Option<&crate::client::WorkspaceStore>,
     key: &str,
 ) -> ImageSource {
-    if let Some(launcher) = launcher
-        && !key.is_empty()
-        && !key.contains(['/', '\\', '\0'])
+    if let Some(path) = launcher.and_then(|store| store.custom_icons.get(key))
+        && path.symlink_metadata().is_ok_and(|info| info.is_file())
     {
-        let directory = launcher.icon_directory();
-        for extension in ["png", "jpg", "jpeg", "gif"] {
-            let path = directory.join(format!("{key}.{extension}"));
-            if path.is_file() {
-                return path.into();
-            }
-        }
+        return path.as_path().into();
     }
     instance_icon_source(key)
 }

@@ -32,7 +32,9 @@ pub(super) struct Connection {
     agent: Option<tempfile::TempDir>,
     next_launch: u64,
     discovery: u64,
-    demo_started: bool,
+    library_loaded: bool,
+    pub(super) can_undo_trash: bool,
+    pub(super) selection_dirty: bool,
     pub(super) demo_selected: bool,
     select_instance: Option<String>,
     prompts: VecDeque<Prompt>,
@@ -291,16 +293,27 @@ impl Workspace {
                 workspace.notice = None;
                 match result {
                     Ok(result) => {
+                        workspace.close_dialog(cx);
                         if let (Some(original_id), Some(new_id)) = (renamed, result["id"].as_str())
                             && original_id != new_id
                         {
+                            if workspace.settings.selected_instance.as_ref() == Some(&original_id) {
+                                workspace.remember_instance(Some(new_id), cx);
+                            }
                             for selected in workspace.selected_instances.values_mut() {
                                 if *selected == original_id {
                                     *selected = new_id.to_owned();
                                 }
                             }
                         }
-                        workspace.close_dialog(cx);
+                        if method == "instances.undoTrash" {
+                            workspace.sheep.can_undo_trash = false;
+                            workspace.notice = Some(if result["restored"] == true {
+                                "Instance restored from Trash.".into()
+                            } else {
+                                "Some items couldn’t be restored. Check the Trash for the instance or its shortcuts.".into()
+                            });
+                        }
                         if created {
                             workspace.sheep.select_instance =
                                 result["id"].as_str().map(str::to_owned);
@@ -338,17 +351,23 @@ impl Workspace {
         &mut self,
         Library {
             instances: mut records,
+            can_undo_trash,
             groups,
             mods_directory,
             skins_directory,
+            custom_icons,
             show_mod_issues,
         }: Library,
         cx: &mut Context<Self>,
     ) {
+        if let Some(launcher) = &mut self.launcher {
+            launcher.set_custom_icons(&custom_icons);
+        }
         let defaults = self
             .workspace_store()
             .and_then(|launcher| launcher.read_preferences().ok())
             .unwrap_or_default();
+        self.sheep.can_undo_trash = can_undo_trash;
         self.sheep.mods_directory = mods_directory;
         self.sheep.skins_directory = skins_directory.filter(|path| {
             !self.sheep_backend().is_some_and(|backend| {
@@ -460,7 +479,24 @@ impl Workspace {
             }
         }
         let selected = state.select_instance.take();
-        let start_demo = !std::mem::replace(&mut state.demo_started, true);
+        let first_load = !std::mem::replace(&mut state.library_loaded, true);
+        if self
+            .settings
+            .selected_instance
+            .as_ref()
+            .is_some_and(|id| !ids.contains(id))
+        {
+            self.remember_instance(None, cx);
+        } else if self.sheep.selection_dirty {
+            self.save_selection(cx);
+        }
+        if first_load
+            && selected.is_none()
+            && let Some(id) = &self.settings.selected_instance
+            && let super::Tab::Library(pane) = self.tabs.selected()
+        {
+            self.selected_instances.insert(*pane, id.clone());
+        }
         if let Some(id) = selected
             && let super::Tab::Library(pane) = self.tabs.selected()
         {
@@ -517,7 +553,7 @@ impl Workspace {
                 });
             });
         }
-        if start_demo {
+        if first_load {
             self.open_smoke_test_panes(cx);
         }
     }

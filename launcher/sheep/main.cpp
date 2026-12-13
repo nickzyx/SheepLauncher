@@ -21,6 +21,7 @@
 #include "Application.h"
 #include "Accounts.h"
 #include "GlobalSettings.h"
+#include "InstanceIcons.h"
 #include "InstanceList.h"
 #include "InstanceVersions.h"
 #include "LaunchSession.h"
@@ -205,10 +206,25 @@ class Server final : public QObject {
         } else if (method == "instances.list") {
             result.insert("instances", library.instances());
             result.insert("groups", library.groups());
+            result.insert("canUndoTrash", APPLICATION->instances()->trashedSomething());
             const auto settings = APPLICATION->settings();
             result.insert("modsDirectory", QDir(settings->get("CentralModsDir").toString()).absolutePath());
             result.insert("skinsDirectory", QDir(settings->get("SkinsDir").toString()).absolutePath());
             result.insert("showModIssues", settings->get("ShowModIncompat").toBool() && !settings->get("ModMetadataDisabled").toBool());
+            result.insert("customIcons", Sheep::customInstanceIcons());
+        } else if (method == "instances.icons.list" || method == "instances.icons.import" || method == "instances.icons.remove") {
+            QString failure;
+            const auto icons = Sheep::instanceIcons(method, params, failure);
+            return reply(icons, failure);
+        } else if (method == "instances.undoTrash") {
+            auto* instances = APPLICATION->instances();
+            if (!instances->trashedSomething())
+                return error(id, -32002, "No instance is available to restore.");
+            if (library.staging())
+                return error(id, -32002, "Wait for the current instance operation to finish.");
+            const bool restored = instances->undoTrashInstance();
+            instances->loadList();
+            result.insert("restored", restored);
         } else if (method == "instances.details") {
             QString failure;
             const auto details = library.details(params.value("instanceId").toString(), failure);

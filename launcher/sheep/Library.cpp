@@ -20,6 +20,7 @@
 #include "InstanceCopyTask.h"
 #include "InstanceContent.h"
 #include "InstanceDownloads.h"
+#include "InstanceIcons.h"
 #include "InstanceSettings.h"
 #include "InstanceVersions.h"
 #include "PackCatalog.h"
@@ -704,8 +705,8 @@ QString Library::edit(const QString& id, const QJsonObject& params, const QStrin
 
     if (method == "instances.icon") {
         const auto key = params.value("icon").toString();
-        if (!isBuiltInIcon(key)) {
-            return tr("Choose a built-in instance icon.");
+        if (!isBuiltInIcon(key) && !isCustomInstanceIcon(key)) {
+            return tr("Choose a built-in or installed custom instance icon.");
         }
         instance->setIconKey(key);
         return {};

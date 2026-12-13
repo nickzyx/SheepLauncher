@@ -3,6 +3,7 @@ mod add;
 mod backdrop;
 mod copy;
 mod groups;
+mod instance_icons;
 mod instance_sidebar;
 mod launch_account;
 mod shortcut;
@@ -250,6 +251,7 @@ impl Render for Workspace {
                 }
                 match event.keystroke.key.as_str() {
                     "escape" => this.close_dialog(cx),
+                    "enter" if matches!(this.dialog, Some(Dialog::StopGame { .. })) => {}
                     "enter" if this.pack_search_enter(window, cx) => {}
                     "enter" => this.submit_dialog(cx),
                     _ => return,
@@ -950,6 +952,17 @@ impl Workspace {
                     .gap_2()
                     .py_1()
                     .child(section_title("Installed instances"))
+                    .when_some(
+                        cx.filter(|_| self.sheep.can_undo_trash && self.tabs.selected() == &Tab::Library(pane)),
+                        |row, cx| {
+                            let undo = control("undo-instance-trash", "Undo Move to Trash", ready);
+                            row.child(undo.on_workspace_action(cx, |this, _, cx| {
+                                if this.sheep.can_undo_trash && this.dialog.is_none() && this.palette.is_none() {
+                                    this.mutate_sheep("instances.undoTrash", serde_json::json!({}), false, cx);
+                                }
+                            }))
+                        },
+                    )
                     .child(
                         div()
                             .ml_auto()
@@ -993,8 +1006,15 @@ impl Workspace {
             .when_some(self.notice.as_ref(), |list, notice| {
                 list.child(
                     div()
+                        .id("library-status")
                         .text_sm()
                         .text_color(color("window.warning"))
+                        .when(cx.is_some() && self.tabs.selected() == &Tab::Library(pane), |status| {
+                            status
+                                .accessibility_id("library-status")
+                                .role(Role::Status)
+                                .aria_label(notice.clone())
+                        })
                         .child(notice.clone()),
                 )
             })
@@ -1424,6 +1444,9 @@ impl Workspace {
                 let gradient_start = [0x23364a, 0x263348, 0x24453f, 0x34334e, 0x4a3149][index % 5];
                 let tile = div()
                     .id(format!("general-icon/{icon_key}"))
+                    .when(matches!(self.dialog, Some(Dialog::Icon(_))), |tile| {
+                        tile.accessibility_id(format!("instance-icon-built-in/{icon_key}"))
+                    })
                     .role(Role::Button)
                     .aria_label(if selected {
                         format!("{label}, selected")
@@ -1503,22 +1526,25 @@ impl Workspace {
     pub(super) fn dialog(&self, dialog: &Dialog, cx: &Context<Self>) -> AnyElement {
         let ready = !self.busy;
         let shortcut_dialog = matches!(dialog, Dialog::Shortcut(_));
-        let deletion_dialog = matches!(dialog, Dialog::Remove { .. });
+        let destructive_dialog = matches!(dialog, Dialog::Remove { .. } | Dialog::StopGame { .. });
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
-        let use_accessible_actions = shortcut_dialog || deletion_dialog || account_dialog;
+        let icon_dialog = matches!(dialog, Dialog::Icon(_));
+        let use_accessible_actions =
+            shortcut_dialog || destructive_dialog || account_dialog || icon_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { creation, version, .. } => (
                 "New Instance", self.creation_body(cx).into_any_element(),
                 Some(("Create Instance", ready && creation.ready(version.as_deref(),cx), false)),
             ),
-            Dialog::Icon { instance, scroll, tab_scroll } => (
+            Dialog::Icon(picker) => (
                 "Change Icon",
                 form()
                     .child(section_title("Instance icon"))
-                    .child(self.instance_icon_strip(instance, ready && !instance.locked && self.session_for(&instance.id).is_none(), scroll, cx))
+                    .child(self.instance_icon_strip(&picker.instance, ready && !picker.instance.locked && self.session_for(&picker.instance.id).is_none(), &picker.scroll, cx))
+                    .child(self.custom_instance_icons(picker, cx))
                     .child(section_title("Tab icon"))
-                    .child(self.tab_icon_strip(instance, ready, tab_scroll, cx))
+                    .child(self.tab_icon_strip(&picker.instance, ready, &picker.tab_scroll, cx))
                     .into_any_element(),
                 None,
             ),
@@ -1588,6 +1614,13 @@ impl Workspace {
                     .into_any_element(),
                 Some(("Rename", ready, false)),
             ),
+            Dialog::StopGame { name, .. } => (
+                "Force Stop Minecraft?",
+                form()
+                    .child(format!("Force stopping “{name}” can corrupt world data and lose unsaved progress. Only do this if Minecraft is unresponsive."))
+                    .into_any_element(),
+                Some(("Force Stop", ready, true)),
+            ),
             Dialog::Remove { name, .. } => (
                 "Remove Instance",
                 form()
@@ -1653,7 +1686,7 @@ impl Workspace {
             ),
         };
 
-        let (body_error, footer_error) = if shortcut_dialog || account_dialog {
+        let (body_error, footer_error) = if shortcut_dialog || account_dialog || icon_dialog {
             (
                 None,
                 self.dialog_error.as_deref().or_else(|| match dialog {
@@ -1666,16 +1699,22 @@ impl Workspace {
         };
         let (close_id, submit_id) = match dialog {
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
+            Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
+            Dialog::StopGame { .. } => ("stop-game-cancel", "stop-game-confirm"),
             Dialog::Remove { .. } => ("delete-instance-cancel", "delete-instance-confirm"),
             _ => ("close-dialog", "confirm-dialog"),
         };
         let accessible_dialog = match dialog {
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
+            Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
             Dialog::LaunchAccount(account) => Some((
                 "launch-account-dialog",
                 format!("{title}: {}", account.instance_name),
             )),
+            Dialog::StopGame { name, .. } => {
+                Some(("stop-game-dialog", format!("Force Stop Minecraft? {name}. Unsaved progress and world data may be lost.")))
+            }
             Dialog::Remove { name, .. } => {
                 Some(("delete-instance-dialog", format!("Remove Instance: {name}")))
             }
@@ -1724,6 +1763,7 @@ impl Workspace {
                     .when_some(
                         match dialog {
                             Dialog::LaunchAccount(account) => Some(&account.focus),
+                            Dialog::Icon(picker) => Some(&picker.focus),
                             _ => None,
                         },
                         |card, focus| card.track_focus(focus),
@@ -1765,7 +1805,9 @@ impl Workspace {
                     )
                     .child(body)
                     .when_some(footer_error, |card, error| {
-                        let id = if account_dialog {
+                        let id = if icon_dialog {
+                            "instance-icon-error"
+                        } else if account_dialog {
                             "launch-account-error"
                         } else {
                             "shortcut-error"

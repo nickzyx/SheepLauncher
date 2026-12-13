@@ -68,8 +68,34 @@ impl Workspace {
             self.sidebar_scroll.set_offset(Point::default());
         }
         self.selected_instances.insert(pane, id.to_owned());
+        self.remember_instance(Some(id), cx);
         cx.notify();
         true
+    }
+
+    pub(in crate::workspace) fn remember_instance(
+        &mut self,
+        id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.selected_instance.as_deref() != id {
+            self.settings.selected_instance = id.map(str::to_owned);
+            self.sheep.selection_dirty = true;
+        }
+        if self.sheep.selection_dirty {
+            self.save_selection(cx);
+        }
+    }
+
+    pub(in crate::workspace) fn save_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(store) = self.workspace_store() {
+            match store.save_selected_instance(self.settings.selected_instance.as_deref()) {
+                Ok(()) => self.sheep.selection_dirty = false,
+                Err(error) => {
+                    self.report_error(format!("Couldn’t save instance selection: {error}"), cx)
+                }
+            }
+        }
     }
 
     fn toggle_instance_sidebar(&mut self, cx: &mut Context<Self>) {

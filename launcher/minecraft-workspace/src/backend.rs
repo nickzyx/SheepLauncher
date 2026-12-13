@@ -516,7 +516,15 @@ impl Release {
 }
 
 #[derive(Deserialize)]
+pub struct CustomIcon {
+    pub key: String,
+    pub path: PathBuf,
+}
+
+#[derive(Deserialize)]
 pub struct Library {
+    #[serde(default, rename = "canUndoTrash")]
+    pub can_undo_trash: bool,
     pub instances: Vec<InstanceRecord>,
     #[serde(default)]
     pub groups: Vec<String>,
@@ -524,6 +532,8 @@ pub struct Library {
     pub mods_directory: Option<PathBuf>,
     #[serde(rename = "skinsDirectory")]
     pub skins_directory: Option<PathBuf>,
+    #[serde(default, rename = "customIcons")]
+    pub custom_icons: Vec<CustomIcon>,
     #[serde(default, rename = "showModIssues")]
     pub show_mod_issues: bool,
 }

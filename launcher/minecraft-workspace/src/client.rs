@@ -43,6 +43,7 @@ pub struct Instance {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct LauncherSettings {
+    pub selected_instance: Option<String>,
     pub collapsed_groups: std::collections::BTreeSet<String>,
     pub instance_sidebar_hidden: bool,
     pub tab_icons: std::collections::BTreeMap<String, String>,
@@ -53,6 +54,7 @@ pub struct LauncherSettings {
 pub struct WorkspaceStore {
     pub(crate) root: PathBuf,
     pub(crate) data: PathBuf,
+    pub(crate) custom_icons: std::collections::HashMap<String, PathBuf>,
 }
 
 impl WorkspaceStore {
@@ -76,16 +78,19 @@ impl WorkspaceStore {
         if !existing_directory(&data)? {
             fs::create_dir_all(&data)?;
         }
-        Ok(Self { root, data })
+        Ok(Self {
+            root,
+            data,
+            custom_icons: Default::default(),
+        })
     }
 
-    pub(crate) fn icon_directory(&self) -> PathBuf {
-        self.read_preferences()
-            .ok()
-            .and_then(|settings| setting(&settings, "IconsDir"))
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| self.data.join("icons"))
+    pub(crate) fn set_custom_icons(&mut self, icons: &[crate::backend::CustomIcon]) {
+        self.custom_icons = icons
+            .iter()
+            .filter(|icon| icon.path.is_absolute())
+            .map(|icon| (icon.key.clone(), icon.path.clone()))
+            .collect();
     }
 
     pub fn settings(&self) -> io::Result<LauncherSettings> {
@@ -100,6 +105,10 @@ impl WorkspaceStore {
     pub fn save_keybindings(&self, keybindings: &TabKeybindings) -> io::Result<()> {
         keybindings.validate().map_err(io::Error::other)?;
         self.save_setting("keybindings", keybindings)
+    }
+
+    pub fn save_selected_instance(&self, id: Option<&str>) -> io::Result<()> {
+        self.save_setting("selected_instance", id)
     }
 
     pub fn save_sidebar_hidden(&self, hidden: bool) -> io::Result<()> {

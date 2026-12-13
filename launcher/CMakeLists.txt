@@ -1352,6 +1352,7 @@ if(SHEEP_BACKEND)
         sheep/InstanceContent.cpp sheep/InstanceContent.h
         sheep/SkinLibrary.cpp sheep/SkinLibrary.h
         sheep/InstanceDownloads.cpp sheep/InstanceDownloads.h
+        sheep/InstanceIcons.cpp sheep/InstanceIcons.h
         sheep/InstanceSettings.cpp sheep/InstanceSettings.h
         sheep/InstanceVersions.cpp sheep/InstanceVersions.h
         sheep/LaunchSession.cpp sheep/LaunchSession.h

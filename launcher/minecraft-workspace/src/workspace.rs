@@ -4,6 +4,7 @@ mod creation;
 mod editor;
 mod input;
 mod instance_actions;
+mod instance_icons;
 mod launch_account;
 mod palette;
 mod panes;
@@ -127,11 +128,7 @@ enum Dialog {
         version: Option<String>,
         loading: bool,
     },
-    Icon {
-        instance: Instance,
-        scroll: ScrollHandle,
-        tab_scroll: ScrollHandle,
-    },
+    Icon(Box<instance_icons::IconDialog>),
     Edit {
         instance: Instance,
         minimum: Entity<TextInput>,
@@ -146,6 +143,10 @@ enum Dialog {
     Copy(Box<copy::CopyDialog>),
     Shortcut(Box<shortcut::ShortcutDialog>),
     LaunchAccount(Box<launch_account::LaunchAccountDialog>),
+    StopGame {
+        launch_id: String,
+        name: String,
+    },
     Remove {
         id: String,
         name: String,
@@ -189,6 +190,9 @@ impl Dialog {
 
     fn input_focus(&self, cx: &Context<Workspace>) -> Option<FocusHandle> {
         if let Self::LaunchAccount(dialog) = self {
+            return Some(dialog.focus.clone());
+        }
+        if let Self::Icon(dialog) = self {
             return Some(dialog.focus.clone());
         }
         self.input().map(|input| input.read(cx).focus_handle())
@@ -522,6 +526,11 @@ impl Workspace {
         });
         if exited.is_empty() {
             return;
+        }
+        if let Some(Dialog::StopGame { launch_id, .. }) = &self.dialog
+            && !self.sessions.iter().any(|s| &s.backend_id == launch_id)
+        {
+            self.close_dialog(cx);
         }
         self.discover_sheep(cx);
         let previous = self.tabs.selected().clone();
@@ -1396,6 +1405,14 @@ impl Workspace {
                     cx,
                 );
             }
+            Some(Dialog::StopGame { launch_id, .. }) => {
+                if self.sessions.iter().any(|session| {
+                    session.backend_id == *launch_id && session.game.is_some()
+                }) {
+                    self.cancel_sheep_launch(launch_id);
+                }
+                self.close_dialog(cx);
+            }
             Some(Dialog::Remove { id, .. }) => {
                 if self.session_for(id).is_some() {
                     self.report_error(
@@ -1411,7 +1428,7 @@ impl Workspace {
                     cx,
                 );
             }
-            Some(Dialog::Icon { .. }) => self.close_dialog(cx),
+            Some(Dialog::Icon(_)) => self.close_dialog(cx),
             None => {}
         }
     }

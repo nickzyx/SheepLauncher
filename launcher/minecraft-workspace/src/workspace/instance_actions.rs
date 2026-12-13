@@ -95,7 +95,17 @@ impl Workspace {
             Launch => self.launch(id, window.viewport_size(), cx),
             Stop => {
                 if let Some(session) = self.session_for(id) {
-                    self.cancel_sheep_launch(&session.backend_id);
+                    if session.game.is_some() {
+                        self.show_dialog(
+                            super::Dialog::StopGame {
+                                launch_id: session.backend_id.clone(),
+                                name: session.name.clone(),
+                            },
+                            cx,
+                        );
+                    } else {
+                        self.cancel_sheep_launch(&session.backend_id);
+                    }
                 }
             }
             Edit => self.open_instance_editor(id, window, cx),
@@ -106,14 +116,7 @@ impl Workspace {
             Screenshots => self.open_instance_folder(id, Some("screenshots"), cx),
             Logs if self.session_for(id).is_some() => self.open_instance_console(id, cx),
             Logs => self.open_editor(id, Some(Page::Logs), cx),
-            ChangeIcon => self.show_dialog(
-                super::Dialog::Icon {
-                    instance: instance.clone(),
-                    scroll: gpui::ScrollHandle::new(),
-                    tab_scroll: gpui::ScrollHandle::new(),
-                },
-                cx,
-            ),
+            ChangeIcon => self.open_instance_icons(instance.clone(), cx),
             ChangeGroup => self.open_group_picker(id, cx),
             MinecraftFolder => self.open_instance_folder(id, Some(""), cx),
             ModsFolder => self.open_instance_folder(id, Some("mods"), cx),
