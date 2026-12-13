@@ -2,6 +2,7 @@
 #pragma once
 
 #include <memory>
+#include <QHash>
 
 #include "RuntimeCatalog.h"
 
@@ -34,6 +35,11 @@ class Library : public QObject {
     QString editGroup(const QJsonObject& params, const QString& method);
 
    private:
+    struct VersionDownload;
+    void startVersionDownload(MinecraftInstance* instance, Reply reply);
+    void nextVersionDownloadStep(const QString& id);
+    void finishVersionDownload(const QString& id, const QString& error = {});
+    QHash<QString, std::shared_ptr<VersionDownload>> versionDownloads;
     void createPack(const QJsonObject& params, const QString& name, const QString& group, const QString& icon, Reply reply);
     void stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon = "default");
     bool creating = false;

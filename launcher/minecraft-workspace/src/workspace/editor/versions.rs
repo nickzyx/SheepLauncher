@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, ops::Range, path::PathBuf};
+use std::{collections::BTreeMap, ops::Range, path::PathBuf, time::Duration};
 
 use gpui::{
     AccessibleAction, Context, Div, Entity, FontWeight, KeyDownEvent, PathPromptOptions,
@@ -147,6 +147,13 @@ enum ReloadState {
     Failed(String),
 }
 
+enum DownloadState {
+    Running { message: String, cancelling: bool },
+    Complete,
+    Cancelled,
+    Failed(String),
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LoaderConflict {
@@ -289,6 +296,8 @@ pub(super) struct Versions {
     folder_opening: bool,
     folder_error: Option<String>,
     reload_state: Option<ReloadState>,
+    download: Option<DownloadState>,
+    download_poll: Option<gpui::Task<()>>,
 }
 
 impl Versions {
@@ -353,6 +362,8 @@ impl Versions {
             folder_opening: false,
             folder_error: None,
             reload_state: None,
+            download: None,
+            download_poll: None,
         }
     }
 
@@ -375,6 +386,127 @@ impl Versions {
 }
 
 impl Editor {
+    pub(super) fn downloading_version_files(&self) -> bool {
+        matches!(self.versions.download, Some(DownloadState::Running { .. }))
+    }
+
+    fn download_version_files(&mut self, cx: &mut Context<Self>) {
+        if !self.editable() || self.versions.busy {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        self.versions.busy = true;
+        self.versions.reload_state = None;
+        self.versions.notice = None;
+        self.versions.download = Some(DownloadState::Running {
+            message: "Preparing Minecraft files…".into(),
+            cancelling: false,
+        });
+        let params = json!({ "instanceId": self.instance.id });
+        let poll_backend = backend.clone();
+        let poll_params = params.clone();
+        self.versions.download_poll = Some(cx.spawn(async move |editor, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let Ok(status) = poll_backend
+                    .request("instances.versions.downloadStatus", poll_params.clone())
+                    .await
+                else {
+                    return;
+                };
+                let still_running = editor
+                    .update(cx, |editor, cx| {
+                        let Some(DownloadState::Running {
+                            message,
+                            cancelling,
+                        }) = &mut editor.versions.download
+                        else {
+                            return false;
+                        };
+                        if !*cancelling
+                            && let Some(current) = status["message"].as_str()
+                            && message != current
+                        {
+                            *message = current.to_owned();
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !still_running {
+                    return;
+                }
+            }
+        }));
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request("instances.versions.downloadAll", params)
+                .await;
+            let _ = editor.update(cx, |editor, cx| {
+                editor.versions.busy = false;
+                editor.versions.download_poll = None;
+                let complete =
+                    matches!(&result, Ok(reply) if reply["cancelled"].as_bool() == Some(false));
+                editor.load_versions(cx);
+                editor.versions.download = Some(match result {
+                    Ok(reply) if reply["cancelled"].as_bool() == Some(true) => {
+                        DownloadState::Cancelled
+                    }
+                    Ok(_) if complete => DownloadState::Complete,
+                    Ok(_) => DownloadState::Failed("The download status could not be read.".into()),
+                    Err(error) => DownloadState::Failed(error),
+                });
+                if complete {
+                    editor.rediscover(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn cancel_version_download(&mut self, cx: &mut Context<Self>) {
+        let Some(DownloadState::Running {
+            message,
+            cancelling,
+        }) = &mut self.versions.download
+        else {
+            return;
+        };
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if *cancelling {
+            return;
+        }
+        *cancelling = true;
+        *message = "Canceling download…".into();
+        let params = json!({ "instanceId": self.instance.id });
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            if let Err(error) = backend
+                .request("instances.versions.cancelDownload", params)
+                .await
+            {
+                let _ = editor.update(cx, |editor, cx| {
+                    if let Some(DownloadState::Running {
+                        message,
+                        cancelling,
+                    }) = &mut editor.versions.download
+                    {
+                        *message = error;
+                        *cancelling = false;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     fn open_version_folder(&mut self, folder: &'static str, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             return;
@@ -488,6 +620,7 @@ impl Editor {
             return;
         }
         let mut params = json!({ "instanceId": self.instance.id });
+        self.versions.download = None;
         let method = if reload {
             self.versions.reload_state = Some(ReloadState::Running);
             params["action"] = json!("reload");
@@ -752,6 +885,7 @@ impl Editor {
         params["instanceId"] = json!(self.instance.id);
         let uid = params["uid"].as_str().map(str::to_owned);
         self.versions.reload_state = None;
+        self.versions.download = None;
         self.versions.busy = true;
         self.versions.notice = None;
         cx.notify();
@@ -1068,6 +1202,13 @@ impl Editor {
                                 |editor, cx| editor.fetch_version_profile(true, cx),
                             ))
                             .child(self.version_action_button(
+                                "instance-version-download",
+                                "Download All",
+                                self.editable() && !self.versions.busy,
+                                cx,
+                                |editor, cx| editor.download_version_files(cx),
+                            ))
+                            .child(self.version_action_button(
                                 "instance-version-minecraft-folder",
                                 "Open Minecraft Folder",
                                 folders_enabled,
@@ -1094,6 +1235,50 @@ impl Editor {
                         .px_5()
                         .text_color(color("window.warning"))
                         .child(error.clone()),
+                )
+            })
+            .when_some(self.versions.download.as_ref(), |panel, state| {
+                let (role, message) = match state {
+                    DownloadState::Running { message, .. } => (Role::Status, message.as_str()),
+                    DownloadState::Complete => (Role::Status, "Minecraft files downloaded."),
+                    DownloadState::Cancelled => (Role::Status, "Download canceled."),
+                    DownloadState::Failed(message) => (Role::Alert, message.as_str()),
+                };
+                panel.child(
+                    div()
+                        .px_5()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("instance-version-download-status")
+                                .accessibility_id("instance-version-download-status")
+                                .role(role)
+                                .aria_label(message.to_owned())
+                                .text_color(color(if role == Role::Alert {
+                                    "window.danger"
+                                } else {
+                                    "window.mutedText"
+                                }))
+                                .child(message.to_owned()),
+                        )
+                        .when(matches!(state, DownloadState::Running { .. }), |status| {
+                            status.child(self.version_action_button(
+                                "instance-version-download-cancel",
+                                "Cancel Download",
+                                matches!(
+                                    state,
+                                    DownloadState::Running {
+                                        cancelling: false,
+                                        ..
+                                    }
+                                ),
+                                cx,
+                                |editor, cx| editor.cancel_version_download(cx),
+                            ))
+                        }),
                 )
             })
             .when_some(self.versions.reload_state.as_ref(), |panel, state| {

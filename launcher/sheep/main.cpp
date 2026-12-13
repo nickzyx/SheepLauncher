@@ -253,9 +253,14 @@ class Server final : public QObject {
                    method == "instances.downloads" || method == "instances.downloads.update" ||
                    method == "instances.versions" || method == "instances.versions.update" ||
                    method == "instances.versions.catalog" || method == "instances.versions.openFolder" ||
+                   method == "instances.versions.downloadAll" || method == "instances.versions.downloadStatus" ||
+                   method == "instances.versions.cancelDownload" ||
                    method == "java.test") {
-            if (method.endsWith(".update") && active.contains(params.value("instanceId").toString()))
+            if ((method.endsWith(".update") || method == "instances.versions.downloadAll") &&
+                active.contains(params.value("instanceId").toString()))
                 return error(id, -32002, "Stop the instance before editing it");
+            if (method == "instances.versions.downloadAll" && !accounts.loadError().isEmpty())
+                return error(id, -32005, accounts.loadError());
             return library.editor(method, params, reply);
         } else if (method == "versions.list") {
             if (params.contains("refresh") && !params.value("refresh").isBool())

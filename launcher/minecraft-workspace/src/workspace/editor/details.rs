@@ -141,6 +141,9 @@ impl Editor {
     }
 
     pub(super) fn try_close(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.downloading_version_files() {
+            return false;
+        }
         if !self.has_drafts(cx)
             && !self.details.saving
             && !self.settings.saving

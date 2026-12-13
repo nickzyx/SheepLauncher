@@ -565,6 +565,12 @@ QString InstanceList::rootDirOf(const InstanceId& id) const
     return m_instanceRootDirMap.value(id, primaryDir());
 }
 
+void InstanceList::releaseAfterDownload(const QString& id)
+{
+    if (m_downloading.remove(id) && !m_instanceSet.contains(id))
+        emit instancesChanged();
+}
+
 InstanceList::InstListError InstanceList::loadList()
 {
     auto existingIds = getIdMapping(m_instances);
@@ -589,6 +595,8 @@ InstanceList::InstListError InstanceList::loadList()
     }
 
     // TODO: looks like a general algorithm with a few specifics inserted. Do something about it.
+    for (const auto& id : std::as_const(m_downloading))
+        existingIds.remove(id);
     if (!existingIds.isEmpty()) {
         // get the list of removed instances and sort it by their original index, from last to first
         auto deadList = existingIds.values();

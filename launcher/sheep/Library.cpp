@@ -63,9 +63,27 @@ class InstanceLock {
 
     bool acquired() const { return descriptor != -1; }
 
+    bool matches(const QString& path) const
+    {
+        struct stat locked{}, current{};
+        return !path.isEmpty() && ::fstat(descriptor, &locked) == 0 && ::lstat(QFile::encodeName(path).constData(), &current) == 0 &&
+               locked.st_dev == current.st_dev && locked.st_ino == current.st_ino;
+    }
+
    private:
     Q_DISABLE_COPY(InstanceLock)
     int descriptor;
+};
+
+struct Library::VersionDownload {
+    QPointer<MinecraftInstance> instance;
+    std::shared_ptr<InstanceLock> lock;
+    Reply reply;
+    Task::Ptr task;
+    QList<LaunchStep::Ptr> steps;
+    bool resolving = true;
+    bool cancelRequested = false;
+    qsizetype totalSteps = 0;
 };
 
 namespace {
@@ -592,10 +610,29 @@ QJsonObject Library::details(const QString& id, QString& error) const
 void Library::editor(const QString& method, const QJsonObject& params, Reply reply)
 {
     const auto id = params.value("instanceId").toString();
+    if (method == "instances.versions.downloadStatus" || method == "instances.versions.cancelDownload") {
+        const auto operation = versionDownloads.value(id);
+        if (!operation)
+            return reply({}, {});
+        if (method == "instances.versions.cancelDownload") {
+            operation->cancelRequested = true;
+            const auto task = operation->task;
+            if (!operation->resolving && task && task->isRunning() && task->canAbort())
+                task->abort();
+            return reply({}, {});
+        }
+        const auto message = operation->cancelRequested ? tr("Canceling download…")
+            : operation->resolving ? tr("Resolving components…")
+            : tr("Downloading Minecraft files (%1 of %2)…").arg(operation->totalSteps - operation->steps.size()).arg(operation->totalSteps);
+        return reply({{"message", message}}, {});
+    }
     auto* instance = APPLICATION->instances()->getInstanceById(id);
     const auto gamePath = instance && instance->id() == id ? ownedGamePath(*instance) : QString{};
     if (gamePath.isEmpty())
         return reply({}, tr("Unknown instance or unsafe game directory."));
+
+    if (method == "instances.versions.downloadAll")
+        return startVersionDownload(instance, std::move(reply));
 
     if (method == "instances.versions.openFolder") {
         const auto folder = params.value("folder").toString();
@@ -687,6 +724,86 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
         }
     }
     reply(result, error);
+}
+
+void Library::startVersionDownload(MinecraftInstance* instance, Reply reply)
+{
+    if (!APPLICATION->accounts()->anyAccountIsValid())
+        return reply({}, tr("Add a Microsoft account that owns Minecraft to download its files."));
+    QString error;
+    const auto id = instance->id();
+    if (versionDownloads.contains(id))
+        return reply({}, tr("Minecraft files are already downloading for this instance."));
+    auto lock = lockInstance(id, error);
+    if (!lock)
+        return reply({}, error);
+    auto operation = std::make_shared<VersionDownload>();
+    operation->instance = instance;
+    operation->lock = std::move(lock);
+    operation->reply = std::move(reply);
+    APPLICATION->instances()->retainForDownload(id);
+    versionDownloads.insert(id, operation);
+    ++pendingEdits;
+
+    instance->updateRuntimeContext();
+    auto* profile = instance->getPackProfile();
+    if (!profile->reload(Net::Mode::Online, &operation->task))
+        return finishVersionDownload(id, tr("Could not reload the instance’s component profile."));
+
+    if (operation->task && !operation->task->isFinished()) {
+        connect(operation->task.get(), &Task::finished, this, [this, id] {
+            nextVersionDownloadStep(id);
+        }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+        return;
+    }
+    nextVersionDownloadStep(id);
+}
+
+void Library::nextVersionDownloadStep(const QString& id)
+{
+    const auto operation = versionDownloads.value(id);
+    if (!operation)
+        return;
+    if (operation->cancelRequested &&
+        (!operation->task || operation->resolving || operation->task->getState() != Task::State::Failed))
+        return finishVersionDownload(id);
+    if (!operation->instance || !operation->lock->matches(ownedInstancePath(*operation->instance)))
+        return finishVersionDownload(id, tr("The instance was removed while downloading."));
+    if (operation->task && !operation->task->wasSuccessful()) {
+        const auto failure = operation->task->failReason();
+        return finishVersionDownload(id, failure.isEmpty() ? tr("Could not download the Minecraft files.") : failure);
+    }
+    if (operation->resolving) {
+        const auto profile = operation->instance->getPackProfile()->getProfile();
+        if (!profile || !profile->getMainJar() || profile->getProblemSeverity() == ProblemSeverity::Error)
+            return finishVersionDownload(id, tr("Could not resolve the components needed to download Minecraft."));
+        operation->steps = operation->instance->createUpdateTask();
+        operation->totalSteps = operation->steps.size();
+        operation->resolving = false;
+    }
+    if (operation->steps.isEmpty())
+        return finishVersionDownload(id);
+
+    operation->task = operation->steps.takeFirst();
+    connect(operation->task.get(), &Task::finished, this, [this, id] {
+        nextVersionDownloadStep(id);
+    }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+    operation->task->start();
+}
+
+void Library::finishVersionDownload(const QString& id, const QString& error)
+{
+    auto operation = versionDownloads.take(id);
+    if (!operation)
+        return;
+    --pendingEdits;
+    if (operation->instance && operation->lock->matches(ownedInstancePath(*operation->instance)))
+        operation->instance->saveNow();
+    operation->steps.clear();
+    operation->task.reset();
+    operation->lock.reset();
+    APPLICATION->instances()->releaseAfterDownload(id);
+    operation->reply({{"cancelled", operation->cancelRequested}}, error);
 }
 
 QString Library::edit(const QString& id, const QJsonObject& params, const QString& method)

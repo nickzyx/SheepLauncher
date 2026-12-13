@@ -103,6 +103,8 @@ class InstanceList : public QAbstractListModel {
     int count() const { return static_cast<int>(m_instances.size()); }
 
     InstListError loadList();
+    void retainForDownload(const QString& id) { m_downloading.insert(id); }
+    void releaseAfterDownload(const QString& id);
     void saveNow();
 
     /* O(n) */
@@ -201,6 +203,7 @@ class InstanceList : public QAbstractListModel {
     QSet<QString> m_collapsedGroups;
     QMap<InstanceId, GroupId> m_instanceGroupIndex;
     QSet<InstanceId> m_instanceSet;
+    QSet<QString> m_downloading;
     bool m_groupsLoaded = false;
     bool m_instancesProbed = false;
 
