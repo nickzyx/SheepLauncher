@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "InstanceContent.h"
 
+#include <QBuffer>
+#include <QImageReader>
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -36,6 +39,7 @@
 #include "minecraft/PackProfile.h"
 #include "minecraft/ServerList.h"
 #include "minecraft/World.h"
+#include "minecraft/launch/MinecraftTarget.h"
 #include "minecraft/mod/MetadataHandler.h"
 #include "minecraft/mod/ModFolderModel.h"
 #include "minecraft/mod/ResourceFolderModel.h"
@@ -43,6 +47,8 @@
 #include "modplatform/packwiz/Packwiz.h"
 #include "screenshots/Screenshot.h"
 #include "settings/SettingsObject.h"
+#include "tasks/ConcurrentTask.h"
+#include "ui/pages/instance/ServerPingTask.h"
 
 namespace Sheep {
 namespace {
@@ -54,6 +60,7 @@ constexpr auto disabledSuffix = ".disabled";
 constexpr qsizetype maxLogBytes = 512 * 1024;
 constexpr qsizetype maxNbtBytes = 16 * 1024 * 1024;
 constexpr int maxBatch = 64;
+constexpr qsizetype maxServerIconBytes = 24 * 1024;
 constexpr int maxDirectoryDepth = 64;
 constexpr qsizetype maxArchiveEntries = 100'000;
 constexpr qint64 maxExpandedWorldBytes = 16LL * 1024 * 1024 * 1024;
@@ -61,6 +68,20 @@ constexpr qint64 maxExpandedWorldBytes = 16LL * 1024 * 1024 * 1024;
 QString tr(const char* text)
 {
     return QCoreApplication::translate("InstanceContent", text);
+}
+
+QString serverIcon(const QByteArray& bytes)
+{
+    if (bytes.isEmpty() || bytes.size() > maxServerIconBytes)
+        return {};
+    QBuffer buffer;
+    buffer.setData(bytes);
+    if (!buffer.open(QIODevice::ReadOnly))
+        return {};
+    QImageReader image(&buffer, "png");
+    if (image.size() != QSize(64, 64) || image.read().isNull())
+        return {};
+    return QString::fromLatin1(bytes.toBase64());
 }
 
 class Descriptor {
@@ -1498,10 +1519,16 @@ QJsonObject servers(const Folder& game, const QJsonObject& params, QString& erro
         QJsonArray items;
         for (size_t i = 0; i < entries.size(); ++i) {
             const ServerList::Server server(entries.at(i).as<nbt::tag_compound>());
-            items.append(QJsonObject{{"id", serverId(entries, i)}, {"name", server.m_name},
-                                     {"address", server.m_address}, {"detail", server.m_address},
-                                     {"resourcePolicy", serverResourcePolicy(server.m_acceptsTextures)},
-                                     {"enabled", true}, {"kind", "server"}});
+            QJsonObject item{{"id", serverId(entries, i)}, {"name", server.m_name},
+                             {"address", server.m_address}, {"detail", server.m_address},
+                             {"resourcePolicy", serverResourcePolicy(server.m_acceptsTextures)},
+                             {"enabled", true}, {"kind", "server"}};
+            if (i < maxBatch) {
+                const auto image = serverIcon(server.m_icon);
+                if (!image.isEmpty())
+                    item.insert("serverIcon", image);
+            }
+            items.append(item);
         }
         return {{"directory", game.path}, {"items", items}};
     }
@@ -1573,6 +1600,76 @@ QJsonObject servers(const Folder& game, const QJsonObject& params, QString& erro
 }
 
 }  // namespace
+
+void pingInstanceServers(MinecraftInstance* instance,
+                         QObject* owner,
+                         std::function<void(QJsonObject, QString)> reply)
+{
+    const auto jobName = QStringLiteral("Sheep server status");
+    for (const auto* pending : owner->findChildren<ConcurrentTask*>(jobName, Qt::FindDirectChildrenOnly)) {
+        if (pending->property("instanceId").toString() == instance->id())
+            return reply({}, tr("Server status is already being checked."));
+    }
+
+    QString error;
+    const auto items = instanceContent(instance, {{"section", "servers"}}, error).value("items").toArray();
+    if (!error.isEmpty())
+        return reply({}, error);
+    if (items.isEmpty())
+        return reply({{"statuses", QJsonObject{}}}, {});
+
+    const auto concurrency = qBound(1, APPLICATION->settings()->get("NumberOfConcurrentTasks").toInt(), 8);
+    auto* batch = new ConcurrentTask(jobName, concurrency);
+    batch->setParent(owner);
+    batch->setProperty("instanceId", instance->id());
+    const auto statuses = std::make_shared<QJsonObject>();
+    for (qsizetype i = 0; i < qMin<qsizetype>(items.size(), maxBatch); ++i) {
+        const auto item = items.at(i).toObject();
+        const auto id = item.value("id").toString();
+        const auto address = item.value("address").toString();
+        const auto target = MinecraftTarget::parse(address, false);
+        if (target.address.isEmpty() || target.address.size() > 255 || target.port == 0 ||
+            std::any_of(target.address.cbegin(), target.address.cend(), [](QChar c) {
+                return c.isSpace() || c.category() == QChar::Other_Control;
+            })) {
+            statuses->insert(id, QJsonObject{{"online", false}});
+            continue;
+        }
+        auto* task = new ServerPingTask(target.address, target.port);
+        const auto collect = [statuses, id, task] {
+            QJsonObject status{{"online", task->wasSuccessful()}};
+            if (task->wasSuccessful()) {
+                status.insert("responseMilliseconds", task->responseMilliseconds);
+                const auto players = task->statusResponse.value("players").toObject();
+                const auto current = players.value("online").toInt(-1);
+                const auto maximum = players.value("max").toInt(-1);
+                if (current >= 0)
+                    status.insert("players", current);
+                if (maximum >= 0)
+                    status.insert("maximum", maximum);
+                constexpr auto prefix = "data:image/png;base64,";
+                const auto icon = task->statusResponse.value("favicon").toString();
+                if (icon.size() <= maxServerIconBytes * 2 && icon.startsWith(prefix)) {
+                    const auto data = QByteArray::fromBase64(icon.mid(qstrlen(prefix)).toLatin1(),
+                                                             QByteArray::AbortOnBase64DecodingErrors);
+                    const auto image = serverIcon(data);
+                    if (!image.isEmpty())
+                        status.insert("serverIcon", image);
+                }
+            }
+            statuses->insert(id, status);
+        };
+        QObject::connect(task, &Task::succeeded, batch, collect);
+        QObject::connect(task, &Task::failed, batch, collect);
+        batch->addTask(Task::Ptr(task));
+    }
+    QObject::connect(batch, &Task::finished, batch, [batch, statuses, reply = std::move(reply), limited = items.size() > maxBatch] {
+        batch->setObjectName({});
+        batch->deleteLater();
+        reply({{"statuses", *statuses}, {"limited", limited}}, {});
+    });
+    batch->start();
+}
 
 QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& params, QString& error)
 {

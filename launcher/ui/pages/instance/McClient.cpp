@@ -1,13 +1,14 @@
 #include "McClient.h"
 
+#include <QDataStream>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QObject>
 #include <QTcpSocket>
+#include <algorithm>
 #include <expected>
 #include <utility>
 
-#include "Json.h"
 #include "Result.h"
 
 namespace {
@@ -15,6 +16,7 @@ namespace {
 // From https://wiki.vg/Protocol#VarInt_and_VarLong
 constexpr auto g_varIntValueMask = 0x7F;
 constexpr auto g_varIntContinue = 0x80;
+constexpr auto maxStatusResponse = 64 * 1024;
 
 void writeVarInt(QByteArray& data, int value)
 {
@@ -43,12 +45,14 @@ Result<uint8_t> readByte(QByteArray& data)
 // From https://wiki.vg/Protocol#VarInt_and_VarLong
 Result<int> readVarInt(QByteArray& data)
 {
-    int value = 0;
+    uint32_t value = 0;
     int position = 0;
 
     while (position < 32) {
         TRY_INTO(const auto& currentByte, readByte(data))
-        value |= (currentByte & g_varIntValueMask) << position;
+        if (position == 28 && (currentByte & 0xf0) != 0)
+            return std::unexpected("VarInt is too big");
+        value |= uint32_t(currentByte & g_varIntValueMask) << position;
 
         if ((currentByte & g_varIntContinue) == 0) {
             break;
@@ -61,7 +65,7 @@ Result<int> readVarInt(QByteArray& data)
         return std::unexpected("VarInt is too big");
     }
 
-    return value;
+    return static_cast<int32_t>(value);
 }
 
 void writeUInt16(QByteArray& data, const uint16_t value)
@@ -73,8 +77,9 @@ void writeUInt16(QByteArray& data, const uint16_t value)
 
 void writeString(QByteArray& data, const QString& value)
 {
-    writeVarInt(data, static_cast<int32_t>(value.size()));
-    data.append(value.toUtf8());
+    const auto bytes = value.toUtf8();
+    writeVarInt(data, static_cast<int32_t>(bytes.size()));
+    data.append(bytes);
 }
 
 }  // namespace
@@ -85,6 +90,7 @@ McClient::McClient(QObject* parent, QString domain, QString ip, const uint16_t p
 
 void McClient::getStatusData()
 {
+    m_socket.setReadBufferSize(maxStatusResponse + 5);
     qDebug() << "Connecting to socket..";
 
     connect(&m_socket, &QTcpSocket::connected, this, [this]() {
@@ -94,7 +100,7 @@ void McClient::getStatusData()
         connect(&m_socket, &QTcpSocket::readyRead, this, &McClient::readRawResponse);
     });
 
-    connect(&m_socket, &QTcpSocket::errorOccurred, this, [this]() { emitFail("Socket disconnected: " + m_socket.errorString()); });
+    connect(&m_socket, &QTcpSocket::errorOccurred, this, [this]() { emitFail("Socket disconnected"); });
 
     m_socket.connectToHost(m_ip, m_port);
 }
@@ -119,24 +125,30 @@ void McClient::readRawResponse()
         return;
     }
 
+    if (m_resp.size() + m_socket.bytesAvailable() > maxStatusResponse + 5)
+        return emitFail("Status response exceeds the size limit");
     m_resp.append(m_socket.readAll());
-    if (m_responseReadState == ResponseReadState::Waiting && m_resp.size() >= 5) {
+    if (m_responseReadState == ResponseReadState::Waiting) {
+        const auto firstBytes = QByteArrayView(m_resp).first(qMin<qsizetype>(5, m_resp.size()));
+        const auto completeLength = std::any_of(firstBytes.begin(), firstBytes.end(), [](char byte) {
+            return (uint8_t(byte) & g_varIntContinue) == 0;
+        });
+        if (!completeLength && firstBytes.size() < 5)
+            return;
         auto res = readVarInt(m_resp);
         if (!res) {
             emitFail(res.error());
             return;
         }
         m_wantedRespLength = *res;
+        if (m_wantedRespLength <= 0 || m_wantedRespLength > maxStatusResponse)
+            return emitFail("Invalid status packet size");
         m_responseReadState = ResponseReadState::GotLength;
     }
 
     if (m_responseReadState == ResponseReadState::GotLength && m_resp.size() >= m_wantedRespLength) {
-        if (m_resp.size() > m_wantedRespLength) {
-            qDebug().nospace() << "Warning: Packet length doesn't match actual packet size (" << m_wantedRespLength << " expected vs "
-                               << m_resp.size() << " received)";
-        }
+        m_resp.truncate(m_wantedRespLength);
         parseResponse();
-        m_responseReadState = ResponseReadState::Finished;
     }
 }
 
@@ -154,18 +166,14 @@ void McClient::parseResponse()
         return;
     }
 
-    {
-        auto result = readVarInt(m_resp);  // json length
-        if (!result) {
-            emitFail(result.error());
-            return;
-        }
-    }
+    const auto length = readVarInt(m_resp);
+    if (!length || *length != m_resp.size())
+        return emitFail("Invalid status JSON size");
 
     // 'resp' should now be the JSON string
     QJsonParseError parseError;
-    const QJsonDocument doc = Json::parseUntilGarbage(m_resp, &parseError);
-    if (parseError.error != QJsonParseError::NoError) {
+    const QJsonDocument doc = QJsonDocument::fromJson(m_resp, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         qDebug() << "Failed to parse JSON:" << parseError.errorString();
         emitFail(parseError.errorString());
         return;
@@ -189,13 +197,16 @@ void McClient::writePacketToSocket(QByteArray& data)
 
 void McClient::emitFail(const QString& error)
 {
-    qDebug() << "Minecraft server ping for status error:" << error;
+    if (m_responseReadState == ResponseReadState::Finished)
+        return;
+    m_responseReadState = ResponseReadState::Finished;
     emit failed(error);
     emit finished();
 }
 
 void McClient::emitSucceed(QJsonObject data)
 {
+    m_responseReadState = ResponseReadState::Finished;
     emit succeeded(std::move(data));
     emit finished();
 }

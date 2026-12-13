@@ -249,7 +249,7 @@ class Server final : public QObject {
                                                                        : library.shortcut(instanceId, params, failure);
             return reply(shortcut, failure);
         } else if (method == "instances.settings" || method == "instances.settings.update" ||
-                   method == "instances.content" || method == "instances.content.update" ||
+                   method == "instances.content" || method == "instances.content.update" || method == "instances.servers.status" ||
                    method == "instances.downloads" || method == "instances.downloads.update" ||
                    method == "instances.versions" || method == "instances.versions.update" ||
                    method == "instances.versions.catalog" || method == "instances.versions.openFolder" ||

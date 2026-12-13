@@ -88,6 +88,8 @@ struct Item {
     address: Option<String>,
     resource_policy: Option<String>,
     icon_path: Option<PathBuf>,
+    #[serde(default, deserialize_with = "servers::server_icon")]
+    server_icon: Option<std::sync::Arc<gpui::Image>>,
     seed: Option<String>,
     size: Option<u64>,
     last_played: Option<u64>,
@@ -116,7 +118,9 @@ struct Draft {
 }
 
 mod logs;
+mod servers;
 use logs::LogFile;
+use servers::ServerView;
 
 pub(super) struct Content {
     section: Section,
@@ -127,6 +131,7 @@ pub(super) struct Content {
     world: Option<(String, String)>,
     draft: Option<Draft>,
     log: Option<LogFile>,
+    servers: ServerView,
     notice: Option<String>,
     metadata_removed: Option<u64>,
     loading: bool,
@@ -168,6 +173,7 @@ impl Content {
             world: None,
             draft: None,
             log: None,
+            servers: ServerView::default(),
             notice: None,
             metadata_removed: None,
             loading: false,
@@ -261,17 +267,18 @@ fn resource_count_status(text: String) -> Stateful<Div> {
 }
 
 impl Editor {
-    fn can_refresh_worlds(&self) -> bool {
-        self.page == Page::Files(Worlds)
+    fn can_refresh_content(&self, section: Section) -> bool {
+        self.page == Page::Files(section)
             && self.available
             && self.backend.is_some()
             && !self.content.loading
             && !self.content.saving
+            && (section != Servers || !self.content.servers.pending)
     }
 
-    fn refresh_worlds(&mut self, cx: &mut Context<Self>) {
-        if self.can_refresh_worlds() {
-            self.load_content(Worlds, false, cx);
+    fn refresh_content(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.can_refresh_content(section) {
+            self.load_content(section, false, cx);
         }
     }
 
@@ -300,6 +307,7 @@ impl Editor {
         c.selected.clear();
         c.anchor = None;
         c.log = None;
+        c.servers = ServerView::default();
         c.loading = false;
         let Some(backend) = self.backend.clone() else {
             cx.notify();
@@ -319,7 +327,13 @@ impl Editor {
                 }
                 c.loading = false;
                 match result {
-                    Ok(listing) => c.listing = listing,
+                    Ok(listing) => {
+                        let check_status = section == Servers && !listing.items.is_empty();
+                        c.listing = listing;
+                        if check_status {
+                            e.load_server_status(generation, cx);
+                        }
+                    }
                     Err(error) => {
                         c.listing = Listing::default();
                         c.notice = Some(error);
@@ -952,6 +966,21 @@ impl Editor {
             )
         } else if let Some(icon) = &item.icon_path {
             row.child(gpui::img(icon.clone()).size(px(34.)).rounded_md())
+        } else if c.section == Servers
+            && let Some(icon) = c.servers.icon(item)
+        {
+            row.child(
+                div()
+                    .id(("server-icon", index))
+                    .accessibility_id(format!("instance-server-icon/{index}"))
+                    .role(Role::Image)
+                    .aria_label("Server icon")
+                    .child(
+                        gpui::img(gpui::ImageSource::Image(icon))
+                            .size(px(34.))
+                            .rounded_md(),
+                    ),
+            )
         } else {
             row.child(
                 glyph(
@@ -992,6 +1021,9 @@ impl Editor {
                     )
                 }),
         )
+        .when(c.section == Servers, |row| {
+            row.children(c.servers.status(item, index))
+        })
         .when(item.can_toggle, |d| {
             d.child(
                 muted(if item.enabled { "Enabled" } else { "Disabled" })
@@ -1304,6 +1336,12 @@ impl Editor {
                             .role(Role::Alert)
                             .aria_label(message.clone())
                     })
+                    .when(section == Servers, |notice| {
+                        notice
+                            .accessibility_id("instance-servers-error")
+                            .role(Role::Alert)
+                            .aria_label(message.clone())
+                    })
                     .when(section.is_resource(), |status| {
                         status
                             .accessibility_id(section.resource_accessibility_id("error"))
@@ -1391,31 +1429,43 @@ impl Editor {
                     .child(glyph("search", color("controls.searchIcon").into()).size(px(14.)))
                     .child(c.query.clone()),
             )
-            .when(section == Worlds, |r| {
-                let enabled = self.can_refresh_worlds();
+            .when(matches!(section, Worlds | Servers), |r| {
+                let enabled = self.can_refresh_content(section);
                 let editor = cx.weak_entity();
+                let (id, accessibility_id) = if section == Worlds {
+                    ("worlds-refresh", "instance-worlds-refresh")
+                } else {
+                    ("servers-refresh", "instance-servers-refresh")
+                };
                 r.child(
-                    button("worlds-refresh", "Refresh", enabled)
-                        .accessibility_id("instance-worlds-refresh")
+                    button(id, "Refresh", enabled)
+                        .accessibility_id(accessibility_id)
                         .when(!enabled, disabled_control)
                         .when(enabled, |b| {
-                            b.on_click(cx.listener(|e, _, _, cx| e.refresh_worlds(cx)))
-                                .on_key_down(cx.listener(
-                                    |e, event: &gpui::KeyDownEvent, window, cx| {
-                                        if matches!(event.keystroke.key.as_str(), "space" | "enter")
-                                            && !event.keystroke.modifiers.modified()
-                                        {
-                                            if !event.is_held {
-                                                e.refresh_worlds(cx);
-                                            }
-                                            window.prevent_default();
-                                            cx.stop_propagation();
+                            b.on_click(
+                                cx.listener(move |e, _, _, cx| e.refresh_content(section, cx)),
+                            )
+                            .on_key_down(cx.listener(
+                                move |e, event: &gpui::KeyDownEvent, window, cx| {
+                                    if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                                        && !event.keystroke.modifiers.modified()
+                                    {
+                                        if !event.is_held {
+                                            e.refresh_content(section, cx);
                                         }
-                                    },
-                                ))
-                                .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
-                                    let _ = editor.update(cx, Editor::refresh_worlds);
-                                })
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            ))
+                            .on_a11y_action(
+                                gpui::AccessibleAction::Click,
+                                move |_, _, cx| {
+                                    let _ = editor.update(cx, |editor, cx| {
+                                        editor.refresh_content(section, cx);
+                                    });
+                                },
+                            )
                         }),
                 )
             })
@@ -1553,6 +1603,9 @@ impl Editor {
         };
         panel
             .child(bar)
+            .when(section == Servers, |panel| {
+                panel.children(c.servers.summary())
+            })
             .child(body)
             .child(self.content_actions(section, visible_count, cx))
     }

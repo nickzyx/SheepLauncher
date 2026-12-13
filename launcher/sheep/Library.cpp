@@ -696,6 +696,8 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
 
     if (method == "java.test")
         return testInstanceJava(instance, params, this, std::move(reply));
+    if (method == "instances.servers.status")
+        return pingInstanceServers(instance, this, std::move(reply));
 
     const bool write = method.endsWith(".update");
     const bool settings = method.startsWith("instances.settings");

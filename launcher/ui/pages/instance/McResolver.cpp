@@ -1,6 +1,7 @@
 #include <QtNetwork/qtcpsocket.h>
 #include <QDnsLookup>
 #include <QHostInfo>
+#include <QHostAddress>
 #include <QObject>
 
 #include "McResolver.h"
@@ -9,6 +10,9 @@ McResolver::McResolver(QObject* parent, QString domain, int port) : QObject(pare
 
 void McResolver::ping()
 {
+    const QHostAddress literal(m_constrDomain);
+    if (!literal.isNull())
+        return emitSucceed(literal.toString(), m_constrPort);
     pingWithDomainSRV(m_constrDomain, m_constrPort);
 }
 
@@ -24,7 +28,6 @@ void McResolver::pingWithDomainSRV(QString domain, int port)
         lookup->deleteLater();
 
         if (lookup->error() != QDnsLookup::NoError) {
-            qDebug() << QString("Warning: SRV record lookup failed (%1), trying A record lookup").arg(lookup->errorString());
             pingWithDomainA(domain, port);
             return;
         }
