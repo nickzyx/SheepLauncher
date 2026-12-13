@@ -1,13 +1,14 @@
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use gpui::{AnyElement, Context, Div, Entity, Window, div, prelude::*, px};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     backend::{JavaInstallation, JavaInstallations},
     macos,
 };
+
+use crate::workspace::java_catalog::{self, Catalog, CatalogAction, MOJANG};
 
 use super::{
     Edits, Field, Group, PageSpec, Preferences, TextInput, color, editor, shell, translate,
@@ -192,27 +193,6 @@ pub(super) static JAVA_PAGE: PageSpec = PageSpec {
 
 type StringMap = BTreeMap<String, String>;
 
-#[derive(Clone, Deserialize)]
-struct JavaDownload {
-    id: String,
-    name: String,
-    version: String,
-    #[serde(rename = "type")]
-    package_type: String,
-}
-
-#[derive(Deserialize)]
-struct Downloads {
-    downloads: Vec<JavaDownload>,
-}
-
-const PROVIDERS: &[(&str, &str)] = &[
-    ("net.minecraft.java", "Mojang"),
-    ("net.adoptium.java", "Adoptium"),
-    ("com.azul.java", "Azul Zulu"),
-    ("com.ibm.java", "IBM Semeru Open"),
-];
-
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum PathTarget {
     Executable,
@@ -227,10 +207,8 @@ pub(super) struct RuntimePreferences {
     pinned_editing: Option<u32>,
     detected: Option<(PathTarget, Vec<JavaInstallation>)>,
     managed: Option<Vec<JavaInstallation>>,
-    provider: Option<&'static str>,
-    majors: Vec<u32>,
-    download_major: Option<u32>,
-    downloads: Vec<JavaDownload>,
+    catalog: Option<Catalog>,
+    catalog_generation: u64,
     busy: bool,
 }
 
@@ -244,22 +222,18 @@ impl RuntimePreferences {
             pinned_editing: None,
             detected: None,
             managed: None,
-            provider: None,
-            majors: Vec::new(),
-            download_major: None,
-            downloads: Vec::new(),
+            catalog: None,
+            catalog_generation: 0,
             busy: false,
         }
     }
 
     pub(super) fn reset_backend(&mut self) {
+        self.catalog_generation = self.catalog_generation.wrapping_add(1);
         self.busy = false;
         self.detected = None;
         self.managed = None;
-        self.provider = None;
-        self.majors.clear();
-        self.download_major = None;
-        self.downloads.clear();
+        self.catalog = None;
     }
 }
 
@@ -921,13 +895,14 @@ impl Preferences {
                         editor::button("manage-java-refresh", "Refresh Installations", ready)
                             .on_click(cx.listener(|this, _, _, cx| this.reload_managed_java(cx))),
                     )
-                    .child(
-                        editor::button("manage-java-download", "Download…", ready).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.load_download_majors(PROVIDERS[0].0, cx)
-                            }),
-                        ),
-                    ),
+                    .child(java_catalog::action_button(
+                        "manage-java-download",
+                        "Download…",
+                        ready && self.runtime.catalog.is_none(),
+                        CatalogAction::Open,
+                        Self::catalog_action,
+                        cx,
+                    )),
             )
             .when_some(self.runtime.managed.as_deref(), |panel, installed| {
                 panel
@@ -951,88 +926,47 @@ impl Preferences {
                             )
                     }))
             })
-            .when(self.runtime.provider.is_some(), |panel| {
-                panel.child(self.download_java_control(cx))
+            .when_some(self.runtime.catalog.as_ref(), |panel, catalog| {
+                panel.child(catalog.render(ready, Self::catalog_action, cx))
             })
     }
 
-    fn download_java_control(&self, cx: &Context<Self>) -> Div {
-        let ready = self.runtime_ready();
-        let provider = self.runtime.provider.unwrap_or(PROVIDERS[0].0);
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(PROVIDERS.iter().copied().map(|(id, name)| {
-                        editor::button(id, name, ready && id != provider).on_click(
-                            cx.listener(move |this, _, _, cx| this.load_download_majors(id, cx)),
-                        )
-                    })),
-            )
-            .when(ready && self.runtime.majors.is_empty(), |panel| {
-                panel.child(runtime_notice(
-                    "No Java versions are available from this provider.",
-                ))
-            })
-            .child(div().flex().flex_wrap().gap_2().children(
-                self.runtime.majors.iter().copied().map(|major| {
-                    editor::button(
-                        ("java-download-major", major as usize),
-                        format!("Java {major}"),
-                        ready && self.runtime.download_major != Some(major),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.load_java_downloads(provider, major, cx)
-                    }))
-                }),
-            ))
-            .when_some(self.runtime.download_major, |panel, major| {
-                panel
-                    .when(ready && self.runtime.downloads.is_empty(), |panel| {
-                        panel.child(runtime_notice("No builds are available for this Mac."))
-                    })
-                    .children(self.runtime.downloads.iter().cloned().enumerate().map(
-                        |(index, download)| {
-                            shell::setting_row()
-                                .child(div().min_w_0().flex_1().child(download.name.clone()).child(
-                                    runtime_notice(format!(
-                                        "{} · {}",
-                                        download.version, download.package_type
-                                    )),
-                                ))
-                                .child(
-                                    editor::button(
-                                        ("install-java-download", index),
-                                        "Install",
-                                        ready,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.install_managed_java(
-                                                provider,
-                                                major,
-                                                &download.id,
-                                                cx,
-                                            )
-                                        },
-                                    )),
-                                )
-                        },
-                    ))
-            })
-            .child(
-                editor::button("dismiss-java-download", "Done", ready).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.runtime.provider = None;
-                        cx.notify();
-                    },
-                )),
-            )
+    fn catalog_action(&mut self, action: CatalogAction, cx: &mut Context<Self>) {
+        if !self.runtime_ready() {
+            return;
+        }
+        if matches!(action, CatalogAction::Open) && self.runtime.catalog.is_none() {
+            self.runtime.catalog = Some(Catalog::default());
+            self.load_download_catalog(MOJANG, None, false, cx);
+            return;
+        }
+        let Some(catalog) = self.runtime.catalog.as_mut() else {
+            return;
+        };
+        let (provider, major) = (catalog.provider, catalog.major);
+        match action {
+            CatalogAction::Open => {}
+            CatalogAction::Provider(provider) => {
+                self.load_download_catalog(provider, None, false, cx)
+            }
+            CatalogAction::Major(major) => {
+                self.load_download_catalog(provider, Some(major), false, cx)
+            }
+            CatalogAction::Refresh => self.load_download_catalog(provider, major, true, cx),
+            CatalogAction::Recommended => {
+                catalog.toggle_recommended();
+                cx.notify();
+            }
+            CatalogAction::Install(id) => {
+                if let Some(major) = major {
+                    self.install_managed_java(provider, major, &id, cx);
+                }
+            }
+            CatalogAction::Close => {
+                self.runtime.catalog = None;
+                cx.notify();
+            }
+        }
     }
 
     pub(super) fn reload_managed_java(&mut self, cx: &mut Context<Self>) {
@@ -1090,45 +1024,44 @@ impl Preferences {
         .detach();
     }
 
-    fn load_download_majors(&mut self, provider: &'static str, cx: &mut Context<Self>) {
-        if !self.runtime_ready() {
+    fn load_download_catalog(
+        &mut self,
+        provider: &'static str,
+        major: Option<u32>,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(backend), Some(catalog)) = (self.sheep.clone(), self.runtime.catalog.as_mut())
+        else {
             return;
-        }
-        self.runtime.provider = Some(provider);
-        self.runtime.majors.clear();
-        self.runtime.download_major = None;
-        self.runtime.downloads.clear();
-        self.runtime_request(
-            "settings.java.downloads",
-            json!({"provider": provider}),
-            "Loading Java versions…",
-            |this, data| {
-                let mut majors: Vec<u32> = decode(data["majors"].clone())?;
-                majors.sort_unstable();
-                majors.dedup();
-                this.runtime.majors = majors;
-                Ok(None)
-            },
-            cx,
-        );
-    }
-
-    fn load_java_downloads(&mut self, provider: &'static str, major: u32, cx: &mut Context<Self>) {
-        if !self.runtime_ready() {
-            return;
-        }
-        self.runtime.download_major = Some(major);
-        self.runtime.downloads.clear();
-        self.runtime_request(
-            "settings.java.downloads",
-            json!({"provider": provider, "major": major}),
-            "Loading Java downloads…",
-            |this, data| {
-                this.runtime.downloads = decode::<Downloads>(data)?.downloads;
-                Ok(None)
-            },
-            cx,
-        );
+        };
+        let query = catalog.query(provider, major, refresh);
+        self.runtime.catalog_generation = self.runtime.catalog_generation.wrapping_add(1);
+        let generation = self.runtime.catalog_generation;
+        self.runtime.busy = true;
+        self.notice = None;
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = java_catalog::load_catalog(&backend, query, None).await;
+            let _ = view.update(cx, |this, cx| {
+                if this.runtime.catalog_generation != generation {
+                    return;
+                }
+                if !this
+                    .sheep
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &backend))
+                {
+                    return;
+                }
+                this.runtime.busy = false;
+                if let Some(catalog) = this.runtime.catalog.as_mut() {
+                    catalog.complete(result);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn install_managed_java(
@@ -1144,7 +1077,7 @@ impl Preferences {
             "Downloading and installing Java…",
             |this, data| {
                 this.runtime.managed = Some(decode::<JavaInstallations>(data)?.installations);
-                this.runtime.provider = None;
+                this.runtime.catalog = None;
                 this.java_runtimes = None;
                 Ok(Some("Java installation completed.".into()))
             },

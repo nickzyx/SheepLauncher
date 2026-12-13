@@ -349,8 +349,9 @@ void RuntimeCatalog::javaDownloads(const QJsonObject& params, Reply reply)
         return reply({}, tr("Select a supported Java download provider."));
     const auto package = APPLICATION->metadataIndex()->get(provider);
     const auto version = params.value("major").toInt();
+    const auto refresh = params.value("refresh").toBool();
     if (version <= 0) {
-        const auto task = package->isLoaded() ? Task::Ptr{} : package->getLoadTask();
+        const auto task = package->isLoaded() && !refresh ? Task::Ptr{} : package->getLoadTask(refresh);
         return afterLoad(task, this, [package, reply = std::move(reply)](const QString& error) {
             QJsonArray majors;
             for (const auto& version : package->versions()) {
@@ -366,7 +367,7 @@ void RuntimeCatalog::javaDownloads(const QJsonObject& params, Reply reply)
     if (!package->hasVersion(id))
         return reply({}, tr("Refresh the Java versions before choosing a download."));
     const auto selected = package->getVersion(id);
-    const auto task = selected->isLoaded() ? Task::Ptr{} : selected->loadTask();
+    const auto task = selected->isLoaded() && !refresh ? Task::Ptr{} : selected->loadTask(Net::Mode::Online, refresh);
     afterLoad(task, this, [selected, reply = std::move(reply)](const QString& error) {
         QJsonArray downloads;
         if (selected->data()) {

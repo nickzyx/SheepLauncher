@@ -6,6 +6,7 @@ mod group_icon;
 mod input;
 mod instance_actions;
 mod instance_icons;
+mod java_catalog;
 mod launch_account;
 mod palette;
 mod panes;
