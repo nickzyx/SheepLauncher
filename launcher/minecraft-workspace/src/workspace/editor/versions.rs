@@ -1,9 +1,9 @@
-use std::{ops::Range, path::PathBuf};
+use std::{collections::BTreeMap, ops::Range, path::PathBuf};
 
 use gpui::{
     AccessibleAction, Context, Div, Entity, FontWeight, KeyDownEvent, PathPromptOptions,
-    PromptLevel, Role, ScrollHandle, SharedString, UniformListScrollHandle, Window, div, point,
-    prelude::*, px, uniform_list,
+    PromptLevel, Role, ScrollHandle, SharedString, Toggled, UniformListScrollHandle, Window, div,
+    point, prelude::*, px, uniform_list,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -147,6 +147,63 @@ enum ReloadState {
     Failed(String),
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoaderConflict {
+    uid: String,
+    name: String,
+    version: String,
+    can_disable: bool,
+    can_uninstall: bool,
+}
+
+#[derive(Deserialize)]
+struct LoaderInstallPreview {
+    revision: String,
+    conflicts: Vec<LoaderConflict>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConflictAction {
+    Keep,
+    Disable,
+    Uninstall,
+}
+
+impl ConflictAction {
+    const ALL: [Self; 3] = [Self::Keep, Self::Disable, Self::Uninstall];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Keep => "Keep",
+            Self::Disable => "Disable",
+            Self::Uninstall => "Uninstall",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Keep => "keep",
+            Self::Disable => "disable",
+            Self::Uninstall => "uninstall",
+        }
+    }
+
+    fn allowed(self, conflict: &LoaderConflict) -> bool {
+        match self {
+            Self::Keep => true,
+            Self::Disable => conflict.can_disable,
+            Self::Uninstall => conflict.can_uninstall,
+        }
+    }
+}
+
+struct LoaderConflictPrompt {
+    revision: String,
+    conflicts: Vec<LoaderConflict>,
+    actions: BTreeMap<String, ConflictAction>,
+}
+
 #[derive(Clone, Copy)]
 enum LocalVersionAction {
     Empty,
@@ -218,6 +275,7 @@ pub(super) struct Versions {
     profile: Option<Profile>,
     selected: Option<String>,
     picker: Option<Picker>,
+    conflict_prompt: Option<LoaderConflictPrompt>,
     component_search: Entity<TextInput>,
     component_query: String,
     search: Entity<TextInput>,
@@ -281,6 +339,7 @@ impl Versions {
             profile: None,
             selected: None,
             picker: None,
+            conflict_prompt: None,
             component_search,
             component_query: String::new(),
             search,
@@ -599,8 +658,88 @@ impl Editor {
         {
             return;
         }
-        let params = json!({ "action": "set", "uid": picker.uid, "version": version });
-        self.change_component(params, cx);
+        if picker.install {
+            self.preview_loader_install(picker.uid.clone(), version.clone(), cx);
+        } else {
+            let params = json!({ "action": "set", "uid": picker.uid, "version": version });
+            self.change_component(params, cx);
+        }
+    }
+
+    fn preview_loader_install(&mut self, uid: String, version: String, cx: &mut Context<Self>) {
+        if !self.editable() || self.versions.busy {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let params = json!({
+            "instanceId": self.instance.id, "action": "install-preview", "uid": uid, "version": version,
+        });
+        self.versions.busy = true;
+        self.versions.notice = None;
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request("instances.versions.update", params)
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<LoaderInstallPreview>(value)
+                        .map_err(|error| error.to_string())
+                });
+            let _ = editor.update(cx, |editor, cx| {
+                editor.versions.busy = false;
+                match result {
+                    Ok(preview) if preview.conflicts.is_empty() => {
+                        editor.change_component(
+                            json!({ "action": "set", "uid": uid, "version": version, "revision": preview.revision, "resolutions": {} }),
+                            cx,
+                        );
+                    }
+                    Ok(preview) => {
+                        editor.versions.conflict_prompt = Some(LoaderConflictPrompt {
+                            revision: preview.revision,
+                            conflicts: preview.conflicts,
+                            actions: BTreeMap::new(),
+                        });
+                    }
+                    Err(error) => editor.versions.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_loader_install(&mut self, cx: &mut Context<Self>) {
+        let (Some(prompt), Some(picker)) = (&self.versions.conflict_prompt, &self.versions.picker)
+        else {
+            return;
+        };
+        let Some(version) = picker.selected.as_ref() else {
+            return;
+        };
+        if prompt.actions.len() != prompt.conflicts.len() {
+            return;
+        }
+        let resolutions: serde_json::Map<String, Value> = prompt
+            .conflicts
+            .iter()
+            .filter_map(|conflict| {
+                let action = prompt.actions.get(&conflict.uid)?;
+                Some((
+                    conflict.uid.clone(),
+                    json!({ "action": action.key(), "version": conflict.version }),
+                ))
+            })
+            .collect();
+        self.change_component(
+            json!({
+                "action": "set", "uid": picker.uid, "version": version,
+                "revision": prompt.revision, "resolutions": resolutions,
+            }),
+            cx,
+        );
     }
 
     fn change_component(&mut self, mut params: Value, cx: &mut Context<Self>) {
@@ -629,6 +768,7 @@ impl Editor {
                     Ok(profile) => {
                         editor.versions.selected = uid;
                         editor.versions.picker = None;
+                        editor.versions.conflict_prompt = None;
                         editor.versions.empty_form = false;
                         editor.versions.notice = profile.warning.clone();
                         editor.versions.set_profile(profile);
@@ -874,6 +1014,10 @@ impl Editor {
     pub(super) fn version_panel(&self, cx: &Context<Self>) -> Div {
         let body = if self.versions.empty_form {
             self.empty_component_panel(cx)
+        } else if let (Some(prompt), Some(picker)) =
+            (&self.versions.conflict_prompt, &self.versions.picker)
+        {
+            self.loader_conflict_panel(prompt, picker, cx)
         } else if let Some(picker) = &self.versions.picker {
             self.version_picker(picker, cx)
         } else if let Some(profile) = &self.versions.profile {
@@ -976,12 +1120,133 @@ impl Editor {
             .when_some(self.versions.notice.clone(), |panel, error| {
                 panel.child(
                     div()
+                        .id("instance-version-notice")
+                        .accessibility_id("instance-version-notice")
+                        .role(Role::Status)
+                        .aria_label(error.clone())
                         .px_3()
                         .text_color(color("window.warning"))
                         .child(error),
                 )
             })
             .child(body)
+    }
+
+    fn loader_conflict_panel(
+        &self,
+        prompt: &LoaderConflictPrompt,
+        picker: &Picker,
+        cx: &Context<Self>,
+    ) -> Div {
+        let ready = !self.versions.busy && self.editable();
+        let complete = ready && prompt.actions.len() == prompt.conflicts.len();
+        let title = "Resolve loader conflicts";
+        div()
+            .flex_1()
+            .min_h_0()
+            .p_3()
+            .child(
+                div()
+                    .id("instance-loader-conflicts")
+                    .accessibility_id("instance-loader-conflicts")
+                    .role(Role::Group)
+                    .aria_label(title)
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(div().child(format!(
+                        "{} {} conflicts with installed components. Keeping them enabled may prevent Minecraft from launching.",
+                        picker.name,
+                        picker.selected.as_deref().unwrap_or_default(),
+                    )))
+                    .child(
+                        div()
+                            .id("instance-loader-conflict-list")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .children(prompt.conflicts.iter().map(|conflict| {
+                                let label = format!("{} {}", conflict.name, conflict.version);
+                                let id: SharedString =
+                                    format!("instance-loader-conflict/{}", conflict.uid).into();
+                                div()
+                                    .id(id.clone())
+                                    .accessibility_id(id)
+                                    .role(Role::RadioGroup)
+                                    .aria_label(label.clone())
+                                    .flex_none()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(div().child(label))
+                                    .child(
+                                        div().flex().flex_wrap().gap_2().children(
+                                            ConflictAction::ALL.into_iter().filter_map(|action| {
+                                                if !action.allowed(conflict) {
+                                                    return None;
+                                                }
+                                                let uid = conflict.uid.clone();
+                                                let id = format!(
+                                                    "instance-loader-conflict/{uid}/{}",
+                                                    action.key()
+                                                );
+                                                let checked =
+                                                    prompt.actions.get(&uid) == Some(&action);
+                                                Some(
+                                                    self.version_action_button(
+                                                        id,
+                                                        action.label(),
+                                                        ready,
+                                                        cx,
+                                                        move |editor, cx| {
+                                                            if let Some(prompt) =
+                                                                &mut editor.versions.conflict_prompt
+                                                            {
+                                                                prompt.actions.insert(uid.clone(), action);
+                                                                cx.notify();
+                                                            }
+                                                        },
+                                                    )
+                                                    .role(Role::RadioButton)
+                                                    .aria_label(format!("{} {}", action.label(), conflict.name))
+                                                    .aria_toggled(if checked { Toggled::True } else { Toggled::False })
+                                                    .when(checked, |button| button.bg(color("window.selection"))),
+                                                )
+                                            }),
+                                        ),
+                                    )
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(self.version_action_button(
+                                "instance-loader-conflict-cancel",
+                                "Cancel",
+                                !self.versions.busy,
+                                cx,
+                                |editor, cx| {
+                                    editor.versions.conflict_prompt = None;
+                                    editor.versions.notice = None;
+                                    cx.notify();
+                                },
+                            ))
+                            .child(self.version_action(
+                                primary("instance-loader-conflict-submit", "Install Loader", complete)
+                                    .accessibility_id("instance-loader-conflict-submit"),
+                                complete,
+                                cx,
+                                |editor, cx| editor.confirm_loader_install(cx),
+                            )),
+                    ),
+            )
     }
 
     fn managed_pack_panel(&self, pack: &ManagedPack, cx: &Context<Self>) -> Div {
@@ -1400,42 +1665,66 @@ impl Editor {
                             )),
                     )
                     .when(!loaders.is_empty(), |bar| {
-                        bar.child(
+                        let install =
                             primary("install-component-loader", "Install Loader…", editable)
+                                .accessibility_id("install-component-loader");
+                        if !editable {
+                            return bar.child(super::super::view::disabled_control(install));
+                        }
+                        let open =
+                            move |editor: &mut Editor,
+                                  at,
+                                  window: &Window,
+                                  cx: &mut Context<Editor>| {
+                                if !editor.editable() || editor.versions.busy {
+                                    return;
+                                }
+                                let entries = loaders
+                                    .iter()
+                                    .map(|(_, name)| (name.as_str(), true))
+                                    .collect::<Vec<_>>();
+                                let Some(menu) =
+                                    crate::macos::show_context_menu(window, at, &entries)
+                                else {
+                                    return;
+                                };
+                                let loaders = loaders.clone();
+                                cx.spawn(async move |editor, cx| {
+                                    if let Ok(index) = menu.recv().await
+                                        && let Some((uid, name)) = loaders.get(index)
+                                    {
+                                        let _ = editor.update(cx, |editor, cx| {
+                                            editor.open_version_picker(
+                                                uid.clone(),
+                                                name.clone(),
+                                                true,
+                                                cx,
+                                            )
+                                        });
+                                    }
+                                })
+                                .detach();
+                            };
+                        let click = open.clone();
+                        let editor = cx.weak_entity();
+                        bar.child(
+                            install
                                 .on_click(cx.listener(
                                     move |editor, event: &gpui::ClickEvent, window, cx| {
-                                        if !editor.editable() || editor.versions.busy {
-                                            return;
-                                        }
-                                        let entries = loaders
-                                            .iter()
-                                            .map(|(_, name)| (name.as_str(), true))
-                                            .collect::<Vec<_>>();
-                                        let Some(menu) = crate::macos::show_context_menu(
-                                            window,
-                                            event.position(),
-                                            &entries,
-                                        ) else {
-                                            return;
-                                        };
-                                        let loaders = loaders.clone();
-                                        cx.spawn(async move |editor, cx| {
-                                            if let Ok(index) = menu.recv().await
-                                                && let Some((uid, name)) = loaders.get(index)
-                                            {
-                                                let _ = editor.update(cx, |editor, cx| {
-                                                    editor.open_version_picker(
-                                                        uid.clone(),
-                                                        name.clone(),
-                                                        true,
-                                                        cx,
-                                                    )
-                                                });
-                                            }
-                                        })
-                                        .detach();
+                                        click(editor, event.position(), window, cx);
                                     },
-                                )),
+                                ))
+                                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                                    let _ = editor.update(cx, |editor, cx| {
+                                        let size = window.viewport_size();
+                                        open(
+                                            editor,
+                                            point(size.width * 0.5, size.height * 0.5),
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
                         )
                     })
                     .when_some(selected, |bar, component| {
@@ -1646,6 +1935,9 @@ impl Editor {
                         );
                         let select_version = version.clone();
                         let select = move |editor: &mut Editor, cx: &mut Context<Editor>| {
+                            if editor.versions.busy || editor.versions.conflict_prompt.is_some() {
+                                return;
+                            }
                             if let Some(picker) = &mut editor.versions.picker {
                                 picker.selected = Some(select_version.clone());
                                 cx.notify();

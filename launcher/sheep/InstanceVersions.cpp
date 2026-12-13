@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "InstanceVersions.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -439,30 +440,112 @@ QJsonObject catalogResult(const Meta::VersionList::Ptr& list, const QString& bas
     return {{"choices", choices}};
 }
 
-bool setVersion(MinecraftInstance* instance, PackProfile* profile, const QString& uid, const QString& version, QString& error)
+Meta::Version::Ptr versionToSet(PackProfile* profile, const QString& uid, const QString& version, QString& error)
 {
     const auto base = profile->storedComponentVersion(minecraft);
     if (!hasCatalog(profile, uid) || version.isEmpty() || version.size() > 256 || !loaderSupported(uid, base)) {
         error = QObject::tr("Choose a supported component and version.");
-        return false;
+        return {};
     }
     const auto versions = APPLICATION->metadataIndex()->get(uid);
     if (!versions->hasVersion(version)) {
         error = QObject::tr("Load the component's version catalog before choosing a version.");
-        return false;
+        return {};
     }
     const auto selected = versions->getVersion(version);
     if (!supportsMinecraft(selected, base)) {
         error = QObject::tr("This version is incompatible with Minecraft %1.").arg(base);
-        return false;
+        return {};
     }
-    for (const auto& conflict : selected->conflictsSet()) {
-        if (const auto component = profile->getComponent(conflict.uid); component && component->isEnabled()) {
+    return selected;
+}
+
+QList<ComponentPtr> enabledConflicts(PackProfile* profile, const Meta::Version& selected)
+{
+    QList<ComponentPtr> conflicts;
+    for (const auto& conflict : selected.conflictsSet()) {
+        if (const auto component = profile->getComponent(conflict.uid); component && component->isEnabled())
+            conflicts.append(component);
+    }
+    return conflicts;
+}
+
+bool stockConflict(MinecraftInstance* instance, const ComponentPtr& component)
+{
+    const auto file = overrideFile(instance, component);
+    return !component->isCustom() && !file.filePath().isEmpty() && !file.exists();
+}
+
+QJsonObject previewLoaderInstall(MinecraftInstance* instance, PackProfile* profile, const QString& uid, const QString& version, QString& error)
+{
+    if (!loaderFor(uid) || profile->getComponent(uid)) {
+        error = QObject::tr("Choose a loader that is not installed on this instance.");
+        return {};
+    }
+    const auto selected = versionToSet(profile, uid, version, error);
+    if (!selected)
+        return {};
+    QJsonArray conflicts;
+    for (const auto& component : enabledConflicts(profile, *selected)) {
+        if (!stockConflict(instance, component)) {
             error = QObject::tr("Disable or remove %1 before installing this version.").arg(component->getName());
+            return {};
+        }
+        conflicts.append(QJsonObject{
+            {"uid", component->getID()},
+            {"name", component->getName()},
+            {"version", profile->storedComponentVersion(component->getID())},
+            {"canDisable", component->canBeDisabled()},
+            {"canUninstall", component->isRemovable()},
+        });
+    }
+    return {{"conflicts", conflicts}};
+}
+
+bool setVersion(MinecraftInstance* instance, PackProfile* profile, const QString& uid, const QJsonObject& params, QString& error)
+{
+    const auto version = params.value("version").toString();
+    const auto selected = versionToSet(profile, uid, version, error);
+    if (!selected)
+        return false;
+    const auto base = profile->storedComponentVersion(minecraft);
+    const auto conflicts = enabledConflicts(profile, *selected);
+    const auto component = profile->getComponent(uid);
+    if (params.contains("resolutions")) {
+        const auto plan = params.value("resolutions").toObject();
+        if (!loaderFor(uid) || component || !params.value("resolutions").isObject() || plan.size() != conflicts.size()) {
+            error = QObject::tr("The loader conflicts changed. Go back and review the installation again.");
             return false;
         }
+        QStringList disable;
+        QStringList uninstall;
+        for (const auto& conflict : conflicts) {
+            const auto conflictUid = conflict->getID();
+            const auto decision = plan.value(conflictUid).toObject();
+            const auto action = decision.value("action").toString();
+            if (!stockConflict(instance, conflict) || decision.value("version").toString() != profile->storedComponentVersion(conflictUid)) {
+                error = QObject::tr("The loader conflicts changed. Go back and review the installation again.");
+                return false;
+            }
+            if (action == "disable" && conflict->canBeDisabled())
+                disable.append(conflictUid);
+            else if (action == "uninstall" && conflict->isRemovable())
+                uninstall.append(conflictUid);
+            else if (action != "keep") {
+                error = QObject::tr("Choose an action available for each conflicting component.");
+                return false;
+            }
+        }
+        if (!profile->installLoaderVersion(*selected, disable, uninstall)) {
+            error = QObject::tr("Prism could not install the loader.");
+            return false;
+        }
+        return true;
     }
-    const auto component = profile->getComponent(uid);
+    if (!conflicts.isEmpty()) {
+        error = QObject::tr("Disable or remove %1 before installing this version.").arg(conflicts.first()->getName());
+        return false;
+    }
     if (uid == minecraft && version != base) {
         for (int row = 0; row < profile->rowCount(); ++row) {
             const auto installed = profile->getComponent(row);
@@ -547,6 +630,32 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
         return updated;
     }
     const auto uid = params.value("uid").toString();
+    if (action == "install-preview" || (action == "set" && params.contains("resolutions"))) {
+        const QDir root(instance->instanceRoot());
+        const QFileInfo patch(profile->patchFilePathForUid(uid));
+        if (!loaderFor(uid) || !safeDestinationDirectory(root.filePath("patches")) || patch.isSymLink() || patch.exists()) {
+            error = QObject::tr("The loader override path is unavailable or already in use.");
+            return {};
+        }
+        QFile file(root.filePath("mmc-pack.json"));
+        const QFileInfo info(file);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (profile->saveIsScheduled() || info.isSymLink() || !info.isFile() || !file.open(QIODevice::ReadOnly) || !hash.addData(&file)) {
+            error = QObject::tr("The instance profile is unavailable or has pending changes. Try again.");
+            return {};
+        }
+        const auto revision = QString::fromLatin1(hash.result().toHex());
+        if ((action == "set" && params.value("revision").toString() != revision) || !profile->reloadLocal()) {
+            error = QObject::tr("The instance profile changed or could not be read. Review the installation again.");
+            return {};
+        }
+        if (action == "install-preview") {
+            auto preview = previewLoaderInstall(instance, profile, uid, params.value("version").toString(), error);
+            if (error.isEmpty())
+                preview.insert("revision", revision);
+            return preview;
+        }
+    }
     if (action == "add-empty") {
         const auto name = params.value("name").toString().trimmed();
         if (name.isEmpty() || name.size() > 128 ||
@@ -570,7 +679,7 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
         error = QObject::tr("Invalid component identifier.");
         return {};
     } else if (action == "set") {
-        if (!setVersion(instance, profile, uid, params.value("version").toString(), error))
+        if (!setVersion(instance, profile, uid, params, error))
             return {};
     } else {
         int row = 0;

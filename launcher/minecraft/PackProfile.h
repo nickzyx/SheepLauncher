@@ -108,6 +108,7 @@ class PackProfile : public QAbstractListModel {
 
     /// Reload the component list from disk without resolving dependencies.
     Result<> reloadLocal();
+    bool saveIsScheduled() const;
 
     // reload all components, resolve dependencies
     Task::Ptr resolve(Net::Mode netmode);
@@ -126,6 +127,7 @@ class PackProfile : public QAbstractListModel {
     bool setComponentVersion(const QString& uid, const QString& version, bool important = false);
 
     bool selectComponentVersion(const Meta::Version& selected, bool enable = false);
+    bool installLoaderVersion(const Meta::Version& selected, const QStringList& disable, const QStringList& uninstall);
 
     bool installEmpty(const QString& uid, const QString& name);
 
@@ -164,7 +166,6 @@ class PackProfile : public QAbstractListModel {
    private:
     bool applyComponentVersion(const QString& uid, const QString& version, bool important);
     void scheduleSave();
-    bool saveIsScheduled() const;
 
     /// insert component so that its index is ideally the specified one (returns real index)
     void insertComponent(size_t index, ComponentPtr component);
@@ -185,6 +186,7 @@ class PackProfile : public QAbstractListModel {
     bool installCustomJar_internal(QString filepath);
     bool installAgents_internal(QStringList filepaths);
     bool removeComponent_internal(ComponentPtr patch);
+    void removeComponentRow(int index);
 
    private: /* data */
     std::unique_ptr<PackProfileData> d;

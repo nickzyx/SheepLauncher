@@ -454,13 +454,19 @@ bool PackProfile::remove(const int index)
         return false;
     }
 
+    removeComponentRow(index);
+    return true;
+}
+
+void PackProfile::removeComponentRow(int index)
+{
+    const auto uid = d->components.at(index)->getID();
     beginRemoveRows(QModelIndex(), index, index);
     d->components.removeAt(index);
-    d->componentIndex.remove(patch->getID());
+    d->componentIndex.remove(uid);
     endRemoveRows();
     invalidateLaunchProfile();
     scheduleSave();
-    return true;
 }
 
 bool PackProfile::remove(const QString& id)
@@ -1051,6 +1057,39 @@ bool PackProfile::selectComponentVersion(const Meta::Version& selected, bool ena
             settings->set("OverrideJavaLocation", false);
             settings->set("JavaPath", "");
         }
+    }
+    resolve(Net::Mode::Online);
+    return true;
+}
+
+bool PackProfile::installLoaderVersion(const Meta::Version& selected, const QStringList& disable, const QStringList& uninstall)
+{
+    if (d->m_updateTask || !d->loaded || getComponent(selected.uid()))
+        return false;
+    const auto stock = [](const ComponentPtr& component) {
+        if (!component || component->isCustom())
+            return false;
+        const QFileInfo file(component->getFilename());
+        return !file.exists() && !file.isSymLink();
+    };
+    for (const auto& uid : disable) {
+        const auto component = getComponent(uid);
+        if (!stock(component) || !component->canBeDisabled())
+            return false;
+    }
+    for (const auto& uid : uninstall) {
+        const auto component = getComponent(uid);
+        if (!stock(component) || !component->isRemovable())
+            return false;
+    }
+    if (!applyComponentVersion(selected.uid(), selected.version(), false))
+        return false;
+    getComponent(selected.uid())->cacheVersionSelection(selected);
+    for (const auto& uid : disable)
+        getComponent(uid)->setEnabled(false);
+    for (int row = rowCount() - 1; row >= 0; --row) {
+        if (uninstall.contains(getComponent(row)->getID()))
+            removeComponentRow(row);
     }
     resolve(Net::Mode::Online);
     return true;
