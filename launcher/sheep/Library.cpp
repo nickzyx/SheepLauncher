@@ -20,6 +20,7 @@
 #include "InstanceDownloads.h"
 #include "InstanceSettings.h"
 #include "InstanceVersions.h"
+#include "PackCatalog.h"
 #include "InstanceImportTask.h"
 #include "InstanceList.h"
 #include "Json.h"
@@ -673,6 +674,55 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
 #endif
 }
 
+static void requestPack(const QJsonObject& params, QObject* context, PackReply reply)
+{
+    const auto provider = params.value("provider").toString();
+    if (provider == "modrinth")
+        return modrinthCatalog(params, context, std::move(reply));
+    if (provider == "atlauncher")
+        return atlCatalog(params, context, std::move(reply));
+    if (provider == "ftb")
+        return ftbCatalog(params, context, std::move(reply));
+    if (provider == "technic")
+        return technicCatalog(params, context, std::move(reply));
+    reply({}, nullptr, provider == "curseforge" || provider == "flame"
+                           ? QObject::tr("CurseForge is not available in Sheep Launcher yet.")
+                           : QObject::tr("Unknown modpack source."));
+}
+
+void Library::packs(const QJsonObject& params, Reply reply)
+{
+    const auto offset = params.value("offset");
+    const auto query = params.value("query");
+    if (params.contains("versionId") || (params.contains("projectId") && !validLabel(params.value("projectId"))) ||
+        (!offset.isUndefined() && (offset.toInt(-1) < 0 || offset.toInt() > 10000)) ||
+        (!query.isUndefined() && (!query.isString() || query.toString().size() > 256)))
+        return reply({}, tr("Invalid modpack search or project."));
+    requestPack(params, this, [reply](QJsonObject result, InstanceTask* task, QString error) {
+        if (task) {
+            task->deleteLater();
+            return reply({}, QObject::tr("Unexpected modpack installation request."));
+        }
+        reply(result, error);
+    });
+}
+
+void Library::createPack(const QJsonObject& params, const QString& name, const QString& group, Reply reply)
+{
+    if (!validLabel(params.value("projectId")) || !validLabel(params.value("versionId")))
+        return reply({}, tr("Choose a modpack and a version."));
+    creating = true;
+    requestPack(params, this, [this, name, group, reply](QJsonObject, InstanceTask* task, QString error) {
+        if (!task || !error.isEmpty()) {
+            creating = false;
+            if (task)
+                task->deleteLater();
+            return reply({}, error.isEmpty() ? tr("Could not prepare the selected modpack.") : error);
+        }
+        stage(task, name, group, reply);
+    });
+}
+
 void Library::create(const QJsonObject& params, bool importPack, Reply reply)
 {
     if (creating)
@@ -683,6 +733,11 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
         (params.contains("group") && !validLabel(params.value("group"), true)))
         return reply({}, tr("Choose a valid instance name and group."));
 
+    if (params.contains("provider")) {
+        if (importPack || params.contains("version") || params.contains("loader") || params.contains("loaderVersion"))
+            return reply({}, tr("Choose either a modpack or a custom instance."));
+        return createPack(params, name, group, std::move(reply));
+    }
     if (importPack) {
         const QFileInfo archive(params.value("path").toString());
         if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() || archive.suffix().toLower() != "mrpack")
@@ -696,11 +751,20 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
     if (version.isEmpty())
         return reply({}, tr("Choose a Minecraft version."));
     creating = true;
-    catalog.versions([this, version, name, group, reply](QJsonObject, QString error) {
+    catalog.versions([this, version, name, group, params, reply](QJsonObject, QString error) {
         const auto list = APPLICATION->metadataIndex()->get("net.minecraft");
         if (!error.isEmpty() || !list->hasVersion(version)) {
             creating = false;
             return reply({}, error.isEmpty() ? tr("Unknown Minecraft version.") : error);
+        }
+        if (params.contains("loader") || params.contains("loaderVersion")) {
+            const auto uid = params.value("loader").toString();
+            const auto loader = selectedLoaderVersion(uid, params.value("loaderVersion").toString(), version);
+            if (!loader) {
+                creating = false;
+                return reply({}, tr("Choose a compatible mod loader version from the catalog."));
+            }
+            return stage(new VanillaCreationTask(list->getVersion(version), uid, loader), name, group, reply);
         }
         stage(new VanillaCreationTask(list->getVersion(version)), name, group, reply);
     });

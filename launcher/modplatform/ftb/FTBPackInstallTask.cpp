@@ -59,6 +59,12 @@ PackInstallTask::PackInstallTask(Modpack pack, QString version, QWidget* parent)
     : m_pack(std::move(pack)), m_versionName(std::move(version)), m_parent(parent)
 {}
 
+PackInstallTask::PackInstallTask(Modpack pack, const VersionInfo& version)
+    : m_pack(std::move(pack)), m_versionName(version.name), m_versionId(version.id)
+{
+    setOriginalName(m_pack.name, version.name);
+}
+
 bool PackInstallTask::abort()
 {
     if (!canAbort()) {
@@ -84,18 +90,20 @@ void PackInstallTask::executeTask()
 
     // Find pack version
     auto versionIt = std::find_if(m_pack.versions.constBegin(), m_pack.versions.constEnd(),
-                                  [this](const FTB::VersionInfo& a) { return a.name == m_versionName; });
+                                  [this](const FTB::VersionInfo& candidate) {
+                                      return m_versionId ? candidate.id == *m_versionId : candidate.name == m_versionName;
+                                  });
 
     if (versionIt == m_pack.versions.constEnd()) {
         emitFailed(tr("Failed to find pack version %1").arg(m_versionName));
         return;
     }
 
-    const auto& version = *versionIt;
+    m_versionId = versionIt->id;
 
     auto netJob = makeShared<NetJob>("FTB::VersionFetch", APPLICATION->network());
 
-    auto searchUrl = QString(BuildConfig.FTB_API_BASE_URL + "/modpack/%1/%2").arg(m_pack.id).arg(version.id);
+    auto searchUrl = QString(BuildConfig.FTB_API_BASE_URL + "/modpack/%1/%2").arg(m_pack.id).arg(*m_versionId);
 
     auto [action, response] = Net::Request::makeByteArray(QUrl(searchUrl));
     netJob->addNetAction(action);
@@ -127,7 +135,12 @@ void PackInstallTask::onManifestDownloadSucceeded(QByteArray* responsePtr)
         return;
     }
 
-    m_version = version;
+    if (version.id != m_versionId || version.parent != m_pack.id) {
+        emitFailed(tr("The FTB manifest does not match the selected pack version."));
+        return;
+    }
+
+    m_version = std::move(version);
 
     resolveMods();
 }
@@ -148,6 +161,11 @@ void PackInstallTask::resolveMods()
                 return;
             }
 
+            if (APPLICATION->isHeadless()) {
+                emitFailed(tr("This FTB pack needs CurseForge to download '%1'. CurseForge is unavailable in Sheep Launcher.").arg(file.name));
+                return;
+            }
+
             Flame::File flameFile;
             flameFile.projectId = file.curseforge.project_id;
             flameFile.fileId = file.curseforge.file_id;
@@ -157,6 +175,11 @@ void PackInstallTask::resolveMods()
         } else {
             m_fileIds.append(-1);
         }
+    }
+
+    if (manifest.files.isEmpty()) {
+        createInstance();
+        return;
     }
 
     m_modIdResolverTask.reset(new Flame::FileResolvingTask(manifest));

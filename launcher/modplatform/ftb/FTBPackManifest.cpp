@@ -91,7 +91,7 @@ Result<> FTB::loadModpack(FTB::Modpack& m, const QJsonObject& obj)
 {
     TRY_INTO(m.id, Json::requireInteger(obj, "id"))
     TRY_INTO(m.name, Json::requireString(obj, "name"))
-    m.safeName = m.name.replace(QRegularExpression("[^A-Za-z0-9]"), "").toLower() + ".png";
+    m.safeName = QString(m.name).replace(QRegularExpression("[^A-Za-z0-9]"), "").toLower() + ".png";
     TRY_INTO(m.synopsis, Json::requireString(obj, "synopsis"))
     TRY_INTO(m.description, Json::requireString(obj, "description"))
     TRY_INTO(m.type, Json::requireString(obj, "type"))

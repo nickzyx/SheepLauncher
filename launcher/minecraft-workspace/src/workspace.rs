@@ -1080,8 +1080,9 @@ impl Workspace {
                 *loading = false;
                 match result {
                     Ok(available) => {
-                        creation.correct_version(&available, version);
-                        *versions = available;
+                        creation.correct_version(&available.versions, version);
+                        creation.loaders = available.loaders;
+                        *versions = available.versions;
                     }
                     Err(error) => this.dialog_error = Some(error.to_string()),
                 }

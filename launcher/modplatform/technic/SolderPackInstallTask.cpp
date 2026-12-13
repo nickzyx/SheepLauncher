@@ -68,7 +68,10 @@ void Technic::SolderPackInstallTask::executeTask()
     setStatus(tr("Resolving modpack files"));
 
     m_filesNetJob.reset(new NetJob(tr("Resolving modpack files"), m_network));
-    auto sourceUrl = QString("%1/modpack/%2/%3").arg(m_solderUrl.toString(), m_pack, m_version);
+    auto sourceUrl = m_solderUrl.adjusted(QUrl::StripTrailingSlash | QUrl::RemoveFragment);
+    const auto pack = QString::fromLatin1(QUrl::toPercentEncoding(m_pack));
+    const auto version = QString::fromLatin1(QUrl::toPercentEncoding(m_version));
+    sourceUrl.setPath(sourceUrl.path(QUrl::FullyEncoded) + "/modpack/" + pack + '/' + version, QUrl::StrictMode);
     auto [action, response] = Net::ApiRequest::makeByteArray(sourceUrl);
     m_filesNetJob->addNetAction(action);
 
@@ -106,7 +109,12 @@ void Technic::SolderPackInstallTask::fileListSucceeded(QByteArray* response)
     for (const auto& mod : build.mods) {
         auto path = FS::PathCombine(m_outputDir.path(), QString("%1").arg(i));
 
-        auto dl = Net::ApiRequest::makeFile(mod.url, path);
+        const QUrl url(mod.url);
+        if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() || (url.scheme() != "https" && url.scheme() != "http")) {
+            emitFailed(tr("Technic Solder returned an invalid download URL for %1.").arg(mod.name));
+            return;
+        }
+        auto dl = Net::ApiRequest::makeFile(url, path);
         if (!mod.md5.isEmpty()) {
             dl->addValidator(new Net::ChecksumValidator(QCryptographicHash::Md5, mod.md5));
         }

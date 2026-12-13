@@ -22,6 +22,7 @@ class Library : public QObject {
     QJsonObject details(const QString& id, QString& error) const;
     void editor(const QString& method, const QJsonObject& params, Reply reply);
     std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error) const;
+    void packs(const QJsonObject& params, Reply reply);
     void create(const QJsonObject& params, bool importPack, Reply reply);
     void managedPack(const QString& method, const QJsonObject& params, Reply reply);
     void copy(const QString& id, const QJsonObject& params, Reply reply);
@@ -30,6 +31,7 @@ class Library : public QObject {
     QString editGroup(const QJsonObject& params, const QString& method);
 
    private:
+    void createPack(const QJsonObject& params, const QString& name, const QString& group, Reply reply);
     void stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon = "default");
     bool creating = false;
     int pendingEdits = 0;

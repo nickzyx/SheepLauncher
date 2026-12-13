@@ -1348,6 +1348,7 @@ if(SHEEP_BACKEND)
         sheep/GlobalSettings.cpp sheep/GlobalSettings.h sheep/InstanceRoots.h
         sheep/Accounts.cpp sheep/Accounts.h
         sheep/Library.cpp sheep/Library.h
+        sheep/PackCatalog.h sheep/ModrinthRequest.h sheep/ModrinthCatalog.cpp sheep/AtlCatalog.cpp sheep/FtbCatalog.cpp sheep/TechnicCatalog.cpp
         sheep/InstanceContent.cpp sheep/InstanceContent.h
         sheep/SkinLibrary.cpp sheep/SkinLibrary.h
         sheep/InstanceDownloads.cpp sheep/InstanceDownloads.h

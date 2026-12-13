@@ -45,8 +45,8 @@ impl CreateAction {
         }
     }
 
-    fn enabled(self, from_group: bool) -> bool {
-        !from_group || self != Self::ImportPack
+    fn enabled(self, from_group: bool, custom: bool) -> bool {
+        (custom || self == Self::Group) && (!from_group || self != Self::ImportPack)
     }
 }
 
@@ -304,10 +304,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(Dialog::Add { from_group, .. }) = &self.dialog else {
+        let Some(Dialog::Add {
+            from_group,
+            creation,
+            ..
+        }) = &self.dialog
+        else {
             return;
         };
-        if self.busy || !action.enabled(*from_group) {
+        if self.busy || !action.enabled(*from_group, creation.source == "custom") {
             return;
         }
         let kind = match action {
@@ -343,6 +348,17 @@ impl Workspace {
             return false;
         };
         let from_group = *from_group;
+        let custom = creation.source == "custom";
+        if !custom
+            && creation.search.read(cx).focus_handle().is_focused(window)
+            && event.keystroke.key != "escape"
+        {
+            return if event.keystroke.key == "enter" {
+                self.pack_search_enter(window, cx)
+            } else {
+                false
+            };
+        }
         let group_focused = creation.editing_group
             && creation
                 .new_group
@@ -366,7 +382,7 @@ impl Workspace {
                 .chain(
                     CreateAction::ALL
                         .into_iter()
-                        .filter(|action| action.enabled(from_group))
+                        .filter(|action| action.enabled(from_group, custom))
                         .map(Some),
                 )
                 .collect::<Vec<_>>();
@@ -423,7 +439,7 @@ impl Workspace {
         };
         let rows = CreateAction::ALL
             .into_iter()
-            .filter(|action| action.enabled(*from_group))
+            .filter(|action| action.enabled(*from_group, creation.source == "custom"))
             .map(|action| {
                 let value = match action {
                     CreateAction::Group if creation.editing_group => Some("New Group…"),
@@ -455,18 +471,25 @@ impl Workspace {
             .child(
                 palette_form_body()
                     .gap_1()
+                    .child(self.creation_sources(creation, cx))
                     .children(rows)
                     .when(creation.editing_group, |body| {
                         body.child(creation.new_group.clone())
                     })
-                    .when(!*loading && versions.is_empty(), |body| {
-                        body.child(
-                            div()
-                                .px(px(10.))
-                                .text_color(color("commandPalette.mutedText"))
-                                .child("Open the Minecraft version list to refresh the catalog."),
-                        )
-                    }),
+                    .child(self.creation_picker(creation, true, cx))
+                    .when(
+                        creation.source == "custom" && !*loading && versions.is_empty(),
+                        |body| {
+                            body.child(
+                                div()
+                                    .px(px(10.))
+                                    .text_color(color("commandPalette.mutedText"))
+                                    .child(
+                                        "Open the Minecraft version list to refresh the catalog.",
+                                    ),
+                            )
+                        },
+                    ),
             )
             .child(self.palette_form_footer("Create Instance", enabled, false, cx))
             .into_any_element()

@@ -15,6 +15,7 @@
 
 #include "SingleZipPackInstallTask.h"
 
+#include <QCryptographicHash>
 #include <QDirListing>
 #include <QtConcurrent>
 
@@ -42,7 +43,8 @@ void Technic::SingleZipPackInstallTask::executeTask()
 {
     setStatus(tr("Downloading modpack:\n%1").arg(m_sourceUrl.toString()));
 
-    const QString path = m_sourceUrl.host() + '/' + m_sourceUrl.path();
+    const auto downloadKey = QCryptographicHash::hash(m_sourceUrl.toEncoded(QUrl::RemoveFragment), QCryptographicHash::Sha256).toHex();
+    const auto path = QString("technic/%1.zip").arg(QString::fromLatin1(downloadKey));
     auto entry = APPLICATION->metacache()->resolveEntry("general", path);
     entry->setStale(true);
     m_filesNetJob.reset(new NetJob(tr("Modpack download"), APPLICATION->network()));

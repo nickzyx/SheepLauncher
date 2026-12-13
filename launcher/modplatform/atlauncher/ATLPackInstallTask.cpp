@@ -148,7 +148,11 @@ void PackInstallTask::onDownloadSucceeded(QByteArray* responsePtr)
 
     // Display message if one exists
     if (!message.isEmpty()) {
-        m_support->displayMessage(message);
+        if (APPLICATION->isHeadless()) {
+            logWarning(message);
+        } else {
+            m_support->displayMessage(message);
+        }
     }
 
     auto ver = getComponentVersion("net.minecraft", m_version.minecraft);
@@ -393,11 +397,12 @@ QString PackInstallTask::getVersionForLoader(const QString& uid)
         }
         if (m_version.loader.choose) {
             // Fabric Loader doesn't depend on a given Minecraft version.
-            if (m_version.loader.type == ModLoaderType::Fabric) {
-                return m_support->chooseVersion(vlist, nullptr);
+            const auto minecraftVersion = m_version.loader.type == ModLoaderType::Fabric ? QString{} : m_version.minecraft;
+            const auto version = m_support->chooseVersion(vlist, minecraftVersion);
+            if (version.isEmpty() && APPLICATION->isHeadless()) {
+                emitFailed(tr("Failed to find a compatible version for %1 loader").arg(m_version.loader.type.toString()));
             }
-
-            return m_support->chooseVersion(vlist, m_version.minecraft);
+            return version;
         }
     }
 
@@ -827,6 +832,15 @@ void PackInstallTask::downloadMods()
         }
     }
     if (!blockedMods.isEmpty()) {
+        if (APPLICATION->isHeadless()) {
+            QStringList files;
+            for (const auto& mod : blockedMods) {
+                files.append(mod.file);
+            }
+            emitFailed(tr("ATLauncher requires these files to be downloaded manually: %1").arg(files.join(", ")));
+            return;
+        }
+
         QList<BlockedMod> mods;
 
         for (const auto& mod : blockedMods) {

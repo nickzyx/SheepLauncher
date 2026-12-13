@@ -78,6 +78,7 @@ struct Identified {
 }
 
 pub(super) struct Downloads {
+    curseforge: bool,
     section: &'static str,
     search: Entity<TextInput>,
     scroll: ScrollHandle,
@@ -104,6 +105,7 @@ impl Downloads {
         });
         Self {
             section: "mods",
+            curseforge: false,
             search,
             scroll: ScrollHandle::new(),
             projects: Vec::new(),
@@ -145,6 +147,7 @@ impl Editor {
         if !self.editable() || self.downloads.installing {
             return;
         }
+        self.downloads.curseforge = false;
         self.downloads.section = section;
         self.downloads
             .search
@@ -168,6 +171,7 @@ impl Editor {
             return;
         };
         let id = self.instance.id.clone();
+        self.downloads.curseforge = false;
         self.downloads.section = section;
         self.downloads.generation = self.downloads.generation.wrapping_add(1);
         let generation = self.downloads.generation;
@@ -479,6 +483,33 @@ impl Editor {
 
     pub(super) fn download_panel(&self, cx: &Context<Self>) -> Div {
         let state = &self.downloads;
+        let body = div().flex().flex_col().flex_1().min_h_0().gap_3().when(
+            state.curseforge || state.selected.is_none(),
+            |body| {
+                body.child(div().flex().items_center().gap_2().children(
+                    [(false, "Modrinth"), (true, "CurseForge")].into_iter().map(
+                        |(curseforge, label)| {
+                            let selected = state.curseforge == curseforge;
+                            let id = ("download-source", curseforge as usize);
+                            let item = if selected {
+                                primary(id, label, true)
+                            } else {
+                                button(id, label, true)
+                            };
+                            item.on_click(cx.listener(move |editor, _, _, cx| {
+                                if !editor.downloads.installing {
+                                    editor.downloads.curseforge = curseforge;
+                                    cx.notify();
+                                }
+                            }))
+                        },
+                    ),
+                ))
+            },
+        );
+        if state.curseforge {
+            return body.child(download_hint(crate::workspace::creation::CURSEFORGE_NOTICE));
+        }
         let can_search = !state.busy && self.available && self.backend.is_some();
         let toolbar = if let (Some(project), Some(identified)) =
             (&state.selected, &state.identified)
@@ -704,13 +735,7 @@ impl Editor {
             },
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap_3()
-            .child(toolbar)
+        body.child(toolbar)
             .when(state.busy, |view| {
                 view.child(download_hint(if state.installing {
                     "Downloading…"

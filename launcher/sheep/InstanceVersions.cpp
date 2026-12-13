@@ -543,6 +543,54 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
     return snapshot(instance, profile);
 }
 
+QJsonArray installableLoaders()
+{
+    QJsonArray loaders;
+    for (const auto loader : ModLoaderType::all()) {
+        if (const auto uid = loader.componentId())
+            loaders.append(QJsonObject{{"uid", *uid}, {"name", loader.displayName()}});
+    }
+    return loaders;
+}
+
+BaseVersion::Ptr selectedLoaderVersion(const QString& uid, const QString& version, const QString& minecraftVersion)
+{
+    if (!loaderFor(uid) || !loaderSupported(uid, minecraftVersion) || version.isEmpty())
+        return {};
+    const auto list = APPLICATION->metadataIndex()->get(uid);
+    if (list->status() == Meta::BaseEntity::LoadStatus::NotLoaded || !list->hasVersion(version))
+        return {};
+    const auto selected = list->getVersion(version);
+    return supportsMinecraft(selected, minecraftVersion) ? selected : nullptr;
+}
+
+static void loadCatalog(const QString& uid, const QString& base, bool refresh, std::function<void(QJsonObject, QString)> reply)
+{
+    const auto list = APPLICATION->metadataIndex()->get(uid);
+    if (!refresh && list->isLoaded())
+        return reply(catalogResult(list, base), {});
+    auto task = !refresh && QFileInfo(FS::PathCombine("meta", list->localFilename())).isFile()
+        ? list->loadTask(Net::Mode::Offline) : list->getLoadTask(refresh);
+    QObject::connect(task.get(), &Task::finished, APPLICATION, [base, list, task, reply = std::move(reply)] {
+        if (!task->wasSuccessful())
+            return reply({}, task->failReason().isEmpty() ? QObject::tr("Prism could not load the version catalog.") : task->failReason());
+        reply(catalogResult(list, base), {});
+    }, Qt::SingleShotConnection);
+    if (!task->isRunning())
+        task->start();
+}
+
+void loadLoaderVersions(const QJsonObject& params, std::function<void(QJsonObject, QString)> reply)
+{
+    const auto uid = params.value("uid").toString();
+    const auto base = params.value("version").toString();
+    if (!loaderFor(uid) || base.isEmpty() || !APPLICATION->metadataIndex()->get(minecraft)->hasVersion(base))
+        return reply({}, QObject::tr("Choose a valid Minecraft version and mod loader."));
+    if (!loaderSupported(uid, base))
+        return reply({{"choices", QJsonArray{}}}, {});
+    loadCatalog(uid, base, params.value("refresh").toBool(), std::move(reply));
+}
+
 void loadInstanceVersionCatalog(MinecraftInstance* instance, const QJsonObject& params, std::function<void(QJsonObject, QString)> reply)
 {
     const auto uid = params.value("uid").toString();
@@ -550,22 +598,11 @@ void loadInstanceVersionCatalog(MinecraftInstance* instance, const QJsonObject& 
     const auto base = profile->storedComponentVersion(minecraft);
     if (!hasCatalog(profile, uid) || !loaderSupported(uid, base))
         return reply({}, QObject::tr("This component has no version catalog for the current Minecraft version."));
-    const auto list = APPLICATION->metadataIndex()->get(uid);
-    const bool refresh = params.value("refresh").toBool();
-    if (!refresh && list->isLoaded())
-        return reply(catalogResult(list, base), {});
-    auto task = !refresh && QFileInfo(FS::PathCombine("meta", list->localFilename())).isFile()
-        ? list->loadTask(Net::Mode::Offline) : list->getLoadTask(refresh);
     QPointer<MinecraftInstance> guard(instance);
-    QObject::connect(task.get(), &Task::finished, APPLICATION, [guard, list, task, reply = std::move(reply)] {
-        if (!guard)
-            return reply({}, QObject::tr("The instance was removed while loading versions."));
-        if (!task->wasSuccessful())
-            return reply({}, task->failReason().isEmpty() ? QObject::tr("Prism could not load the version catalog.") : task->failReason());
-        const auto base = guard->getPackProfile()->storedComponentVersion(minecraft);
-        reply(catalogResult(list, base), {});
-    }, Qt::SingleShotConnection);
-    if (!task->isRunning())
-        task->start();
+    loadCatalog(uid, base, params.value("refresh").toBool(), [base, guard, reply = std::move(reply)](QJsonObject result, QString error) {
+        if (!guard || guard->getPackProfile()->storedComponentVersion(minecraft) != base)
+            return reply({}, QObject::tr("The instance changed while loading versions."));
+        reply(result, error);
+    });
 }
 }

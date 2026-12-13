@@ -207,7 +207,8 @@ fn rust_rpc_client_manages_a_local_library_and_shuts_down() {
     assert_eq!((original.min_mib, original.max_mib), (None, None));
     assert!(original.override_console && original.show_console && !original.locked);
 
-    let versions = complete(backend.versions(false)).unwrap();
+    let catalog = complete(backend.versions(false)).unwrap();
+    let versions = catalog.versions;
     assert_eq!(versions.len(), 1);
     assert_eq!(versions[0].version, "1.21.1");
     assert_eq!(versions[0].kind, "release");
@@ -918,4 +919,131 @@ version = "v1"
         json!({"instanceId":"Seed","section":"servers"}),
     );
     assert_eq!(servers["items"][0]["resourcePolicy"], "never");
+}
+
+#[test]
+fn prism_creates_modded_instances_and_rejects_invalid_choices() {
+    let Some(executable) = env::var_os("SHEEP_TEST_BACKEND") else {
+        return;
+    };
+    let fixture = tempfile::Builder::new()
+        .prefix("sheep-loaders-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    for folder in ["home", "data"] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.join(folder))
+            .unwrap();
+    }
+    let data = root.join("data");
+    fs::write(
+        data.join("sheeplauncher.cfg"),
+        "MetaURLOverride=http://127.0.0.1:1\n",
+    )
+    .unwrap();
+    let loaders = [
+        ("net.neoforged", "NeoForge"),
+        ("net.minecraftforge", "Forge"),
+        ("com.mumfrey.liteloader", "LiteLoader"),
+        ("net.fabricmc.fabric-loader", "Fabric"),
+        ("org.quiltmc.quilt-loader", "Quilt"),
+    ];
+    let write_index = |uid: &str, versions: Value| {
+        let dir = data.join("meta").join(uid);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("index.json"),
+            json!({"formatVersion":1,"uid":uid,"name":uid,"versions":versions}).to_string(),
+        )
+        .unwrap();
+    };
+    let release = |version: &str| json!({"version":version,"type":"release","releaseTime":"2024-08-08T00:00:00Z"});
+    write_index(
+        "net.minecraft",
+        json!([release("1.21.1"), release("1.8.9")]),
+    );
+    for (uid, _) in loaders {
+        let mut supported = release("2.0");
+        supported["recommended"] = json!(true);
+        supported["requires"] = json!([{"uid":"net.minecraft","equals":"1.21.1"}]);
+        let mut other = release("1.0");
+        other["requires"] = json!([{"uid":"net.minecraft","equals":"1.12.2"}]);
+        write_index(uid, json!([supported, other]));
+    }
+    let (mut companion, backend, _events) = fixture_backend(Path::new(&executable), &root);
+    let catalog = complete(backend.versions(false)).unwrap();
+    assert_eq!(catalog.loaders.len(), loaders.len());
+    for (uid, name) in loaders {
+        assert!(
+            catalog
+                .loaders
+                .iter()
+                .any(|l| l.uid == uid && l.name == name)
+        );
+        let result = request(
+            &backend,
+            "versions.loader",
+            json!({"uid":uid,"version":"1.21.1"}),
+        );
+        assert_eq!(result["choices"].as_array().unwrap().len(), 1);
+        assert_eq!(result["choices"][0]["version"], "2.0");
+        let mut params = json!({"name":name,"group":"Modded","version":"1.21.1","loader":uid,"loaderVersion":"1.0"});
+        assert!(complete(backend.request("instances.create", params.clone())).is_err());
+        params["loaderVersion"] = json!("2.0");
+        let created = request(&backend, "instances.create", params);
+        let pack = data
+            .join("instances")
+            .join(created["id"].as_str().unwrap())
+            .join("mmc-pack.json");
+        let manifest: Value = serde_json::from_slice(&fs::read(pack).unwrap()).unwrap();
+        let components = manifest["components"].as_array().unwrap();
+        assert!(
+            components
+                .iter()
+                .any(|c| c["uid"] == uid && c["version"] == "2.0")
+        );
+        assert!(
+            components
+                .iter()
+                .any(|c| c["uid"] == "net.minecraft" && c["version"] == "1.21.1")
+        );
+    }
+    for uid in ["net.fabricmc.fabric-loader", "org.quiltmc.quilt-loader"] {
+        let result = request(
+            &backend,
+            "versions.loader",
+            json!({"uid":uid,"version":"1.8.9"}),
+        );
+        assert_eq!(result["choices"], json!([]));
+    }
+    for provider in ["curseforge", "flame"] {
+        for (method, params) in [
+            ("packs.catalog", json!({"provider":provider,"query":""})),
+            (
+                "instances.create",
+                json!({"provider":provider,"name":"Unavailable","projectId":"1","versionId":"2"}),
+            ),
+        ] {
+            let error = complete(backend.request(method, params)).unwrap_err();
+            assert!(
+                error.contains("CurseForge is not available in Sheep Launcher yet."),
+                "{error}"
+            );
+        }
+    }
+    for params in [
+        json!({"uid":"../../unknown","version":"1.21.1"}),
+        json!({"uid":"net.minecraft","version":"1.21.1"}),
+    ] {
+        assert!(complete(backend.request("versions.loader", params)).is_err());
+    }
+    assert_eq!(
+        complete(backend.instances()).unwrap().instances.len(),
+        loaders.len()
+    );
+    backend.disconnect();
+    companion.verify_stopped();
 }

@@ -269,17 +269,15 @@ impl Backend {
         Ok(receiver)
     }
 
-    pub async fn versions(&self, refresh: bool) -> Result<Vec<Release>, String> {
-        #[derive(Deserialize)]
-        struct Versions {
-            versions: Vec<Release>,
-        }
-        let versions: Versions = serde_json::from_value(
-            self.request("versions.list", json!({"refresh":refresh}))
-                .await?,
+    pub async fn versions(&self, refresh: bool) -> Result<CreationCatalog, String> {
+        serde_json::from_value(
+            self.request(
+                "versions.list",
+                json!({"refresh":refresh, "includeLoaders":true}),
+            )
+            .await?,
         )
-        .map_err(|error| format!("Couldn’t read Minecraft versions from Sheep: {error}"))?;
-        Ok(versions.versions)
+        .map_err(|error| format!("Couldn’t read Minecraft versions from Sheep: {error}"))
     }
 
     pub async fn java(&self) -> Result<JavaRuntimes, String> {
@@ -466,6 +464,18 @@ pub struct Login {
     pub url: Option<String>,
     pub user_code: Option<String>,
     pub expires_in: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct CreationCatalog {
+    pub versions: Vec<Release>,
+    pub loaders: Vec<Loader>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Loader {
+    pub uid: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]

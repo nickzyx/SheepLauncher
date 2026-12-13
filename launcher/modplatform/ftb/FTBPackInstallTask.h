@@ -47,6 +47,7 @@
 
 #include <QWidget>
 #include <memory>
+#include <optional>
 
 namespace FTB {
 
@@ -55,6 +56,7 @@ class PackInstallTask final : public InstanceTask {
 
    public:
     explicit PackInstallTask(Modpack pack, QString version, QWidget* parent = nullptr);
+    explicit PackInstallTask(Modpack pack, const VersionInfo& version);
     ~PackInstallTask() override = default;
 
     bool abort() override;
@@ -86,6 +88,7 @@ class PackInstallTask final : public InstanceTask {
 
     Modpack m_pack;
     QString m_versionName;
+    std::optional<int> m_versionId;
     Version m_version;
 
     QList<BlockedMod> m_blockedMods;
@@ -93,7 +96,7 @@ class PackInstallTask final : public InstanceTask {
     std::unique_ptr<MinecraftInstance> m_instance;
 
     // FIXME: nuke
-    QWidget* m_parent;
+    QWidget* m_parent = nullptr;
 };
 
 }  // namespace FTB

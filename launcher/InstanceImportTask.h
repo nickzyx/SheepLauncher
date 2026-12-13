@@ -35,9 +35,12 @@
 
 #pragma once
 
+#include <QCryptographicHash>
 #include <QFuture>
 #include <QFutureWatcher>
+#include <QTemporaryDir>
 #include <QUrl>
+#include <memory>
 #include "InstanceTask.h"
 
 class InstanceImportTask : public InstanceTask {
@@ -46,6 +49,7 @@ class InstanceImportTask : public InstanceTask {
     explicit InstanceImportTask(QUrl sourceUrl, bool trustedSource, QWidget* parent = nullptr, QMap<QString, QString> extraInfo = {});
     ~InstanceImportTask() override = default;
     bool abort() override;
+    void setExpectedArchiveHash(QCryptographicHash::Algorithm algorithm, const QString& hash);
 
    protected:
     //! Entry point for tasks.
@@ -66,6 +70,9 @@ class InstanceImportTask : public InstanceTask {
     QUrl m_sourceUrl;
     bool m_trustedSource;
     QString m_archivePath;
+    std::unique_ptr<QTemporaryDir> m_archiveDirectory;
+    QString m_archiveHash;
+    QCryptographicHash::Algorithm m_archiveHashAlgorithm = QCryptographicHash::Sha512;
     Task::Ptr m_task;
     enum class ModpackType : std::uint8_t {
         Unknown,

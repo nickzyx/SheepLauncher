@@ -421,7 +421,7 @@ bool ModrinthCreationTask::parseManifest(const QString& indexPath, std::vector<F
         TRY_INTO(const auto& header, manifestHeader(obj))
 
         if (setInternalData) {
-            if (m_managedVersionId.isEmpty()) {
+            if (m_managedVersionId.isEmpty() && !APPLICATION->isHeadless()) {
                 m_managedVersionId = header.versionId;
             }
             m_managedName = header.name;
@@ -629,7 +629,7 @@ void ModrinthCreationTask::setManagedPack(BaseInstance* instance)
 {
     // Don't add managed info to packs without an ID (most likely imported from ZIP)
     if (APPLICATION->isHeadless()) {
-        instance->setManagedPack("modrinth", m_managedId, m_managedName, "", m_manifestVersion);
+        instance->setManagedPack("modrinth", m_managedId, m_managedName, m_managedVersionId, m_manifestVersion);
     } else if (!m_managedId.isEmpty()) {
         instance->setManagedPack("modrinth", m_managedId, m_managedName, m_managedVersionId, version());
     } else {

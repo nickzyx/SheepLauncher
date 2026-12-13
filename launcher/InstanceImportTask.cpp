@@ -54,6 +54,7 @@
 #include "tasks/Task.h"
 
 #include "net/ApiRequest.h"
+#include "net/ChecksumValidator.h"
 
 #include <QDirListing>
 #include <QFileInfo>
@@ -92,16 +93,32 @@ void InstanceImportTask::executeTask()
     }
 }
 
+void InstanceImportTask::setExpectedArchiveHash(QCryptographicHash::Algorithm algorithm, const QString& hash)
+{
+    m_archiveHashAlgorithm = algorithm;
+    m_archiveHash = hash;
+}
+
 void InstanceImportTask::downloadFromUrl()
 {
-    const QString path(m_sourceUrl.host() + '/' + m_sourceUrl.path());
-
-    auto entry = APPLICATION->metacache()->resolveEntry("general", path);
-    entry->setStale(true);
-    m_archivePath = entry->getFullPath();
-
     auto filesNetJob = makeShared<NetJob>(tr("Modpack download"), APPLICATION->network());
-    filesNetJob->addNetAction(Net::ApiRequest::makeCached(m_sourceUrl, entry));
+    if (!m_archiveHash.isEmpty()) {
+        m_archiveDirectory = std::make_unique<QTemporaryDir>();
+        if (!m_archiveDirectory->isValid()) {
+            emitFailed(tr("Could not create temporary storage for the modpack."));
+            return;
+        }
+        m_archivePath = m_archiveDirectory->filePath("pack.mrpack");
+        auto download = Net::Request::makeFile(m_sourceUrl, m_archivePath);
+        download->addValidator(new Net::ChecksumValidator(m_archiveHashAlgorithm, m_archiveHash));
+        filesNetJob->addNetAction(download);
+    } else {
+        const QString path(m_sourceUrl.host() + '/' + m_sourceUrl.path());
+        auto entry = APPLICATION->metacache()->resolveEntry("general", path);
+        entry->setStale(true);
+        m_archivePath = entry->getFullPath();
+        filesNetJob->addNetAction(Net::ApiRequest::makeCached(m_sourceUrl, entry));
+    }
 
     connect(filesNetJob.get(), &NetJob::succeeded, this, &InstanceImportTask::processZipPack);
     connect(filesNetJob.get(), &NetJob::progress, this, &InstanceImportTask::setProgress);
@@ -262,6 +279,10 @@ namespace {
 
 bool installIcon(const QString& root, const QString& instIconKey)
 {
+    auto* iconList = APPLICATION->icons();
+    if (!iconList)
+        return false;
+
     auto importIconPath = IconUtils::findBestIconIn(root, instIconKey);
     if (importIconPath.isNull() || !QFile::exists(importIconPath)) {
         importIconPath = IconUtils::findBestIconIn(root, "icon.png");
@@ -271,7 +292,6 @@ bool installIcon(const QString& root, const QString& instIconKey)
     }
     if (!importIconPath.isNull() && QFile::exists(importIconPath)) {
         // import icon
-        auto* iconList = APPLICATION->icons();
         if (iconList->iconFileExists(instIconKey)) {
             iconList->deleteIcon(instIconKey);
         }

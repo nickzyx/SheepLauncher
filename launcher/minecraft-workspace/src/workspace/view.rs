@@ -248,6 +248,7 @@ impl Render for Workspace {
                 }
                 match event.keystroke.key.as_str() {
                     "escape" => this.close_dialog(cx),
+                    "enter" if this.pack_search_enter(window, cx) => {}
                     "enter" => this.submit_dialog(cx),
                     _ => return,
                 }
@@ -1021,7 +1022,7 @@ impl Workspace {
                 |list| {
                     list.child(div().text_sm().text_color(color("window.mutedText")).child(
                         if self.sheep_backend().is_some() {
-                            "Use Add Instance to create a vanilla Minecraft instance."
+                            "Use Add Instance to choose Minecraft, a mod loader, or a modpack."
                         } else {
                             "Connecting to the Sheep backend…"
                         },
@@ -1648,8 +1649,16 @@ impl Workspace {
                     .min_h_0()
                     .max_h_full()
                     .w_full()
-                    .when(matches!(dialog, Dialog::Add { .. }), |card| {
-                        card.h(px(610.))
+                    .map(|card| match dialog {
+                        Dialog::Add { creation, .. } => {
+                            let height = match creation.source {
+                                "custom" if creation.loader.is_some() => 774.,
+                                "curseforge" => 350.,
+                                _ => 610.,
+                            };
+                            card.h(px(height + if creation.editing_group { 64. } else { 0. }))
+                        }
+                        _ => card,
                     })
                     .max_w(px(if matches!(dialog, Dialog::Add { .. }) {
                         780.
@@ -1769,7 +1778,7 @@ impl Workspace {
             .when(count > 0, |section| {
                 section.child(version_list::table(
                     count,
-                    px(224.0),
+                    px(164.0),
                     Some(scroll),
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                         let Some(Dialog::Add {

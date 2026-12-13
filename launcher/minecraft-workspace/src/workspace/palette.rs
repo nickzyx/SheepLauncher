@@ -920,11 +920,18 @@ impl Workspace {
                         })
                         .occlude()
                         .w_full()
-                        .max_w(px(if palette.search().versions_scroll.is_some() {
-                            440.
-                        } else {
-                            330.
-                        }))
+                        .max_w(px(
+                            if palette.form.is_some()
+                                && matches!(self.dialog, Some(Dialog::Add { .. }))
+                                && !matches!(palette.search().page, Page::CreateChoice(_))
+                            {
+                                500.
+                            } else if palette.search().versions_scroll.is_some() {
+                                440.
+                            } else {
+                                330.
+                            },
+                        ))
                         .rounded(px(number("commandPalette.borderRadius")))
                         .border_1()
                         .border_color(color("commandPalette.border"))

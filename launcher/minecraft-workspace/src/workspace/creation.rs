@@ -1,6 +1,8 @@
 use super::{Dialog, TextInput, Workspace};
-use crate::backend::Release;
+use crate::backend::{Loader, Release};
 use gpui::{AppContext, Context, Entity, ScrollHandle, UniformListScrollHandle};
+use serde::Deserialize;
+use serde_json::json;
 
 pub(super) const FILTERS: [(&str, &str); 6] = [
     ("release", "Releases"),
@@ -11,7 +13,74 @@ pub(super) const FILTERS: [(&str, &str); 6] = [
     ("experiment", "Experiments"),
 ];
 
+pub(super) const SOURCES: [(&str, &str); 6] = [
+    ("custom", "Custom"),
+    ("modrinth", "Modrinth"),
+    ("atlauncher", "ATLauncher"),
+    ("ftb", "FTB"),
+    ("technic", "Technic"),
+    ("curseforge", "CurseForge"),
+];
+
+pub(super) const CURSEFORGE_NOTICE: &str = "CurseForge is not available in Sheep Launcher yet.";
+
+#[derive(Deserialize, Clone)]
+pub(super) struct Project {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Deserialize, Clone)]
+pub(super) struct Choice {
+    #[serde(alias = "version")]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub recommended: bool,
+}
+
+impl Choice {
+    pub fn label(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct Results {
+    #[serde(default)]
+    projects: Vec<Project>,
+    next_offset: Option<usize>,
+    #[serde(default, alias = "choices")]
+    versions: Vec<Choice>,
+}
+
 pub(super) struct Creation {
+    pub source: &'static str,
+    pub loaders: Vec<Loader>,
+    pub loader: Option<Loader>,
+    pub choices: Vec<Choice>,
+    pub selected: Option<usize>,
+    pub fetching: bool,
+    pub message: Option<String>,
+    pub search: Entity<TextInput>,
+    pub projects: Vec<Project>,
+    pub project: Option<Project>,
+    pub next: Option<usize>,
+    pub previous: Vec<usize>,
+    pub results_scroll: ScrollHandle,
+    pub choice_scroll: UniformListScrollHandle,
+    query: String,
+    offset: usize,
+    generation: u64,
+    base: Option<String>,
     pub new_group: Entity<TextInput>,
     pub editing_group: bool,
     pub filters: [bool; 6],
@@ -22,6 +91,26 @@ pub(super) struct Creation {
 impl Creation {
     pub fn new(cx: &mut Context<Workspace>) -> Self {
         Self {
+            source: "custom",
+            loaders: Vec::new(),
+            loader: None,
+            choices: Vec::new(),
+            selected: None,
+            fetching: false,
+            message: None,
+            search: cx.new(|cx| {
+                TextInput::new("", "Search modpacks", cx).accessible_label("Search modpacks")
+            }),
+            projects: Vec::new(),
+            project: None,
+            next: None,
+            previous: Vec::new(),
+            results_scroll: ScrollHandle::new(),
+            choice_scroll: UniformListScrollHandle::new(),
+            query: String::new(),
+            offset: 0,
+            generation: 0,
+            base: None,
             new_group: cx.new(|cx| TextInput::new("", "New group name", cx)),
             editing_group: false,
             filters: [true, false, false, false, false, false],
@@ -47,8 +136,47 @@ impl Creation {
     }
 
     pub fn ready(&self, version: Option<&str>, cx: &Context<Workspace>) -> bool {
-        version.is_some()
-            && (!self.editing_group || !self.new_group.read(cx).value().trim().is_empty())
+        if self.fetching || self.source == "curseforge" {
+            return false;
+        }
+        let selected = self.choice().is_some();
+        let valid = if self.source == "custom" {
+            version.is_some()
+                && (self.loader.is_none() || (self.base.as_deref() == version && selected))
+        } else {
+            self.project.is_some() && selected
+        };
+        valid && (!self.editing_group || !self.new_group.read(cx).value().trim().is_empty())
+    }
+
+    pub fn choice(&self) -> Option<&Choice> {
+        self.choices.get(self.selected?)
+    }
+
+    fn suggestion(&self, version: Option<&str>) -> String {
+        if self.source != "custom" {
+            return self
+                .project
+                .as_ref()
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+        }
+        let Some(version) = version else {
+            return String::new();
+        };
+        self.loader.as_ref().map_or_else(
+            || version.to_owned(),
+            |loader| format!("{version} {}", loader.name),
+        )
+    }
+
+    fn clear_choices(&mut self) {
+        self.generation += 1;
+        self.fetching = false;
+        self.choices.clear();
+        self.selected = None;
+        self.message = None;
+        self.choice_scroll = UniformListScrollHandle::new();
     }
 
     pub fn includes(&self, release: &Release) -> bool {
@@ -77,8 +205,14 @@ impl Creation {
 
 impl Workspace {
     pub(super) fn update_creation_name(&mut self, cx: &mut Context<Self>) {
-        if let Some(Dialog::Add { name, version, .. }) = &self.dialog {
-            let hint = version.clone().unwrap_or_default();
+        if let Some(Dialog::Add {
+            name,
+            version,
+            creation,
+            ..
+        }) = &mut self.dialog
+        {
+            let hint = creation.suggestion(version.as_deref());
             name.update(cx, |input, cx| {
                 input.set_hint(
                     if hint.is_empty() {
@@ -89,6 +223,13 @@ impl Workspace {
                     cx,
                 )
             });
+            if creation.source == "custom" && creation.base != *version {
+                creation.base = version.clone();
+                creation.clear_choices();
+                if creation.loader.is_some() && version.is_some() {
+                    self.fetch_choices(false, cx);
+                }
+            }
         }
     }
 
@@ -103,12 +244,12 @@ impl Workspace {
         else {
             return;
         };
-        let Some(version) = version.as_ref() else {
+        if !creation.ready(version.as_deref(), cx) {
             return;
-        };
+        }
         let typed = name.read(cx).value().trim();
         let name = if typed.is_empty() {
-            version.clone()
+            creation.suggestion(version.as_deref())
         } else {
             typed.into()
         };
@@ -119,13 +260,226 @@ impl Workspace {
                 return;
             }
         };
-        self.mutate_sheep(
-            "instances.create",
-            serde_json::json!({
-                "name": name, "version": version, "group": group.unwrap_or_default(),
-            }),
-            true,
-            cx,
-        );
+        let mut params = json!({"name":name,"group":group.unwrap_or_default()});
+        if creation.source == "custom" {
+            params["version"] = json!(version);
+            if let (Some(loader), Some(choice)) = (&creation.loader, creation.choice()) {
+                params["loader"] = json!(loader.uid);
+                params["loaderVersion"] = json!(choice.id);
+            }
+        } else if let (Some(project), Some(choice)) = (&creation.project, creation.choice()) {
+            params["provider"] = json!(creation.source);
+            params["projectId"] = json!(project.id);
+            params["versionId"] = json!(choice.id);
+        } else {
+            return;
+        }
+        self.mutate_sheep("instances.create", params, true, cx);
+    }
+}
+
+impl Workspace {
+    pub(super) fn set_source(&mut self, source: &'static str, cx: &mut Context<Self>) {
+        let Some(Dialog::Add {
+            creation, version, ..
+        }) = &mut self.dialog
+        else {
+            return;
+        };
+        if self.busy || creation.source == source {
+            return;
+        }
+        creation.clear_choices();
+        creation.source = source;
+        creation.loader = None;
+        creation.base = version.clone();
+        creation.project = None;
+        creation.projects.clear();
+        creation.query.clear();
+        creation.next = None;
+        creation.offset = 0;
+        creation.previous.clear();
+        creation
+            .search
+            .update(cx, |input, cx| input.set_value(String::new(), cx));
+        self.dialog_error = None;
+        self.update_creation_name(cx);
+        if !matches!(source, "custom" | "curseforge") {
+            self.fetch_choices(false, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_loader(&mut self, loader: Option<Loader>, cx: &mut Context<Self>) {
+        let Some(Dialog::Add {
+            creation, version, ..
+        }) = &mut self.dialog
+        else {
+            return;
+        };
+        if self.busy || creation.source != "custom" {
+            return;
+        }
+        creation.clear_choices();
+        creation.loader = loader;
+        creation.base = version.clone();
+        let load = creation.loader.is_some() && version.is_some();
+        self.dialog_error = None;
+        self.update_creation_name(cx);
+        if load {
+            self.fetch_choices(false, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn search_packs(&mut self, page: i32, cx: &mut Context<Self>) {
+        let Some(Dialog::Add { creation, .. }) = &mut self.dialog else {
+            return;
+        };
+        if self.busy
+            || creation.fetching
+            || creation.project.is_some()
+            || matches!(creation.source, "custom" | "curseforge")
+        {
+            return;
+        }
+        if page == 0 {
+            creation.query = creation.search.read(cx).value().trim().to_owned();
+            creation.previous.clear();
+            creation.offset = 0;
+        } else if page > 0 {
+            let Some(next) = creation.next else {
+                return;
+            };
+            creation.previous.push(creation.offset);
+            creation.offset = next;
+        } else {
+            let Some(previous) = creation.previous.pop() else {
+                return;
+            };
+            creation.offset = previous;
+        }
+        creation.projects.clear();
+        creation.next = None;
+        creation.results_scroll = ScrollHandle::new();
+        self.fetch_choices(false, cx);
+    }
+
+    pub(super) fn choose_project(&mut self, project: Option<Project>, cx: &mut Context<Self>) {
+        let Some(Dialog::Add { creation, .. }) = &mut self.dialog else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        creation.clear_choices();
+        let load = project.is_some();
+        creation.project = project;
+        self.dialog_error = None;
+        self.update_creation_name(cx);
+        if load {
+            self.fetch_choices(false, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn fetch_choices(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        let Some(backend) = self.sheep_backend().cloned() else {
+            return;
+        };
+        let Some(Dialog::Add {
+            creation,
+            name,
+            version,
+            ..
+        }) = &mut self.dialog
+        else {
+            return;
+        };
+        if self.busy || creation.fetching || creation.source == "curseforge" {
+            return;
+        }
+        let searching = creation.source != "custom" && creation.project.is_none();
+        let (method, params) = if creation.source == "custom" {
+            let (Some(loader), Some(base)) = (&creation.loader, version.as_ref()) else {
+                return;
+            };
+            (
+                "versions.loader",
+                json!({"uid":loader.uid,"version":base,"refresh":refresh}),
+            )
+        } else if let Some(project) = &creation.project {
+            (
+                "packs.catalog",
+                json!({"provider":creation.source,"projectId":project.id}),
+            )
+        } else {
+            (
+                "packs.catalog",
+                json!({"provider":creation.source,"query":creation.query,"offset":creation.offset}),
+            )
+        };
+        let name = name.clone();
+        let old_choice = creation.choice().map(|choice| choice.id.clone());
+        creation.clear_choices();
+        creation.fetching = true;
+        let generation = creation.generation;
+        self.dialog_error = None;
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = backend.request(method, params).await.and_then(|value| {
+                serde_json::from_value::<Results>(value)
+                    .map_err(|e| format!("Could not read Prism’s catalog. {e}"))
+            });
+            _ = view.update(cx, |this, cx| {
+                let Some(Dialog::Add {
+                    name: current,
+                    creation,
+                    ..
+                }) = &mut this.dialog
+                else {
+                    return;
+                };
+                if *current != name || creation.generation != generation {
+                    return;
+                }
+                creation.fetching = false;
+                match result {
+                    Err(error) => creation.message = Some(error),
+                    Ok(results) if searching => {
+                        creation.projects = results.projects;
+                        creation.next = results.next_offset.filter(|&next| next > creation.offset);
+                        if creation.projects.is_empty() {
+                            creation.message = Some("No matching modpacks.".into());
+                        }
+                    }
+                    Ok(results) => {
+                        creation.choices = results.versions;
+                        creation.selected = creation
+                            .choices
+                            .iter()
+                            .position(|v| Some(&v.id) == old_choice.as_ref())
+                            .or_else(|| creation.choices.iter().position(|v| v.recommended))
+                            .or_else(|| (!creation.choices.is_empty()).then_some(0));
+                        if let Some(index) = creation.selected {
+                            creation
+                                .choice_scroll
+                                .scroll_to_item(index, gpui::ScrollStrategy::Top);
+                        } else {
+                            creation.message = Some(
+                                if creation.source == "custom" {
+                                    "No compatible versions for this Minecraft release."
+                                } else {
+                                    "No installable versions found."
+                                }
+                                .into(),
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }

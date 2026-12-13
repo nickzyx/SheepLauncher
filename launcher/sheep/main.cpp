@@ -20,6 +20,7 @@
 #include "Accounts.h"
 #include "GlobalSettings.h"
 #include "InstanceList.h"
+#include "InstanceVersions.h"
 #include "LaunchSession.h"
 #include "Library.h"
 #include "SkinLibrary.h"
@@ -197,7 +198,16 @@ class Server final : public QObject {
         } else if (method == "versions.list") {
             if (params.contains("refresh") && !params.value("refresh").isBool())
                 return error(id, -32602, "Specify a boolean refresh value");
-            return library.catalog.versions(reply, params.value("refresh").toBool());
+            const bool loaders = params.value("includeLoaders").toBool();
+            return library.catalog.versions([loaders, reply](QJsonObject result, QString error) {
+                if (loaders && error.isEmpty())
+                    result.insert("loaders", Sheep::installableLoaders());
+                reply(result, error);
+            }, params.value("refresh").toBool());
+        } else if (method == "versions.loader") {
+            return Sheep::loadLoaderVersions(params, reply);
+        } else if (method == "packs.catalog") {
+            return library.packs(params, reply);
         } else if (method == "java.list") {
             return library.catalog.javaList(reply);
         } else if (method == "java.select") {

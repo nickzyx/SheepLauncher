@@ -24,6 +24,7 @@
 #include "BuildConfig.h"
 #include "InstanceDownloadPolicy.h"
 #include "Json.h"
+#include "ModrinthRequest.h"
 #include "ResourceDownloadTask.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
@@ -100,29 +101,6 @@ QString destinationFor(MinecraftInstance* instance, ResourceType type)
     }
 }
 
-// Reuse Prism's URL construction and parsers without optional provider authorization headers.
-template <typename T, typename Callback>
-void publicRequest(Net::RPC::Spec<T> spec, QObject* context, Callback callback)
-{
-    spec.first.options = Net::Request::Option::NoOptions;
-    auto request = Net::Request::makeCustomRequest(spec.first);
-    auto sink = std::make_unique<Net::RPC::Sink<T>>(std::move(spec.second));
-    auto* result = sink->result();
-    request->setSink(std::move(sink));
-    auto task = makeShared<NetJob>(tr("Modrinth catalog"), APPLICATION->network());
-    task->setAskRetry(false);
-    task->addNetAction(request);
-    QObject::connect(task.get(), &Task::finished, context, [task, result, callback = std::move(callback)]() mutable {
-        if (task->wasSuccessful()) {
-            callback(std::move(*result), {});
-        } else {
-            const auto reason = task->failReason();
-            callback(T{}, reason.isEmpty() ? tr("The Modrinth request did not complete.") : reason);
-        }
-    }, Qt::SingleShotConnection);
-    task->start();
-}
-
 bool artifactUrl(const QUrl& url)
 {
     return url.isValid() && url.scheme() == "https" && url.host() == BuildConfig.MODRINTH_DOWNLOAD_HOST &&
@@ -174,7 +152,7 @@ void fetchVersions(const Catalog& catalog, const QString& requestedProject, QObj
                    std::function<void(IndexedPack::Ptr, QList<IndexedVersion>, QString)> reply)
 {
     const QPointer guardedContext(context);
-    publicRequest<IndexedPack>(provider().getProject(requestedProject), context, [catalog, reply = std::move(reply), guardedContext](IndexedPack project, QString error) mutable {
+    publicModrinthRequest<IndexedPack>(provider().getProject(requestedProject), context, [catalog, reply = std::move(reply), guardedContext](IndexedPack project, QString error) mutable {
         if (!error.isEmpty()) {
             reply({}, {}, error);
             return;
@@ -216,7 +194,7 @@ void fetchVersions(const Catalog& catalog, const QString& requestedProject, QObj
                 return versions;
             },
         };
-        publicRequest<QList<IndexedVersion>>(std::move(spec), guardedContext.data(),
+        publicModrinthRequest<QList<IndexedVersion>>(std::move(spec), guardedContext.data(),
             [pack = std::move(pack), reply = std::move(reply)](QList<IndexedVersion> versions, QString error) mutable {
                 reply(std::move(pack), std::move(versions), std::move(error));
             });
@@ -341,7 +319,7 @@ void identifyVersion(const QString& sha512, QObject* context, std::function<void
             return version;
         },
     };
-    publicRequest<IndexedVersion>(std::move(spec), context, std::move(reply));
+    publicModrinthRequest<IndexedVersion>(std::move(spec), context, std::move(reply));
 }
 
 using PlannedResource = GetModDependenciesTask::PackDependency;
@@ -823,6 +801,12 @@ void fetchInstallPlan(const Catalog& catalog, const QString& project, const QStr
 
 void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, QObject* context, Reply reply)
 {
+    if (params.contains("provider") && params.value("provider") != "modrinth") {
+        const auto source = params.value("provider").toString();
+        reply({}, source == "curseforge" || source == "flame" ? tr("CurseForge is not available in Sheep Launcher yet.")
+                                                           : tr("Unknown download source."));
+        return;
+    }
     const auto type = sectionType(params.value("section").toString());
     if (!instance || type == ResourceType::Unknown) {
         reply({}, tr("Choose a supported instance content type."));
@@ -945,7 +929,7 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             .type = type, .offset = start, .search = encoded,
             .loaders = catalog.loaders, .versions = std::vector<Version>{Version(catalog.gameVersion)},
         });
-        publicRequest<QList<IndexedPack>>(spec, context, [type, start, reply = std::move(reply)](QList<IndexedPack> projects, QString error) {
+        publicModrinthRequest<QList<IndexedPack>>(spec, context, [type, start, reply = std::move(reply)](QList<IndexedPack> projects, QString error) {
             if (!error.isEmpty()) {
                 reply({}, error);
                 return;

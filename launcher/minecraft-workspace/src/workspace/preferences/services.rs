@@ -67,6 +67,7 @@ pub(super) static SERVICES_PAGE: PageSpec = PageSpec {
                 Field::Custom("Restart SheepLauncher after changing the Microsoft client ID."),
                 Field::Secret("ModrinthToken", "Modrinth token", ""),
                 Field::Custom("Modrinth authentication documentation"),
+                Field::Custom(crate::workspace::creation::CURSEFORGE_NOTICE),
                 Field::Secret("FlameKeyOverride", "CurseForge API key", ""),
                 Field::Toggle(
                     "FallbackMRBlockedMods",
@@ -230,7 +231,8 @@ impl Preferences {
             return self.tools_control(label, cx);
         }
         let control = match label {
-            "Proxy settings apply to the launcher only."
+            crate::workspace::creation::CURSEFORGE_NOTICE
+            | "Proxy settings apply to the launcher only."
             | "Proxy credentials are stored in plain text in the launcher configuration."
             | "Restart SheepLauncher after changing the Microsoft client ID."
             | "$LAUNCHER_VER is replaced with the launcher version." => {
