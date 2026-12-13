@@ -1,5 +1,7 @@
+mod global;
 mod launcher;
 mod runtime;
+mod services;
 pub(in crate::workspace) mod shell;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -38,6 +40,8 @@ struct Group {
 enum Field {
     Toggle(&'static str, &'static str, bool),
     Text(&'static str, &'static str, &'static str),
+    Secret(&'static str, &'static str, &'static str),
+    Folder(&'static str, &'static str, &'static str),
     Number(&'static str, &'static str, &'static str),
     Choice(
         &'static str,
@@ -58,6 +62,8 @@ impl Field {
         match self {
             Self::Toggle(key, _, value) => Some((key, if value { "true" } else { "false" })),
             Self::Text(key, _, value)
+            | Self::Secret(key, _, value)
+            | Self::Folder(key, _, value)
             | Self::Number(key, _, value)
             | Self::Choice(key, _, value, _) => Some((key, value)),
             Self::IconThemes => Some(("IconTheme", "workspace")),
@@ -69,6 +75,8 @@ impl Field {
         match self {
             Self::Toggle(_, label, _)
             | Self::Text(_, label, _)
+            | Self::Secret(_, label, _)
+            | Self::Folder(_, label, _)
             | Self::Number(_, label, _)
             | Self::Choice(_, label, _, _)
             | Self::Action(_, label)
@@ -83,14 +91,25 @@ impl Field {
 
 fn pages() -> impl Iterator<Item = &'static PageSpec> {
     std::iter::once(&launcher::LAUNCHER_PAGE)
-        .chain(std::iter::once(&runtime::JAVA_PAGE))
-        .chain(launcher::APPEARANCE_PAGES)
+        .chain(launcher::APPEARANCE_PAGES.iter())
+        .chain([
+            &runtime::MINECRAFT_PAGE,
+            &runtime::JAVA_PAGE,
+            &services::SERVICES_PAGE,
+            &services::TOOLS_PAGE,
+            &services::PROXY_PAGE,
+        ])
 }
 
 pub(super) struct Preferences {
     sheep: Option<Arc<crate::backend::Backend>>,
     java_runtimes: Option<crate::backend::JavaRuntimes>,
     java_busy: bool,
+    java_downloader: bool,
+    system_memory_mib: u64,
+    runtime: runtime::RuntimePreferences,
+    world_tools: services::WorldTools,
+    global: global::GlobalState,
     owner: WeakEntity<Workspace>,
     launcher: WorkspaceStore,
     page: &'static PageSpec,
@@ -155,7 +174,9 @@ impl Workspace {
                                 _ => {}
                             }
                             prefs.sheep = next.cloned();
+                            prefs.runtime.reset_backend();
                             prefs.java_runtimes = None;
+                            prefs.load_global_settings(cx);
                             if prefs.java_busy {
                                 prefs.notice = None;
                                 prefs.java_busy = false;
@@ -177,11 +198,23 @@ impl Workspace {
                             .unwrap_or_else(|| default.to_owned());
                         values.insert(key, value);
                     }
+                    launcher::normalize_preferences(&mut values);
                     let inputs: BTreeMap<_, _> = pages()
                         .flat_map(|page| page.sections)
                         .flat_map(|group| group.fields)
                         .filter_map(|field| match *field {
-                            Field::Text(key, label, ..) | Field::Number(key, label, ..) => {
+                            Field::Secret(key, label, ..) => Some((
+                                key,
+                                cx.new(|cx| {
+                                    TextInput::new("", "", cx)
+                                        .secret()
+                                        .inset()
+                                        .accessible_label(label)
+                                }),
+                            )),
+                            Field::Folder(key, label, ..)
+                            | Field::Text(key, label, ..)
+                            | Field::Number(key, label, ..) => {
                                 Some((key, input(&values[key], label, cx)))
                             }
                             _ => None,
@@ -241,7 +274,12 @@ impl Workspace {
                     window.focus(&focus, cx);
                     cx.activate(true);
                     window.activate_window();
-                    Preferences {
+                    let mut prefs = Preferences {
+                        global: Default::default(),
+                        world_tools: services::WorldTools::new(&values["WorldTools"], cx),
+                        runtime: runtime::RuntimePreferences::new(cx),
+                        java_downloader: false,
+                        system_memory_mib: 0,
                         sheep,
                         java_runtimes: None,
                         java_busy: false,
@@ -263,7 +301,9 @@ impl Workspace {
                         background: None,
                         color_themes: Default::default(),
                         icon_gallery: launcher::IconGallery::new(cx),
-                    }
+                    };
+                    prefs.load_global_settings(cx);
+                    prefs
                 })
             },
         );
@@ -342,6 +382,9 @@ impl Preferences {
     }
 
     fn set(&mut self, key: &'static str, value: &str, cx: &mut Context<Self>) {
+        if key == "ProxyType" {
+            self.prepare_proxy_type(value, cx);
+        }
         if key == "IconTheme" {
             self.icon_gallery.reset_selection();
         }
@@ -363,8 +406,21 @@ impl Preferences {
     fn save(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let (mut changes, error) = validated_edits(&self.initial, &self.values, |group| {
             launcher::validate(group)?;
+            runtime::validate(group, &self.values)?;
+            services::validate(group, &self.values)?;
             self.validate_apply(group, cx)
         });
+        let error = error.or_else(|| self.world_tools.error().map(str::to_owned));
+        services::normalize(&mut changes);
+        for (&key, value) in &changes {
+            if self.values[key] != *value {
+                self.update_value(key, value, cx);
+            }
+        }
+        let remote = changes
+            .extract_if(.., |key, _| !global::local_only(key))
+            .collect::<Edits>();
+        let remote_error = self.save_global_settings(remote, cx).err();
         // Persist the whole pair on first selection so changing schemes does
         // not lose a custom theme inherited from the legacy Theme key.
         if ["Theme", "ColorScheme", "LightTheme", "DarkTheme"]
@@ -407,11 +463,18 @@ impl Preferences {
                 cx.notify();
             });
         }
-        error.map_or(Ok(()), Err)
+        error.or(remote_error).map_or(Ok(()), Err)
     }
 
     fn try_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.autosave(cx);
+        if self.wait_for_settings(window, cx) {
+            return false;
+        }
+        self.confirm_discard(window, cx)
+    }
+
+    fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(error) = &self.save_error else {
             return true;
         };
@@ -446,14 +509,21 @@ impl Preferences {
         if self.page.label == launcher::APPEARANCE_PAGE {
             self.invalidate_theme_gallery();
         }
-        if self.page.label == runtime::JAVA_PAGE.label && self.java_runtimes.is_none() {
-            self.load_sheep_java(cx);
-        }
+        self.prepare_java_page(cx);
         self.scroll = editor::SectionScroll::default();
         if let Some(index) = section {
             self.scroll.jump_to(index);
         }
         cx.notify();
+    }
+
+    fn prepare_java_page(&mut self, cx: &mut Context<Self>) {
+        if self.page.label == runtime::JAVA_PAGE.label {
+            if self.java_runtimes.is_none() {
+                self.load_sheep_java(cx);
+            }
+            self.load_managed_java_if_needed(cx);
+        }
     }
 
     fn navigate_history(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -465,6 +535,7 @@ impl Preferences {
         if let Some(page) = from.pop() {
             to.push(self.page);
             self.page = page;
+            self.prepare_java_page(cx);
             if self.page.label == launcher::APPEARANCE_PAGE {
                 self.invalidate_theme_gallery();
             }
@@ -515,7 +586,17 @@ impl Preferences {
 
     fn control(&mut self, field: Field, window: &Window, cx: &Context<Self>) -> AnyElement {
         let label = field.label();
+        if let Some(row) = self
+            .services_control(label, window, cx)
+            .or_else(|| self.runtime_control(label, window, cx))
+        {
+            return row;
+        }
         let control = match field {
+            Field::Folder(key, label, _) => return self.launcher_folder(key, label, cx),
+            Field::Text("AdditionalInstanceDirs", ..) => {
+                return self.additional_instance_folders(cx);
+            }
             Field::Custom("language-selector") => return self.language_selector(cx),
             Field::ThemeGallery(light) => return self.theme_gallery(light, cx),
             Field::Appearance => return self.appearance_card(cx),
@@ -542,7 +623,7 @@ impl Preferences {
                     }))
                     .into_any_element()
             }
-            Field::Text(key, _, _) | Field::Number(key, _, _) => div()
+            Field::Secret(key, _, _) | Field::Text(key, _, _) | Field::Number(key, _, _) => div()
                 .w(gpui::relative(0.60))
                 .min_w_0()
                 .child(self.inputs[key].clone())
@@ -614,7 +695,16 @@ impl Render for Preferences {
                 {
                     return section.child(self.control(*field, window, cx));
                 }
-                section.child(shell::card().children(group.fields.iter().enumerate().map(
+                let visible: Vec<_> = group
+                    .fields
+                    .iter()
+                    .copied()
+                    .filter(|field| self.runtime_field_visible(*field, cx))
+                    .collect();
+                if visible.is_empty() {
+                    return div().id(("preference-group", i)).invisible().h(px(0.));
+                }
+                section.child(shell::card().children(visible.iter().enumerate().map(
                     |(idx, &field)| {
                         shell::card_row(idx > 0)
                             .id(("preference-control", idx))

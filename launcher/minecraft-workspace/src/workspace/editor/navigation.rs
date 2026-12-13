@@ -347,7 +347,11 @@ impl Editor {
             (
                 "Time played",
                 if instance.show_time {
-                    session_duration(instance.play_time)
+                    let without_days = self
+                        .home
+                        .read(cx)
+                        .is_ok_and(|workspace| workspace.play_time_without_days);
+                    crate::client::format_duration(instance.play_time, without_days)
                 } else {
                     "Hidden".into()
                 },

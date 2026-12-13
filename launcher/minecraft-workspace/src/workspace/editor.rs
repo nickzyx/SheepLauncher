@@ -572,16 +572,6 @@ impl Workspace {
     }
 }
 
-fn session_duration(seconds: u64) -> String {
-    if seconds >= 3600 {
-        format!("{} h {} min", seconds / 3600, seconds / 60 % 60)
-    } else if seconds >= 60 {
-        format!("{} min", seconds / 60)
-    } else {
-        format!("{seconds} sec")
-    }
-}
-
 fn last_launch_label(timestamp: u64) -> Option<String> {
     if timestamp == 0 {
         return None;

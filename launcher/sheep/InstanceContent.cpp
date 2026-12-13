@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QProcess>
 #include <QSet>
 #include <QUuid>
 #include <algorithm>
@@ -29,10 +30,14 @@
 #include <utility>
 #include <vector>
 
+#include "Application.h"
+#include "Commandline.h"
 #include "FileSystem.h"
 #include "GZip.h"
+#include "Json.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/World.h"
+#include "settings/SettingsObject.h"
 
 namespace Sheep {
 namespace {
@@ -913,6 +918,44 @@ void resetWorldIcon(const Folder& folder, const QJsonObject& params, QString& er
         error = tr("Could not move the world icon to the Trash.");
 }
 
+void launchWorldTool(const Folder& folder, const QJsonObject& params, QString& error)
+{
+    const auto id = params.value("id").toString();
+    if (!validName(id) || id.startsWith('.')) {
+        error = tr("Choose a world to open with the tool.");
+        return;
+    }
+    const auto world = childFolder(folder, {id}, false, error);
+    if (!worldData(world)) {
+        error = tr("The selected folder is not a readable world.");
+        return;
+    }
+
+    const auto name = params.value("tool").toString();
+    const auto tools = Json::toMap(APPLICATION->settings()->get("WorldTools").toString());
+    if (name.isEmpty() || !tools.contains(name)) {
+        error = tr("The selected world tool is no longer configured.");
+        return;
+    }
+    QProcessEnvironment variables;
+    variables.insert("WORLD_PATH", world.path);
+    auto arguments = Commandline::process(tools.value(name).toString(), variables);
+    if (arguments.isEmpty()) {
+        error = tr("The selected world tool has an empty command.");
+        return;
+    }
+
+    QProcess process;
+    process.setProgram(arguments.takeFirst());
+    process.setArguments(arguments);
+    process.setWorkingDirectory(world.path);
+    process.setStandardInputFile(QProcess::nullDevice());
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+    if (!process.startDetached())
+        error = tr("Could not start the selected world tool.");
+}
+
 void editFiles(const Folder& folder, const Section& section, const QJsonObject& params, QString& error)
 {
     const auto action = params.value("action").toString();
@@ -926,6 +969,10 @@ void editFiles(const Folder& folder, const Section& section, const QJsonObject& 
     }
     if (section.key == "worlds" && action == "resetIcon") {
         resetWorldIcon(folder, params, error);
+        return;
+    }
+    if (section.key == "worlds" && action == "launchTool") {
+        launchWorldTool(folder, params, error);
         return;
     }
     if (section.key == "screenshots" && action == "rename") {

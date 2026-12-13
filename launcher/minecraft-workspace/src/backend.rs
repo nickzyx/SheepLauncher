@@ -129,7 +129,7 @@ impl Configuration {
             let _ = child.wait();
             drop(private);
         });
-        let (backend, events) = Backend::connect(stream)
+        let (backend, events) = Backend::connect(stream, data)
             .map_err(|error| format!("Couldn’t open the backend connection: {error}"))?;
         let response = backend.request("hello", json!({ "version": 1 })).await?;
         if response.get("version").and_then(Value::as_u64) != Some(1) {
@@ -167,6 +167,7 @@ fn paths_overlap(left: &Path, right: &Path) -> bool {
 }
 
 pub struct Backend {
+    data: PathBuf,
     stream: UnixStream,
     outgoing: Sender<Value>,
     pending: Pending,
@@ -174,7 +175,11 @@ pub struct Backend {
 }
 
 impl Backend {
-    fn connect(stream: UnixStream) -> io::Result<(Self, Receiver<Event>)> {
+    pub(crate) fn data_directory(&self) -> &Path {
+        &self.data
+    }
+
+    fn connect(stream: UnixStream, data: PathBuf) -> io::Result<(Self, Receiver<Event>)> {
         let (outgoing, requests) = async_channel::unbounded::<Value>();
         let (sender, events) = async_channel::unbounded();
         let pending = Arc::new(Mutex::new(HashMap::new()));
@@ -204,6 +209,7 @@ impl Backend {
         });
         Ok((
             Self {
+                data,
                 stream,
                 outgoing,
                 pending,
@@ -242,7 +248,11 @@ impl Backend {
             .unwrap_or_else(|_| Err(DISCONNECTED.into()))
     }
 
-    fn queue_request(&self, method: &str, params: Value) -> Result<Receiver<Reply>, String> {
+    pub(crate) fn queue_request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Receiver<Reply>, String> {
         let (sender, receiver) = async_channel::bounded(1);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.pending.lock().unwrap().insert(id, sender);
@@ -558,6 +568,8 @@ pub enum LaunchState {
     },
     Started {
         pid: u32,
+        #[serde(default, rename = "quitAfterGameStop")]
+        quit_after_game_stop: bool,
     },
     Prompt {
         #[serde(rename = "promptId")]
@@ -706,7 +718,7 @@ mod tests {
         server
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let (backend, _events) = Backend::connect(frontend).unwrap();
+        let (backend, _events) = Backend::connect(frontend, PathBuf::new()).unwrap();
 
         backend.cancel("pane-2");
 
@@ -726,7 +738,7 @@ mod tests {
         server
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let (backend, events) = Backend::connect(frontend).unwrap();
+        let (backend, events) = Backend::connect(frontend, PathBuf::new()).unwrap();
         let list = backend.queue_request("instances.list", json!({})).unwrap();
         let launch = backend
             .queue_request("launch.start", json!({ "launchId": "pane-2" }))

@@ -1,4 +1,8 @@
-use std::{ops::Range, path::PathBuf};
+use std::{
+    ops::Range,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
 
 use gpui::{
     Context, Div, Entity, FontWeight, PathPromptOptions, PromptLevel, ScrollHandle,
@@ -211,6 +215,71 @@ impl Versions {
 }
 
 impl Editor {
+    fn open_component_override(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.editable() {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        cx.spawn(async move |view, cx| {
+            let settings = backend.request("settings.get", json!({})).await;
+            let _ = view.update(cx, |editor, cx| {
+                if !editor.editable()
+                    || !editor
+                        .backend
+                        .as_ref()
+                        .is_some_and(|current| std::sync::Arc::ptr_eq(current, &backend))
+                {
+                    return;
+                }
+                if !path
+                    .symlink_metadata()
+                    .is_ok_and(|metadata| metadata.is_file())
+                {
+                    editor.versions.notice =
+                        Some("The component override file is no longer available.".into());
+                    cx.notify();
+                    return;
+                }
+                let program = match settings {
+                    Ok(settings) => settings["values"]["JsonEditor"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    Err(error) => {
+                        editor.versions.notice = Some(error);
+                        cx.notify();
+                        return;
+                    }
+                };
+                if program.is_empty() {
+                    cx.open_with_system(&path);
+                    return;
+                }
+                match Command::new(program)
+                    .arg(&path)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                {
+                    Ok(mut child) => {
+                        std::thread::spawn(move || {
+                            let _ = child.wait();
+                        });
+                    }
+                    Err(error) => {
+                        editor.versions.notice =
+                            Some(format!("Could not open the text editor. {error}"));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn load_versions(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             self.versions.notice = Some("The Prism backend is unavailable.".into());
@@ -785,9 +854,12 @@ impl Editor {
             let _ = editor.update(cx, |editor, cx| {
                 editor.versions.busy = false;
                 editor.versions.notice = Some(match result {
-                    Ok(_) => {
+                    Ok(result) => {
                         editor.rediscover(cx);
-                        "Imported the pack as a separate instance.".into()
+                        result["warning"]
+                            .as_str()
+                            .unwrap_or("Imported the pack as a separate instance.")
+                            .into()
                     }
                     Err(error) => error,
                 });
@@ -1048,9 +1120,7 @@ impl Editor {
                             bar.child(
                                 button("open-component-override", "Open Override", editable)
                                     .on_click(cx.listener(move |editor, _, _, cx| {
-                                        if editor.editable() {
-                                            cx.open_with_system(&path);
-                                        }
+                                        editor.open_component_override(path.clone(), cx);
                                     })),
                             )
                         })

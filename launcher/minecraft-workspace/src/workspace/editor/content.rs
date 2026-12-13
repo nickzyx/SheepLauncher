@@ -3,7 +3,7 @@ use super::navigation::{card, muted};
 use super::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::workspace) enum Section {
@@ -115,6 +115,13 @@ pub(super) struct Content {
 }
 
 impl Content {
+    fn current_world(&self, id: &str, generation: u64) -> bool {
+        self.section == Worlds
+            && generation == self.generation
+            && self.selected.len() == 1
+            && self.selection().next().is_some_and(|item| item.id == id)
+    }
+
     pub(super) fn new(cx: &mut Context<Editor>) -> Self {
         let query = cx.new(|cx| {
             TextInput::new("", "Filter items", cx)
@@ -289,6 +296,76 @@ impl Editor {
         })
         .detach();
         cx.notify();
+    }
+
+    fn choose_world_tool(
+        &mut self,
+        id: String,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editable() || self.content.saving || self.content.loading {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let generation = self.content.generation;
+        cx.spawn_in(window, async move |view, cx| {
+            let result = backend.request("settings.get", json!({})).await;
+            let menu = cx
+                .update(|window, app| {
+                    view.update(app, |editor, cx| {
+                        if !editor.content.current_world(&id, generation) || !editor.editable() {
+                            return None;
+                        }
+                        let command_map = match result {
+                            Ok(result) => result["values"]["WorldTools"]
+                                .as_str()
+                                .and_then(|value| {
+                                    serde_json::from_str::<BTreeMap<String, String>>(value).ok()
+                                })
+                                .unwrap_or_default(),
+                            Err(error) => {
+                                editor.content.notice = Some(error);
+                                cx.notify();
+                                return None;
+                            }
+                        };
+                        let names: Vec<_> = command_map
+                            .into_iter()
+                            .filter(|(name, command)| {
+                                !name.trim().is_empty() && !command.trim().is_empty()
+                            })
+                            .map(|(name, _)| name)
+                            .collect();
+                        let entries: Vec<_> = if names.is_empty() {
+                            vec![("No world tools configured", false)]
+                        } else {
+                            names.iter().map(|name| (name.as_str(), true)).collect()
+                        };
+                        let choice = crate::macos::show_context_menu(window, position, &entries)?;
+                        Some((choice, names))
+                    })
+                    .ok()
+                    .flatten()
+                })
+                .ok()
+                .flatten();
+            if let Some((choice, names)) = menu
+                && let Ok(index) = choice.recv().await
+                && let Some(name) = names.get(index)
+            {
+                let _ = view.update(cx, |editor, cx| {
+                    if editor.content.current_world(&id, generation) {
+                        editor
+                            .change_files(json!({"action":"launchTool", "id":id, "tool":name}), cx);
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn add_files(&mut self, cx: &mut Context<Self>) {
@@ -608,6 +685,12 @@ impl Editor {
                         move |e, _, _, cx| e.play(Some(QuickPlay::World(world.clone())), cx),
                     )),
                 );
+                let world = item.id.clone();
+                row = row.child(button("world-tools", "World Tools…", can_change).on_click(
+                    cx.listener(move |editor, event: &gpui::ClickEvent, window, cx| {
+                        editor.choose_world_tool(world.clone(), event.position(), window, cx);
+                    }),
+                ));
                 for (action, label) in [("rename", "Rename"), ("copy", "Copy")] {
                     row = row.child(
                         button(action, label, can_change)

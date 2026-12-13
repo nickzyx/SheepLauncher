@@ -34,8 +34,48 @@ use crate::{
 
 use super::{
     CloseTab, Dialog, FocusTabBar, GroupChoice, NameAction, NewTab, OpenCommandPalette,
-    TAB_BAR_HEIGHT, Tab, Workspace, scrollbar::with_scrollbar, version_list,
+    RenameFolder, TAB_BAR_HEIGHT, Tab, Workspace, scrollbar::with_scrollbar, version_list,
 };
+
+pub(super) struct LibraryBackground {
+    asset: &'static str,
+    opacity: f32,
+    scaling: String,
+}
+
+impl LibraryBackground {
+    pub(super) fn load(config: &str) -> Self {
+        let value = |key| crate::client::setting(config, key);
+        Self {
+            asset: match value("BackgroundCat").as_deref() {
+                Some("teawie") => "backgrounds/teawie",
+                Some("rory-flat") => "backgrounds/rory-flat",
+                Some("rory") => "backgrounds/rory",
+                _ => "backgrounds/kitteh",
+            },
+            opacity: value("CatOpacity")
+                .and_then(|s| s.parse::<u8>().ok())
+                .unwrap_or(100)
+                .min(100) as f32
+                / 100.,
+            scaling: value("CatFit").unwrap_or_default(),
+        }
+    }
+
+    fn draw(&self) -> impl IntoElement {
+        let fit = match self.scaling.as_str() {
+            "fill" => gpui::ObjectFit::Cover,
+            "strech" => gpui::ObjectFit::Fill,
+            _ => gpui::ObjectFit::Contain,
+        };
+        img(self.asset)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .object_fit(fit)
+            .opacity(self.opacity)
+    }
+}
 
 const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
 const TAB_WIDTH: f32 = 184.;
@@ -798,6 +838,19 @@ impl Workspace {
             .into_any_element()
     }
 
+    fn with_library_background(&self, content: Div) -> Div {
+        if let Some(background) = &self.library_background {
+            div()
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .child(background.draw())
+                .child(content)
+        } else {
+            content
+        }
+    }
+
     pub(super) fn library(&self, pane: u64, cx: &Context<Self>) -> Div {
         let scroll = self
             .library_scrolls
@@ -805,14 +858,16 @@ impl Workspace {
             .entry(pane)
             .or_default()
             .clone();
-        super::scrollbar::with_scrollbar(
-            "library-scrollbar",
-            &scroll,
-            self.library_contents(pane, Some(cx))
-                .overflow_y_scroll()
-                .track_scroll(&scroll),
+        self.with_library_background(
+            super::scrollbar::with_scrollbar(
+                "library-scrollbar",
+                &scroll,
+                self.library_contents(pane, Some(cx))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll),
+            )
+            .size_full(),
         )
-        .size_full()
     }
 
     pub(super) fn library_preview(&self, pane: u64, scale: f32) -> Div {
@@ -820,14 +875,16 @@ impl Workspace {
         if let Some(source) = self.library_scrolls.borrow().get(&pane) {
             scroll.set_offset(source.offset() * scale);
         }
-        super::scrollbar::with_preview_scrollbar(
-            &scroll,
-            scale,
-            self.library_contents(pane, None)
-                .overflow_hidden()
-                .track_scroll(&scroll),
+        self.with_library_background(
+            super::scrollbar::with_preview_scrollbar(
+                &scroll,
+                scale,
+                self.library_contents(pane, None)
+                    .overflow_hidden()
+                    .track_scroll(&scroll),
+            )
+            .size_full(),
         )
-        .size_full()
     }
 
     fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {
@@ -1081,6 +1138,15 @@ impl Workspace {
                         if mouse.down.modifiers.control || mouse.up.modifiers.control
                 ) {
                     this.show_instance_menu(pane, &id, event.position(), window, cx);
+                } else if event.click_count() == 2 && this.edit_instance_on_double_click {
+                    if this.select_library_instance(pane, &id, cx) {
+                        this.run_instance_action(
+                            &id,
+                            super::instance_actions::InstanceAction::Edit,
+                            window,
+                            cx,
+                        );
+                    }
                 } else if event.is_keyboard() || event.click_count() == 2 {
                     this.activate_instance(pane, &id, window, cx);
                 } else {
@@ -1454,9 +1520,24 @@ impl Workspace {
                     Some(("Save Memory", ready, false)),
                 )
             }
-            Dialog::Name { action, value, .. } => (
+            Dialog::Name { action, value, rename_folder, .. } => (
                 action.title(),
-                form().child(field("Name", value.clone())).into_any_element(),
+                form()
+                    .child(field("Name", value.clone()))
+                    .when_some(match rename_folder {
+                        RenameFolder::Ask(checked) => Some(*checked),
+                        _ => None,
+                    }, |form, checked| form.child(
+                        toggle("rename-instance-folder", "Rename the instance folder too", checked, ready)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(Dialog::Name { rename_folder: RenameFolder::Ask(checked), .. }) = &mut this.dialog {
+                                    *checked = !*checked;
+                                    this.dialog_error = None;
+                                    cx.notify();
+                                }
+                            })),
+                    ))
+                    .into_any_element(),
                 Some((match action {
                     NameAction::Rename => "Rename",
                     NameAction::Copy => "Copy Instance",

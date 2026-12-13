@@ -272,6 +272,17 @@ const PACK_ICONS: &[(&str, &[u8])] = &[
 
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(pack) = path.strip_prefix("backgrounds/") {
+            // Prism's original assets and license notices are in resources/backgrounds/backgrounds.qrc.
+            let bytes: &'static [u8] = match pack {
+                "kitteh" => include_bytes!("../../resources/backgrounds/kitteh.png"),
+                "rory" => include_bytes!("../../resources/backgrounds/rory.png"),
+                "rory-flat" => include_bytes!("../../resources/backgrounds/rory-flat.png"),
+                "teawie" => include_bytes!("../../resources/backgrounds/teawie.png"),
+                _ => return Ok(None),
+            };
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         if path == APP_ICON {
             return Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../../branding/sheep/linux/hicolor/128x128/apps/sheep-launcher.png"

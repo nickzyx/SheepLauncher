@@ -75,7 +75,12 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn icon_directory(&self) -> PathBuf {
-        self.data.join("icons")
+        self.read_preferences()
+            .ok()
+            .and_then(|settings| setting(&settings, "IconsDir"))
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| self.data.join("icons"))
     }
 
     pub fn settings(&self) -> io::Result<LauncherSettings> {
@@ -219,16 +224,15 @@ fn encode(value: &str) -> String {
         .replace('\t', "\\t")
 }
 
-pub(crate) fn format_duration(seconds: u64, hours_only: bool) -> String {
-    if hours_only {
-        let hours = seconds / 3600 + u64::from(seconds % 3600 >= 1800);
-        let unit = if hours == 1 { "hour" } else { "hours" };
-        format!("{hours} {unit}")
-    } else {
-        match (seconds / 3600, seconds / 60 % 60) {
-            (0, 0) => format!("{seconds}s"),
-            (0, minutes) => format!("{minutes}m"),
-            (hours, minutes) => format!("{hours}h {minutes}m"),
+pub(crate) fn format_duration(seconds: u64, without_days: bool) -> String {
+    let hours = seconds / 3600;
+    let minutes = seconds / 60 % 60;
+    match (hours, minutes) {
+        (0, 0) => format!("{seconds}s"),
+        (0, minutes) => format!("{minutes}m {}s", seconds % 60),
+        (hours, minutes) if hours >= 24 && !without_days => {
+            format!("{}d {}h {minutes}m", hours / 24, hours % 24)
         }
+        (hours, minutes) => format!("{hours}h {minutes}m"),
     }
 }

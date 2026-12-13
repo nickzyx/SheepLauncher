@@ -41,6 +41,7 @@
  */
 
 #include "Application.h"
+#include "sheep/InstanceRoots.h"
 #include "BuildConfig.h"
 
 #include "DataMigrationTask.h"
@@ -805,7 +806,8 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
         m_settings->registerSetting("ModDependenciesDisabled", false);
         m_settings->registerSetting("SkipModpackUpdatePrompt", false);
         m_settings->registerSetting("ShowModIncompat", false);
-        m_settings->registerSetting("DownloadGameFilesDuringInstanceCreation", true);
+        // Keep Sheep's existing prepare-on-launch behavior unless explicitly enabled.
+        m_settings->registerSetting("DownloadGameFilesDuringInstanceCreation", !backend);
         m_settings->registerSetting("ModUpdateReleaseTypes", "[]");
 
         // Minecraft offline player name
@@ -998,14 +1000,19 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
         auto additionalInstanceDirsSetting = m_settings->getSetting("AdditionalInstanceDirs");
         // instance path: check for problems with '!' in instance path and warn the user in the log
         // and remember that we have to show him a dialog when the gui starts (if it does so)
-        QString instDir = backend ? QStringLiteral("instances") : m_settings->get("InstanceDir").toString();
+        QString instDir = m_settings->get("InstanceDir").toString();
+        const auto extra = m_settings->get("AdditionalInstanceDirs").toString();
+        if (backend && !Sheep::validInstanceRoots(instDir, extra)) {
+            qWarning() << "Ignoring invalid Sheep instance folders.";
+            m_settings->reset("InstanceDir");
+            m_settings->reset("AdditionalInstanceDirs");
+            instDir = m_settings->get("InstanceDir").toString();
+        }
         qInfo() << "Instance path              :" << instDir;
         if (FS::checkProblemticPathJava(QDir(instDir))) {
             qWarning() << "Your instance path contains \'!\' and this is known to cause java problems!";
         }
-        QStringList additionalDirs;
-        if (!backend)
-            additionalDirs = Json::toStringList(m_settings->get("AdditionalInstanceDirs").toString());
+        QStringList additionalDirs = Json::toStringList(m_settings->get("AdditionalInstanceDirs").toString());
 
         QStringList allInstDirs;
         allInstDirs << instDir;
@@ -1016,8 +1023,11 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
         }
 
         m_instances.reset(new InstanceList(m_settings.get(), allInstDirs, this));
-        connect(instDirSetting.get(), &Setting::SettingChanged, m_instances.get(), &InstanceList::on_InstFolderChanged);
-        connect(additionalInstanceDirsSetting.get(), &Setting::SettingChanged, m_instances.get(), &InstanceList::on_InstFolderChanged);
+        // Sheep applies both folder settings together and reloads once after validation.
+        if (!backend) {
+            connect(instDirSetting.get(), &Setting::SettingChanged, m_instances.get(), &InstanceList::on_InstFolderChanged);
+            connect(additionalInstanceDirsSetting.get(), &Setting::SettingChanged, m_instances.get(), &InstanceList::on_InstFolderChanged);
+        }
         qInfo() << "Loading Instances...";
         m_instances->loadList();
         qInfo() << "<> Instances loaded.";

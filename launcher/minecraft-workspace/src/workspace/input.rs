@@ -32,6 +32,7 @@ pub(super) struct TextInput {
     inset: bool,
     presentation: Presentation,
     selecting: bool,
+    secret: bool,
 }
 
 impl TextInput {
@@ -56,12 +57,18 @@ impl TextInput {
             inset: false,
             presentation: Presentation::Boxed,
             selecting: false,
+            secret: false,
         }
     }
 
     pub(super) fn visible_rows(mut self, rows: f32) -> Self {
         self.multiline = true;
         self.visible_rows = rows;
+        self
+    }
+
+    pub(super) fn secret(mut self) -> Self {
+        self.secret = true;
         self
     }
 
@@ -163,7 +170,7 @@ impl TextInput {
                 self.select(self.value.len(), true, window, cx);
             }
             ("c" | "x", true) => {
-                if !range.is_empty() {
+                if !self.secret && !range.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(self.value[range].to_owned()));
                     if stroke.key == "x" {
                         self.replace_text_in_range(None, "", window, cx);
@@ -228,9 +235,10 @@ impl TextInput {
     }
 
     fn offset_for_point(&self, position: Point<Pixels>) -> usize {
-        self.layout
-            .as_ref()
-            .map_or(0, |layout| layout.index(position).min(self.value.len()))
+        self.layout.as_ref().map_or(0, |layout| {
+            self.value
+                .floor_char_boundary(layout.index(position).min(self.value.len()))
+        })
     }
 
     fn utf8_offset(&self, offset: usize) -> usize {
@@ -261,6 +269,13 @@ impl TextInput {
             .map(|range| self.utf8_range(range))
             .or_else(|| self.marked.take())
             .unwrap_or_else(|| self.selected());
+        // The bridge reports only a sentinel for a saved secret. A single edit
+        // replaces or clears that entire value, regardless of caret position.
+        let range = if self.secret && self.value == "••••••••" {
+            0..self.value.len()
+        } else {
+            range
+        };
         self.value.replace_range(range.clone(), text);
         let inserted = range.start..range.start + text.len();
         self.cursor = inserted.end;
@@ -279,7 +294,7 @@ impl EntityInputHandler for TextInput {
     ) -> Option<String> {
         let range = self.utf8_range(range);
         *actual = Some(self.utf16_range(range.clone()));
-        Some(self.value[range].to_owned())
+        (!self.secret).then(|| self.value[range].to_owned())
     }
 
     fn selected_text_range(
@@ -383,7 +398,7 @@ impl Render for TextInput {
                     })
                     .aria_label(label)
                     .aria_placeholder(self.placeholder_text())
-                    .aria_value(self.value.clone())
+                    .when(!self.secret, |field| field.aria_value(self.value.clone()))
             })
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(
@@ -536,6 +551,9 @@ impl Element for InputText {
         let empty = input.value.is_empty();
         let display = if empty {
             input.placeholder_text().to_string()
+        } else if input.secret && input.value != "••••••••" {
+            // Keep one ASCII mask character per byte for the text layout offsets.
+            "*".repeat(input.value.len())
         } else if input.multiline {
             input.value.replace('\r', " ")
         } else {

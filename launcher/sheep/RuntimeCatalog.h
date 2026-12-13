@@ -18,13 +18,20 @@ class RuntimeCatalog : public QObject {
 
     void versions(Reply reply, bool refresh = false);
     void javaList(Reply reply);
-    void selectJava(const QString& path, Reply reply);
+    void selectJava(const QString& path, Reply reply, bool preserveAutomatic = false);
+    void testJava(const QJsonObject& params, Reply reply);
+    void detectJava(bool managed, Reply reply);
+    void removeJava(const QString& id, Reply reply);
+    void javaDownloads(const QJsonObject& params, Reply reply);
+    void downloadJava(const QJsonObject& params, Reply reply);
+    bool managingJava() const { return m_javaDownload; }
 
    private:
     QJsonObject m_lastVersions;
     Task::Ptr m_versionTask;
     QList<Reply> m_versionReplies;
     quint64 m_javaSelection = 0;
+    bool m_javaDownload = false;
 };
 
 }

@@ -18,6 +18,7 @@
 
 #include "Application.h"
 #include "Accounts.h"
+#include "GlobalSettings.h"
 #include "InstanceList.h"
 #include "LaunchSession.h"
 #include "Library.h"
@@ -63,7 +64,7 @@ class Server final : public QObject {
    private:
     void quitIfIdle()
     {
-        if (closing && sessions.isEmpty() && !library.staging())
+        if (closing && sessions.isEmpty() && !library.staging() && !library.catalog.managingJava())
             QCoreApplication::quit();
     }
 
@@ -148,6 +149,26 @@ class Server final : public QObject {
                     return error(id, -32005, failure);
             }
             result = accounts.snapshot();
+        } else if (method == "settings.get") {
+            return reply(Sheep::globalSettings(), {});
+        } else if (method == "settings.update") {
+            if (!params.value("changes").isObject())
+                return error(id, -32602, "Expected a changes object");
+            const auto failure = Sheep::updateGlobalSettings(params.value("changes").toObject(),
+                !active.isEmpty() || library.staging() || library.catalog.managingJava());
+            return reply(failure.isEmpty() ? Sheep::globalSettings() : QJsonObject{}, failure);
+        } else if (method == "settings.java.test") {
+            return library.catalog.testJava(params, reply);
+        } else if (method == "settings.java.detect" || method == "settings.java.installed") {
+            return library.catalog.detectJava(method.endsWith("installed"), reply);
+        } else if (method == "settings.java.downloads") {
+            return library.catalog.javaDownloads(params, reply);
+        } else if (method == "settings.java.download" || method == "settings.java.remove") {
+            if (!active.isEmpty() || library.catalog.managingJava())
+                return error(id, -32002, "Finish active Java operations and stop instances first");
+            if (method == "settings.java.remove")
+                return library.catalog.removeJava(params.value("id").toString(), reply);
+            return library.catalog.downloadJava(params, reply);
         } else if (method == "instances.list") {
             result.insert("instances", library.instances());
             result.insert("groups", library.groups());
@@ -174,7 +195,7 @@ class Server final : public QObject {
                 return error(id, -32602, "Specify a Java path or an empty string for automatic selection");
             if (!sessions.isEmpty())
                 return error(id, -32002, "Stop active instances before changing Java");
-            return library.catalog.selectJava(params.value("path").toString(), reply);
+            return library.catalog.selectJava(params.value("path").toString(), reply, params.value("preserveAutomatic").toBool());
         } else if (method == "instances.create" || method == "instances.import") {
             return library.create(params, method == "instances.import", reply);
         } else if (method == "groups.create" || method == "groups.rename" || method == "groups.remove") {
@@ -186,6 +207,11 @@ class Server final : public QObject {
                 return error(id, -32002, "Stop the instance before editing it");
             if (method == "instances.copy")
                 return library.copy(instanceId, params, reply);
+            if (method == "instances.rename") {
+                QString failure;
+                const auto renamed = library.rename(instanceId, params, failure);
+                return reply(renamed, failure);
+            }
             return reply({}, library.edit(instanceId, params, method));
         } else if (method == "launch.start") {
             if (!accounts.loadError().isEmpty())

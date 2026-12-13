@@ -135,8 +135,7 @@ void InstanceTask::scheduleToDelete(QWidget* parent, const QDir& dir, const QStr
 
 void InstanceTask::downloadFiles(MinecraftInstance* inst)
 {
-    // The GPUI launch pipeline prepares game files with progress and cancellation.
-    if (APPLICATION->isHeadless() || !APPLICATION->settings()->get("DownloadGameFilesDuringInstanceCreation").toBool()) {
+    if (!APPLICATION->settings()->get("DownloadGameFilesDuringInstanceCreation").toBool()) {
         emitSucceeded();
         return;
     }
@@ -158,7 +157,9 @@ void InstanceTask::downloadFiles(MinecraftInstance* inst)
         if (!isRunning()) {
             return;
         }
-        if (!task->wasSuccessful()) {
+        if (!task->wasSuccessful() && APPLICATION->isHeadless()) {
+            logWarning(tr("Some game files could not be downloaded. The launcher will retry at launch."));
+        } else if (!task->wasSuccessful()) {
             CustomMessageBox::selectable(QApplication::activeWindow(), tr("Error"),
                                          tr("Could not download game files: %1").arg(task->failReason()), QMessageBox::Warning)
                 ->show();

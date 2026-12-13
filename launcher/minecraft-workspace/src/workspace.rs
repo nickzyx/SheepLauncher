@@ -63,6 +63,7 @@ struct Session {
     progress: Option<String>,
     replaced_tab: Option<Tab>,
     console: ConsoleBehavior,
+    quit_after_game_stop: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -100,6 +101,12 @@ impl ConsoleBehavior {
 enum NameAction {
     Rename,
     Copy,
+}
+
+enum RenameFolder {
+    DisplayNameOnly,
+    Ask(bool),
+    Always,
 }
 
 impl NameAction {
@@ -147,6 +154,7 @@ enum Dialog {
         action: NameAction,
         id: String,
         value: Entity<TextInput>,
+        rename_folder: RenameFolder,
     },
     Remove {
         id: String,
@@ -245,6 +253,9 @@ pub struct Workspace {
     groups: std::collections::BTreeMap<String, bool>,
     ungrouped_collapsed: bool,
     global_play_time: Option<String>,
+    play_time_without_days: bool,
+    library_background: Option<view::LibraryBackground>,
+    edit_instance_on_double_click: bool,
     launcher_error: Option<String>,
     settings: LauncherSettings,
     busy: bool,
@@ -406,6 +417,9 @@ impl Workspace {
             groups: Default::default(),
             ungrouped_collapsed: false,
             global_play_time: None,
+            play_time_without_days: false,
+            library_background: None,
+            edit_instance_on_double_click: false,
             launcher_error: None,
             settings: LauncherSettings::default(),
             busy: false,
@@ -461,6 +475,12 @@ impl Workspace {
         }
     }
 
+    fn has_open_editors(&self, cx: &gpui::App) -> bool {
+        self.editors
+            .values()
+            .any(|handle| handle.is_none_or(|window| window.read(cx).is_ok()))
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         // A tab can open the palette while the JVM is still creating its first window.
         if self.game_overlay_open() && self.presented_backdrops != self.game_backdrops() {
@@ -468,6 +488,7 @@ impl Workspace {
         }
         let mut exited = Vec::new();
         let mut consoles = Vec::new();
+        let mut quit_after_game_stop = false;
         self.sessions.retain_mut(|session| {
             let Some(game) = &mut session.game else {
                 return true;
@@ -492,6 +513,7 @@ impl Workspace {
             launch::console::report(&session.key, &message);
             self.notice = Some(message);
             consoles.push((session.id.clone(), session.console, failed));
+            quit_after_game_stop = session.quit_after_game_stop && !failed;
             if let Ok(selection) = &self.selection {
                 selection.forget_game(game.id());
             }
@@ -519,6 +541,23 @@ impl Workspace {
             } else if !failed && behavior.close_on_exit {
                 self.close_instance_console(&id, cx);
             }
+        }
+        // A per-instance quit preference must never stop a sibling JVM or
+        // discard unsaved edits in an open window.
+        if quit_after_game_stop
+            && self.sessions.is_empty()
+            && !self.busy
+            && self.dialog.is_none()
+            && !self.has_open_editors(cx)
+            && !self.opening_preferences
+            && self
+                .preferences
+                .is_none_or(|window| window.read(cx).is_err())
+            && self
+                .accounts_window
+                .is_none_or(|window| window.read(cx).is_err())
+        {
+            cx.quit();
         }
         cx.notify();
     }
@@ -847,6 +886,7 @@ impl Workspace {
             progress: None,
             replaced_tab,
             console,
+            quit_after_game_stop: false,
         });
         self.tab_selected(cx);
         launch::console::begin(&key);
@@ -932,6 +972,12 @@ impl Workspace {
 
     fn load_library(&mut self, cx: &mut Context<Self>) {
         self.discover_sheep(cx);
+    }
+
+    fn play_time_label(&self, instance: &Instance) -> Option<String> {
+        (instance.show_time && instance.play_time > 0).then(|| {
+            crate::client::format_duration(instance.play_time, self.play_time_without_days)
+        })
     }
 
     fn session_for(&self, id: &str) -> Option<&Session> {
@@ -1075,6 +1121,20 @@ impl Workspace {
         {
             return;
         }
+        let rename_folder = match action {
+            NameAction::Copy => RenameFolder::DisplayNameOnly,
+            NameAction::Rename => {
+                let mode = self
+                    .workspace_store()
+                    .and_then(|store| store.read_preferences().ok())
+                    .and_then(|settings| crate::client::setting(&settings, "InstRenamingMode"));
+                match mode.as_deref() {
+                    Some("MetadataOnly") => RenameFolder::DisplayNameOnly,
+                    Some("PhysicalDir") => RenameFolder::Always,
+                    _ => RenameFolder::Ask(false),
+                }
+            }
+        };
         let initial = match action {
             NameAction::Copy => format!("{} - Copy", instance.name),
             NameAction::Rename => instance.name,
@@ -1085,6 +1145,7 @@ impl Workspace {
                 action,
                 id: instance.id,
                 value,
+                rename_folder,
             },
             cx,
         );
@@ -1196,16 +1257,35 @@ impl Workspace {
                 }), false, cx);
             }
             Some(Dialog::Name {
-                action, id, value, ..
+                action,
+                id,
+                value,
+                rename_folder,
             }) => {
                 let copy = matches!(action, NameAction::Copy);
+                let rename_folder = matches!(
+                    rename_folder,
+                    RenameFolder::Always | RenameFolder::Ask(true)
+                );
+                if rename_folder && self.editors.contains_key(id) {
+                    self.report_error(
+                        "Close the instance editor before renaming its folder.".into(),
+                        cx,
+                    );
+                    return;
+                }
+                let mut params =
+                    serde_json::json!({ "instanceId": id, "name": value.read(cx).value().trim() });
+                if !copy {
+                    params["renameFolder"] = serde_json::json!(rename_folder);
+                }
                 self.mutate_sheep(
                     if copy {
                         "instances.copy"
                     } else {
                         "instances.rename"
                     },
-                    serde_json::json!({ "instanceId": id, "name": value.read(cx).value().trim() }),
+                    params,
                     copy,
                     cx,
                 );

@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <fcntl.h>
+#include <stdio.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -393,18 +394,79 @@ QString Library::edit(const QString& id, const QJsonObject& params, const QStrin
         return {};
     }
 
-    const bool rename = method == "instances.rename";
-    const auto value = params.value(rename ? "name" : "group");
-    if (!validLabel(value, !rename)) {
-        return tr("Invalid name or group.");
+    const auto value = params.value("group");
+    if (!validLabel(value, true)) {
+        return tr("Invalid group.");
     }
-    if (rename) {
-        instance->setName(value.toString().trimmed());
-        instance->saveNow();
-    } else {
-        list->setInstanceGroup(id, value.toString().trimmed());
-    }
+    list->setInstanceGroup(id, value.toString().trimmed());
     return {};
+}
+
+QJsonObject Library::rename(const QString& id, const QJsonObject& params, QString& error)
+{
+    const auto label = params.value("name");
+    const auto physical = params.value("renameFolder");
+    if (!validLabel(label) || (!physical.isUndefined() && !physical.isBool())) {
+        error = tr("Invalid instance name or folder rename option.");
+        return {};
+    }
+    if (physical.toBool() && creating) {
+        error = tr("Wait for the new instance to finish staging before renaming a folder.");
+        return {};
+    }
+    const auto lock = lockInstance(id, error);
+    if (!lock)
+        return {};
+    auto* list = APPLICATION->instances();
+    auto* instance = list->getInstanceById(id);
+    const auto oldName = instance->name();
+    const auto name = label.toString().trimmed();
+    const auto basename = FS::RemoveInvalidFilenameChars(name, '-');
+    if (!physical.toBool() || oldName == name || basename == id) {
+        if (oldName != name) {
+            instance->setName(name);
+            instance->saveNow();
+        }
+        return { { "id", id } };
+    }
+
+    if (!list->getLinkedInstancesById(id).isEmpty() || !instance->shortcuts().isEmpty()) {
+        error = tr("Rename the display name only while this instance has shortcuts or other instances linked to it.");
+        return {};
+    }
+    const auto folder = ownedInstancePath(*instance);
+    const auto newId = FS::DirNameFromString(name, list->instanceDirs());
+    const auto destination = QFileInfo(folder).absoluteDir().filePath(newId);
+    if (folder.isEmpty() || newId.isEmpty() || basename == "." || basename == ".." ||
+        basename.compare(".tmp", Qt::CaseInsensitive) == 0 || list->getInstanceById(newId) ||
+        QFileInfo(destination).isSymLink() || QFileInfo::exists(destination)) {
+        error = tr("Choose a name that can be used for the instance folder.");
+        return {};
+    }
+
+    // Save while the instance still points at the original settings path.
+    const auto group = list->getInstanceGroup(id);
+    instance->setName(name);
+    instance->saveNow();
+#if defined(Q_OS_MACOS)
+    const bool moved = ::renameatx_np(AT_FDCWD, QFile::encodeName(folder).constData(), AT_FDCWD,
+                                      QFile::encodeName(destination).constData(), RENAME_EXCL) == 0;
+#else
+    const bool moved = QDir().rename(folder, destination);
+#endif
+    if (!moved) {
+        instance->setName(oldName);
+        instance->saveNow();
+        error = tr("The instance folder could not be renamed.");
+        return {};
+    }
+
+    if (!group.isNull())
+        list->setInstanceGroup(id, {});
+    list->loadList();
+    if (!group.isNull())
+        list->setInstanceGroup(newId, group);
+    return { { "id", newId } };
 }
 
 QString Library::editGroup(const QJsonObject& params, const QString& method)
@@ -545,7 +607,10 @@ void Library::stage(InstanceTask* task, const QString& name, const QString& grou
         // Assign the group after that reload, once the new ID is registered.
         if (!group.isEmpty())
             APPLICATION->instances()->setInstanceGroup(id, group);
-        reply({ { "id", id } }, {});
+        QJsonObject result{ { "id", id } };
+        if (!staging->warnings().isEmpty())
+            result.insert("warning", staging->warnings().join('\n'));
+        reply(result, {});
     });
     staging->start();
 }

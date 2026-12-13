@@ -53,12 +53,8 @@ pub(super) fn instance_tooltip(
     move |window, cx| {
         let play_time = owner
             .read_with(cx, |workspace, _| {
-                let seconds = workspace
-                    .instances
-                    .iter()
-                    .find(|item| item.id == id && item.show_time)?
-                    .play_time;
-                (seconds > 0).then(|| crate::client::format_duration(seconds, false))
+                let instance = workspace.instances.iter().find(|item| item.id == id)?;
+                workspace.play_time_label(instance)
             })
             .ok()
             .flatten();

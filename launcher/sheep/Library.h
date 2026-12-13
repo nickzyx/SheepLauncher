@@ -24,6 +24,7 @@ class Library : public QObject {
     std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error) const;
     void create(const QJsonObject& params, bool importPack, Reply reply);
     void copy(const QString& id, const QJsonObject& params, Reply reply);
+    QJsonObject rename(const QString& id, const QJsonObject& params, QString& error);
     QString edit(const QString& id, const QJsonObject& params, const QString& method);
     QString editGroup(const QJsonObject& params, const QString& method);
 

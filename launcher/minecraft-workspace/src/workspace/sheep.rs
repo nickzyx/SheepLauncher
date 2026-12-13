@@ -275,18 +275,32 @@ impl Workspace {
         self.launcher_error = None;
         cx.notify();
         cx.spawn(async move |workspace, cx| {
+            let renamed = (method == "instances.rename")
+                .then(|| params["instanceId"].as_str().map(str::to_owned))
+                .flatten();
             let result = backend.request(method, params).await;
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.busy = false;
                 workspace.notice = None;
                 match result {
                     Ok(result) => {
+                        if let (Some(original_id), Some(new_id)) = (renamed, result["id"].as_str())
+                            && original_id != new_id
+                        {
+                            for selected in workspace.selected_instances.values_mut() {
+                                if *selected == original_id {
+                                    *selected = new_id.to_owned();
+                                }
+                            }
+                        }
                         workspace.close_dialog(cx);
                         if created {
                             workspace.sheep.select_instance =
                                 result["id"].as_str().map(str::to_owned);
                             workspace.notice = Some(
-                                if method == "instances.import" {
+                                if let Some(warning) = result["warning"].as_str() {
+                                    warning
+                                } else if method == "instances.import" {
                                     "Modrinth pack imported."
                                 } else {
                                     "Instance created."
@@ -325,10 +339,22 @@ impl Workspace {
             .workspace_store()
             .and_then(|launcher| launcher.read_preferences().ok())
             .unwrap_or_default();
-        let recent = setting(&defaults, "InstSortMode").as_deref() == Some("LastLaunch");
+        let sort_mode = setting(&defaults, "InstSortMode");
+        let enabled = |key| {
+            setting(&defaults, key)
+                .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        };
+        self.library_background =
+            enabled("TheCat").then(|| super::view::LibraryBackground::load(&defaults));
+        self.edit_instance_on_double_click = enabled("EditInstanceOnDoubleClick");
+        self.play_time_without_days = enabled("ShowGameTimeWithoutDays");
         records.sort_by_cached_key(|record| {
             (
-                std::cmp::Reverse(if recent { record.last_launch } else { 0 }),
+                std::cmp::Reverse(match sort_mode.as_deref() {
+                    Some("LastLaunch") => record.last_launch,
+                    Some("Playtime") => record.playtime_seconds,
+                    _ => 0,
+                }),
                 record.name.to_lowercase(),
                 record.id.clone(),
             )
@@ -393,13 +419,9 @@ impl Workspace {
                 acc.saturating_add(instance.play_time)
             });
         self.global_play_time = (total > 0
-            && setting(&defaults, "ShowGlobalGameTime").as_deref() != Some("false"))
-        .then(|| {
-            crate::client::format_duration(
-                total,
-                setting(&defaults, "ShowGameTimeHours").as_deref() == Some("true"),
-            )
-        });
+            && (setting(&defaults, "ShowGlobalGameTime").is_none()
+                || enabled("ShowGlobalGameTime")))
+        .then(|| crate::client::format_duration(total, self.play_time_without_days));
         self.selected_instances.retain(|_, id| ids.contains(id));
         self.launcher_error = None;
         for session in &mut self.sessions {
@@ -571,7 +593,11 @@ impl Workspace {
                 });
                 cx.notify();
             }
-            LaunchState::Started { pid } if pid > 0 && session.game.is_none() => {
+            LaunchState::Started {
+                pid,
+                quit_after_game_stop,
+            } if pid > 0 && session.game.is_none() => {
+                session.quit_after_game_stop = quit_after_game_stop;
                 let key = session.key.clone();
                 self.finish_start(&key, Ok(RunningGame { pid, result: None }), cx);
             }

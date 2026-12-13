@@ -277,6 +277,14 @@ impl Workspace {
                                         }),
                                     ),
                                 )
+                            })
+                            .when_some(self.play_time_label(instance), |column, play_time| {
+                                column.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(color("window.mutedText"))
+                                        .child(format!("{} {play_time}", translate("Time played"))),
+                                )
                             }),
                     ),
             );

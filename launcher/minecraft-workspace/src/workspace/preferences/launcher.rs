@@ -12,6 +12,9 @@ mod schemes;
 pub(super) use schemes::theme_preferences;
 #[path = "custom_theme.rs"]
 mod custom_theme;
+#[path = "general.rs"]
+mod general;
+pub(super) use general::{LAUNCHER_PAGE, normalize_preferences};
 #[path = "language.rs"]
 mod language;
 #[path = "theme_editor.rs"]
@@ -29,21 +32,6 @@ use crate::{
 const CONSOLE_SETTINGS: Group = Group {
     label: "Console",
     fields: &[
-        Field::Toggle(
-            "ShowConsole",
-            "Show the console while the game is running",
-            false,
-        ),
-        Field::Toggle(
-            "AutoCloseConsole",
-            "Close the console when the game quits",
-            false,
-        ),
-        Field::Toggle(
-            "ShowConsoleOnError",
-            "Show the console when the game crashes",
-            true,
-        ),
         Field::Number("ConsoleMaxLines", "Console line limit", "100000"),
         Field::Toggle(
             "ConsoleOverflowStop",
@@ -56,28 +44,18 @@ const CONSOLE_SETTINGS: Group = Group {
     ],
 };
 
-pub(super) static LAUNCHER_PAGE: PageSpec = PageSpec {
-    label: "Launcher",
-    icon: "manage",
-    sections: &[
-        Group {
-            label: "Workspace",
-            fields: &[
-                Field::Choice(
-                    "InstSortMode",
-                    "Sort instances by",
-                    "Name",
-                    &[("Name", "Name"), ("LastLaunch", "Last launched")],
-                ),
-                Field::Action("open-keybindings", "Keyboard Shortcuts…"),
-                Field::Action("open-workspace", "Open Workspace Folder"),
-            ],
-        },
-        CONSOLE_SETTINGS,
-    ],
-};
-
 pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
+    PageSpec {
+        label: "Language",
+        icon: "language",
+        sections: &[Group {
+            label: "Interface Language",
+            fields: &[
+                Field::Custom("language-selector"),
+                Field::Toggle("UseSystemLocale", "Use system regional standards", false),
+            ],
+        }],
+    },
     PageSpec {
         label: APPEARANCE_PAGE,
         icon: "appearance",
@@ -115,18 +93,34 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
                 ],
             },
             Group {
+                label: "Library Background",
+                fields: &[
+                    Field::Toggle("TheCat", "Show a cat in the instance library", false),
+                    Field::Choice(
+                        "BackgroundCat",
+                        "Cat pack",
+                        "kitteh",
+                        &[
+                            ("kitteh", "Kitteh"),
+                            ("rory", "Rory"),
+                            ("rory-flat", "Rory Flat"),
+                            ("teawie", "Teawie · SympathyTea, CC BY-SA 4.0"),
+                        ],
+                    ),
+                    Field::Number("CatOpacity", "Opacity (%)", "100"),
+                    Field::Choice(
+                        "CatFit",
+                        "Image scaling",
+                        "fit",
+                        &[("fit", "Fit"), ("fill", "Fill"), ("strech", "Stretch")],
+                    ),
+                ],
+            },
+            Group {
                 label: "Icon Themes",
                 fields: &[Field::IconThemes],
             },
         ],
-    },
-    PageSpec {
-        label: "Language",
-        icon: "language",
-        sections: &[Group {
-            label: "Interface Language",
-            fields: &[Field::Custom("language-selector")],
-        }],
     },
 ];
 
@@ -150,9 +144,11 @@ pub(super) const DEFAULT_THEME: &str = "dark";
 const DEFAULT_ACCENT_COLOR: &str = "#d74db4";
 
 pub(super) fn validate(values: &BTreeMap<&'static str, String>) -> Result<(), String> {
+    general::validate(values)?;
     for (key, minimum, maximum, label) in [
         ("ConsoleMaxLines", 10_000, 1_000_000, "Console line limit"),
         ("ConsoleFontSize", 5, 16, "Console font size"),
+        ("CatOpacity", 0, 100, "Cat opacity"),
     ] {
         if let Some(value) = values.get(key)
             && !value

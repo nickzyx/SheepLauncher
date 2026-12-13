@@ -47,7 +47,9 @@ impl Companion {
         let deadline = Instant::now() + TIMEOUT;
         loop {
             match UnixStream::connect(socket) {
-                Ok(stream) => return Backend::connect(stream).unwrap(),
+                Ok(stream) => {
+                    return Backend::connect(stream, socket.parent().unwrap().to_owned()).unwrap();
+                }
                 Err(error) => {
                     assert!(
                         self.child.try_wait().unwrap().is_none(),
@@ -321,6 +323,85 @@ fn fixture_backend(executable: &Path, root: &Path) -> (Companion, Backend, Recei
         json!({"version": 1})
     );
     (companion, backend, events)
+}
+
+#[test]
+fn global_settings_are_validated_redacted_and_persisted() {
+    let Some(executable) = env::var_os("SHEEP_TEST_BACKEND") else {
+        return;
+    };
+    let executable = PathBuf::from(executable).canonicalize().unwrap();
+    let fixture = tempfile::Builder::new()
+        .prefix("sheep-settings-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    for folder in ["home", "data"] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.join(folder))
+            .unwrap();
+    }
+    let seed = root.join("data/secondary/Seed");
+    fs::create_dir_all(seed.join(".minecraft")).unwrap();
+    fs::write(
+        seed.join("instance.cfg"),
+        "InstanceType=OneSix\nname=Seed\n",
+    )
+    .unwrap();
+    fs::write(
+        seed.join("mmc-pack.json"),
+        r#"{"formatVersion":1,"components":[]}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(root.join("home"), root.join("data/link")).unwrap();
+    let (mut companion, backend, _events) = fixture_backend(&executable, &root);
+    let updated = request(
+        &backend,
+        "settings.update",
+        json!({"changes":{
+            "RequestTimeout":"27", "ProxyType":"None", "ProxyPass":"synthetic-password",
+            "InstanceDir":"primary", "AdditionalInstanceDirs":"[\"secondary\"]",
+            "MaxMemAlloc":"4096", "RecordGameTime":"false"
+        }}),
+    );
+    assert_eq!(
+        instance(&complete(backend.instances()).unwrap(), "Seed").name,
+        "Seed"
+    );
+    assert!(!updated.to_string().contains("synthetic-password"));
+    assert_eq!(updated["values"]["ProxyPass"], "••••••••");
+    for invalid in [
+        json!({"RequestTimeout":"5","ProxyPort":"66000"}),
+        json!({"InstanceDir":"../home"}),
+        json!({"InstanceDir":"link/games"}),
+        json!({"InstanceDir":"secondary"}),
+        json!({"InstanceDir":"assets"}),
+        json!({"MinMemAlloc":"8192"}),
+        json!({"accounts":"unsupported"}),
+    ] {
+        assert!(complete(backend.request("settings.update", json!({"changes":invalid}))).is_err());
+    }
+    backend.disconnect();
+    companion.verify_stopped();
+    let (mut companion, backend, _events) = fixture_backend(&executable, &root);
+    let snapshot = request(&backend, "settings.get", json!({}));
+    assert!(!snapshot.to_string().contains("synthetic-password"));
+    let values = &snapshot["values"];
+    assert_eq!(values["RequestTimeout"], "27");
+    assert_eq!(values["InstanceDir"], "primary");
+    assert_eq!(values["MaxMemAlloc"], "4096");
+    assert_eq!(values["RecordGameTime"], "false");
+    assert_eq!(values["ProxyPass"], "••••••••");
+    let cleared = request(
+        &backend,
+        "settings.update",
+        json!({"changes":{"ProxyPass":""}}),
+    );
+    assert_eq!(cleared["values"]["ProxyPass"], "");
+    backend.disconnect();
+    companion.verify_stopped();
 }
 
 #[test]
