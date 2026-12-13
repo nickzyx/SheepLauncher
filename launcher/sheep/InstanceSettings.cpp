@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "InstanceSettings.h"
+#include "InstanceContent.h"
 #include "InstanceVersions.h"
 
 #include <QDir>
@@ -30,6 +31,8 @@
 
 namespace Sheep {
 namespace {
+
+constexpr auto quickPlaySingleplayer = "feature:is_quick_play_singleplayer";
 
 QString tr(const char* text)
 {
@@ -249,7 +252,8 @@ QString validate(Kind kind, QJsonValue& value)
     if (kind == Kind::Target || kind == Kind::World || kind == Kind::JavaPath) {
         if (!singleLine(text))
             return tr("Expected one line of text.");
-        text = text.trimmed();
+        if (kind != Kind::World)
+            text = text.trimmed();
         value = text;
     }
     if (kind == Kind::World && (text == "." || text == ".." || text.contains(u'/') || text.contains(u'\\')))
@@ -313,7 +317,7 @@ State loadState(MinecraftInstance* instance)
     return state;
 }
 
-bool prepareChanges(State& state, const QJsonValue& changes, QString& error)
+bool prepareChanges(MinecraftInstance* instance, State& state, const QJsonValue& changes, QString& error)
 {
     if (changes.isUndefined())
         return true;
@@ -364,6 +368,26 @@ bool prepareChanges(State& state, const QJsonValue& changes, QString& error)
         const auto gate = state.gates.value(field.key);
         if (!gate.isEmpty() && !state.values.value(gate).toBool())
             state.values.insert(field.key, state.defaults.value(field.key));
+    }
+    if (state.values.value("JoinServerOnLaunch").toBool() &&
+        (state.changes.contains("JoinServerOnLaunch") || state.changes.contains("JoinWorldOnLaunch") ||
+         state.changes.contains("JoinServerOnLaunchAddress"))) {
+        const auto world = state.values.value("JoinWorldOnLaunch").toString();
+        if (state.values.value("JoinServerOnLaunchAddress").toString().isEmpty()) {
+            if (world.isEmpty() || !instanceHasTrait(instance, quickPlaySingleplayer)) {
+                error = tr("Choose a saved world or enter a server address for Quick Play.");
+                return false;
+            }
+            const auto worlds = instanceContent(instance, {{"section", "worlds"}}, error).value("items").toArray();
+            if (!error.isEmpty())
+                return false;
+            if (std::none_of(worlds.begin(), worlds.end(), [&world](const QJsonValue& entry) {
+                    return entry.toObject().value("id").toString() == world;
+                })) {
+                error = tr("The Quick Play world is no longer available. Choose a saved world.");
+                return false;
+            }
+        }
     }
     if (state.values.value("UseAccountForInstance").toBool() &&
         (state.changes.contains("UseAccountForInstance") || state.changes.contains("InstanceAccountId"))) {
@@ -425,7 +449,7 @@ QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& par
         return {};
     }
     auto state = loadState(instance);
-    if (!prepareChanges(state, params.value("changes"), error))
+    if (!prepareChanges(instance, state, params.value("changes"), error))
         return {};
     if (!state.changes.isEmpty()) {
         saveChanges(instance, state);
@@ -452,6 +476,7 @@ QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& par
             {"legacyWindowMaximize", instance->isLegacy() || instanceHasTrait(instance, "legacyLaunch") ||
                                         instanceHasTrait(instance, "alphaLaunch")},
             {"accountSelection", true},
+            {"quickPlaySingleplayer", instanceHasTrait(instance, quickPlaySingleplayer)},
             {"performance", performance},
             {"javaDownloader", BuildConfig.JAVA_DOWNLOADER_ENABLED},
             {"gameMode", bool(capabilities & Application::SupportsGameMode)},
@@ -469,7 +494,7 @@ void testInstanceJava(MinecraftInstance* instance, const QJsonObject& params, QO
     }
     auto state = loadState(instance);
     QString error;
-    if (!prepareChanges(state, params.value("changes"), error)) {
+    if (!prepareChanges(instance, state, params.value("changes"), error)) {
         reply({}, error);
         return;
     }

@@ -1,7 +1,7 @@
 use super::navigation::muted;
 use super::shell::{card_row, setting_row};
 use super::*;
-use gpui::{AccessibleAction, Toggled, relative};
+use gpui::{AccessibleAction, AnyElement, Toggled, relative};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -20,6 +20,7 @@ fn setting_input_id(key: Key) -> Option<Key> {
         "MinecraftWinWidth" => Some("instance-window-width"),
         "MinecraftWinHeight" => Some("instance-window-height"),
         "JavaPath" => Some("instance-java-executable"),
+        "JoinServerOnLaunchAddress" => Some("instance-quick-play-server-address"),
         _ => None,
     }
 }
@@ -368,6 +369,8 @@ pub(super) struct Settings {
     java_detection: JavaDetection,
     java_download: java_download::InstanceJavaDownload,
     destinations: Vec<(String, String)>,
+    loading_destinations: Option<Task<()>>,
+    destination_status: Option<String>,
     loading: bool,
     pub(super) saving: bool,
     testing: bool,
@@ -384,18 +387,21 @@ impl Settings {
 
     fn install(&mut self, data: Snapshot, cx: &mut Context<Editor>) {
         self.draft = data.values.clone();
-        self.world = self
-            .draft
-            .get("JoinWorldOnLaunch")
-            .and_then(Value::as_str)
-            .is_some_and(|w| !w.is_empty());
+        self.world = data.capabilities["quickPlaySingleplayer"] == true
+            && data.values["JoinServerOnLaunchAddress"].as_str() == Some("")
+            && data.values["JoinWorldOnLaunch"]
+                .as_str()
+                .is_some_and(|world| !world.is_empty());
         self.inputs.clear();
-        self.destinations.clear();
+        self.close_destinations();
         for g in GROUPS {
             for &(key, label) in g.fields {
                 if let Some(value) = self.draft.get(key)
                     && (value.is_number() || value.is_string())
-                    && !matches!(key, "UseLatestMinecraftVersionType" | "InstanceAccountId")
+                    && !matches!(
+                        key,
+                        "UseLatestMinecraftVersionType" | "InstanceAccountId" | "JoinWorldOnLaunch"
+                    )
                 {
                     let text = value
                         .as_str()
@@ -421,6 +427,16 @@ impl Settings {
         if let Some((tab, query)) = self.pending_reveal.take() {
             self.reveal(tab, &query);
         }
+    }
+
+    fn world_supported(&self) -> bool {
+        self.data.capabilities["quickPlaySingleplayer"] == true
+    }
+
+    fn close_destinations(&mut self) {
+        self.destinations.clear();
+        self.loading_destinations = None;
+        self.destination_status = None;
     }
 
     fn visible_groups(&self, tab: Tab) -> impl Iterator<Item = &'static Group> {
@@ -493,7 +509,9 @@ impl Settings {
                 continue;
             }
             for &(key, label) in g.fields {
-                if !self.data.values.contains_key(key) {
+                if !self.data.values.contains_key(key)
+                    || (key == "JoinWorldOnLaunch" && !self.world_supported())
+                {
                     continue;
                 }
                 let value = self.value(key, label, cx)?;
@@ -649,16 +667,20 @@ impl Editor {
             || changes.contains_key("JoinWorldOnLaunch")
             || changes.contains_key("JoinServerOnLaunchAddress")
         {
-            let key = if self.settings.world {
-                "JoinWorldOnLaunch"
+            let missing_target = if self.settings.world {
+                self.settings.draft["JoinWorldOnLaunch"]
+                    .as_str()
+                    .is_none_or(str::is_empty)
             } else {
-                "JoinServerOnLaunchAddress"
+                self.settings.inputs["JoinServerOnLaunchAddress"]
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .is_empty()
             };
-            if self.settings.enabled("JoinServerOnLaunch")
-                && self.settings.inputs[key].read(cx).value().trim().is_empty()
-            {
+            if self.settings.enabled("JoinServerOnLaunch") && missing_target {
                 self.settings.message(
-                    "Enter a world folder or server address for Quick Play.",
+                    "Choose a saved world or enter a server address for Quick Play.",
                     true,
                 );
                 cx.notify();
@@ -748,8 +770,11 @@ impl Editor {
     }
 
     fn pick_destination(&mut self, cx: &mut Context<Self>) {
+        if self.settings_locked() || self.settings.loading_destinations.is_some() {
+            return;
+        }
         if !self.settings.destinations.is_empty() {
-            self.settings.destinations.clear();
+            self.settings.close_destinations();
             cx.notify();
             return;
         }
@@ -759,20 +784,20 @@ impl Editor {
         let world = self.settings.world;
         let id = self.instance.id.clone();
         let section = if world { "worlds" } else { "servers" };
-        cx.spawn(async move |view, cx| {
+        self.settings.destination_status = None;
+        self.settings.loading_destinations = Some(cx.spawn(async move |view, cx| {
             let result = backend
                 .request(
                     "instances.content",
                     json!({"instanceId":id,"section":section}),
                 )
                 .await;
-            let _ = view.update(cx, |e, cx| {
-                if e.settings.world != world {
-                    return;
-                }
+            let _ = view.update(cx, |editor, cx| {
+                let settings = &mut editor.settings;
+                settings.loading_destinations = None;
                 match result {
                     Ok(data) => {
-                        e.settings.destinations = data["items"]
+                        settings.destinations = data["items"]
                             .as_array()
                             .into_iter()
                             .flatten()
@@ -782,17 +807,187 @@ impl Editor {
                                 Some((name.into(), value.into()))
                             })
                             .collect();
-                        if e.settings.destinations.is_empty() {
-                            e.settings
-                                .message(format!("No saved {section} in this instance."), true);
+                        if settings.destinations.is_empty() {
+                            settings.destination_status = Some(
+                                translate(if world {
+                                    "No saved worlds in this instance."
+                                } else {
+                                    "No saved servers in this instance."
+                                })
+                                .to_string(),
+                            );
                         }
                     }
-                    Err(error) => e.settings.message(error, true),
+                    Err(error) => settings.destination_status = Some(error),
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
+        cx.notify();
+    }
+
+    fn choose_destination(&mut self, key: Key, value: &str, cx: &mut Context<Self>) {
+        if self.settings_locked()
+            || !self.settings.enabled("JoinServerOnLaunch")
+            || self.settings.world != (key == "JoinWorldOnLaunch")
+        {
+            return;
+        }
+        if key == "JoinWorldOnLaunch" {
+            self.settings.draft.insert(key.into(), json!(value));
+        } else {
+            self.settings.inputs[key].update(cx, |input, cx| input.set_value(value.to_owned(), cx));
+        }
+        self.settings.close_destinations();
+        self.settings.notice = None;
+        cx.notify();
+    }
+
+    fn quick_play_picker(&self, key: Key, cx: &Context<Self>) -> Div {
+        let s = &self.settings;
+        let world = key == "JoinWorldOnLaunch";
+        let loading = s.loading_destinations.is_some();
+        let enabled = !self.settings_locked() && !loading;
+        let id = if world {
+            "instance-quick-play-choose-world"
+        } else {
+            "instance-quick-play-choose-server"
+        };
+        let label = if world {
+            "Choose World"
+        } else {
+            "Choose Server"
+        };
+        let editor = cx.weak_entity();
+        let selected = if world {
+            s.draft[key].as_str().unwrap_or("")
+        } else {
+            s.inputs[key].read(cx).value()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w(relative(0.60))
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(if world {
+                        div()
+                            .id("instance-quick-play-selected-world")
+                            .accessibility_id("instance-quick-play-selected-world")
+                            .role(Role::Label)
+                            .aria_label(translate("World folder"))
+                            .aria_value(selected.to_owned())
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(if selected.is_empty() {
+                                translate("No world selected")
+                            } else {
+                                SharedString::from(selected.to_owned())
+                            })
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.settings_text_input(
+                                key,
+                                "Server address",
+                                &s.inputs[key],
+                                cx,
+                            ))
+                            .into_any_element()
+                    })
+                    .child(
+                        button(id, label, enabled)
+                            .accessibility_id(id)
+                            .aria_expanded(!s.destinations.is_empty())
+                            .when(!enabled, crate::workspace::view::disabled_control)
+                            .when(enabled, |button| {
+                                button
+                                    .on_click(cx.listener(|e, _, _, cx| e.pick_destination(cx)))
+                                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                                        let _ = editor.update(cx, Editor::pick_destination);
+                                    })
+                            }),
+                    ),
+            )
+            .children(
+                if loading {
+                    Some(translate("Loading saved destinations…").to_string())
+                } else {
+                    s.destination_status.clone()
+                }
+                .map(|status| {
+                    div()
+                        .id("instance-quick-play-destination-status")
+                        .accessibility_id("instance-quick-play-destination-status")
+                        .role(Role::Status)
+                        .aria_label(status.clone())
+                        .child(status)
+                }),
+            )
+            .when(!s.destinations.is_empty(), |picker| {
+                picker.child(
+                    div()
+                        .id("instance-quick-play-destination-list")
+                        .accessibility_id("instance-quick-play-destination-list")
+                        .role(Role::ListBox)
+                        .aria_label(translate(if world {
+                            "Saved worlds"
+                        } else {
+                            "Saved servers"
+                        }))
+                        .max_h(px(168.))
+                        .overflow_y_scroll()
+                        .children(s.destinations.iter().enumerate().map(
+                            |(index, (name, value))| {
+                                let id = SharedString::from(format!(
+                                    "instance-quick-play-destination-{index}"
+                                ));
+                                let label = if world || name == value {
+                                    value.clone()
+                                } else {
+                                    format!("{name} · {value}")
+                                };
+                                let selected = selected == value;
+                                let value = value.clone();
+                                let action = move |e: &mut Self, cx: &mut Context<Self>| {
+                                    e.choose_destination(key, &value, cx);
+                                };
+                                let click = action.clone();
+                                let editor = cx.weak_entity();
+                                button(id.clone(), label.clone(), enabled)
+                                    .accessibility_id(id)
+                                    .aria_label(label)
+                                    .role(Role::ListBoxOption)
+                                    .aria_selected(selected)
+                                    .when(selected, |choice| {
+                                        choice
+                                            .bg(color("window.selection"))
+                                            .border_color(color("window.accent"))
+                                    })
+                                    .when(!enabled, crate::workspace::view::disabled_control)
+                                    .when(enabled, |choice| {
+                                        choice
+                                            .on_click(cx.listener(move |e, _, _, cx| click(e, cx)))
+                                            .on_a11y_action(
+                                                AccessibleAction::Click,
+                                                move |_, _, cx| {
+                                                    let _ =
+                                                        editor.update(cx, |e, cx| action(e, cx));
+                                                },
+                                            )
+                                    })
+                            },
+                        )),
+                )
+            })
     }
 
     pub(super) fn installing_instance_java(&self) -> bool {
@@ -811,6 +1006,7 @@ impl Editor {
         let on = self.settings.enabled(key);
         let (id, accessible_label) = match key {
             "OverrideMemory" => (Some("instance-memory-override"), label),
+            "JoinServerOnLaunch" => (Some("instance-quick-play-enable"), label),
             "LowMemWarning" => (Some("instance-memory-low-warning"), label),
             "LaunchMaximized" => (Some("instance-window-maximized"), label),
             "OverrideJavaLocation" => (
@@ -833,6 +1029,9 @@ impl Editor {
             if key == "OverrideJavaLocation" {
                 editor.settings.java_detection = JavaDetection::default();
                 editor.settings.java_download = java_download::InstanceJavaDownload::default();
+            }
+            if key == "JoinServerOnLaunch" {
+                editor.settings.close_destinations();
             }
             editor.settings.notice = None;
             cx.notify();
@@ -980,11 +1179,41 @@ impl Editor {
             )
     }
 
+    fn settings_text_input(
+        &self,
+        key: Key,
+        label: Key,
+        field: &Entity<TextInput>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let Some(id) = setting_input_id(key).filter(|_| self.settings_locked()) else {
+            return field.clone().into_any_element();
+        };
+        let value = field.read(cx).value().to_owned();
+        crate::workspace::view::disabled_control(
+            div()
+                .id(id)
+                .accessibility_id(id)
+                .role(Role::TextInput)
+                .aria_label(translate(label))
+                .aria_value(value.clone())
+                .h(px(29.))
+                .px_2()
+                .flex()
+                .items_center()
+                .child(value),
+        )
+        .into_any_element()
+    }
+
     fn setting_field(&self, key: Key, label: Key, cx: &Context<Self>) -> Div {
         let s = &self.settings;
         let row = setting_row().child(div().min_w_0().child(translate(label)));
         match key {
             "Env" => self.env_rows(cx),
+            "JoinWorldOnLaunch" | "JoinServerOnLaunchAddress" => {
+                row.child(self.quick_play_picker(key, cx))
+            }
             "ModDownloadLoaders" => div().flex().flex_wrap().gap_2().children(
                 s.data.mod_loaders.iter().enumerate().map(|(index, l)| {
                     let id = l.id.clone();
@@ -1032,29 +1261,9 @@ impl Editor {
                 let Some(field) = s.inputs.get(key) else {
                     return div();
                 };
-                let field = match setting_input_id(key).filter(|_| self.settings_locked()) {
-                    Some(id) => {
-                        let value = field.read(cx).value().to_owned();
-                        crate::workspace::view::disabled_control(
-                            div()
-                                .id(id)
-                                .accessibility_id(id)
-                                .role(Role::TextInput)
-                                .aria_label(translate(label))
-                                .aria_value(value.clone())
-                                .h(px(29.))
-                                .px_2()
-                                .flex()
-                                .items_center()
-                                .child(value),
-                        )
-                        .into_any_element()
-                    }
-                    None => field.clone().into_any_element(),
-                };
+                let field = self.settings_text_input(key, label, field, cx);
                 let browse = key.ends_with("Path");
                 let runtime = key == "JavaPath";
-                let target = matches!(key, "JoinWorldOnLaunch" | "JoinServerOnLaunchAddress");
                 let control = div()
                     .flex()
                     .items_center()
@@ -1072,12 +1281,6 @@ impl Editor {
                                 cx,
                             ))
                     })
-                    .when(target, |r| {
-                        r.child(
-                            button("quick-play-choose", "Choose…", true)
-                                .on_click(cx.listener(|e, _, _, cx| e.pick_destination(cx))),
-                        )
-                    })
                     .when(browse && !runtime, |r| {
                         r.child(
                             button(SharedString::from(format!("pick-{key}")), "Browse…", true)
@@ -1091,39 +1294,6 @@ impl Editor {
                     .flex_col()
                     .gap_1()
                     .child(row.child(control))
-                    .when(target && !s.destinations.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .id("quick-play-destinations")
-                                .max_h(px(168.))
-                                .overflow_y_scroll()
-                                .children(s.destinations.iter().enumerate().map(
-                                    |(index, (name, destination))| {
-                                        let destination = destination.clone();
-                                        div()
-                                            .id(("destination", index))
-                                            .cursor_pointer()
-                                            .rounded_md()
-                                            .p_2()
-                                            .truncate()
-                                            .hover(|r| r.bg(color("controls.rowHover")))
-                                            .child(if *name == destination {
-                                                name.clone()
-                                            } else {
-                                                format!("{name} · {destination}")
-                                            })
-                                            .on_click(cx.listener(move |e, _, _, cx| {
-                                                e.settings.inputs[key].update(cx, |input, cx| {
-                                                    input.set_value(destination.clone(), cx)
-                                                });
-                                                e.settings.destinations.clear();
-                                                e.settings.notice = None;
-                                                cx.notify();
-                                            }))
-                                    },
-                                )),
-                        )
-                    })
                     .when(runtime, |d| d.child(self.java_detection_panel(cx)))
                     .when(
                         runtime && s.data.capabilities["javaDownloader"] == true,
@@ -1270,6 +1440,46 @@ impl Editor {
             })
     }
 
+    fn quick_play_kind(&self, world: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let (id, label) = if world {
+            ("instance-quick-play-world", "World")
+        } else {
+            ("instance-quick-play-server", "Server")
+        };
+        let selected = self.settings.world == world;
+        let enabled = !self.settings_locked();
+        let editor = cx.weak_entity();
+        let select = move |e: &mut Self, cx: &mut Context<Self>| {
+            if !e.settings_locked() && e.settings.world != world {
+                e.settings.world = world;
+                e.settings.close_destinations();
+                e.settings.notice = None;
+                cx.notify();
+            }
+        };
+        button(id, label, enabled)
+            .accessibility_id(id)
+            .role(Role::RadioButton)
+            .aria_toggled(if selected {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .when(selected, |choice| {
+                choice
+                    .bg(color("window.selection"))
+                    .border_color(color("window.accent"))
+            })
+            .when(!enabled, crate::workspace::view::disabled_control)
+            .when(enabled, |choice| {
+                choice
+                    .on_click(cx.listener(move |e, _, _, cx| select(e, cx)))
+                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                        let _ = editor.update(cx, select);
+                    })
+            })
+    }
+
     fn settings_group(&self, g: &'static Group, cx: &Context<Self>) -> Div {
         if g.key == "UseAccountForInstance" {
             return self.account_settings(cx);
@@ -1318,26 +1528,23 @@ impl Editor {
                 ),
             )
             .when(on, |card| {
-                card.when(g.key == "JoinServerOnLaunch", |card| {
-                    card.child(
-                        card_row(true).child(setting_row().child(translate("Destination")).child(
-                            self.setting_choice(
-                                "quick-play-kind",
-                                if s.world { "world" } else { "server" },
-                                &[("server", "Server"), ("world", "World")],
-                                |editor, value| {
-                                    editor.settings.destinations.clear();
-                                    editor.settings.world = value == "world";
-                                },
-                                cx,
-                            ),
-                        )),
-                    )
+                card.when(g.key == "JoinServerOnLaunch" && s.world_supported(), |card| {
+                    card.child(card_row(true).child(
+                        setting_row().child(translate("Destination")).child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .children([
+                                    self.quick_play_kind(false, cx),
+                                    self.quick_play_kind(true, cx),
+                                ]),
+                        ),
+                    ))
                 })
                 .children(g.fields.iter().filter_map(|&(key, label)| {
                     let cap = &s.data.capabilities;
                     let visible = match key {
-                        "JoinWorldOnLaunch" => s.world,
+                        "JoinWorldOnLaunch" => s.world_supported() && s.world,
                         "JoinServerOnLaunchAddress" => !s.world,
                         "EnableFeralGamemode" => cap["gameMode"] == true,
                         "EnableMangoHud" => cap["mangoHud"] == true,
