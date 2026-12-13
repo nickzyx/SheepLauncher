@@ -1,8 +1,9 @@
 use std::{ops::Range, path::PathBuf};
 
 use gpui::{
-    Context, Div, Entity, FontWeight, PathPromptOptions, PromptLevel, ScrollHandle,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AccessibleAction, Context, Div, Entity, FontWeight, PathPromptOptions, PromptLevel, Role,
+    ScrollHandle, SharedString, UniformListScrollHandle, Window, div, point, prelude::*, px,
+    uniform_list,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,6 +27,30 @@ struct Component {
     move_up: bool,
     move_down: bool,
     override_path: Option<PathBuf>,
+}
+
+impl Component {
+    fn status(&self) -> &'static str {
+        if !self.enabled {
+            "Disabled"
+        } else if self.custom {
+            "Custom"
+        } else {
+            ""
+        }
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        query.is_empty()
+            || [
+                self.name.as_str(),
+                self.uid.as_str(),
+                self.version.as_str(),
+                self.status(),
+            ]
+            .into_iter()
+            .any(|field| field.to_lowercase().contains(query))
+    }
 }
 
 #[derive(Deserialize)]
@@ -143,6 +168,8 @@ pub(super) struct Versions {
     profile: Option<Profile>,
     selected: Option<String>,
     picker: Option<Picker>,
+    component_search: Entity<TextInput>,
+    component_query: String,
     search: Entity<TextInput>,
     empty_form: bool,
     empty_name: Entity<TextInput>,
@@ -155,6 +182,24 @@ pub(super) struct Versions {
 
 impl Versions {
     pub(super) fn new(cx: &mut Context<Editor>) -> Self {
+        let component_search = cx.new(|cx| {
+            TextInput::new("", "Search installed components", cx)
+                .accessible_label("Search installed components")
+                .accessible_id("instance-version-component-search")
+        });
+        cx.observe(&component_search, |editor, input, cx| {
+            let input = input.read(cx);
+            if input.is_composing() {
+                return;
+            }
+            let query = input.value().to_lowercase();
+            if editor.versions.component_query != query {
+                editor.versions.component_query = query;
+                editor.versions.scroll.set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            }
+        })
+        .detach();
         let search = cx.new(|cx| {
             TextInput::new("", "Search versions", cx)
                 .inline()
@@ -182,6 +227,8 @@ impl Versions {
             profile: None,
             selected: None,
             picker: None,
+            component_search,
+            component_query: String::new(),
             search,
             empty_form: false,
             empty_name,
@@ -839,85 +886,121 @@ impl Editor {
     }
 
     fn version_components(&self, profile: &Profile, cx: &Context<Self>) -> Div {
-        let selected = profile
+        let components = profile
             .components
             .iter()
+            .filter(|component| component.matches(&self.versions.component_query))
+            .collect::<Vec<_>>();
+        let selected = components
+            .iter()
+            .copied()
             .find(|component| Some(&component.uid) == self.versions.selected.as_ref());
         let editable = self.editable() && !self.versions.busy;
-        let rows = profile
-            .components
-            .iter()
-            .enumerate()
-            .map(|(index, component)| {
-                let uid = component.uid.clone();
-                let selected = self.versions.selected.as_ref() == Some(&component.uid);
-                div()
-                    .id(("version-component", index))
-                    .role(gpui::Role::Button)
-                    .aria_selected(selected)
-                    .focusable()
-                    .tab_stop(true)
-                    .cursor_pointer()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .min_h(px(42.))
-                    .px_3()
-                    .border_b_1()
-                    .border_color(color("controls.divider"))
-                    .when(selected, |row| row.bg(color("window.selection")))
-                    .when(!selected, |row| {
-                        row.hover(|row| row.bg(color("window.hover")))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(component.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(11.))
-                                    .text_color(color("window.mutedText"))
-                                    .child(component.uid.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w(px(128.))
-                            .truncate()
-                            .child(component.version.clone()),
-                    )
-                    .child(
-                        div()
-                            .w(px(69.))
-                            .text_size(px(11.))
-                            .text_color(color("window.mutedText"))
-                            .child(if !component.enabled {
-                                "Disabled"
-                            } else if component.custom {
-                                "Custom"
-                            } else {
-                                ""
-                            }),
-                    )
-                    .on_click(cx.listener(move |editor, _, _, cx| {
-                        editor.versions.selected = Some(uid.clone());
-                        cx.notify();
-                    }))
-            });
+        let rows = components.iter().map(|component| {
+            let id: SharedString = format!("instance-version-component/{}", component.uid).into();
+            let selected = self.versions.selected.as_ref() == Some(&component.uid);
+            let mut label = format!(
+                "{}, {}, {}",
+                component.name, component.uid, component.version
+            );
+            let status = component.status();
+            if !status.is_empty() {
+                label.push_str(", ");
+                label.push_str(status);
+            }
+            let uid = component.uid.clone();
+            let select = move |editor: &mut Editor, cx: &mut Context<Editor>| {
+                editor.versions.selected = Some(uid.clone());
+                cx.notify();
+            };
+            let select_with_click = select.clone();
+            let editor = cx.weak_entity();
+            div()
+                .id(id.clone())
+                .accessibility_id(id)
+                .role(Role::ListBoxOption)
+                .aria_label(label)
+                .aria_selected(selected)
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .flex_none()
+                .flex()
+                .items_center()
+                .min_h(px(42.))
+                .px_3()
+                .border_b_1()
+                .border_color(color("controls.divider"))
+                .when(selected, |row| row.bg(color("window.selection")))
+                .when(!selected, |row| {
+                    row.hover(|row| row.bg(color("window.hover")))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(component.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.))
+                                .text_color(color("window.mutedText"))
+                                .child(component.uid.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(128.))
+                        .truncate()
+                        .child(component.version.clone()),
+                )
+                .child(
+                    div()
+                        .w(px(69.))
+                        .text_size(px(11.))
+                        .text_color(color("window.mutedText"))
+                        .child(status),
+                )
+                .on_click(cx.listener(move |editor, _, _, cx| select_with_click(editor, cx)))
+                .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                    let _ = editor.update(cx, |editor, cx| select(editor, cx));
+                })
+        });
         let list = div()
             .id("instance-version-components")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.versions.scroll)
+            .when(!components.is_empty(), |list| {
+                list.accessibility_id("instance-version-components")
+                    .role(Role::ListBox)
+                    .aria_label("Installed Components")
+            })
+            .when(components.is_empty(), |list| {
+                let message = if self.versions.component_query.is_empty() {
+                    "No installed components."
+                } else {
+                    "No installed components match your search."
+                };
+                list.child(
+                    div()
+                        .id("instance-version-components-empty")
+                        .accessibility_id("instance-version-components-empty")
+                        .role(Role::Status)
+                        .aria_label(message)
+                        .px_3()
+                        .py_2()
+                        .text_color(color("window.mutedText"))
+                        .child(message),
+                )
+            })
             .children(rows);
         let loaders: Vec<_> = profile
             .loaders
@@ -940,6 +1023,7 @@ impl Editor {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Installed Components"),
             )
+            .child(self.versions.component_search.clone())
             .child(
                 div()
                     .flex_1()

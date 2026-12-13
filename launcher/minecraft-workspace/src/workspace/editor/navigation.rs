@@ -195,6 +195,14 @@ impl Editor {
                 }
                 _ => false,
             };
+            let select = move |editor: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                window.focus(&editor.focus, cx);
+                editor.select(page, cx);
+                if let Page::Settings(tab) = page {
+                    let query = editor.search.read(cx).value().trim().to_lowercase();
+                    editor.reveal_setting(tab, &query);
+                }
+            };
             rows = rows.child(
                 shell::row(
                     SharedString::from(format!("editor-nav-{label}")),
@@ -204,6 +212,20 @@ impl Editor {
                 )
                 .when(page == Page::MINECRAFT, |row| {
                     row.accessibility_id("editor-nav-Minecraft")
+                })
+                .when(page == Page::Version, |row| {
+                    let editor = cx.weak_entity();
+                    row.accessibility_id("editor-nav-Version")
+                        .when(selected, |row| {
+                            row.aria_label(format!(
+                                "{}, {}",
+                                translate(label),
+                                translate("selected")
+                            ))
+                        })
+                        .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                            let _ = editor.update(cx, |editor, cx| select(editor, window, cx));
+                        })
                 })
                 .when(dirty, |r| {
                     r.child(
@@ -215,12 +237,7 @@ impl Editor {
                     )
                 })
                 .on_click(cx.listener(move |editor, _, window, cx| {
-                    window.focus(&editor.focus, cx);
-                    editor.select(page, cx);
-                    if let Page::Settings(tab) = page {
-                        let query = editor.search.read(cx).value().trim().to_lowercase();
-                        editor.reveal_setting(tab, &query);
-                    }
+                    select(editor, window, cx);
                 })),
             );
         }
