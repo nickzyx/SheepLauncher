@@ -1,27 +1,23 @@
 use gpui::{Image, ImageFormat, ImageSource};
-use serde::Deserialize;
-use std::{collections::BTreeMap, fs, io::Cursor, path::Path, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 use crate::client::Instance;
 
 pub(super) const SIDE: u32 = 18;
 
-const FILES: [&str; 6] = [
-    "light.png",
-    "light@2x.png",
-    "light@3x.png",
-    "dark.png",
-    "dark@2x.png",
-    "dark@3x.png",
-];
-
-type Bundle = (&'static str, &'static [u8], [&'static [u8]; 6]);
+struct BuiltIn {
+    id: &'static str,
+    name: &'static str,
+    aliases: &'static [&'static str],
+    loader: Option<&'static str>,
+    variants: [&'static [u8]; 6],
+}
 
 macro_rules! bundled_icon {
-    ($id:literal) => {
-        bundled_icon!($id, $id, "")
+    ($id:literal, $name:literal, $aliases:expr, $loader:expr) => {
+        bundled_icon!($id, $id, "", $name, $aliases, $loader)
     };
-    ($id:literal, $folder:literal, $prefix:literal) => {{
+    ($id:literal, $folder:literal, $prefix:literal, $name:literal, $aliases:expr, $loader:expr) => {{
         macro_rules! asset {
             ($file:literal) => {
                 include_bytes!(concat!(
@@ -34,10 +30,12 @@ macro_rules! bundled_icon {
                 ))
             };
         }
-        (
-            $id,
-            asset!("icon.json"),
-            [
+        BuiltIn {
+            id: $id,
+            name: $name,
+            aliases: $aliases,
+            loader: $loader,
+            variants: [
                 asset!("light.png"),
                 asset!("light@2x.png"),
                 asset!("light@3x.png"),
@@ -45,83 +43,58 @@ macro_rules! bundled_icon {
                 asset!("dark@2x.png"),
                 asset!("dark@3x.png"),
             ],
-        )
+        }
     }};
 }
 
-const BUNDLED: &[Bundle] = include!(concat!(env!("OUT_DIR"), "/tab_icons.rs"));
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Matches {
-    instance_icons: Vec<String>,
-    loaders: Vec<String>,
-    modrinth: Vec<String>,
-    curseforge: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Metadata {
-    schema_version: u32,
-    id: String,
-    name: String,
-    matches: Matches,
-}
+static BUILT_INS: &[BuiltIn] = &[
+    bundled_icon!("brick", "Brick", &["brick", "brick_legacy"], None),
+    bundled_icon!("chicken", "Chicken", &["chicken", "chicken_legacy"], None),
+    bundled_icon!("diamond", "Diamond", &["diamond", "diamond_legacy"], None),
+    bundled_icon!(
+        "enderpearl",
+        "Ender pearl",
+        &["enderpearl", "enderpearl_legacy"],
+        None
+    ),
+    bundled_icon!("fabric", "Fabric", &["fabric", "fabricmc"], Some("fabric")),
+    bundled_icon!("forge", "Forge", &["forge"], Some("forge")),
+    bundled_icon!("gear", "Gear", &["gear", "gear_legacy"], None),
+    bundled_icon!("gold", "Gold", &["gold", "gold_legacy"], None),
+    bundled_icon!("grass", "Grass block", &["grass", "grass_legacy"], None),
+    bundled_icon!("infinity", "Infinity", &["infinity"], None),
+    bundled_icon!("launcher", "Marshmallow", &[], None),
+    bundled_icon!(
+        "neoforge",
+        "NeoForge",
+        &["neoforge", "neoforged"],
+        Some("neoforge")
+    ),
+    bundled_icon!(
+        "netherstar",
+        "Nether star",
+        &["netherstar", "netherstar_legacy"],
+        None
+    ),
+    bundled_icon!("noir", "launcher", "noir-", "Noir", &[], None),
+    bundled_icon!("planks", "Planks", &["planks", "planks_legacy"], None),
+    bundled_icon!("quilt", "Quilt", &["quilt", "quiltmc"], Some("quilt")),
+    bundled_icon!("stone", "Stone", &["stone", "stone_legacy"], None),
+];
 
 pub(super) struct Card {
-    meta: Metadata,
+    definition: &'static BuiltIn,
     variants: [Arc<Image>; 6],
 }
 
 impl Card {
     pub(super) fn name(&self) -> &str {
-        &self.meta.name
+        self.definition.name
     }
 
     pub(super) fn image(&self, light: bool, scale: f32) -> ImageSource {
         let index = (if light { 0 } else { 3 }) + scale.ceil().clamp(1., 3.) as usize - 1;
         ImageSource::Image(self.variants[index].clone())
-    }
-
-    fn local(path: &Path) -> Option<Self> {
-        let read = |file: &str| {
-            let file = path.join(file);
-            let info = fs::symlink_metadata(&file).ok()?;
-            if !info.is_file() || info.len() > 128 * 1024 {
-                return None;
-            }
-            fs::read(file).ok()
-        };
-        let meta: Metadata = serde_json::from_slice(&read("icon.json")?).ok()?;
-        if meta.schema_version != 1
-            || meta.name.trim().is_empty()
-            || meta.id.is_empty()
-            || path.file_name()?.to_str()? != meta.id
-            || !meta
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-        {
-            return None;
-        }
-        let mut variants = Vec::new();
-        for (i, file) in FILES.iter().enumerate() {
-            let bytes = read(file)?;
-            let scale = (i % 3 + 1) as u32;
-            let reader =
-                image::ImageReader::with_format(Cursor::new(&bytes), image::ImageFormat::Png);
-            let side = SIDE * scale;
-            if reader.into_dimensions().ok()? != (side, side) {
-                return None;
-            }
-            image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
-            variants.push(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
-        }
-        Some(Self {
-            meta,
-            variants: variants.try_into().ok()?,
-        })
     }
 }
 
@@ -132,68 +105,39 @@ pub(super) struct Catalogue {
 
 impl Catalogue {
     pub(super) fn bundled() -> Self {
-        let mut cards = BTreeMap::new();
-        let noir: Bundle = bundled_icon!("noir", "launcher", "noir-");
-        for &(id, json, pngs) in BUNDLED.iter().chain([&noir]) {
-            let meta: Metadata = serde_json::from_slice(json).expect("bundled tab icon metadata");
-            assert_eq!(meta.id, id);
-            assert_eq!(meta.schema_version, 1);
-            let variants =
-                pngs.map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec())));
-            cards.insert(id.to_owned(), Card { meta, variants });
-        }
+        let cards = BUILT_INS
+            .iter()
+            .map(|definition| {
+                let variants = definition
+                    .variants
+                    .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec())));
+                (
+                    definition.id.to_owned(),
+                    Card {
+                        definition,
+                        variants,
+                    },
+                )
+            })
+            .collect();
         Self { cards, scale: 1. }
     }
 
-    pub(super) fn load_local(&mut self, directory: &Path) {
-        let Ok(entries) = fs::read_dir(directory) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
-                if let Some(card) = Card::local(&entry.path()) {
-                    self.cards.insert(card.meta.id.clone(), card);
-                } else {
-                    eprintln!("Skipping invalid tab icon {}", entry.path().display());
-                }
-            }
-        }
-    }
-
     pub(super) fn automatic(&self, instance: &Instance) -> Option<&Card> {
-        self.match_card(
-            &instance.pack_platform,
-            &instance.pack_id,
-            &instance.loaders,
-            &instance.icon_key,
-        )
-    }
-
-    fn match_card(
-        &self,
-        platform: &str,
-        pack: &str,
-        loaders: &[String],
-        key: &str,
-    ) -> Option<&Card> {
-        let matches = |field: fn(&Matches) -> &Vec<String>, value: &str| {
-            self.cards.values().find(|card| {
-                field(&card.meta.matches)
-                    .iter()
-                    .any(|candidate| candidate == value)
+        instance
+            .loaders
+            .iter()
+            .find_map(|loader| {
+                self.cards
+                    .values()
+                    .find(|card| card.definition.loader == Some(loader.as_str()))
             })
-        };
-        let project = match platform {
-            "modrinth" => matches(|m| &m.modrinth, pack),
-            "flame" | "curseforge" => matches(|m| &m.curseforge, pack),
-            _ => None,
-        };
-        project
             .or_else(|| {
-                loaders
-                    .iter()
-                    .find_map(|loader| matches(|m| &m.loaders, loader))
+                self.cards.values().find(|card| {
+                    card.definition
+                        .aliases
+                        .contains(&instance.icon_key.as_str())
+                })
             })
-            .or_else(|| matches(|m| &m.instance_icons, key))
     }
 }

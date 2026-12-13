@@ -22,7 +22,7 @@ struct Palette {
 }
 
 #[derive(Deserialize)]
-struct Project {
+struct Card {
     id: String,
     glyph: String,
     light: Palette,
@@ -34,17 +34,18 @@ static STYLE: LazyLock<Style> = LazyLock::new(|| {
         .expect("Workspace icon style")
 });
 
-static CARDS: LazyLock<HashMap<String, Project>> = LazyLock::new(|| {
-    let projects: Vec<Project> = serde_json::from_str(include_str!(concat!(
-        env!("OUT_DIR"),
-        "/workspace-icons.json"
-    )))
-    .expect("Workspace icon projects");
-    projects.into_iter().map(|p| (p.id.clone(), p)).collect()
+static CARDS: LazyLock<HashMap<String, Card>> = LazyLock::new(|| {
+    let cards: Vec<Card> =
+        serde_json::from_str(include_str!("../../resources/workspace-icons/cards.json"))
+            .expect("Workspace icon cards");
+    cards
+        .into_iter()
+        .map(|card| (card.id.clone(), card))
+        .collect()
 });
 
 #[derive(IntoElement)]
-pub(super) struct WorkspaceIcon(&'static Project, bool);
+pub(super) struct WorkspaceIcon(&'static Card, bool);
 
 pub(super) fn lookup(key: &str, light: bool) -> Option<WorkspaceIcon> {
     let spec = super::registry::lookup(key);
@@ -81,11 +82,11 @@ fn gradient(top: Rgba, bottom: Rgba) -> gpui::Background {
 
 impl RenderOnce for WorkspaceIcon {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let project = self.0;
+        let artwork = self.0;
         let palette = if self.1 {
-            &project.light
+            &artwork.light
         } else {
-            &project.dark
+            &artwork.dark
         };
         canvas(
             |_, _, _| (),
@@ -137,8 +138,8 @@ impl RenderOnce for WorkspaceIcon {
                 let glyph = card_side * style.scale;
                 let _ = window.paint_svg(
                     Bounds::centered_at(card.center(), size(glyph, glyph)),
-                    format!("workspace/{}.svg", project.id).into(),
-                    Some(project.glyph.as_bytes()),
+                    format!("workspace/{}.svg", artwork.id).into(),
+                    Some(artwork.glyph.as_bytes()),
                     Default::default(),
                     palette.ink.into(),
                     cx,

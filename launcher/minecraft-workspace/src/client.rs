@@ -19,8 +19,6 @@ pub struct Instance {
     pub name: String,
     pub icon_key: String,
     pub loaders: Vec<String>,
-    pub pack_platform: String,
-    pub pack_id: String,
     pub path: PathBuf,
     pub game_root: PathBuf,
     pub instance_account_id: Option<String>,

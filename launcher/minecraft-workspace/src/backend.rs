@@ -581,10 +581,6 @@ pub struct InstanceRecord {
     #[serde(default)]
     pub loaders: Vec<String>,
     #[serde(default)]
-    pub pack_platform: String,
-    #[serde(default)]
-    pub pack_id: String,
-    #[serde(default)]
     pub can_link: bool,
     #[serde(default)]
     pub can_hard_link: bool,

@@ -1,44 +1,4 @@
-use std::{env, fs, path::PathBuf, process::Command};
-
-fn bundle_tab_icons() {
-    let root = PathBuf::from("resources/tab-icons");
-    println!("cargo:rerun-if-changed={}", root.display());
-    let mut names = Vec::new();
-    for entry in fs::read_dir(root).expect("tab icon catalogue") {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_dir() {
-            names.push(entry.file_name().into_string().unwrap());
-        }
-    }
-    names.sort();
-    let entries = names
-        .iter()
-        .map(|name| format!("bundled_icon!({name:?}),\n"))
-        .collect::<String>();
-    fs::write(
-        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tab_icons.rs"),
-        format!("&[{entries}]"),
-    )
-    .unwrap();
-}
-
-fn bundle_workspace_icons() {
-    let root = PathBuf::from("resources/workspace-icons/sources");
-    println!("cargo:rerun-if-changed={}", root.display());
-    let mut sources = Vec::new();
-    for entry in fs::read_dir(root).expect("Workspace icon catalogue") {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|ext| ext == "sheepicon") {
-            sources.push(fs::read_to_string(path).expect("Workspace icon project"));
-        }
-    }
-    sources.sort();
-    fs::write(
-        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("workspace-icons.json"),
-        format!("[{}]", sources.join(",")),
-    )
-    .unwrap();
-}
+use std::{env, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=src/macos.m");
@@ -50,8 +10,6 @@ fn main() {
         return;
     }
 
-    bundle_tab_icons();
-    bundle_workspace_icons();
     cc::Build::new()
         .file("src/macos.m")
         .flag("-fobjc-arc")

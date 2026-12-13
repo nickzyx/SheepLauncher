@@ -516,9 +516,9 @@ fn global_settings_are_validated_redacted_and_persisted() {
 }
 
 #[test]
-fn library_reports_tab_icon_matches_without_launching() {
+fn library_reports_loader_without_launching() {
     let Some(executable) = env::var_os("SHEEP_TEST_BACKEND") else {
-        eprintln!("Set SHEEP_TEST_BACKEND to run the tab icon metadata test");
+        eprintln!("Set SHEEP_TEST_BACKEND to run the loader metadata test");
         return;
     };
     let fixture = tempfile::Builder::new()
@@ -535,7 +535,7 @@ fn library_reports_tab_icon_matches_without_launching() {
     fs::create_dir_all(source.join(".minecraft")).unwrap();
     fs::write(
         source.join("instance.cfg"),
-        "InstanceType=OneSix\nname=Custom name\nManagedPack=true\nManagedPackType=modrinth\nManagedPackID=Demo123\n",
+        "InstanceType=OneSix\nname=Custom name\n",
     ).unwrap();
     fs::write(
         source.join("mmc-pack.json"),
@@ -557,8 +557,6 @@ fn library_reports_tab_icon_matches_without_launching() {
     let library = complete(backend.instances()).unwrap();
     let seed = instance(&library, "Seed");
     assert_eq!(seed.loaders, ["fabric"]);
-    assert_eq!(seed.pack_platform, "modrinth");
-    assert_eq!(seed.pack_id, "Demo123");
     backend.disconnect();
     companion.verify_stopped();
 }

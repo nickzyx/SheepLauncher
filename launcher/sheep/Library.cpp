@@ -263,8 +263,6 @@ QJsonArray Library::instances() const
             { "version", version }, { "icon", instance->iconKey() },
             { "loaders", loaders },
             { "instanceAccountId", pinnedAccount ? QJsonValue(*pinnedAccount) : QJsonValue(QJsonValue::Null) },
-            { "packPlatform", instance->isManagedPack() ? instance->getManagedPackType() : QString() },
-            { "packId", instance->isManagedPack() ? instance->getManagedPackID() : QString() },
             { "showGameTime", settings->get("ShowGameTime").toBool() },
             { "countGameTime", settings->get("CountGameTime").toBool() },
             { "playtimeSeconds", qMax<qint64>(0, instance->totalTimePlayed()) },

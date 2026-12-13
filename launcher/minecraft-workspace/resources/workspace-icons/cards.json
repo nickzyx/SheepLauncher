@@ -1,0 +1,716 @@
+[
+  {
+    "id": "add-account",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#15883F",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#219B4B",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-users\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.5\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" />\n  <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" />\n  <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" />\n  <circle cx=\"9\" cy=\"7\" r=\"4\" />\n</svg>\n"
+  },
+  {
+    "id": "app-window",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#2767E8",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#3A7AF4",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-app-window\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\" />\n  <path d=\"M14 4v4\" />\n  <path d=\"M18 4v4\" />\n  <path d=\"M2 8h20\" />\n</svg>\n"
+  },
+  {
+    "id": "arrow-up-circle",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#15883F",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#219B4B",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-arrow-up-circle\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.45\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <circle cx=\"12\" cy=\"12\" r=\"10\" />\n  <path d=\"m16 12-4-4-4 4\" />\n  <path d=\"M12 16V8\" />\n</svg>\n"
+  },
+  {
+    "id": "box",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#15883F",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#219B4B",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-box\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.35\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z\" />\n  <path d=\"m3.3 7 8.7 5 8.7-5\" />\n  <path d=\"M12 22V12\" />\n</svg>\n"
+  },
+  {
+    "id": "boxes",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#3D54DB",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#536BEE",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-boxes\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.15\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3z\" />\n  <path d=\"m7 16.5-4.74-2.85\" />\n  <path d=\"m7 16.5 5-3\" />\n  <path d=\"M7 16.5v5.17\" />\n  <path d=\"M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5z\" />\n  <path d=\"m17 16.5-5-3\" />\n  <path d=\"m17 16.5 4.74-2.85\" />\n  <path d=\"M17 16.5v5.17\" />\n  <path d=\"M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0z\" />\n  <path d=\"M12 8 7.26 5.15\" />\n  <path d=\"m12 8 4.74-2.85\" />\n  <path d=\"M12 13.5V8\" />\n</svg>\n"
+  },
+  {
+    "id": "camera",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#CB3488",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#E4489B",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-camera\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z\" />\n  <circle cx=\"12\" cy=\"13\" r=\"3\" />\n</svg>\n"
+  },
+  {
+    "id": "check",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#15883F",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#219B4B",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-check\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"3.1\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M20 6 9 17l-5-5\" />\n</svg>\n"
+  },
+  {
+    "id": "chevron-down",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#4D4CE0",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#6664EC",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-chevron-down\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"3.1\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m6 9 6 6 6-6\" />\n</svg>\n"
+  },
+  {
+    "id": "chevron-left",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#4D4CE0",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#6664EC",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-chevron-left\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"3.1\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m15 18-6-6 6-6\" />\n</svg>\n"
+  },
+  {
+    "id": "chevron-right",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#4D4CE0",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#6664EC",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-chevron-right\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"3.1\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m9 18 6-6-6-6\" />\n</svg>\n"
+  },
+  {
+    "id": "columns-2",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#9840D1",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#AE53E7",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-columns-2\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.5\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" />\n  <path d=\"M12 3v18\" />\n</svg>\n"
+  },
+  {
+    "id": "command",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#873DEC",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#9D52F3",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-command\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.5\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3\" />\n</svg>\n"
+  },
+  {
+    "id": "copy",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#3D54DB",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#536BEE",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" />\n  <path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\" />\n</svg>\n"
+  },
+  {
+    "id": "data-packs",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#873DEC",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#9D52F3",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-file-text\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.35\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" />\n  <path d=\"M14 2v5a1 1 0 0 0 1 1h5\" />\n  <path d=\"M10 9H8\" />\n  <path d=\"M16 13H8\" />\n  <path d=\"M16 17H8\" />\n</svg>\n"
+  },
+  {
+    "id": "download",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#2767E8",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#3A7AF4",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-download\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.6\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M12 15V3\" />\n  <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" />\n  <path d=\"m7 10 5 5 5-5\" />\n</svg>\n"
+  },
+  {
+    "id": "earth",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#098355",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#0A9A66",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-earth\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.3\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M21.54 15H17a2 2 0 0 0-2 2v4.54\" />\n  <path d=\"M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17\" />\n  <path d=\"M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05\" />\n  <circle cx=\"12\" cy=\"12\" r=\"10\" />\n</svg>\n"
+  },
+  {
+    "id": "ellipsis",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#566995",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#647CB2",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-ellipsis\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.7\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <circle cx=\"12\" cy=\"12\" r=\"1\" />\n  <circle cx=\"19\" cy=\"12\" r=\"1\" />\n  <circle cx=\"5\" cy=\"12\" r=\"1\" />\n</svg>\n"
+  },
+  {
+    "id": "external-tools",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#2264CB",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#2C79E6",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-terminal\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.8\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M12 19h8\" />\n  <path d=\"m4 17 6-6-6-6\" />\n</svg>\n"
+  },
+  {
+    "id": "file-text",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#136D9D",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#177FB5",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-file-text\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.35\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" />\n  <path d=\"M14 2v5a1 1 0 0 0 1 1h5\" />\n  <path d=\"M10 9H8\" />\n  <path d=\"M16 13H8\" />\n  <path d=\"M16 17H8\" />\n</svg>\n"
+  },
+  {
+    "id": "file-up",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#2767E8",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#3A7AF4",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-file-up\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.25\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" />\n  <path d=\"M14 2v5a1 1 0 0 0 1 1h5\" />\n  <path d=\"M12 12v6\" />\n  <path d=\"m15 15-3-3-3 3\" />\n</svg>\n"
+  },
+  {
+    "id": "folder",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#C8620A",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#E07513",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-folder\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.55\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\" />\n</svg>\n"
+  },
+  {
+    "id": "image-off",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#566995",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#647CB2",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-image-off\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <line x1=\"2\" x2=\"22\" y1=\"2\" y2=\"22\" />\n  <path d=\"M10.41 10.41a2 2 0 1 1-2.83-2.83\" />\n  <line x1=\"13.5\" x2=\"6\" y1=\"13.5\" y2=\"21\" />\n  <line x1=\"18\" x2=\"21\" y1=\"12\" y2=\"15\" />\n  <path d=\"M3.59 3.59A2 2 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59\" />\n  <path d=\"M21 15V5a2 2 0 0 0-2-2H9\" />\n</svg>\n"
+  },
+  {
+    "id": "images",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#CB3977",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#E14E8B",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-images\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16\" />\n  <path d=\"M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2\" />\n  <circle cx=\"13\" cy=\"7\" r=\"1\" fill=\"currentColor\" />\n  <rect x=\"8\" y=\"2\" width=\"14\" height=\"14\" rx=\"2\" />\n</svg>\n"
+  },
+  {
+    "id": "java",
+    "author": "pexner (MultiMC Simple)",
+    "license": "See COPYING.md#multimc-assets at the repository root",
+    "light": {
+      "card": "#AB5418",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#C36921",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"1 0 29 29\" width=\"29\" height=\"29\" fill=\"currentColor\">\n  <path d=\"M16.7,15.6l1-0.8c0.1-0.1,1.9-1.6,0.4-3.4c-1.3-1.6-1.8-3.1-1.4-4.5c1.1-3.4,7.2-4.9,7.4-5l1-0.2l-0.9,0.5 C20.7,4.3,19,5.8,18.8,7c-0.2,0.9,0.4,1.7,1.1,2.7l0.2,0.3c0.5,0.7,0.6,1.4,0.5,2.1C20.2,13.8,18,15,17.9,15L16.7,15.6z\"/>\n  <path d=\"M15.9,24.2c-2.9,0-5.3-0.8-5.5-1.8c-0.1-0.4,0.2-0.9,1.7-1.4l1.3-0.4l-1.2,0.7c-0.1,0.1-0.3,0.2-0.3,0.3 c0,0,0.1,0.3,1.2,0.4c1.2,0.1,2.1,0.2,2.8,0.2c1.2,0,2.3-0.1,4.1-0.5l0.1,0l0,0c0,0,0.8,0.5,1.9,0.9l0.4,0.1l-0.3,0.1 C19.7,24,17.4,24.2,15.9,24.2z\"/>\n  <path d=\"M15.3,20.4c-3.3,0-5.7-0.6-5.8-1.5c-0.1-0.5,0.6-1,1.9-1.5l0.8-0.3l-0.7,0.5c-0.1,0.1-0.4,0.4-0.4,0.6 c0,0.1,0.2,0.3,1.1,0.4c1.3,0.1,2.3,0.2,3.2,0.2c1.7,0,3.4-0.2,5.7-0.6l0.1,0l0.1,0.1c0,0,0.5,0.5,1.3,0.8l0.5,0.2l-0.5,0.1 C20.3,20,17.7,20.4,15.3,20.4z\"/>\n  <path d=\"M15.3,27.4C15.3,27.4,15.3,27.4,15.3,27.4c-3.1,0-6.3-0.3-9.4-0.8c-1.2-0.2-1.8-0.5-1.8-1 c0.1-1,3.1-2,4.7-2c0.4,0,0.7,0.1,0.9,0.2l0.6,0.4l-0.7-0.1c0,0-0.4-0.1-1.1,0.1c-1.6,0.5-2,0.8-2,0.9c0,0,0,0.1,0.2,0.2 c1.4,0.6,4.6,1,8.7,1c4.3,0,8.4-0.4,10.3-1c0.9-0.3,1.1-0.6,1.1-0.7c0-0.2-0.2-0.4-0.2-0.4l-0.9-0.8l1.1,0.5 c0.7,0.3,0.8,0.7,0.7,0.9C27.4,26,22.4,27.4,15.3,27.4z\"/>\n  <path d=\"M13.6,16.7c-3,0-6.7-0.3-6.9-1.2c-0.1-0.4,0.5-0.7,0.7-0.8c2.5-1.1,4.6-1.2,5.2-1.2c0.1,0,0.1,0,0.1,0l1,0 l-1,0.3c-1.8,0.4-3.4,1.1-3.4,1.4c0,0,0,0.2,1.2,0.4c0.8,0.1,1.9,0.1,3.1,0.1c1.6,0,3.4-0.1,5-0.2c2.5-0.2,5.1-0.7,5.1-0.7 l1.3-0.2L23.9,15c0,0-0.9,0.4-1.5,0.8l0,0C20.1,16.4,16.9,16.7,13.6,16.7z\"/>\n  <path d=\"M23.5,20.3v-0.2c0-0.1,0-0.3,0.2-0.3c3.8-2,3.8-3.7,3.7-4.3c-0.2-0.9-1.1-1.4-1.9-1.4c-0.1,0-0.2,0-0.3,0 c-0.5,0.1-0.7,0.2-0.7,0.2l-0.5,0.2l0.3-0.5c0,0,0.2-0.3,0.6-0.5c0.4-0.2,0.9-0.2,1.3-0.2c1.5,0,2.7,0.9,2.9,2.2 c0.2,1.5-1.1,3.5-5.4,4.7L23.5,20.3z\"/>\n  <path d=\"M16.9,29c-1.2,0-2.4,0-3.5-0.1c-3.8-0.2-4.8-0.8-4.8-1v-0.2l0.2,0c1.8,0.3,4.2,0.5,6.8,0.5 c3,0,5.9-0.3,8.4-0.7c4.4-0.9,4.9-1.9,4.9-1.9l0.3-0.8l-0.1,0.9c-0.1,1.2-1.5,2.1-4.1,2.6C22.9,28.7,20.1,29,16.9,29z\"/>\n  <path d=\"M16.8,4.2c1.8-1.4,3-2.8,3.7-4.2h-1.7c-0.8,1-1.9,1.8-2.9,2.7c-1.2,1-2.5,2-3.3,3.2c-1.6,2.6,1,5.2,4,8 l0.5,0.5l-0.3-0.6c-0.3-0.7-0.7-1.3-1.2-1.9C14.2,9.6,12.7,7.4,16.8,4.2z\"/>\n</svg>\n"
+  },
+  {
+    "id": "languages",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#CB3488",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#E4489B",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-languages\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.3\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m5 8 6 6\" />\n  <path d=\"m4 14 6-6 2-3\" />\n  <path d=\"M2 5h12\" />\n  <path d=\"M7 2h1\" />\n  <path d=\"m22 22-5-10-5 10\" />\n  <path d=\"M14 18h6\" />\n</svg>\n"
+  },
+  {
+    "id": "layers",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#00847F",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#009A94",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-layers\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.45\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z\" />\n  <path d=\"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12\" />\n  <path d=\"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17\" />\n</svg>\n"
+  },
+  {
+    "id": "logs",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#CB3977",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#E14E8B",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-file-text\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.35\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" />\n  <path d=\"M14 2v5a1 1 0 0 0 1 1h5\" />\n  <path d=\"M10 9H8\" />\n  <path d=\"M16 13H8\" />\n  <path d=\"M16 17H8\" />\n</svg>\n"
+  },
+  {
+    "id": "maximize-2",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#4D4CE0",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#6664EC",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <path d=\"M15 3h6v6M21 3l-7 7M9 21H3v-6m0 6 7-7\" />\n</svg>\n"
+  },
+  {
+    "id": "memory",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#D53E4B",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#ED5761",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-server\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\" ry=\"2\" />\n  <rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\" ry=\"2\" />\n  <line x1=\"6\" x2=\"6.01\" y1=\"6\" y2=\"6\" />\n  <line x1=\"6\" x2=\"6.01\" y1=\"18\" y2=\"18\" />\n</svg>\n"
+  },
+  {
+    "id": "minimize-2",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#4D4CE0",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#6664EC",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <path d=\"M4 14h6v6m0-6-7 7M20 10h-6V4m0 6 7-7\" />\n</svg>\n"
+  },
+  {
+    "id": "network",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#00866D",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#00A082",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-network\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.3\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect x=\"16\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\" />\n  <rect x=\"2\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\" />\n  <rect x=\"9\" y=\"2\" width=\"6\" height=\"6\" rx=\"1\" />\n  <path d=\"M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3\" />\n  <path d=\"M12 12V8\" />\n</svg>\n"
+  },
+  {
+    "id": "nil-mods",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#098355",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#0A9A66",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-package\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.35\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z\" />\n  <path d=\"M12 22V12\" />\n  <polyline points=\"3.29 7 12 12 20.71 7\" />\n  <path d=\"m7.5 4.27 9 5.15\" />\n</svg>\n"
+  },
+  {
+    "id": "notebook",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#9840D1",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#AE53E7",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-notebook\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M2 6h4\" />\n  <path d=\"M2 10h4\" />\n  <path d=\"M2 14h4\" />\n  <path d=\"M2 18h4\" />\n  <rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\" />\n  <path d=\"M16 2v20\" />\n</svg>\n"
+  },
+  {
+    "id": "package-open",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#D54D25",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#EB6233",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-package-open\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.25\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M12 22v-9\" />\n  <path d=\"M15.17 2.21a1.67 1.67 0 0 1 1.63 0L21 4.57a1.93 1.93 0 0 1 0 3.36L8.82 14.79a1.66 1.66 0 0 1-1.64 0L3 12.43a1.93 1.93 0 0 1 0-3.36z\" />\n  <path d=\"M20 13v3.87a2.06 2.06 0 0 1-1.11 1.83l-6 3.08a1.93 1.93 0 0 1-1.78 0l-6-3.08A2.06 2.06 0 0 1 4 16.87V13\" />\n  <path d=\"M21 12.43a1.93 1.93 0 0 0 0-3.36L8.83 2.2a1.64 1.64 0 0 0-1.63 0L3 4.57a1.93 1.93 0 0 0 0 3.36l12.18 6.86a1.64 1.64 0 0 0 1.63 0z\" />\n</svg>\n"
+  },
+  {
+    "id": "package",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#6742DA",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#7C57ED",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-package\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.35\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z\" />\n  <path d=\"M12 22V12\" />\n  <polyline points=\"3.29 7 12 12 20.71 7\" />\n  <path d=\"m7.5 4.27 9 5.15\" />\n</svg>\n"
+  },
+  {
+    "id": "palette",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#B037CF",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#C44BE0",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-palette\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.45\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z\" />\n  <circle cx=\"13.5\" cy=\"6.5\" r=\".5\" fill=\"currentColor\" />\n  <circle cx=\"17.5\" cy=\"10.5\" r=\".5\" fill=\"currentColor\" />\n  <circle cx=\"6.5\" cy=\"12.5\" r=\".5\" fill=\"currentColor\" />\n  <circle cx=\"8.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\" />\n</svg>\n"
+  },
+  {
+    "id": "panel-left",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#3D54DB",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#536BEE",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-panel-left\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.45\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" />\n  <path d=\"M9 3v18\" />\n</svg>\n"
+  },
+  {
+    "id": "panel-top",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#3D54DB",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#536BEE",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-panel-top\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.45\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" />\n  <path d=\"M3 9h18\" />\n</svg>\n"
+  },
+  {
+    "id": "play",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#098355",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#0A9A66",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-play\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.85\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\" />\n</svg>\n"
+  },
+  {
+    "id": "plus",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#2767E8",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#3A7AF4",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-plus\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"3.1\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M5 12h14\" />\n  <path d=\"M12 5v14\" />\n</svg>\n"
+  },
+  {
+    "id": "refresh-cw",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#00847F",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#009A94",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-refresh-cw\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.5\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\" />\n  <path d=\"M21 3v5h-5\" />\n  <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\" />\n  <path d=\"M8 16H3v5\" />\n</svg>\n"
+  },
+  {
+    "id": "search",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#2264CB",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#2C79E6",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-search\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.6\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m21 21-4.34-4.34\" />\n  <circle cx=\"11\" cy=\"11\" r=\"8\" />\n</svg>\n"
+  },
+  {
+    "id": "server",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#136D9D",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#177FB5",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-server\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\" ry=\"2\" />\n  <rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\" ry=\"2\" />\n  <line x1=\"6\" x2=\"6.01\" y1=\"6\" y2=\"6\" />\n  <line x1=\"6\" x2=\"6.01\" y1=\"18\" y2=\"18\" />\n</svg>\n"
+  },
+  {
+    "id": "settings",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#4D4CE0",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#6664EC",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-settings\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\" />\n  <circle cx=\"12\" cy=\"12\" r=\"3\" />\n</svg>\n"
+  },
+  {
+    "id": "sliders-horizontal",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#9335AE",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#A548C3",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-sliders-horizontal\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.45\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M10 5H3\" />\n  <path d=\"M12 19H3\" />\n  <path d=\"M14 3v4\" />\n  <path d=\"M16 17v4\" />\n  <path d=\"M21 12h-9\" />\n  <path d=\"M21 19h-5\" />\n  <path d=\"M21 5h-7\" />\n  <path d=\"M8 10v4\" />\n  <path d=\"M8 12H3\" />\n</svg>\n"
+  },
+  {
+    "id": "sun",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#C8620A",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#E07513",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-sun\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.4\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <circle cx=\"12\" cy=\"12\" r=\"4\" />\n  <path d=\"M12 2v2\" />\n  <path d=\"M12 20v2\" />\n  <path d=\"m4.93 4.93 1.41 1.41\" />\n  <path d=\"m17.66 17.66 1.41 1.41\" />\n  <path d=\"M2 12h2\" />\n  <path d=\"M20 12h2\" />\n  <path d=\"m6.34 17.66-1.41 1.41\" />\n  <path d=\"m19.07 4.93-1.41 1.41\" />\n</svg>\n"
+  },
+  {
+    "id": "terminal",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#098355",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#0A9A66",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-terminal\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.8\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M12 19h8\" />\n  <path d=\"m4 17 6-6-6-6\" />\n</svg>\n"
+  },
+  {
+    "id": "upload",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#6742DA",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#7C57ED",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-upload\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.6\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M12 3v12\" />\n  <path d=\"m17 8-5-5-5 5\" />\n  <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" />\n</svg>\n"
+  },
+  {
+    "id": "users",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#9840D1",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#AE53E7",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-users\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.5\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" />\n  <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" />\n  <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" />\n  <circle cx=\"9\" cy=\"7\" r=\"4\" />\n</svg>\n"
+  },
+  {
+    "id": "wrench",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#D54D25",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#EB6233",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-wrench\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.45\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z\" />\n</svg>\n"
+  },
+  {
+    "id": "x",
+    "author": "Lucide Icons and Contributors",
+    "license": "ISC AND MIT",
+    "light": {
+      "card": "#D52F42",
+      "ink": "#FFFFFF"
+    },
+    "dark": {
+      "card": "#EB4354",
+      "ink": "#FFFFFF"
+    },
+    "glyph": "<svg\n  class=\"lucide lucide-x\"\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"24\"\n  height=\"24\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2.8\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M18 6 6 18\" />\n  <path d=\"m6 6 12 12\" />\n</svg>\n"
+  }
+]
