@@ -37,6 +37,7 @@
 
 #include <QDateTime>
 #include <QFileInfo>
+#include <functional>
 #include <QIcon>
 #include <QObject>
 #include <QPixmap>
@@ -141,6 +142,7 @@ class Resource : public QObject {
      */
     QStringList issues() const;
     void updateIssues(const MinecraftInstance* inst);
+    void updateIssues(const QString& minecraftVersion);
     bool hasIssues() const { return !m_issues.empty(); }
 
     /** Compares two Resources, for sorting purposes, considering a ascending order, returning:
@@ -159,7 +161,9 @@ class Resource : public QObject {
      *
      *  Returns whether a change was applied to the Resource's properties.
      */
-    bool enable(EnableAction action);
+    using Rename = std::function<bool(const QString& from, const QString& to)>;
+    QString enabledPath(EnableAction action) const;
+    bool enable(EnableAction action, const Rename& rename = {});
 
     auto shouldResolve() const -> bool { return !m_isResolving && !m_isResolved; }
     auto isResolving() const -> bool { return m_isResolving; }

@@ -4,13 +4,12 @@
 
 #include <QCryptographicHash>
 #include <QDirIterator>
-#include <QJsonDocument>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QRegularExpression>
+#include <QPointer>
 #include <fcntl.h>
-#include <stdio.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -23,6 +22,7 @@
 #include "InstanceVersions.h"
 #include "InstanceImportTask.h"
 #include "InstanceList.h"
+#include "Json.h"
 #include "NullInstance.h"
 #include "archive/ArchiveReader.h"
 #include "icons/IconList.h"
@@ -31,6 +31,7 @@
 #include "minecraft/ModLoaderType.h"
 #include "minecraft/PackProfile.h"
 #include "minecraft/VanillaInstanceCreationTask.h"
+#include "modplatform/modrinth/ModrinthInstanceCreationTask.h"
 #include "settings/INISettingsObject.h"
 
 namespace Sheep {
@@ -78,6 +79,31 @@ QString ownedInstancePath(const MinecraftInstance& instance)
         return {};
     }
     return path;
+}
+
+// Shortcut paths come from instance.cfg. Never let an imported instance point
+// Prism's shortcut cleanup at an unrelated file or application.
+bool ownsShortcut(const MinecraftInstance& instance, const ShortcutData& shortcut)
+{
+    const QFileInfo path(shortcut.filePath);
+    if (!path.isAbsolute() || path.isSymLink() || instance.uuid().isEmpty())
+        return false;
+#ifdef Q_OS_MACOS
+    if (!path.isDir() || path.suffix() != "app")
+        return false;
+    const QFileInfo script(QDir(path.filePath()).filePath("Contents/MacOS/Run.command"));
+    if (script.canonicalFilePath() != path.canonicalFilePath() + "/Contents/MacOS/Run.command")
+        return false;
+    const auto arguments = FS::quoteShortcutArgs({"--launch", instance.uuid()});
+#else
+    if (path.suffix() != "desktop")
+        return false;
+    const auto script = path;
+    const auto arguments = QString("--launch %1").arg(instance.uuid());
+#endif
+    QFile file(script.filePath());
+    return script.isFile() && script.size() <= 64 * 1024 && file.open(QIODevice::ReadOnly) &&
+           file.read(64 * 1024).contains(arguments.toUtf8());
 }
 
 constexpr qsizetype maxDetailEntries = 128;
@@ -309,8 +335,10 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
     if (method.startsWith("instances.downloads")) {
         // Network requests outlive this dispatch. Retain the exclusive instance
         // lock through publication, then release it before the client refreshes.
+        ++pendingEdits;
         return instanceDownloads(instance, params, this,
-                                 [reply = std::move(reply), lock = std::move(lock)](QJsonObject result, QString failure) mutable {
+                                 [this, reply = std::move(reply), lock = std::move(lock)](QJsonObject result, QString failure) mutable {
+                                     --pendingEdits;
                                      lock.reset();
                                      reply(result, failure);
                                  });
@@ -320,8 +348,32 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
         result = instanceSettings(instance, params, error);
     else if (method.startsWith("instances.content"))
         result = instanceContent(instance, params, error);
-    else
+    else {
         result = instanceVersions(instance, params, error);
+        // Prism resolves the new component graph asynchronously. Retain the
+        // same writer lock as launch and downloads until it is safe to refresh.
+        if (error.isEmpty() && write && params.value("action") == "set") {
+            const auto task = instance->getPackProfile()->getCurrentTask();
+            if (task && !task->isFinished()) {
+                ++pendingEdits;
+                connect(task.get(), &Task::finished, this,
+                        [this, task, guard = QPointer<MinecraftInstance>(instance), lock = std::move(lock),
+                         reply = std::move(reply)]() mutable {
+                            --pendingEdits;
+                            if (!guard)
+                                return reply({}, tr("The instance was removed while resolving versions."));
+                            guard->saveNow();
+                            QString error;
+                            auto snapshot = instanceVersions(guard, {}, error);
+                            if (!task->wasSuccessful())
+                                snapshot.insert("warning", tr("Version saved. Prism could not resolve its dependencies. %1").arg(task->failReason()));
+                            lock.reset();
+                            reply(snapshot, error);
+                        }, Qt::SingleShotConnection);
+                return;
+            }
+        }
+    }
     reply(result, error);
 }
 
@@ -338,12 +390,14 @@ QString Library::edit(const QString& id, const QJsonObject& params, const QStrin
         if (!list->getLinkedInstancesById(id).isEmpty()) {
             return tr("Other instances are linked to this instance. Remove those links first.");
         }
+        for (const auto& shortcut : instance->shortcuts()) {
+            if (!ownsShortcut(*instance, shortcut))
+                return tr("A registered shortcut could not be verified. Remove its association before deleting this instance.");
+        }
         instance->saveNow();
-        const auto path = ownedInstancePath(*instance);
-        if (path.isEmpty() || !FS::trash(path)) {
+        if (ownedInstancePath(*instance).isEmpty() || !list->trashInstance(id)) {
             return tr("The instance could not be moved to the system Trash.");
         }
-        list->setInstanceGroup(id, {});
         list->loadList();
         return {};
     }
@@ -451,13 +505,7 @@ QJsonObject Library::rename(const QString& id, const QJsonObject& params, QStrin
     const auto group = list->getInstanceGroup(id);
     instance->setName(name);
     instance->saveNow();
-#if defined(Q_OS_MACOS)
-    const bool moved = ::renameatx_np(AT_FDCWD, QFile::encodeName(folder).constData(), AT_FDCWD,
-                                      QFile::encodeName(destination).constData(), RENAME_EXCL) == 0;
-#else
-    const bool moved = QDir().rename(folder, destination);
-#endif
-    if (!moved) {
+    if (!instance->syncInstanceDirName(destination)) {
         instance->setName(oldName);
         instance->saveNow();
         error = tr("The instance folder could not be renamed.");
@@ -581,20 +629,19 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
     const auto bytes = MMCZip::ArchiveReader(archive.absoluteFilePath()).readFile("modrinth.index.json");
     if (!bytes)
         return reply({}, tr("The selected archive does not contain a Modrinth pack index."));
-    const auto manifest = QJsonDocument::fromJson(*bytes).object();
-    const auto packName = manifest.value("name").toString().trimmed();
-    const auto version = manifest.value("versionId").toString();
-    if (packName.isEmpty() || version.trimmed().isEmpty() || manifest.value("game").toString() != "minecraft" ||
-        manifest.value("formatVersion").toInt() != 1)
+    const auto manifest = Json::requireObject(*bytes).and_then(ModrinthCreationTask::manifestHeader);
+    if (!manifest || manifest->name.trimmed().isEmpty() || manifest->versionId.trimmed().isEmpty())
         return reply({}, tr("The selected archive has an invalid Modrinth pack index."));
+    const auto packName = manifest->name.trimmed();
+    const auto version = manifest->versionId;
 
     const auto path = ownedInstancePath(*instance);
     const QFileInfo oldIndexFolder(FS::PathCombine(path, "mrpack"));
     QString installedName;
     if (oldIndexFolder.isDir() && !oldIndexFolder.isSymLink() && !containsSymlink(oldIndexFolder.absoluteFilePath())) {
-        QFile oldIndex(FS::PathCombine(oldIndexFolder.absoluteFilePath(), "modrinth.index.json"));
-        if (oldIndex.open(QIODevice::ReadOnly))
-            installedName = QJsonDocument::fromJson(oldIndex.readAll()).object().value("name").toString().trimmed();
+        const auto oldIndex = FS::PathCombine(oldIndexFolder.absoluteFilePath(), "modrinth.index.json");
+        if (auto installed = Json::requireObject(oldIndex).and_then(ModrinthCreationTask::manifestHeader))
+            installedName = installed->name.trimmed();
     }
     const auto hash = QString::fromLatin1(QCryptographicHash::hash(*bytes, QCryptographicHash::Sha256).toHex());
 

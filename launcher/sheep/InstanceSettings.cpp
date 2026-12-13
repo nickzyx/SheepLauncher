@@ -19,6 +19,7 @@
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/ModLoaderType.h"
 #include "minecraft/PackProfile.h"
+#include "settings/OverrideSetting.h"
 #include "settings/Setting.h"
 #include "settings/SettingsObject.h"
 
@@ -40,50 +41,50 @@ struct Field {
 
 constexpr Field fields[] = {
     {"OverrideJavaLocation", Kind::Flag},
-    {"JavaPath", Kind::JavaPath, "OverrideJavaLocation"},
-    {"IgnoreJavaCompatibility", Kind::Flag, "OverrideJavaLocation"},
+    {"JavaPath", Kind::JavaPath},
+    {"IgnoreJavaCompatibility", Kind::Flag},
     {"OverrideJavaArgs", Kind::Flag},
-    {"JvmArgs", Kind::JavaArguments, "OverrideJavaArgs"},
+    {"JvmArgs", Kind::JavaArguments},
     {"OverrideMemory", Kind::Flag},
-    {"MinMemAlloc", Kind::Memory, "OverrideMemory"},
-    {"MaxMemAlloc", Kind::Memory, "OverrideMemory"},
-    {"LowMemWarning", Kind::Flag, "OverrideMemory"},
+    {"MinMemAlloc", Kind::Memory},
+    {"MaxMemAlloc", Kind::Memory},
+    {"LowMemWarning", Kind::Flag},
     {"OverrideWindow", Kind::Flag},
-    {"LaunchMaximized", Kind::Flag, "OverrideWindow"},
-    {"MinecraftWinWidth", Kind::WindowDimension, "OverrideWindow"},
-    {"MinecraftWinHeight", Kind::WindowDimension, "OverrideWindow"},
-    {"CloseAfterLaunch", Kind::Flag, "OverrideWindow"},
-    {"QuitAfterGameStop", Kind::Flag, "OverrideWindow"},
+    {"LaunchMaximized", Kind::Flag},
+    {"MinecraftWinWidth", Kind::WindowDimension},
+    {"MinecraftWinHeight", Kind::WindowDimension},
+    {"CloseAfterLaunch", Kind::Flag},
+    {"QuitAfterGameStop", Kind::Flag},
     {"OverrideConsole", Kind::Flag},
-    {"ShowConsole", Kind::Flag, "OverrideConsole"},
-    {"ShowConsoleOnError", Kind::Flag, "OverrideConsole"},
-    {"AutoCloseConsole", Kind::Flag, "OverrideConsole"},
-    {"LogPrePostOutput", Kind::Flag, "OverrideConsole"},
+    {"ShowConsole", Kind::Flag},
+    {"ShowConsoleOnError", Kind::Flag},
+    {"AutoCloseConsole", Kind::Flag},
+    {"LogPrePostOutput", Kind::Flag},
     {"OverrideCommands", Kind::Flag},
-    {"PreLoadCommand", Kind::Text, "OverrideCommands"},
-    {"PreLaunchCommand", Kind::Text, "OverrideCommands"},
-    {"WrapperCommand", Kind::Text, "OverrideCommands"},
-    {"PostExitCommand", Kind::Text, "OverrideCommands"},
+    {"PreLoadCommand", Kind::Text},
+    {"PreLaunchCommand", Kind::Text},
+    {"WrapperCommand", Kind::Text},
+    {"PostExitCommand", Kind::Text},
     {"OverrideEnv", Kind::Flag},
-    {"Env", Kind::Environment, "OverrideEnv"},
+    {"Env", Kind::Environment},
     {"OverrideNativeWorkarounds", Kind::Flag},
-    {"UseNativeOpenAL", Kind::Flag, "OverrideNativeWorkarounds"},
-    {"CustomOpenALPath", Kind::Text, "OverrideNativeWorkarounds"},
-    {"UseNativeGLFW", Kind::Flag, "OverrideNativeWorkarounds"},
-    {"CustomGLFWPath", Kind::Text, "OverrideNativeWorkarounds"},
-    {"UseNativeSDL", Kind::Flag, "OverrideNativeWorkarounds"},
-    {"CustomSDLPath", Kind::Text, "OverrideNativeWorkarounds"},
+    {"UseNativeOpenAL", Kind::Flag},
+    {"CustomOpenALPath", Kind::Text},
+    {"UseNativeGLFW", Kind::Flag},
+    {"CustomGLFWPath", Kind::Text},
+    {"UseNativeSDL", Kind::Flag},
+    {"CustomSDLPath", Kind::Text},
     {"OverridePerformance", Kind::Flag},
-    {"EnableFeralGamemode", Kind::Flag, "OverridePerformance"},
-    {"EnableMangoHud", Kind::Flag, "OverridePerformance"},
-    {"UseDiscreteGpu", Kind::Flag, "OverridePerformance"},
-    {"UseZink", Kind::Flag, "OverridePerformance"},
+    {"EnableFeralGamemode", Kind::Flag},
+    {"EnableMangoHud", Kind::Flag},
+    {"UseDiscreteGpu", Kind::Flag},
+    {"UseZink", Kind::Flag},
     {"OverrideGameTime", Kind::Flag},
-    {"ShowGameTime", Kind::Flag, "OverrideGameTime"},
-    {"RecordGameTime", Kind::Flag, "OverrideGameTime"},
+    {"ShowGameTime", Kind::Flag},
+    {"RecordGameTime", Kind::Flag},
     {"CountGameTime", Kind::Flag, "OverrideGameTime"},
     {"OverrideLegacySettings", Kind::Flag},
-    {"OnlineFixes", Kind::Flag, "OverrideLegacySettings"},
+    {"OnlineFixes", Kind::Flag},
     {"JoinServerOnLaunch", Kind::Flag},
     {"JoinServerOnLaunchAddress", Kind::Target, "JoinServerOnLaunch"},
     {"JoinWorldOnLaunch", Kind::World, "JoinServerOnLaunch"},
@@ -203,7 +204,7 @@ QString validate(Kind kind, QJsonValue& value)
         return tr("Expected text of at most 64 KiB.");
     auto text = value.toString();
     if (kind == Kind::JavaArguments) {
-        text.replace(QStringLiteral("\r\n"), QStringLiteral(" ")).replace(u'\r', u' ').replace(u'\n', u' ');
+        text = JavaCommon::normalizeJvmArgs(text);
         value = text;
         return JavaCommon::jvmArgsError(text);
     }
@@ -222,15 +223,13 @@ QString validate(Kind kind, QJsonValue& value)
 
 void orderMemory(QJsonObject& settings)
 {
-    const auto minimum = settings.value("MinMemAlloc").toInt();
-    const auto maximum = settings.value("MaxMemAlloc").toInt();
-    if (minimum > maximum) {
-        settings.insert("MinMemAlloc", maximum);
-        settings.insert("MaxMemAlloc", minimum);
-    }
+    const auto [minimum, maximum] = JavaCommon::memoryRange(settings.value("MinMemAlloc").toInt(), settings.value("MaxMemAlloc").toInt());
+    settings.insert("MinMemAlloc", minimum);
+    settings.insert("MaxMemAlloc", maximum);
 }
 
 struct State {
+    QHash<QString, QString> gates;
     QJsonObject values;
     QJsonObject defaults;
     QJsonObject changes;
@@ -243,7 +242,15 @@ State loadState(MinecraftInstance* instance)
     auto* settings = instance->settings();
     for (const auto& field : fields) {
         state.values.insert(field.key, toJson(field.kind, settings->get(field.key)));
-        state.defaults.insert(field.key, toJson(field.kind, settings->getSetting(field.key)->defValue()));
+        const auto setting = settings->getSetting(field.key);
+        state.defaults.insert(field.key, toJson(field.kind, setting->defValue()));
+        if (auto inherited = std::dynamic_pointer_cast<OverrideSetting>(setting)) {
+            // GPUI presents Prism's window and miscellaneous switches as one.
+            const auto gate = inherited->gateId();
+            state.gates.insert(field.key, gate == "OverrideMiscellaneous" ? "OverrideWindow" : gate);
+        } else if (field.gate) {
+            state.gates.insert(field.key, field.gate);
+        }
     }
     state.values.insert("OverrideWindow", settings->get("OverrideWindow").toBool() || settings->get("OverrideMiscellaneous").toBool());
 
@@ -315,7 +322,8 @@ bool prepareChanges(State& state, const QJsonValue& changes, QString& error)
         state.values.insert(it.key(), it.value());
     }
     for (const auto& field : fields) {
-        if (field.gate && !state.values.value(field.gate).toBool())
+        const auto gate = state.gates.value(field.key);
+        if (!gate.isEmpty() && !state.values.value(gate).toBool())
             state.values.insert(field.key, state.defaults.value(field.key));
     }
 
@@ -334,8 +342,9 @@ void saveChanges(MinecraftInstance* instance, const State& state)
     const SettingsObject::Lock lock(settings);
     for (const auto& field : fields) {
         const auto value = state.changes.value(field.key);
-        if (field.gate && !state.values.value(field.gate).toBool()) {
-            if (state.changes.contains(field.gate))
+        const auto gate = state.gates.value(field.key);
+        if (!gate.isEmpty() && !state.values.value(gate).toBool()) {
+            if (state.changes.contains(gate))
                 settings->reset(field.key);
             continue;
         }

@@ -95,15 +95,12 @@ struct Draft {
     original: [String; 3],
 }
 
-mod downloaded_mods;
 mod logs;
-use downloaded_mods::DownloadedMods;
 use logs::LogFile;
 
 pub(super) struct Content {
     section: Section,
     listing: Listing,
-    downloaded_mods: DownloadedMods,
     query: Entity<TextInput>,
     selected: BTreeSet<usize>,
     anchor: Option<usize>,
@@ -143,7 +140,6 @@ impl Content {
         Self {
             section: Mods,
             listing: Listing::default(),
-            downloaded_mods: DownloadedMods::default(),
             query,
             selected: BTreeSet::new(),
             anchor: None,
@@ -291,15 +287,136 @@ impl Editor {
                         }
                         if e.content.section == section {
                             e.load_content(section, false, cx);
-                            if section == Mods {
-                                e.content.downloaded_mods.refresh();
-                            }
-                            if let Some(warning) = result.get("warning").and_then(Value::as_str) {
-                                e.content.notice = Some(warning.into());
-                            }
                         }
                     }
                     Err(error) => e.content.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn change_resources(&mut self, patch: Value, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editable() || self.content.saving || self.content.loading {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let mut params = self.content.params(&self.instance.id);
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let section = self.content.section;
+        let generation = self.content.generation;
+        let trash = patch["action"] == "trash";
+        let initial_prompt = trash.then(|| {
+            let title = if self.content.selected.len() == 1 {
+                format!("“{}”", self.content.selection().next().unwrap().name)
+            } else {
+                format!("{} items", self.content.selected.len())
+            };
+            window.prompt(
+                PromptLevel::Warning,
+                &format!("Move {title} to the Trash?"),
+                None,
+                &["Cancel", "Move to Trash"],
+                cx,
+            )
+        });
+        self.content.saving = true;
+        self.content.notice = None;
+        cx.spawn_in(window, async move |view, cx| {
+            let result = async {
+                if let Some(prompt) = initial_prompt
+                    && prompt.await != Ok(1)
+                {
+                    return Ok(false);
+                }
+                loop {
+                    let result = backend
+                        .request("instances.content.update", params.clone())
+                        .await?;
+                    let Some(confirmation) = result.get("confirmation") else {
+                        return Ok(true);
+                    };
+                    let token = confirmation["token"].as_str().ok_or_else(|| {
+                        "The launcher returned an invalid confirmation.".to_string()
+                    })?;
+                    let enable = confirmation["enableRelated"].as_bool() == Some(true);
+                    let related = confirmation["related"].as_array().ok_or_else(|| {
+                        "The launcher returned an invalid list of related mods.".to_string()
+                    })?;
+                    let names = related
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .take(12)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let remaining = related.len().saturating_sub(12);
+                    let details = if remaining > 0 {
+                        format!("{names}\n…and {remaining} more")
+                    } else {
+                        names
+                    };
+                    let prompt = cx
+                        .update(|window, app| {
+                            view.update(app, |editor, cx| {
+                                if editor.content.generation != generation || !editor.editable() {
+                                    return None;
+                                }
+                                Some(window.prompt(
+                                    PromptLevel::Warning,
+                                    if enable {
+                                        "Enable the required mods too?"
+                                    } else {
+                                        "Disable the mods that depend on your selection?"
+                                    },
+                                    Some(&details),
+                                    &[
+                                        "Cancel",
+                                        "Only Selected",
+                                        if enable {
+                                            "Enable Required Mods"
+                                        } else {
+                                            "Disable Dependent Mods"
+                                        },
+                                    ],
+                                    cx,
+                                ))
+                            })
+                            .ok()
+                            .flatten()
+                        })
+                        .ok()
+                        .flatten();
+                    let Some(prompt) = prompt else {
+                        return Ok(false);
+                    };
+                    match prompt.await {
+                        Ok(choice @ (1 | 2)) => {
+                            params["confirmationToken"] = json!(token);
+                            params["applyRelated"] = json!(choice == 2);
+                        }
+                        _ => return Ok(false),
+                    }
+                }
+            }
+            .await;
+            let _ = view.update(cx, |editor, cx| {
+                editor.content.saving = false;
+                if editor.content.generation == generation {
+                    match result {
+                        Ok(true) => editor.load_content(section, false, cx),
+                        Ok(false) => {}
+                        Err(error) => {
+                            editor.load_content(section, false, cx);
+                            editor.content.notice = Some(error);
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -439,11 +556,15 @@ impl Editor {
         .detach();
     }
 
-    fn trash_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn trash_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let c = &self.content;
         let generation = c.generation;
         let ids = c.selection().map(|i| i.id.clone()).collect::<Vec<_>>();
         if ids.is_empty() {
+            return;
+        }
+        if !matches!(c.section, Worlds | Screenshots | Servers | Logs) {
+            self.change_resources(json!({"action":"trash","ids":ids}), window, cx);
             return;
         }
         let title = if ids.len() == 1 {
@@ -903,9 +1024,10 @@ impl Editor {
                     .collect::<Vec<_>>();
                 row = row.child(
                     button(label, label, can_change && !changed.is_empty()).on_click(cx.listener(
-                        move |e, _, _, cx| {
-                            e.change_files(
+                        move |e, _, window, cx| {
+                            e.change_resources(
                                 json!({"action":"enable","ids":changed,"enabled":enabled}),
+                                window,
                                 cx,
                             );
                         },
@@ -959,28 +1081,18 @@ impl Editor {
             return panel.child(self.archived_log(log, width, cx));
         }
         if section.is_mod() {
-            panel = panel.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .children([Mods, CoreMods, NilMods].map(|tab| {
-                        let title = tab.info().0;
-                        button(title, title, true)
-                            .aria_selected(section == tab)
-                            .when(section == tab, |b| {
-                                b.bg(color("window.selection"))
-                                    .border_color(color("window.accent"))
-                            })
-                            .on_click(
-                                cx.listener(move |e, _, _, cx| e.select(Page::Files(tab), cx)),
-                            )
-                    }))
-                    .when(section == Mods, |row| {
-                        row.child(div().flex_1())
-                            .child(self.downloaded_mods_bar(cx))
-                    }),
-            );
+            panel = panel.child(div().flex().items_center().gap_1().children(
+                [Mods, CoreMods, NilMods].map(|tab| {
+                    let title = tab.info().0;
+                    button(title, title, true)
+                        .aria_selected(section == tab)
+                        .when(section == tab, |b| {
+                            b.bg(color("window.selection"))
+                                .border_color(color("window.accent"))
+                        })
+                        .on_click(cx.listener(move |e, _, _, cx| e.select(Page::Files(tab), cx)))
+                }),
+            ));
         }
         if section == DataPacks {
             panel=panel.child(if let Some((_,name))=&c.world {
@@ -989,9 +1101,6 @@ impl Editor {
                         e.content.world=None;e.load_content(DataPacks,true,cx);
                     })))
             }else{muted("Global packs · To edit one world’s packs, select it in Worlds and choose Data Packs.")});
-        }
-        if section == Mods && c.downloaded_mods.open {
-            return panel.child(self.downloaded_mods_panel(cx));
         }
         let can_download =
             matches!(section, Mods | ResourcePacks | ShaderPacks | DataPacks) && c.world.is_none();

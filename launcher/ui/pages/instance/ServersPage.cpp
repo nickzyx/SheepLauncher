@@ -42,13 +42,8 @@
 #include "ui_ServersPage.h"
 
 #include <FileSystem.h>
-#include <io/stream_reader.h>
 #include <minecraft/MinecraftInstance.h>
-#include <tag_compound.h>
-#include <tag_list.h>
-#include <tag_primitive.h>
-#include <tag_string.h>
-#include <sstream>
+#include <minecraft/ServerList.h>
 
 #include <tasks/ConcurrentTask.h>
 #include <QFileSystemWatcher>
@@ -57,104 +52,12 @@
 
 static const int COLUMN_COUNT = 3;  // 3 , TBD: latency and other nice things.
 
-struct Server {
-    // Types
-    enum class AcceptsTextures : int { ASK = 0, ALWAYS = 1, NEVER = 2 };
-
-    // Methods
+struct Server : ServerList::Server {
+    using ServerList::Server::Server;
     Server() { m_name = QObject::tr("Minecraft Server"); }
-    Server(const QString& name, const QString& address)
-    {
-        m_name = name;
-        m_address = address;
-    }
-    Server(nbt::tag_compound& server)
-    {
-        std::string addressStr(server["ip"]);
-        m_address = QString::fromUtf8(addressStr.c_str());
 
-        std::string nameStr(server["name"]);
-        m_name = QString::fromUtf8(nameStr.c_str());
-
-        if (server["icon"]) {
-            std::string base64str(server["icon"]);
-            m_icon = QByteArray::fromBase64(base64str.c_str());
-        }
-
-        if (server.has_key("acceptTextures", nbt::tag_type::Byte)) {
-            bool value = server["acceptTextures"].as<nbt::tag_byte>().get();
-            if (value) {
-                m_acceptsTextures = AcceptsTextures::ALWAYS;
-            } else {
-                m_acceptsTextures = AcceptsTextures::NEVER;
-            }
-        }
-    }
-
-    void serialize(nbt::tag_compound& server)
-    {
-        server.insert("name", m_name.trimmed().toUtf8().toStdString());
-        server.insert("ip", m_address.trimmed().toUtf8().toStdString());
-        if (m_icon.size()) {
-            server.insert("icon", m_icon.toBase64().toStdString());
-        }
-        if (m_acceptsTextures != AcceptsTextures::ASK) {
-            server.insert("acceptTextures", nbt::tag_byte(m_acceptsTextures == AcceptsTextures::ALWAYS));
-        }
-    }
-
-    // Data - persistent and user changeable
-    QString m_name;
-    QString m_address;
-    AcceptsTextures m_acceptsTextures = AcceptsTextures::ASK;
-
-    // Data - persistent and automatically updated
-    QByteArray m_icon;
-
-    // Data - temporary
-    std::optional<int> m_currentPlayers;  // nullopt if not calculated/calculating
+    std::optional<int> m_currentPlayers;
 };
-
-static std::unique_ptr<nbt::tag_compound> parseServersDat(const QString& filename)
-{
-    try {
-        auto res = FS::read(filename);
-        if (!res) {
-            return nullptr;
-        }
-        const auto& input = res.value();
-        std::istringstream foo(std::string(input.constData(), input.size()));
-        auto pair = nbt::io::read_compound(foo);
-
-        if (pair.first != "") {
-            return nullptr;
-        }
-
-        if (pair.second == nullptr) {
-            return nullptr;
-        }
-
-        return std::move(pair.second);
-    } catch (...) {
-        return nullptr;
-    }
-}
-
-static bool serializeServerDat(const QString& filename, nbt::tag_compound* levelInfo)
-{
-    try {
-        if (!FS::ensureFilePathExists(filename)) {
-            return false;
-        }
-        std::ostringstream s;
-        nbt::io::write_tag("", *levelInfo, s);
-        QByteArray val(s.str().data(), (int)s.str().size());
-        auto res = FS::write(filename, val);
-        return res.has_value();
-    } catch (...) {
-        return false;
-    }
-}
 
 class ServersModel : public QAbstractListModel {
     Q_OBJECT
@@ -417,13 +320,18 @@ class ServersModel : public QAbstractListModel {
         beginResetModel();
         try {
             QList<Server> servers;
-            auto serversDat = parseServersDat(serversPath());
-            if (serversDat) {
-                auto& serversList = serversDat->at("servers").as<nbt::tag_list>();
-                for (auto& iter : serversList) {
-                    auto& serverTag = iter.as<nbt::tag_compound>();
-                    Server s(serverTag);
-                    servers.append(s);
+            const auto data = FS::read(serversPath());
+            if (data) {
+                auto document = ServerList::decode(data.value());
+                if (document) {
+                    auto* list = ServerList::entries(*document);
+                    if (!list) {
+                        m_loaded = false;
+                        endResetModel();
+                        return;
+                    }
+                    for (const auto& entry : *list)
+                        servers.append(Server(entry.as<nbt::tag_compound>()));
                 }
             }
             m_servers.swap(servers);
@@ -502,7 +410,14 @@ class ServersModel : public QAbstractListModel {
         }
         out.insert("servers", nbt::value(std::move(list)));
 
-        if (!serializeServerDat(path, &out)) {
+        bool saved = false;
+        try {
+            if (FS::ensureFilePathExists(path))
+                saved = FS::write(path, ServerList::encode(out)).has_value();
+        } catch (const std::exception& error) {
+            qWarning() << "Failed to encode server list:" << error.what();
+        }
+        if (!saved) {
             qDebug() << "Failed to save server list:" << path << "Will try again.";
             scheduleSave();
         }

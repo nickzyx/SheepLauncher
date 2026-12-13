@@ -26,11 +26,17 @@
 #include "SkinModel.h"
 #include "minecraft/auth/MinecraftAccount.h"
 
+class QIODevice;
+
 class SkinList : public QAbstractListModel {
     Q_OBJECT
    public:
     explicit SkinList(QObject* parent, QString path, MinecraftAccountPtr acct);
     virtual ~SkinList() { save(); };
+
+    static QStringList skinFiles(const QDir& directory);
+    static SkinModel::Model inferredModel(const QString& filename);
+    static QByteArray readSkinPng(QIODevice& source);
 
     int getSkinIndex(const QString& key) const;
 

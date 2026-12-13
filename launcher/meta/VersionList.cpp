@@ -78,12 +78,7 @@ QVariant VersionList::data(const QModelIndex& index, int role) const
         case ParentVersionRole: {
             // FIXME: HACK: this should be generic and be replaced by something else. Anything that is a hard 'equals' dep is a 'parent
             // uid'.
-            const auto& reqs = version->requiredSet();
-            auto iter = std::ranges::find_if(reqs, [](const Require& req) { return req.uid == "net.minecraft"; });
-            if (iter != reqs.end()) {
-                return (*iter).equalsVersion;
-            }
-            return {};
+            return version->requiredVersion("net.minecraft");
         }
         case TypeRole:
             return version->type();

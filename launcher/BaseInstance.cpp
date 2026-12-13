@@ -43,6 +43,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUuid>
+#ifdef Q_OS_MACOS
+#include <fcntl.h>
+#include <stdio.h>
+#endif
 
 #include "Application.h"
 #include "Json.h"
@@ -453,7 +457,15 @@ void BaseInstance::setName(const QString& val)
 bool BaseInstance::syncInstanceDirName(const QString& newRoot) const
 {
     auto oldRoot = instanceRoot();
-    return oldRoot == newRoot || QFile::rename(oldRoot, newRoot);
+    if (oldRoot == newRoot)
+        return true;
+#ifdef Q_OS_MACOS
+    // Never replace a directory created between the conflict check and rename.
+    return ::renameatx_np(AT_FDCWD, QFile::encodeName(oldRoot).constData(), AT_FDCWD,
+                          QFile::encodeName(newRoot).constData(), RENAME_EXCL) == 0;
+#else
+    return QFile::rename(oldRoot, newRoot);
+#endif
 }
 
 void BaseInstance::registerShortcut(const ShortcutData& data)

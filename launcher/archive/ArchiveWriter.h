@@ -31,16 +31,21 @@ class ArchiveWriter {
     ArchiveWriter(const QString& archiveName);
     virtual ~ArchiveWriter();
 
-    Result<> open();
+    // The caller retains ownership of any supplied descriptor.
+    Result<> open(int descriptor = -1);
     Result<> close();
 
     Result<> addFile(const QString& fileName, const QString& fileDest);
     Result<> addFile(const QString& fileDest, const QByteArray& data);
     Result<> addFile(ArchiveReader::File* f);
+    Result<> addFile(const QString& destination, QIODevice& source, qint64 size, const QDateTime& modified);
+    Result<> addDirectory(const QString& destination);
 
     static std::unique_ptr<archive, void (*)(archive*)> createDiskWriter();
 
    private:
+    Result<> writeData(QIODevice& source, qint64 size);
+
     struct archive* m_archive = nullptr;
     QString m_filename;
     QString m_format = "zip";

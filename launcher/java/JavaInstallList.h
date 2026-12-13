@@ -35,6 +35,7 @@ class JavaInstallList : public BaseVersionList {
    public:
     explicit JavaInstallList(QObject* parent = 0, bool onlyManagedVersions = false);
 
+    virtual QStringList candidatePaths() const;
     Task::Ptr getLoadTask(bool forceReload = false) override;
     bool isLoaded() const override;
     const BaseVersion::Ptr at(int i) const override;
@@ -62,7 +63,7 @@ class JavaListLoadTask : public Task {
     Q_OBJECT
 
    public:
-    explicit JavaListLoadTask(JavaInstallList* vlist, bool onlyManagedVersions = false);
+    explicit JavaListLoadTask(JavaInstallList* vlist, QStringList candidates);
     virtual ~JavaListLoadTask() = default;
 
    protected:
@@ -75,5 +76,5 @@ class JavaListLoadTask : public Task {
     JavaInstallList* m_list;
     JavaInstall* m_current_recommended;
     QList<JavaChecker::Result> m_results;
-    bool m_only_managed_versions;
+    QStringList m_candidates;
 };

@@ -7,6 +7,8 @@ class QWidget;
  * Common UI bits for the java pages to use.
  */
 namespace JavaCommon {
+QString normalizeJvmArgs(QString args);
+QPair<int, int> memoryRange(int minimum, int maximum);
 QString jvmArgsError(const QString& args);
 bool checkJVMArgs(QString args, QWidget* parent);
 

@@ -168,28 +168,24 @@ Accounts::Accounts(const QString& accountPath)
     // AccountList::loadList may rename an unsupported file and silently skip broken rows.
     // Leave the existing store in place until the user can recover it.
     constexpr auto invalid = "SheepLauncher's accounts.json is invalid. Restore a valid copy or move it aside and relaunch to sign in again.";
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        storageError = "Could not read SheepLauncher's accounts.json. Check the file permissions and relaunch.";
-        return;
-    }
-    auto root = QJsonDocument::fromJson(file.readAll()).object();
-    if (file.error() != QFileDevice::NoError || root.value("formatVersion") != 3 || !root.value("accounts").isArray()) {
+    qsizetype expected = 0;
+    if (!list->loadList([&expected](const QJsonObject& root) {
+            if (root.value("formatVersion") != 3 || !root.value("accounts").isArray())
+                return false;
+            const auto rows = root.value("accounts").toArray();
+            expected = rows.size();
+            int defaults = 0;
+            for (const auto& row : rows) {
+                const auto object = row.toObject();
+                const auto active = object.value("active");
+                if (object.value("type") != "MSA" || (!active.isUndefined() && !active.isBool()) || (active.toBool() && ++defaults > 1))
+                    return false;
+            }
+            return true;
+        })) {
         storageError = invalid;
         return;
     }
-
-    const auto rows = root.value("accounts").toArray();
-    int defaults = 0;
-    for (const auto& row : rows) {
-        const auto object = row.toObject();
-        const auto active = object.value("active");
-        if (object.value("type") != "MSA" || (!active.isUndefined() && !active.isBool()) || (active.toBool() && ++defaults > 1)) {
-            storageError = invalid;
-            return;
-        }
-    }
-    list->loadV3(root);
     QSet<QString> ids;
     for (int i = 0; i < list->count(); ++i) {
         const auto account = list->at(i);
@@ -197,7 +193,7 @@ Accounts::Accounts(const QString& accountPath)
             break;
         ids.insert(accountId(account));
     }
-    if (ids.size() != rows.size()) {
+    if (ids.size() != expected) {
         while (list->count())
             list->removeAccount(list->index(list->count() - 1));
         storageError = invalid;

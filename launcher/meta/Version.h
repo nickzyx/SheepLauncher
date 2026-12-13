@@ -51,6 +51,7 @@ class Version : public QObject, public BaseVersion, public BaseEntity {
     QDateTime time() const;
     qint64 rawTime() const { return m_time; }
     const Meta::RequireSet& requiredSet() const { return m_requires; }
+    QString requiredVersion(const QString& uid) const;
     const Meta::RequireSet& conflictsSet() const { return m_conflicts; }
     VersionFilePtr data() const { return m_data; }
     bool isRecommended() const { return m_recommended; }

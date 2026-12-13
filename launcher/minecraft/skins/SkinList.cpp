@@ -18,7 +18,9 @@
 
 #include "SkinList.h"
 
+#include <QBuffer>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QMimeData>
 
 #include "FileSystem.h"
@@ -118,13 +120,9 @@ bool SkinList::update()
         }
     }
 
-    auto folderContents = m_dir.entryInfoList();
-    // if there are any untracked files...
-    for (QFileInfo entry : folderContents) {
-        if (!entry.isFile() || entry.suffix() != "png")
-            continue;
-
-        SkinModel w(entry.absoluteFilePath());
+    for (const auto& name : skinFiles(m_dir)) {
+        SkinModel w(m_dir.absoluteFilePath(name));
+        w.setModel(inferredModel(name));
         if (w.isValid()) {
             auto add = true;
             for (auto s : newSkins) {
@@ -147,6 +145,37 @@ bool SkinList::update()
     if (needsSave)
         save();
     return true;
+}
+
+QStringList SkinList::skinFiles(const QDir& directory)
+{
+    auto names = directory.entryList({"*.png"}, QDir::Files | QDir::Readable, QDir::Unsorted);
+    names.sort(Qt::CaseSensitive);
+    return names;
+}
+
+SkinModel::Model SkinList::inferredModel(const QString& filename)
+{
+    const auto name = QFileInfo(filename).completeBaseName();
+    const auto slim = name.endsWith("-slim", Qt::CaseInsensitive) || name.endsWith("_slim", Qt::CaseInsensitive);
+    return slim ? SkinModel::SLIM : SkinModel::CLASSIC;
+}
+
+QByteArray SkinList::readSkinPng(QIODevice& source)
+{
+    constexpr qsizetype maxPngBytes = 256 * 1024;
+    auto png = source.read(maxPngBytes + 1);
+    if (png.size() > maxPngBytes || !png.startsWith("\x89PNG\r\n\x1a\n")) {
+        return {};
+    }
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer, "PNG");
+    const auto size = reader.size();
+    if (size.width() != 64 || (size.height() != 32 && size.height() != 64) || reader.read().isNull()) {
+        return {};
+    }
+    return png;
 }
 
 void SkinList::directoryChanged(const QString& path)
@@ -300,7 +329,9 @@ QString SkinList::installSkin(const QString& file, const QString& name)
         return tr("Not a file.");
     if (!fileinfo.isReadable())
         return tr("File is not readable.");
-    if (fileinfo.suffix() != "png" || !SkinModel(fileinfo.absoluteFilePath()).isValid())
+    QFile source(file);
+    if (fileinfo.suffix().compare("png", Qt::CaseInsensitive) != 0 || !source.open(QIODevice::ReadOnly) ||
+        readSkinPng(source).isEmpty())
         return tr("Skin images must be 64x64 or 64x32 pixel PNG files.");
 
     QString target = getUniqueFile(m_dir.absolutePath(), name.isEmpty() ? fileinfo.fileName() : name);

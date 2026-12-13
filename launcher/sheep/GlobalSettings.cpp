@@ -11,6 +11,8 @@
 #include "HardwareInfo.h"
 #include "InstanceList.h"
 #include "InstanceRoots.h"
+#include "JavaCommon.h"
+#include "net/NetUtils.h"
 #include "settings/Setting.h"
 #include "settings/SettingsObject.h"
 
@@ -111,6 +113,15 @@ QString updateGlobalSettings(const QJsonObject& changes, bool busy)
                 const QUrl url(value);
                 if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "http" && url.scheme() != "https"))
                     return QStringLiteral("Enter an HTTP or HTTPS URL for %1.").arg(key);
+                validated.insert(key, Net::normalizeServerUrl(url));
+                continue;
+            }
+            if (key == "JvmArgs") {
+                const auto args = JavaCommon::normalizeJvmArgs(value);
+                if (const auto problem = JavaCommon::jvmArgsError(args); !problem.isEmpty())
+                    return problem;
+                validated.insert(key, args);
+                continue;
             }
             validated.insert(key, value);
         }

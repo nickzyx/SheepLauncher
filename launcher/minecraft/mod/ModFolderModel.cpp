@@ -299,6 +299,11 @@ void ModFolderModel::onParseFinished()
     if (hasPendingParseTasks()) {
         return;
     }
+    rebuildDependencies();
+}
+
+void ModFolderModel::rebuildDependencies()
+{
     auto modsList = allMods();
     auto mods = QSet(modsList.begin(), modsList.end());
 
@@ -345,7 +350,7 @@ void ModFolderModel::onParseFinished()
 
 namespace {
 
-QSet<Mod*> collectMods(const QSet<Mod*>& mods, QHash<QString, QSet<Mod*>> relation, std::set<QString>& seen, bool shouldBeEnabled)
+QSet<Mod*> collectMods(const QSet<Mod*>& mods, const QHash<QString, QSet<Mod*>>& relation, std::set<QString>& seen, bool shouldBeEnabled)
 {
     QSet<Mod*> affectedList = {};
     QSet<Mod*> needToCheck = {};
@@ -353,7 +358,7 @@ QSet<Mod*> collectMods(const QSet<Mod*>& mods, QHash<QString, QSet<Mod*>> relati
         auto id = mod->modId();
         if (!seen.contains(id)) {
             seen.insert(id);
-            for (auto* affected : relation[id]) {
+            for (auto* affected : relation.value(id)) {
                 auto affectedId = affected->modId();
 
                 if (findById(mods, affectedId) == nullptr && !seen.contains(affectedId)) {
@@ -398,7 +403,8 @@ QModelIndexList ModFolderModel::getAffectedMods(const QModelIndexList& indexes, 
         }
     }
     for (auto* affected : affectedMods) {
-        auto affectedId = affected->modId();
+        if (affectedModsList.contains(affected))
+            continue;
         auto row = m_resourcesIndex[affected->internalId()];
         affectedList << index(row, 0);
     }
@@ -520,7 +526,7 @@ QStringList ModFolderModel::requiredByList(const QString& id) const
     return reqToList(m_requiredBy.value(id));
 }
 
-bool ModFolderModel::deleteResources(const QModelIndexList& indexes)
+bool ModFolderModel::deleteResources(const QModelIndexList& indexes, const RemoveResource& remove)
 {
     auto deleteInvalid = [](QSet<Mod*>& mods) {
         for (auto it = mods.begin(); it != mods.end();) {
@@ -534,7 +540,7 @@ bool ModFolderModel::deleteResources(const QModelIndexList& indexes)
             }
         }
     };
-    auto res = ResourceFolderModel::deleteResources(indexes);
+    auto res = ResourceFolderModel::deleteResources(indexes, remove);
     for (auto* mod : allMods()) {
         auto id = mod->modId();
         deleteInvalid(m_requiredBy[id]);

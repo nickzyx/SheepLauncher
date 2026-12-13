@@ -31,6 +31,7 @@ class OverrideSetting : public Setting {
    public:
     explicit OverrideSetting(std::shared_ptr<Setting> overridden, std::shared_ptr<Setting> gate);
 
+    QString gateId() const { return m_gate->id(); }
     virtual QVariant defValue() const;
     virtual QVariant get() const;
     virtual void set(QVariant value);

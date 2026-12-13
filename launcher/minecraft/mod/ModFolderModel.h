@@ -89,7 +89,9 @@ class ModFolderModel : public ResourceFolderModel {
     bool isValid();
 
     bool setResourceEnabled(const QModelIndexList& indexes, EnableAction action) override;
-    bool deleteResources(const QModelIndexList& indexes) override;
+    bool deleteResources(const QModelIndexList& indexes, const RemoveResource& remove = {}) override;
+
+    void rebuildDependencies();
 
     QModelIndexList getAffectedMods(const QModelIndexList& indexes, EnableAction action);
 

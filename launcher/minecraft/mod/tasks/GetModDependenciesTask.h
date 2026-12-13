@@ -22,9 +22,11 @@
 #include <QList>
 #include <QSet>
 #include <QVariant>
+#include <functional>
 #include <memory>
 #include <utility>
 
+#include "Result.h"
 #include "minecraft/ModLoaderType.h"
 #include "minecraft/mod/MetadataHandler.h"
 #include "minecraft/mod/ModFolderModel.h"
@@ -34,7 +36,6 @@
 #include "modplatform/modrinth/ModrinthAPI.h"
 #include "tasks/SequentialTask.h"
 #include "tasks/Task.h"
-#include "ui/pages/modplatform/ModModel.h"
 
 class GetModDependenciesTask : public SequentialTask {
     Q_OBJECT
@@ -45,6 +46,7 @@ class GetModDependenciesTask : public SequentialTask {
         ModPlatform::Dependency dependency;
         ModPlatform::IndexedPack::Ptr pack;
         ModPlatform::IndexedVersion version;
+        bool installed = false;
         PackDependency() = default;
         PackDependency(ModPlatform::IndexedPack::Ptr p, ModPlatform::IndexedVersion v) : pack(std::move(p)), version(std::move(v)) {}
     };
@@ -56,6 +58,19 @@ class GetModDependenciesTask : public SequentialTask {
     };
 
     explicit GetModDependenciesTask(MinecraftInstance* instance, ModFolderModel* folder, QList<std::shared_ptr<PackDependency>> selected);
+
+    // Non-interactive installs verify the local files and every required dependency before publication.
+    struct VerifiedSelection {
+        ModPlatform::IndexedVersion version;
+        bool installed;
+    };
+    using VerifyCandidates = std::function<Result<VerifiedSelection>(const ModPlatform::Dependency&,
+                                                                      const QList<ModPlatform::IndexedVersion>&)>;
+
+    GetModDependenciesTask(Version version,
+                           QSet<ModLoaderType> loaders,
+                           QList<std::shared_ptr<PackDependency>> selected,
+                           VerifyCandidates verifyCandidates);
 
     auto getDependecies() const -> QList<std::shared_ptr<PackDependency>> { return m_packDependencies; }
     QHash<QString, PackDependencyExtraInfo> getExtraInfo();
@@ -70,6 +85,7 @@ class GetModDependenciesTask : public SequentialTask {
     }
 
    protected slots:
+    void executeTask() override;
     void subTaskFailed(Task::Ptr task, const QString& msg) override;
     Task::Ptr prepareDependencyTask(const ModPlatform::Dependency&, ModPlatform::ResourceProvider, int);
     QList<ModPlatform::Dependency> getDependenciesForVersion(const ModPlatform::IndexedVersion&,
@@ -83,6 +99,17 @@ class GetModDependenciesTask : public SequentialTask {
     bool maybeInstalled(const std::shared_ptr<PackDependency>& pDep);
 
    private:
+    QList<ModPlatform::Dependency> verifiedRequirements(const ModPlatform::IndexedVersion& version,
+                                                         ModPlatform::ResourceProvider provider);
+    void queueRequirement(const ModPlatform::Dependency& requirement, ModPlatform::ResourceProvider provider, int level);
+    void acceptVerifiedVersion(const std::shared_ptr<PackDependency>& dep, int level);
+
+    VerifyCandidates m_verifyCandidates;
+    QHash<QString, QString> m_verifiedVersions;
+    QSet<QString> m_queuedRequirements;
+    QString m_verificationError;
+    qsizetype m_requiredEdges = 0;
+
     QList<std::shared_ptr<PackDependency>> m_packDependencies;
     QList<std::shared_ptr<Metadata::ModStruct>> m_mods;
     QList<std::shared_ptr<PackDependency>> m_selected;

@@ -11,6 +11,7 @@
 #include "minecraft/ModLoaderType.h"
 #include "modplatform/ModIndex.h"
 #include "modplatform/helpers/HashUtils.h"
+#include "settings/SettingsObject.h"
 
 #include "tasks/ConcurrentTask.h"
 

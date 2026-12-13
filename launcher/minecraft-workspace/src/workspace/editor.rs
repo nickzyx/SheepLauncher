@@ -509,8 +509,6 @@ impl Workspace {
                                         editor.refresh_log(cx);
                                     } else if editor.page == Page::Files(Section::Logs) {
                                         editor.poll_archived_log(cx);
-                                    } else if editor.page == Page::Files(Section::Mods) {
-                                        editor.poll_download_candidates(cx);
                                     }
                                 })
                                 .is_err()

@@ -382,21 +382,10 @@ void VersionPage::on_actionChange_version_triggered()
         return;
     }
 
-    qDebug() << "Change" << uid << "to" << vselect.selectedVersion()->descriptor();
-    bool important = false;
-    if (uid == "net.minecraft") {
-        important = true;
-        if (APPLICATION->settings()->get("AutomaticJavaSwitch").toBool() && m_inst->settings()->get("AutomaticJava").toBool() &&
-            m_inst->settings()->get("OverrideJavaLocation").toBool()) {
-            m_inst->settings()->set("OverrideJavaLocation", false);
-            m_inst->settings()->set("JavaPath", "");
-        }
-        if (m_inst->settings()->get("UseLatestMinecraftVersion").toBool()) {
-            m_inst->settings()->set("UseLatestMinecraftVersion", false);
-        }
+    if (const auto selected = std::dynamic_pointer_cast<Meta::Version>(vselect.selectedVersion())) {
+        qDebug() << "Change" << uid << "to" << selected->descriptor();
+        m_profile->selectComponentVersion(*selected);
     }
-    m_profile->setComponentVersion(uid, vselect.selectedVersion()->descriptor(), important);
-    m_profile->resolve(Net::Mode::Online);
     m_container->refreshContainer();
 }
 

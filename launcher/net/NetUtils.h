@@ -22,6 +22,15 @@
 #include <QSet>
 
 namespace Net {
+inline QString normalizeServerUrl(QUrl url)
+{
+    if (!url.isEmpty() && !url.path().endsWith('/'))
+        url.setPath(url.path() + '/');
+    if (url.scheme() == "http" && url.host() != "localhost" && url.host() != "127.0.0.1" && url.host() != "::1")
+        url.setScheme("https");
+    return url.toString();
+}
+
 inline bool isApplicationError(QNetworkReply::NetworkError x)
 {
     // Mainly taken from https://github.com/qt/qtbase/blob/dev/src/network/access/qhttpthreaddelegate.cpp

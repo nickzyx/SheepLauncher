@@ -56,21 +56,21 @@ pub(in crate::workspace::preferences) static LAUNCHER_PAGE: PageSpec = PageSpec 
                 Field::Folder("SkinsDir", "Skins", "skins"),
                 Field::Folder("JavaDir", "Java", "java"),
                 Field::Folder("TemplateDir", "Instance templates", "instance-template"),
-                Field::Toggle(
-                    "DownloadsDirWatchRecursive",
-                    "Watch subfolders of the downloads folder",
-                    false,
-                ),
-                Field::Toggle(
-                    "MoveModsFromDownloadsDir",
-                    "Move imported mods from the downloads folder",
-                    false,
-                ),
             ],
         },
         Group {
             label: "Mods and Modpacks",
             fields: &[
+                Field::Toggle(
+                    "DownloadsDirWatchRecursive",
+                    "Check subfolders for blocked mods",
+                    false,
+                ),
+                Field::Toggle(
+                    "MoveModsFromDownloadsDir",
+                    "Move blocked mods instead of copying them",
+                    false,
+                ),
                 Field::Toggle("ModMetadataDisabled", "Disable mod metadata", false),
                 Field::Toggle(
                     "ModDependenciesDisabled",

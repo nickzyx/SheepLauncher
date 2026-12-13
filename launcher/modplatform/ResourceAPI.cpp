@@ -97,7 +97,7 @@ Task::Ptr ResourceAPI::getDependencyVersion(const DependencySearchArgs& args, co
     const auto& versionsUrl = versionsUrlOptional.value();
 
     auto netJob = makeShared<NetJob>(QString("%1::Dependency").arg(args.dependency.addonId.toString()), APPLICATION->network());
-    auto [action, response] = Net::ApiRequest::makeByteArray(versionsUrl);
+    auto [action, response] = args.useApiHeaders ? Net::ApiRequest::makeByteArray(versionsUrl) : Net::Request::makeByteArray(versionsUrl);
     netJob->addNetAction(action);
 
     QObject::connect(netJob.get(), &NetJob::succeeded, netJob.get(), [this, response, callbacks, args] {
@@ -105,6 +105,9 @@ Task::Ptr ResourceAPI::getDependencyVersion(const DependencySearchArgs& args, co
         if (!doc) {
             qWarning() << "Error while parsing JSON response for getting dependency version:" << doc.error();
             qWarning() << *response;
+            if (args.selectVersion) {
+                callbacks.onFail(doc.error(), -1);
+            }
             return;
         }
 
@@ -136,12 +139,13 @@ Task::Ptr ResourceAPI::getDependencyVersion(const DependencySearchArgs& args, co
             }
         }
 
-        auto orderSortPredicate = [](const ModPlatform::IndexedVersion& a, const ModPlatform::IndexedVersion& b) -> bool {
-            // dates are in RFC 3339 format
-            return a.date > b.date;
+        auto orderSortPredicate = [&args](const ModPlatform::IndexedVersion& a, const ModPlatform::IndexedVersion& b) {
+            // Dates are in RFC 3339 format. Keep verified plans stable across equivalent API responses.
+            return args.selectVersion && a.date == b.date ? a.fileId.toString() < b.fileId.toString() : a.date > b.date;
         };
         std::ranges::sort(versions, orderSortPredicate);
-        auto bestMatch = versions.size() != 0 ? versions.front() : ModPlatform::IndexedVersion();
+        auto bestMatch = args.selectVersion ? args.selectVersion(std::move(versions))
+                                            : (versions.isEmpty() ? ModPlatform::IndexedVersion{} : versions.front());
         callbacks.onSucceed(bestMatch);
     });
 
@@ -161,12 +165,15 @@ Task::Ptr ResourceAPI::getDependencyVersion(const DependencySearchArgs& args, co
     return netJob;
 }
 
-std::pair<NetJob::Ptr, ModPlatform::IndexedPack*> ResourceAPI::getProjectTask(const QString& addonId, bool loadExtra, bool askRetry) const
+std::pair<NetJob::Ptr, ModPlatform::IndexedPack*> ResourceAPI::getProjectTask(const QString& addonId, bool loadExtra, bool askRetry, bool useApiHeaders) const
 {
     auto netJob = makeShared<NetJob>(QString("%1::GetProject").arg(addonId), APPLICATION->network());
     netJob->setAskRetry(askRetry);
 
     auto spec = getProject(addonId);
+    if (!useApiHeaders) {
+        spec.first.options = Net::Request::Option::NoOptions;
+    }
     auto [action, response] = Net::RPC::make<ModPlatform::IndexedPack>(spec);
     netJob->addNetAction(action);
     netJob->setMaxConcurrent(1);  // force extra to load in sync

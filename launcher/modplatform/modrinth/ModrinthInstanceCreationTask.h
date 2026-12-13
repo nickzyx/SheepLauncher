@@ -13,6 +13,7 @@
 
 #include "BaseInstance.h"
 #include "InstanceTask.h"
+#include "Result.h"
 #include "minecraft/ModLoaderType.h"
 
 class Resource;
@@ -29,6 +30,12 @@ class ModrinthCreationTask final : public InstanceTask {
     };
 
    public:
+    struct ManifestHeader {
+        QString name;
+        QString versionId;
+    };
+    static Result<ManifestHeader> manifestHeader(const QJsonObject& index);
+
     ModrinthCreationTask(const QString& stagingPath,
                          bool trustedSource,
                          SettingsObject* globalSettings,

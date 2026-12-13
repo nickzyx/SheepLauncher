@@ -426,7 +426,7 @@ bool AccountList::setData(const QModelIndex& idx, const QVariant& value, int rol
     return true;
 }
 
-bool AccountList::loadList()
+bool AccountList::loadList(const std::function<bool(const QJsonObject&)>& validate)
 {
     if (m_listFilePath.isEmpty()) {
         qCritical() << "Can't load Mojang account list. No file path given and no default set.";
@@ -444,6 +444,8 @@ bool AccountList::loadList()
 
     // Read the file and close it.
     QByteArray jsonData = file.readAll();
+    if (file.error() != QFileDevice::NoError)
+        return false;
     file.close();
 
     auto jsonDoc = Json::requireObject(jsonData, "account list file");
@@ -455,6 +457,10 @@ bool AccountList::loadList()
     }
 
     QJsonObject root = jsonDoc.value();
+
+    // Let headless callers reject an unsupported store without modifying it.
+    if (validate && !validate(root))
+        return false;
 
     // Make sure the format version matches.
     auto listVersion = root.value("formatVersion").toVariant().toInt();

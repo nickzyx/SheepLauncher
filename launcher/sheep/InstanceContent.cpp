@@ -7,25 +7,19 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QProcess>
 #include <QSet>
 #include <QUuid>
 #include <algorithm>
-#include <archive.h>
-#include <archive_entry.h>
 #include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
-#include <io/stream_reader.h>
-#include <io/stream_writer.h>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <tag_list.h>
-#include <tag_primitive.h>
-#include <tag_string.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -35,10 +29,19 @@
 #include "FileSystem.h"
 #include "GZip.h"
 #include "Json.h"
+#include "archive/ArchiveReader.h"
+#include "archive/ArchiveWriter.h"
+#include "launch/LogFiles.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
-#include "minecraft/mod/MetadataHandler.h"
+#include "minecraft/ServerList.h"
 #include "minecraft/World.h"
+#include "minecraft/mod/MetadataHandler.h"
+#include "minecraft/mod/ModFolderModel.h"
+#include "minecraft/mod/ResourceFolderModel.h"
+#include "minecraft/mod/tasks/LocalModParseTask.h"
+#include "modplatform/packwiz/Packwiz.h"
+#include "screenshots/Screenshot.h"
 #include "settings/SettingsObject.h"
 
 namespace Sheep {
@@ -52,8 +55,6 @@ constexpr qsizetype maxLogBytes = 512 * 1024;
 constexpr qsizetype maxNbtBytes = 16 * 1024 * 1024;
 constexpr int maxBatch = 64;
 constexpr int maxDirectoryDepth = 64;
-constexpr int maxDownloadCandidates = 200;
-constexpr int maxDownloadEntries = 20'000;
 constexpr qsizetype maxArchiveEntries = 100'000;
 constexpr qint64 maxExpandedWorldBytes = 16LL * 1024 * 1024 * 1024;
 
@@ -198,7 +199,7 @@ Descriptor openRegular(int folder, const QString& name)
     return file;
 }
 
-QStringList directoryNames(const Folder& folder, bool& ok, qsizetype limit = 0)
+QStringList directoryNames(const Folder& folder, bool& ok)
 {
     QStringList names;
     ok = true;
@@ -219,11 +220,8 @@ QStringList directoryNames(const Folder& folder, bool& ok, qsizetype limit = 0)
             break;
         }
         const auto name = QFile::decodeName(entry->d_name);
-        if (name != "." && name != "..") {
+        if (name != "." && name != "..")
             names.append(name);
-            if (limit && names.size() == limit)
-                break;
-        }
     }
     return names;
 }
@@ -282,90 +280,42 @@ QByteArray readBounded(Descriptor descriptor, bool gzip, qsizetype limit, bool& 
     return data;
 }
 
-std::unique_ptr<nbt::tag_compound> readNbt(const Folder& folder, const QString& name, bool gzip)
+QByteArray readWorldDat(const Folder& folder, const QString& name = "level.dat")
 {
     bool ok, truncated;
-    const auto bytes = readBounded(openRegular(folder.fd(), name), gzip, maxNbtBytes, ok, truncated);
-    if (!ok || truncated)
-        return {};
-    try {
-        std::istringstream stream(bytes.toStdString());
-        auto [name, tag] = nbt::io::read_compound(stream);
-        return name.empty() ? std::move(tag) : nullptr;
-    } catch (const std::exception&) {
-        return {};
-    }
+    const auto bytes = readBounded(openRegular(folder.fd(), name), true, maxNbtBytes, ok, truncated);
+    return ok && !truncated ? bytes : QByteArray();
 }
 
-QByteArray encodeNbt(const nbt::tag_compound& root)
+std::optional<World::LevelMetadata> worldData(const Folder& world)
 {
-    std::ostringstream stream;
-    nbt::io::write_tag("", root, stream);
-    return QByteArray::fromStdString(stream.str());
+    const auto bytes = readWorldDat(world);
+    return bytes.isEmpty() ? std::nullopt : World::readLevelMetadata(bytes);
 }
 
-const nbt::tag_compound* compoundAt(const nbt::tag_compound& root, const char* key)
+QJsonObject describeWorld(const Folder& world, const World::LevelMetadata& data)
 {
-    return root.has_key(key, nbt::tag_type::Compound) ? &root.at(key).as<nbt::tag_compound>() : nullptr;
-}
-
-QString stringAt(const nbt::tag_compound& root, const char* key)
-{
-    return root.has_key(key, nbt::tag_type::String) ? QString::fromUtf8(root.at(key).as<nbt::tag_string>().get()) : QString{};
-}
-
-std::optional<qint64> longAt(const nbt::tag_compound& root, const char* key)
-{
-    if (!root.has_key(key, nbt::tag_type::Long))
-        return std::nullopt;
-    return root.at(key).as<nbt::tag_long>().get();
-}
-
-std::unique_ptr<nbt::tag_compound> worldData(const Folder& world)
-{
-    auto root = readNbt(world, "level.dat", true);
-    return root && compoundAt(*root, "Data") ? std::move(root) : nullptr;
-}
-
-QJsonObject describeWorld(const Folder& world, const nbt::tag_compound& root)
-{
-    const auto& data = *compoundAt(root, "Data");
     QJsonObject result;
-    const auto name = stringAt(data, "LevelName");
-    if (!name.isEmpty())
-        result.insert("name", name);
+    if (!data.name.isEmpty())
+        result.insert("name", data.name);
     if (const auto icon = fileInfo(world.fd(), "icon.png"); icon && isRegular(*icon))
         result.insert("iconPath", QDir(world.path).filePath("icon.png"));
-    if (const auto lastPlayed = longAt(data, "LastPlayed"))
-        result.insert("lastPlayed", *lastPlayed);
-    if (data.has_key("GameType", nbt::tag_type::Int))
-        result.insert("detail", GameType(data.at("GameType").as<nbt::tag_int>().get()).toLogString());
-    const auto* generation = compoundAt(data, "WorldGenSettings");
-    auto seed = generation ? longAt(*generation, "seed") : std::nullopt;
-    if (!seed)
-        seed = longAt(data, "RandomSeed");
+    if (data.lastPlayed)
+        result.insert("lastPlayed", *data.lastPlayed);
+    if (data.gameType.original)
+        result.insert("detail", data.gameType.toLogString());
+
+    auto seed = data.seed;
     if (!seed) {
         QString ignored;
-        auto folder = childFolder(world, {"data", "minecraft"}, false, ignored);
-        if (const auto settings = readNbt(folder, "world_gen_settings.dat", true)) {
-            if (const auto* split = compoundAt(*settings, "data"))
-                seed = longAt(*split, "seed");
-        }
+        const auto folder = childFolder(world, {"data", "minecraft"}, false, ignored);
+        const auto bytes = readWorldDat(folder, "world_gen_settings.dat");
+        if (!bytes.isEmpty())
+            seed = World::readWorldGenSeed(bytes);
     }
     if (seed)
         result.insert("seed", QString::number(*seed));
     return result;
-}
-
-bool changeWorldName(const Folder& world, nbt::tag_compound& root, const QString& name)
-{
-    try {
-        root.at("Data").as<nbt::tag_compound>().put("LevelName", name.toUtf8().toStdString());
-        QByteArray compressed;
-        return GZip::zip(encodeNbt(root), compressed) && writeAtomically(world, "level.dat", compressed);
-    } catch (const std::exception&) {
-        return false;
-    }
 }
 
 bool copyRegular(const Folder& source, const QString& from, const Folder& destination, const QString& to,
@@ -456,70 +406,60 @@ class Staging {
 
 bool extractWorldZip(Descriptor input, const Folder& target, QString& error)
 {
-    std::unique_ptr<struct archive, decltype(&archive_read_free)> reader(archive_read_new(), archive_read_free);
-    if (!input || !reader || archive_read_support_format_zip(reader.get()) != ARCHIVE_OK ||
-        archive_read_open_fd(reader.get(), input.get(), 64 * 1024) != ARCHIVE_OK) {
+    if (!input) {
         error = tr("Could not open the world ZIP file.");
         return false;
     }
-    struct archive_entry* entry = nullptr;
+    MMCZip::ArchiveReader reader(input.get());
     qsizetype count = 0;
     qint64 expanded = 0;
-    int status;
-    while ((status = archive_read_next_header(reader.get(), &entry)) == ARCHIVE_OK) {
-        const auto type = archive_entry_filetype(entry);
-        if (++count > maxArchiveEntries || archive_entry_hardlink(entry) || archive_entry_symlink(entry) ||
-            (type != AE_IFREG && type != AE_IFDIR)) {
-            error = tr("The world ZIP contains too many entries, links, or unsupported files.");
-            return false;
+    const auto result = reader.parse([&](MMCZip::ArchiveReader::File* entry) -> Result<> {
+        const auto directory = entry->isDirectory();
+        if (++count > maxArchiveEntries || entry->isLink() || (!entry->isFile() && !directory)) {
+            return std::unexpected(tr("The world ZIP contains too many entries, links, or unsupported files."));
         }
-        const auto* entryPath = archive_entry_pathname_utf8(entry);
-        if (!entryPath)
-            entryPath = archive_entry_pathname(entry);
-        auto path = QString::fromUtf8(entryPath);
+        const auto entryPath = entry->filename();
+        auto path = entryPath;
         while (path.startsWith("./"))
             path.remove(0, 2);
-        if (type == AE_IFDIR && path.endsWith('/'))
+        if (directory && path.endsWith('/'))
             path.chop(1);
-        if (type == AE_IFDIR && path.isEmpty() && entryPath && QByteArray(entryPath) == "./")
-            continue;
+        if (directory && entryPath == "./")
+            return {};
         auto components = path.split('/');
         if (components.size() >= maxDirectoryDepth - 2 ||
             std::any_of(components.begin(), components.end(), [](const QString& name) { return !validName(name); })) {
-            error = tr("The world ZIP contains an invalid path.");
-            return false;
+            return std::unexpected(tr("The world ZIP contains an invalid path."));
         }
-        const auto name = type == AE_IFREG ? components.takeLast() : QString{};
+        const auto name = directory ? QString{} : components.takeLast();
         const auto folder = childFolder(target, components, true, error);
         if (!folder.descriptor)
-            return false;
-        if (type == AE_IFDIR)
-            continue;
+            return std::unexpected(error);
+        if (directory)
+            return {};
 
         const Descriptor descriptor(::openat(folder.fd(), QFile::encodeName(name).constData(), newFileFlags, 0600));
         QFile file;
         if (!descriptor || !file.open(descriptor.get(), QIODevice::WriteOnly)) {
-            error = tr("Could not stage a file from the world ZIP.");
-            return false;
+            return std::unexpected(tr("Could not stage a file from the world ZIP."));
         }
         char buffer[64 * 1024];
         for (;;) {
-            const auto size = archive_read_data(reader.get(), buffer, sizeof(buffer));
+            const auto size = entry->read(buffer, sizeof(buffer));
             if (size == 0)
                 break;
             if (size < 0 || size > maxExpandedWorldBytes - expanded || file.write(buffer, size) != size) {
-                error = tr("The world ZIP could not be read or exceeds the size limit.");
-                return false;
+                return std::unexpected(tr("The world ZIP could not be read or exceeds the size limit."));
             }
             expanded += size;
         }
         if (!file.flush()) {
-            error = tr("Could not save a file from the world ZIP.");
-            return false;
+            return std::unexpected(tr("Could not save a file from the world ZIP."));
         }
-    }
-    if (status != ARCHIVE_EOF) {
-        error = tr("Could not read the world ZIP file.");
+        return {};
+    });
+    if (!result) {
+        error = result.error();
         return false;
     }
     return true;
@@ -562,47 +502,25 @@ bool stageWorldZip(const Folder& source, const QString& archiveName, const Folde
     return false;
 }
 
-bool writeZipFile(struct archive* writer, const Folder& folder, const QString& name, const QString& path, qint64& expanded)
+bool writeZipFile(MMCZip::ArchiveWriter& writer, const Folder& folder, const QString& name, const QString& path, qint64& expanded)
 {
     const auto descriptor = openRegular(folder.fd(), name);
     struct stat info {};
     if (!descriptor || ::fstat(descriptor.get(), &info) != 0 || info.st_size > maxExpandedWorldBytes - expanded)
         return false;
 
-    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(), archive_entry_free);
-    if (!entry)
-        return false;
-    archive_entry_set_pathname_utf8(entry.get(), path.toUtf8().constData());
-    archive_entry_set_filetype(entry.get(), AE_IFREG);
-    archive_entry_set_perm(entry.get(), 0600);
-    archive_entry_set_size(entry.get(), info.st_size);
-    archive_entry_set_mtime(entry.get(), info.st_mtime, 0);
     QFile file;
-    if (!file.open(descriptor.get(), QIODevice::ReadOnly) || archive_write_header(writer, entry.get()) != ARCHIVE_OK)
+    if (!file.open(descriptor.get(), QIODevice::ReadOnly) ||
+        !writer.addFile(path, file, info.st_size, QDateTime::fromSecsSinceEpoch(info.st_mtime))) {
         return false;
-    qint64 remaining = info.st_size;
-    while (remaining > 0) {
-        const auto bytes = file.read(qMin<qint64>(remaining, 64 * 1024));
-        if (bytes.isEmpty() || archive_write_data(writer, bytes.constData(), bytes.size()) != bytes.size())
-            return false;
-        remaining -= bytes.size();
     }
     expanded += info.st_size;
-    return archive_write_finish_entry(writer) == ARCHIVE_OK;
+    return true;
 }
 
-bool writeZipTree(struct archive* writer, const Folder& folder, const QString& path, qsizetype& count, qint64& expanded, int depth = 0)
+bool writeZipTree(MMCZip::ArchiveWriter& writer, const Folder& folder, const QString& path, qsizetype& count, qint64& expanded, int depth = 0)
 {
-    if (!folder.descriptor || ++count > maxArchiveEntries || depth >= maxDirectoryDepth - 3)
-        return false;
-    std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(), archive_entry_free);
-    if (!entry)
-        return false;
-    archive_entry_set_pathname_utf8(entry.get(), (path + '/').toUtf8().constData());
-    archive_entry_set_filetype(entry.get(), AE_IFDIR);
-    archive_entry_set_perm(entry.get(), 0700);
-    archive_entry_set_size(entry.get(), 0);
-    if (archive_write_header(writer, entry.get()) != ARCHIVE_OK || archive_write_finish_entry(writer) != ARCHIVE_OK)
+    if (!folder.descriptor || ++count > maxArchiveEntries || depth >= maxDirectoryDepth - 3 || !writer.addDirectory(path))
         return false;
 
     bool ok;
@@ -631,14 +549,12 @@ bool writeZipTree(struct archive* writer, const Folder& folder, const QString& p
 bool packWorldZip(const Folder& world, const QString& worldName, const Folder& staging, const QString& name)
 {
     const Descriptor destination(::openat(staging.fd(), QFile::encodeName(name).constData(), newFileFlags, 0600));
-    std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(archive_write_new(), archive_write_free);
-    if (!destination || !writer || archive_write_set_format_zip(writer.get()) != ARCHIVE_OK ||
-        archive_write_set_options(writer.get(), "hdrcharset=UTF-8") != ARCHIVE_OK ||
-        archive_write_open_fd(writer.get(), destination.get()) != ARCHIVE_OK)
+    MMCZip::ArchiveWriter writer(name);
+    if (!destination || !writer.open(destination.get()))
         return false;
     qsizetype count = 0;
     qint64 expanded = 0;
-    return writeZipTree(writer.get(), world, worldName, count, expanded) && archive_write_close(writer.get()) == ARCHIVE_OK;
+    return writeZipTree(writer, world, worldName, count, expanded) && writer.close().has_value();
 }
 
 QJsonObject exportWorld(const Folder& instance, const Folder& worlds, const QJsonObject& params, QString& error)
@@ -687,7 +603,7 @@ std::optional<Section> sectionFor(const QString& kind)
     if (kind == "worlds")
         return Section{kind, "saves", {}, true};
     if (kind == "screenshots")
-        return Section{kind, kind, {".png", ".jpg", ".jpeg"}};
+        return Section{kind, kind, {}};
     if (kind == "logs" || kind == "servers")
         return Section{kind, "", {}};
     return std::nullopt;
@@ -713,6 +629,8 @@ bool allowed(const Section& section, const QString& id, const struct stat& info)
         return section.folders;
     if (!isRegular(info))
         return false;
+    if (section.key == "screenshots")
+        return ScreenShot::acceptsFilename(id, true);
     const auto name = section.toggle ? enabledName(id) : id;
     return std::any_of(section.suffixes.begin(), section.suffixes.end(), [&](const auto& suffix) {
         return name.endsWith(suffix, Qt::CaseInsensitive);
@@ -726,47 +644,6 @@ QJsonObject fileItem(const Folder& folder, const Section& section, const QString
             {"enabled", !canToggle || !disabled(id)}, {"canToggle", canToggle},
             {"kind", S_ISDIR(info.st_mode) ? "directory" : "file"},
             {"size", qint64(info.st_size)}, {"modified", qint64(info.st_mtime) * 1000}};
-}
-
-// Apply the same version check as Resource::updateIssues without starting
-// a Qt folder model (which would also clean up metadata while listing).
-void annotateModIssues(const Folder& folder, const MinecraftInstance* instance, QJsonObject& result)
-{
-    const auto settings = APPLICATION->settings();
-    if (!settings->get("ShowModIncompat").toBool() || settings->get("ModMetadataDisabled").toBool())
-        return;
-    const auto version = instance->getPackProfile()->storedComponentVersion("net.minecraft");
-    if (version.isEmpty())
-        return;
-    QString ignored;
-    const auto index = childFolder(folder, {".index"}, false, ignored);
-    if (!index.descriptor)
-        return;
-    QHash<QString, bool> compatible;
-    bool ok;
-    for (const auto& entry : directoryNames(index, ok)) {
-        if (!entry.endsWith(".pw.toml"))
-            continue;
-        const auto info = fileInfo(index.fd(), entry);
-        if (!info || !isRegular(*info) || info->st_size > 1024 * 1024)
-            continue;
-        const auto metadata = Metadata::get(QDir(index.path), entry);
-        if (metadata.isValid() && !metadata.mcVersions.isEmpty() && validName(metadata.filename)) {
-            // A compatible entry takes precedence if an old index was left behind.
-            compatible[metadata.filename] |= metadata.mcVersions.contains(version);
-        }
-    }
-    if (compatible.isEmpty())
-        return;
-    auto items = result.value("items").toArray();
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        auto item = items[i].toObject();
-        if (item.value("canToggle").toBool() && !compatible.value(item.value("name").toString(), true)) {
-            item.insert("detail", tr("Not marked compatible with Minecraft %1").arg(version));
-            items[i] = item;
-        }
-    }
-    result.insert("items", items);
 }
 
 QJsonObject listing(const Folder& folder, const Section& section, QString& error)
@@ -813,17 +690,20 @@ std::optional<QStringList> strings(const QJsonValue& value, bool names)
     return result;
 }
 
-bool trashEntry(const Folder& folder, const QString& name)
+bool isCurrentFolder(const Folder& folder)
 {
-    // Prism's Trash API needs a path to retain the item's original location.
-    // Revalidate that it still names the same directory as our open descriptor.
     QString ignored;
     const auto current = openAbsolute(folder.path, ignored);
     struct stat expected {}, actual {};
+    return current.descriptor && ::fstat(folder.fd(), &expected) == 0 && ::fstat(current.fd(), &actual) == 0 &&
+           expected.st_dev == actual.st_dev && expected.st_ino == actual.st_ino;
+}
+
+bool trashEntry(const Folder& folder, const QString& name)
+{
+    // Prism's Trash API needs a path to retain the item's original location.
     const auto info = fileInfo(folder.fd(), name);
-    return info && (isRegular(*info) || S_ISDIR(info->st_mode)) && current.descriptor &&
-           ::fstat(folder.fd(), &expected) == 0 && ::fstat(current.fd(), &actual) == 0 &&
-           expected.st_dev == actual.st_dev && expected.st_ino == actual.st_ino &&
+    return info && (isRegular(*info) || S_ISDIR(info->st_mode)) && isCurrentFolder(folder) &&
            FS::trash(QDir(folder.path).filePath(name));
 }
 
@@ -832,126 +712,270 @@ std::optional<QStringList> selectedIds(const QJsonObject& params, bool names = t
     return strings(params.contains("ids") ? params.value("ids") : QJsonValue(QJsonArray{params.value("id")}), names);
 }
 
+struct ResourceMetadata {
+    int index;
+    QString filename;
+    QString revision;
+};
+
+struct ResourceSnapshot {
+    std::unique_ptr<ResourceFolderModel> model;
+    QHash<QString, QString> revisions;
+    QHash<QString, QList<ResourceMetadata>> metadata;
+    std::vector<Folder> indexes;
+};
+
+ResourceSnapshot loadResources(MinecraftInstance* instance, const Folder& folder, const Section& section, QString& error)
+{
+    ResourceSnapshot snapshot;
+    snapshot.model = instance->createResourceModel(section.key, QDir(folder.path), false);
+    QFileInfoList files;
+    bool ok;
+    auto names = directoryNames(folder, ok);
+    if (!ok) {
+        error = tr("Could not read the content folder.");
+        return {};
+    }
+    names.sort(Qt::CaseInsensitive);
+    for (const auto& name : names) {
+        const auto info = fileInfo(folder.fd(), name);
+        if (info && allowed(section, name, *info)) {
+            files.append(QFileInfo(QDir(folder.path).filePath(name)));
+            snapshot.revisions.insert(name, fileRevision(*info));
+        }
+    }
+
+    QList<Metadata::ModStruct> metadata;
+    const auto settings = APPLICATION->settings();
+    if (!settings->get("ModMetadataDisabled").toBool()) {
+        QString ignored;
+        snapshot.indexes.push_back(childFolder(folder, {".index"}, false, ignored));
+        // Shader packs use their resource folder as the index. Read the legacy
+        // index first so an up-to-date entry takes precedence without migrating it.
+        if (snapshot.model->indexDir() == snapshot.model->dir())
+            snapshot.indexes.push_back(childFolder(folder, {}, false, ignored));
+        for (int i = 0; i < int(snapshot.indexes.size()); ++i) {
+            const auto& index = snapshot.indexes[i];
+            auto entries = directoryNames(index, ok);
+            entries.sort();
+            for (const auto& entry : entries) {
+                if (!entry.endsWith(".pw.toml") || entry.startsWith('.'))
+                    continue;
+                const auto descriptor = openRegular(index.fd(), entry);
+                QFile file;
+                struct stat before {}, after {};
+                constexpr qint64 maxMetadataBytes = 1024 * 1024;
+                if (!descriptor || ::fstat(descriptor.get(), &before) != 0 || before.st_size > maxMetadataBytes ||
+                    !file.open(descriptor.get(), QIODevice::ReadOnly))
+                    continue;
+                const auto bytes = file.read(maxMetadataBytes + 1);
+                if (bytes.size() > maxMetadataBytes || ::fstat(descriptor.get(), &after) != 0 ||
+                    fileRevision(before) != fileRevision(after))
+                    continue;
+                const auto item = Packwiz::V1::parseModIndex(bytes, entry);
+                if (!item.isValid() || !validName(item.filename) ||
+                    (!snapshot.revisions.contains(item.filename) && !snapshot.revisions.contains(item.filename + disabledSuffix)))
+                    continue;
+                metadata.append(item);
+                snapshot.metadata[item.filename].append({i, entry, fileRevision(after)});
+            }
+        }
+    }
+    const auto version = !metadata.isEmpty() && settings->get("ShowModIncompat").toBool()
+        ? instance->getPackProfile()->storedComponentVersion("net.minecraft") : QString{};
+    snapshot.model->loadSnapshot(files, metadata, version);
+    return snapshot;
+}
+
+QJsonObject resourceListing(const Folder& folder, ResourceFolderModel& model)
+{
+    auto resources = model.allResources();
+    std::stable_sort(resources.begin(), resources.end(), [](const Resource* a, const Resource* b) {
+        return QString::compare(a->internalId(), b->internalId(), Qt::CaseInsensitive) < 0;
+    });
+    QJsonArray items;
+    for (const auto* resource : resources) {
+        const auto id = resource->internalId();
+        const auto info = fileInfo(folder.fd(), id);
+        if (!info || (!isRegular(*info) && !S_ISDIR(info->st_mode)))
+            continue;
+        const auto name = resource->metadata() ? resource->name() : QString{};
+        QJsonObject item{{"id", id}, {"name", name.isEmpty() ? enabledName(id) : name},
+                         {"path", resource->fileinfo().absoluteFilePath()},
+                         {"enabled", resource->enabled()}, {"canToggle", isRegular(*info)},
+                         {"kind", S_ISDIR(info->st_mode) ? "directory" : "file"},
+                         {"size", qint64(info->st_size)}, {"modified", resource->dateTimeChanged().toMSecsSinceEpoch()}};
+        if (resource->hasIssues()) {
+            const auto version = model.instance()->getPackProfile()->storedComponentVersion("net.minecraft");
+            item.insert("detail", tr("Minecraft %1 · %2").arg(version, resource->issues().join('\n')));
+        }
+        items.append(item);
+    }
+    return {{"directory", folder.path}, {"items", items}};
+}
+
+bool resourceUnchanged(const Folder& folder, const ResourceSnapshot& snapshot, const QString& name)
+{
+    const auto info = fileInfo(folder.fd(), name);
+    return info && snapshot.revisions.value(name) == fileRevision(*info);
+}
+
+QJsonObject editResources(const Folder& folder, ResourceSnapshot& snapshot, const QJsonObject& params, QString& error)
+{
+    const auto action = params.value("action").toString();
+    const bool trash = action == "trash";
+    if (!trash && (action != "enable" || !params.value("enabled").isBool())) {
+        error = tr("This action is not supported for this content.");
+        return {};
+    }
+    const auto ids = selectedIds(params);
+    if (!ids || !folder.descriptor) {
+        error = tr("Choose the content to edit.");
+        return {};
+    }
+    auto& model = *snapshot.model;
+    const bool enable = !trash && params.value("enabled").toBool();
+    const auto operation = enable ? EnableAction::ENABLE : EnableAction::DISABLE;
+    QModelIndexList selected;
+    for (int row = 0; row < model.rowCount(); ++row) {
+        const auto& resource = model.at(row);
+        if (!ids->contains(resource.internalId()))
+            continue;
+        if (!trash && resource.type() == ResourceType::FOLDER)
+            break;
+        selected.append(model.index(row, 0));
+    }
+    if (selected.size() != ids->size()) {
+        error = tr("The selected entry is missing, linked, or cannot be edited this way.");
+        return {};
+    }
+
+    QModelIndexList affected;
+    if (auto* mods = qobject_cast<ModFolderModel*>(&model)) {
+        for (auto* mod : mods->allMods()) {
+            if (mod->type() != ResourceType::ZIPFILE && mod->type() != ResourceType::LITEMOD)
+                continue;
+            const auto descriptor = openRegular(folder.fd(), mod->internalId());
+            struct stat info {};
+            if (!descriptor || ::fstat(descriptor.get(), &info) != 0 ||
+                snapshot.revisions.value(mod->internalId()) != fileRevision(info)) {
+                error = tr("An installed mod changed. Try the edit again.");
+                return {};
+            }
+            ModUtils::process(*mod, descriptor.get());
+        }
+        mods->rebuildDependencies();
+        affected = mods->getAffectedMods(selected, operation);
+        affected.removeIf([&](const QModelIndex& index) {
+            const auto& resource = model.at(index.row());
+            return selected.contains(index) || resource.type() == ResourceType::FOLDER;
+        });
+    }
+    if (!affected.isEmpty()) {
+        QJsonArray changes;
+        QJsonArray revisions;
+        for (const auto& index : selected) {
+            const auto id = model.at(index.row()).internalId();
+            revisions.append(QJsonArray{id, snapshot.revisions.value(id)});
+        }
+        std::sort(affected.begin(), affected.end(), [](const QModelIndex& a, const QModelIndex& b) { return a.row() < b.row(); });
+        for (const auto& index : affected) {
+            const auto& resource = model.at(index.row());
+            const auto id = resource.internalId();
+            revisions.append(QJsonArray{id, snapshot.revisions.value(id)});
+            changes.append(resource.name() == id ? id : QString("%1 (%2)").arg(resource.name(), id));
+        }
+        const auto plan = QJsonDocument(QJsonArray{folder.path, action, enable, selected.size(), revisions}).toJson(QJsonDocument::Compact);
+        const auto token = QString::fromLatin1(QCryptographicHash::hash(plan, QCryptographicHash::Sha256).toHex());
+        if (params.value("confirmationToken").toString() != token || !params.value("applyRelated").isBool())
+            return {{"confirmation", QJsonObject{{"token", token}, {"related", changes}, {"enableRelated", enable}}}};
+        if (!params.value("applyRelated").toBool())
+            affected.clear();
+    } else if (params.contains("confirmationToken")) {
+        error = tr("The installed mods changed. Select them again.");
+        return {};
+    }
+
+    QModelIndexList toggles = affected;
+    if (!trash) {
+        for (const auto& index : selected) {
+            if (model.at(index.row()).enabled() != enable)
+                toggles.append(index);
+        }
+    }
+    for (const auto& index : toggles) {
+        const auto& resource = model.at(index.row());
+        const auto target = QFileInfo(resource.enabledPath(operation)).fileName();
+        if (!validName(target) || fileInfo(folder.fd(), target) || !resourceUnchanged(folder, snapshot, resource.internalId())) {
+            error = tr("Content with the new name already exists or the selected content changed.");
+            return {};
+        }
+    }
+    for (const auto& index : selected) {
+        if (!resourceUnchanged(folder, snapshot, model.at(index.row()).internalId())) {
+            error = tr("The selected content changed. Select it again.");
+            return {};
+        }
+    }
+
+    QList<QPair<QString, QString>> moved;
+    const auto rollback = [&] {
+        for (auto it = moved.rbegin(); it != moved.rend(); ++it)
+            moveNew(folder.fd(), it->second, folder.fd(), it->first);
+    };
+    if (!model.applyResourceEnabled(toggles, operation, [&](const QString& from, const QString& to) {
+        const auto source = QFileInfo(from).fileName();
+        const auto target = QFileInfo(to).fileName();
+        if (!resourceUnchanged(folder, snapshot, source) || !moveNew(folder.fd(), source, folder.fd(), target))
+            return false;
+        moved.append({source, target});
+        return true;
+    })) {
+        rollback();
+        error = tr("Could not change whether the selected content is enabled.");
+        return {};
+    }
+    if (trash) {
+        bool trashed = false;
+        if (!model.deleteResources(selected, [&](const Resource& resource) {
+            const auto id = resource.internalId();
+            if (!resourceUnchanged(folder, snapshot, id) || !trashEntry(folder, id))
+                return false;
+            trashed = true;
+            const auto enabledId = enabledName(id);
+            if (fileInfo(folder.fd(), enabledId) || fileInfo(folder.fd(), enabledId + disabledSuffix))
+                return true;
+            for (const auto& [index, entry, revision] : snapshot.metadata.value(enabledId)) {
+                const auto& metadataFolder = snapshot.indexes[index];
+                const auto info = fileInfo(metadataFolder.fd(), entry);
+                if (!info || fileRevision(*info) != revision || !trashEntry(metadataFolder, entry)) {
+                    error = tr("The selected content was moved to the Trash, but its metadata could not be moved.");
+                    return false;
+                }
+            }
+            return true;
+        })) {
+            if (!trashed)
+                rollback();
+            if (error.isEmpty())
+                error = tr("Could not move all selected content to the Trash.");
+        }
+    }
+    return {};
+}
+
 bool existsVariant(const Folder& folder, const Section& section, const QString& name)
 {
     return fileInfo(folder.fd(), name) || (section.toggle &&
            (fileInfo(folder.fd(), enabledName(name)) || fileInfo(folder.fd(), enabledName(name) + disabledSuffix)));
 }
 
-bool isModSection(const Section& section)
-{
-    return section.key == "mods" || section.key == "coremods" || section.key == "nilmods";
-}
-
-struct DownloadsFolder {
-    QString path;
-    bool recursive;
-    bool move;
-};
-
-DownloadsFolder downloadsFolder()
-{
-    auto* settings = APPLICATION->settings();
-    const auto value = settings->get("DownloadsDir").toString();
-    const auto path = value.isEmpty() ? QString{} : absolutePickerPath(QDir::current().absoluteFilePath(value));
-    return {path == "/" ? QString{} : path,
-            settings->get("DownloadsDirWatchRecursive").toBool(), settings->get("MoveModsFromDownloadsDir").toBool()};
-}
-
-bool downloadCandidate(const Section& section, const QString& name, const struct stat& info)
-{
-    return info.st_size > 0 && isRegular(info) && allowed(section, name, info);
-}
-
-bool insideFolder(const QString& path, const QString& root)
-{
-    return !root.isEmpty() && (path == root || path.startsWith(root + '/'));
-}
-
-bool inInstanceTree(QString path)
-{
-    while (!path.isEmpty() && path != "/") {
-        if (QFileInfo::exists(QDir(path).filePath("instance.cfg")))
-            return true;
-        path = QFileInfo(path).absolutePath();
-    }
-    return false;
-}
-
-struct DownloadCandidate {
-    QString path;
-    QString revision;
-    qint64 modified;
-};
-
-void scanDownloads(const Folder& folder, const QString& relative, const Folder& destination, const Section& section,
-                   bool recursive, int depth, int& remaining, QList<DownloadCandidate>& candidates)
-{
-    if (!remaining || !folder.descriptor || insideFolder(folder.path, destination.path) || fileInfo(folder.fd(), "instance.cfg"))
-        return;
-    bool ok;
-    const auto names = directoryNames(folder, ok, remaining);
-    for (const auto& name : names) {
-        if (remaining == 0)
-            return;
-        --remaining;
-        if (!validName(name) || name.startsWith('.'))
-            continue;
-        const auto info = fileInfo(folder.fd(), name);
-        if (!info)
-            continue;
-        const auto path = relative.isEmpty() ? name : relative + '/' + name;
-        if (S_ISDIR(info->st_mode) && recursive && depth + 1 < maxDirectoryDepth) {
-            QString ignored;
-            scanDownloads(childFolder(folder, {name}, false, ignored), path, destination, section,
-                          recursive, depth + 1, remaining, candidates);
-        } else if (downloadCandidate(section, name, *info) && !existsVariant(destination, section, name)) {
-            candidates.append({path, fileRevision(*info), info->st_mtime});
-        }
-    }
-}
-
-QJsonObject listDownloads(const Folder& destination, const Section& section, QString& error)
-{
-    const auto settings = downloadsFolder();
-    if (settings.path.isEmpty())
-        return {{"items", QJsonArray{}}, {"move", settings.move}};
-    const auto folder = openAbsolute(settings.path, error);
-    if (!error.isEmpty())
-        return {};
-    QList<DownloadCandidate> candidates;
-    int remaining = maxDownloadEntries;
-    if (!inInstanceTree(folder.path))
-        scanDownloads(folder, {}, destination, section, settings.recursive, 0, remaining, candidates);
-    std::sort(candidates.begin(), candidates.end(), [](const auto& left, const auto& right) {
-        return left.modified != right.modified ? left.modified > right.modified : left.path < right.path;
-    });
-    QJsonArray items;
-    for (const auto& entry : std::as_const(candidates)) {
-        if (items.size() >= maxDownloadCandidates)
-            break;
-        items.append(QJsonObject{{"path", entry.path}, {"revision", entry.revision}});
-    }
-    return {{"directory", folder.path}, {"items", items}, {"move", settings.move},
-            {"limited", remaining == 0 || candidates.size() > maxDownloadCandidates}};
-}
-
-struct SourceToRemove {
-    Folder folder;
-    QString name;
-    struct stat expected;
-
-    bool remove() const
-    {
-        QString ignored;
-        const auto reopened = openAbsolute(folder.path, ignored);
-        struct stat directory {}, expectedDirectory {};
-        const auto current = fileInfo(folder.fd(), name);
-        return reopened.descriptor && ::fstat(reopened.fd(), &directory) == 0 &&
-               ::fstat(folder.fd(), &expectedDirectory) == 0 && directory.st_dev == expectedDirectory.st_dev &&
-               directory.st_ino == expectedDirectory.st_ino && current && isRegular(*current) && fileRevision(*current) == fileRevision(expected) &&
-               ::unlinkat(folder.fd(), QFile::encodeName(name).constData(), 0) == 0;
-    }
+// Use Prism's local installer on a private batch. The instance is refreshed
+// after publication, so never start a background indexer on the temporary folder.
+class StagedResources final : public ResourceFolderModel {
+   public:
+    using ResourceFolderModel::ResourceFolderModel;
+    bool update() override { return true; }
 };
 
 bool publishContent(const Folder& staged, const Folder& destination, const QString& name, bool regular)
@@ -968,23 +992,9 @@ bool publishContent(const Folder& staged, const Folder& destination, const QStri
 #endif
 }
 
-QJsonObject addContent(const Folder& destination, const Section& section, const QJsonObject& params, QString& error)
+QJsonObject addContent(MinecraftInstance* instance, const Folder& destination, const Section& section, const QJsonObject& params, QString& error)
 {
-    const auto fromDownloads = params.value("action").toString() == "importDownload";
-    const auto settings = downloadsFolder();
-    auto paths = strings(params.value("paths"), false);
-    if (fromDownloads) {
-        const auto relative = params.value("downloadPath").toString();
-        const auto parts = relative.split('/');
-        if (section.key != "mods" || settings.path.isEmpty() || params.value("downloadDirectory").toString() != settings.path ||
-            !params.value("move").isBool() || params.value("move").toBool() != settings.move ||
-            (parts.size() > 1 && !settings.recursive) || parts.size() > maxDirectoryDepth ||
-            std::any_of(parts.begin(), parts.end(), [](const QString& name) { return !validName(name) || name.startsWith('.'); })) {
-            error = tr("The Downloads settings or file path changed. Select the file again.");
-            return {};
-        }
-        paths = QStringList{QDir(settings.path).filePath(relative)};
-    }
+    const auto paths = strings(params.value("paths"), false);
     if (!paths || !destination.descriptor) {
         error = tr("Choose one or more local files or folders.");
         return {};
@@ -997,7 +1007,9 @@ QJsonObject addContent(const Folder& destination, const Section& section, const 
     }
 
     QList<QPair<QString, bool>> names;
-    std::vector<SourceToRemove> originals;
+    std::optional<StagedResources> resources;
+    if (section.toggle)
+        resources.emplace(QDir(staged.path), instance, false, false);
     for (const auto& sourcePath : *paths) {
         const auto path = absolutePickerPath(sourcePath);
         const QFileInfo candidate(path);
@@ -1013,13 +1025,6 @@ QJsonObject addContent(const Folder& destination, const Section& section, const 
             error = tr("The selected entry is not supported or is a link.");
             return {};
         }
-        const bool download = isModSection(section) && isRegular(*info) && insideFolder(source.path, settings.path) &&
-                              !insideFolder(source.path, destination.path) && !inInstanceTree(source.path);
-        if (fromDownloads && (!download || !downloadCandidate(section, sourceName, *info) ||
-                              params.value("revision").toString() != fileRevision(*info))) {
-            error = tr("The downloaded file changed or is no longer available. Select it again.");
-            return {};
-        }
         const auto name = zip ? candidate.completeBaseName() : sourceName;
         if (!validName(name) || name.startsWith('.')) {
             error = tr("The selected content does not have a valid name.");
@@ -1033,18 +1038,28 @@ QJsonObject addContent(const Folder& destination, const Section& section, const 
         if (zip) {
             if (!stageWorldZip(source, sourceName, staged, name, error))
                 return {};
-        } else if (!(regular ? copyRegular(source, sourceName, staged, name, &*info)
-                             : copyEntry(source, sourceName, staged, name))) {
-            error = tr("Could not copy the selected entry. The file may have changed or may be linked.");
-            return {};
+        } else {
+            // Only pass stable, link-free input to Prism's path-based API. Retain
+            // exclusive publication and rollback for multi-file RPC requests.
+            std::optional<Staging> input;
+            if (resources)
+                input.emplace(staged);
+            const auto& target = input ? input->folder : staged;
+            if (!target.descriptor || !(regular ? copyRegular(source, sourceName, target, name, &*info)
+                                                : copyEntry(source, sourceName, target, name))) {
+                error = tr("Could not copy the selected entry. The file may have changed or may be linked.");
+                return {};
+            }
+            if (resources && !resources->installResource(QDir(target.path).filePath(name))) {
+                error = tr("Could not install the selected resource.");
+                return {};
+            }
         }
         if (section.key == "worlds" && !worldData(childFolder(staged, {name}, false, error))) {
             error = tr("Choose a world folder or ZIP that contains a valid level.dat.");
             return {};
         }
         names.append({name, regular});
-        if (download && settings.move)
-            originals.push_back({std::move(source), sourceName, *info});
     }
 
     QList<QPair<QString, bool>> published;
@@ -1062,13 +1077,6 @@ QJsonObject addContent(const Folder& destination, const Section& section, const 
         published.append({name, regular});
     }
 
-    QStringList kept;
-    for (const auto& original : originals) {
-        if (!original.remove())
-            kept.append(original.name);
-    }
-    if (!kept.isEmpty())
-        return {{"warning", tr("Imported successfully, but could not remove the original files: %1").arg(kept.join(", "))}};
     return {};
 }
 
@@ -1081,9 +1089,10 @@ bool editWorld(const Folder& folder, const QJsonObject& params, bool copy, QStri
         return false;
     }
     const auto world = childFolder(folder, {id}, false, error);
-    auto root = worldData(world);
-    if (!root) {
-        error = tr("Could not read level.dat for this world.");
+    const auto bytes = readWorldDat(world);
+    const auto renamed = bytes.isEmpty() ? QByteArray() : World::renamedLevelDat(bytes, name);
+    if (renamed.isEmpty()) {
+        error = tr("Could not prepare level.dat with the new world name.");
         return false;
     }
     if ((copy || id != name) && fileInfo(folder.fd(), name)) {
@@ -1098,7 +1107,7 @@ bool editWorld(const Folder& folder, const QJsonObject& params, bool copy, QStri
             return false;
         }
         const auto copied = childFolder(staged, {name}, false, error);
-        if (!copied.descriptor || !changeWorldName(copied, *root, name) || !moveNew(staged.fd(), name, folder.fd(), name)) {
+        if (!copied.descriptor || !writeAtomically(copied, "level.dat", renamed) || !moveNew(staged.fd(), name, folder.fd(), name)) {
             error = tr("Could not save the copied world.");
             return false;
         }
@@ -1108,7 +1117,7 @@ bool editWorld(const Folder& folder, const QJsonObject& params, bool copy, QStri
         error = tr("Could not rename the world folder.");
         return false;
     }
-    if (!changeWorldName(world, *root, name)) {
+    if (!writeAtomically(world, "level.dat", renamed)) {
         if (id != name)
             moveNew(folder.fd(), name, folder.fd(), id);
         error = tr("Could not update the world name in level.dat.");
@@ -1152,7 +1161,8 @@ void resetWorldIcon(const Folder& folder, const QJsonObject& params, QString& er
     }
     const auto world = childFolder(folder, {id}, false, error);
     const auto icon = fileInfo(world.fd(), "icon.png");
-    if (!worldData(world) || !icon || !isRegular(*icon) || !trashEntry(world, "icon.png"))
+    if (!worldData(world) || !icon || !isRegular(*icon) || !isCurrentFolder(world) ||
+        !World(QFileInfo(world.path)).resetIcon(World::IconRemoval::Trash))
         error = tr("Could not move the world icon to the Trash.");
 }
 
@@ -1213,7 +1223,7 @@ void editFiles(const Folder& folder, const Section& section, const QJsonObject& 
         renameScreenshot(folder, section, params, error);
         return;
     }
-    if (action != "trash" && (action != "enable" || !section.toggle || !params.value("enabled").isBool())) {
+    if (action != "trash") {
         error = tr("This action is not supported for this content.");
         return;
     }
@@ -1222,11 +1232,9 @@ void editFiles(const Folder& folder, const Section& section, const QJsonObject& 
         error = tr("Choose the content to edit.");
         return;
     }
-    const bool enable = params.value("enabled").toBool();
-    QList<QPair<QString, QString>> moves;
     for (const auto& id : *ids) {
         const auto info = fileInfo(folder.fd(), id);
-        if (!info || !allowed(section, id, *info) || (action == "enable" && !isRegular(*info))) {
+        if (!info || !allowed(section, id, *info)) {
             error = tr("The selected entry is missing, linked, or cannot be edited this way.");
             return;
         }
@@ -1234,41 +1242,18 @@ void editFiles(const Folder& folder, const Section& section, const QJsonObject& 
             error = tr("The selected folder is not a readable world.");
             return;
         }
-        if (action == "enable" && disabled(id) == enable) {
-            const auto target = enable ? enabledName(id) : id + disabledSuffix;
-            if (!validName(target) || fileInfo(folder.fd(), target)) {
-                error = tr("Content with the new name already exists or cannot be named this way.");
-                return;
-            }
-            moves.append({id, target});
-        }
     }
-    if (action == "trash") {
-        for (const auto& id : *ids) {
-            if (!trashEntry(folder, id)) {
-                error = tr("Could not move the selected content to the Trash.");
-                return;
-            }
-        }
-    } else {
-        for (auto it = moves.begin(); it != moves.end(); ++it) {
-            if (!moveNew(folder.fd(), it->first, folder.fd(), it->second)) {
-                while (it != moves.begin()) {
-                    --it;
-                    moveNew(folder.fd(), it->second, folder.fd(), it->first);
-                }
-                error = tr("Could not change whether the selected content is enabled.");
-                return;
-            }
+    for (const auto& id : *ids) {
+        if (!trashEntry(folder, id)) {
+            error = tr("Could not move the selected content to the Trash.");
+            return;
         }
     }
 }
 
 bool logName(const QString& name, bool root)
 {
-    return validName(name) && !name.startsWith('.') &&
-           (name.endsWith(".log", Qt::CaseInsensitive) || name.endsWith(".log.gz", Qt::CaseInsensitive) ||
-            (!root && (name.endsWith(".txt", Qt::CaseInsensitive) || name.endsWith(".txt.gz", Qt::CaseInsensitive))));
+    return validName(name) && !name.startsWith('.') && LogFiles::matchesName(name, root);
 }
 
 std::optional<QPair<QString, QString>> logLocation(const QString& id)
@@ -1276,7 +1261,8 @@ std::optional<QPair<QString, QString>> logLocation(const QString& id)
     const auto segments = id.split('/');
     if (segments.size() == 1 && logName(id, true))
         return qMakePair(QString{}, id);
-    if (segments.size() == 2 && (segments.front() == "logs" || segments.front() == "crash-reports") && logName(segments.back(), false))
+    if (segments.size() == 2 && !segments.front().isEmpty() &&
+        LogFiles::instanceDirectories().contains(segments.front()) && logName(segments.back(), false))
         return qMakePair(segments.front(), segments.back());
     return std::nullopt;
 }
@@ -1287,7 +1273,7 @@ QJsonObject logs(const Folder& game, const QJsonObject& params, QString& error)
     const auto id = params.value("id").toString();
     if (action.isEmpty() && !params.contains("id")) {
         QJsonArray items;
-        for (const auto& prefix : QStringList{"logs", "crash-reports", ""}) {
+        for (const auto& prefix : LogFiles::instanceDirectories()) {
             auto folder = childFolder(game, prefix.isEmpty() ? QStringList{} : QStringList{prefix}, false, error);
             if (!error.isEmpty())
                 return {};
@@ -1320,9 +1306,21 @@ QJsonObject logs(const Folder& game, const QJsonObject& params, QString& error)
         }
         const auto& [prefix, name] = *location;
         const auto folder = childFolder(game, prefix.isEmpty() ? QStringList{} : QStringList{prefix}, false, error);
-        bool ok, truncated;
-        const auto bytes = readBounded(openRegular(folder.fd(), name), name.endsWith(".gz", Qt::CaseInsensitive), maxLogBytes, ok, truncated);
-        if (!ok) {
+        const auto descriptor = openRegular(folder.fd(), name);
+        QFile file;
+        if (!descriptor || !file.open(descriptor.get(), QIODevice::ReadOnly)) {
+            error = tr("Could not read the selected log file.");
+            return {};
+        }
+        QByteArray bytes;
+        bool truncated = false;
+        const auto readError = LogFiles::readBlocks(file, name.endsWith(".gz", Qt::CaseInsensitive), [&](const QByteArray& block) {
+            const auto remaining = maxLogBytes - bytes.size();
+            bytes.append(block.first(qMin(remaining, block.size())));
+            truncated = block.size() > remaining;
+            return !truncated;
+        });
+        if (!readError.isEmpty()) {
             error = tr("Could not read the selected log file.");
             return {};
         }
@@ -1362,7 +1360,7 @@ QJsonObject logs(const Folder& game, const QJsonObject& params, QString& error)
 
 QString serverId(const nbt::tag_list& entries, size_t index)
 {
-    const auto bytes = encodeNbt(entries.at(index).as<nbt::tag_compound>());
+    const auto bytes = ServerList::encode(entries.at(index).as<nbt::tag_compound>());
     return QString::number(index) + ':' + QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
 }
 
@@ -1375,39 +1373,43 @@ std::optional<size_t> serverIndex(const nbt::tag_list& entries, const QString& i
     return std::nullopt;
 }
 
-QString serverResourcePolicy(const nbt::tag_compound& server)
+QString serverResourcePolicy(ServerList::Server::AcceptsTextures policy)
 {
-    if (!server.has_key("acceptTextures", nbt::tag_type::Byte))
-        return "ask";
-    return server.at("acceptTextures").as<nbt::tag_byte>().get() ? "always" : "never";
+    using enum ServerList::Server::AcceptsTextures;
+    switch (policy) {
+        case ASK: return "ask";
+        case ALWAYS: return "always";
+        case NEVER: return "never";
+    }
+    return {};
 }
 
 QJsonObject servers(const Folder& game, const QJsonObject& params, QString& error)
 {
-    auto document = fileInfo(game.fd(), "servers.dat") ? readNbt(game, "servers.dat", false) : std::make_unique<nbt::tag_compound>();
+    auto document = std::make_unique<nbt::tag_compound>();
+    if (fileInfo(game.fd(), "servers.dat")) {
+        bool ok, truncated;
+        const auto bytes = readBounded(openRegular(game.fd(), "servers.dat"), false, maxNbtBytes, ok, truncated);
+        document = ok && !truncated ? ServerList::decode(bytes) : nullptr;
+    }
     if (!document) {
         error = tr("Could not read servers.dat.");
         return {};
     }
-    if (!document->has_key("servers"))
-        document->put("servers", nbt::tag_list(nbt::tag_type::Compound));
-    if (!document->has_key("servers", nbt::tag_type::List)) {
+    const auto list = ServerList::entries(*document, true);
+    if (!list) {
         error = tr("servers.dat does not contain a valid server list.");
         return {};
     }
-    auto& entries = document->at("servers").as<nbt::tag_list>();
-    if (entries.size() && entries.el_type() != nbt::tag_type::Compound) {
-        error = tr("servers.dat does not contain a valid server list.");
-        return {};
-    }
+    auto& entries = *list;
     const auto action = params.value("action").toString();
     if (action.isEmpty()) {
         QJsonArray items;
         for (size_t i = 0; i < entries.size(); ++i) {
-            const auto& server = entries.at(i).as<nbt::tag_compound>();
-            const auto address = stringAt(server, "ip");
-            items.append(QJsonObject{{"id", serverId(entries, i)}, {"name", stringAt(server, "name")},
-                                     {"address", address}, {"detail", address}, {"resourcePolicy", serverResourcePolicy(server)},
+            const ServerList::Server server(entries.at(i).as<nbt::tag_compound>());
+            items.append(QJsonObject{{"id", serverId(entries, i)}, {"name", server.m_name},
+                                     {"address", server.m_address}, {"detail", server.m_address},
+                                     {"resourcePolicy", serverResourcePolicy(server.m_acceptsTextures)},
                                      {"enabled", true}, {"kind", "server"}});
         }
         return {{"directory", game.path}, {"items", items}};
@@ -1434,13 +1436,11 @@ QJsonObject servers(const Folder& game, const QJsonObject& params, QString& erro
             error = tr("The server list changed. Select the server again.");
             return {};
         }
-        auto& server = entries.at(*index).as<nbt::tag_compound>();
-        server.put("name", name.toUtf8().toStdString());
-        server.put("ip", address.toUtf8().toStdString());
-        if (policyName == "ask")
-            server.erase("acceptTextures");
-        else if (!policy.isUndefined())
-            server.put("acceptTextures", nbt::tag_byte(policyName == "always"));
+        using Textures = ServerList::Server::AcceptsTextures;
+        std::optional<Textures> textures;
+        if (!policy.isUndefined())
+            textures = policyName == "always" ? Textures::ALWAYS : policyName == "never" ? Textures::NEVER : Textures::ASK;
+        ServerList::Server::edit(entries.at(*index).as<nbt::tag_compound>(), name, address, textures);
     } else if (action == "move") {
         const auto index = serverIndex(entries, params.value("id").toString());
         const auto direction = params.value("direction").toString();
@@ -1476,7 +1476,7 @@ QJsonObject servers(const Folder& game, const QJsonObject& params, QString& erro
         error = tr("This action is not supported for servers.");
         return {};
     }
-    if (!game.descriptor || !writeAtomically(game, "servers.dat", encodeNbt(*document)))
+    if (!game.descriptor || !writeAtomically(game, "servers.dat", ServerList::encode(*document)))
         error = tr("Could not save servers.dat.");
     return {};
 }
@@ -1502,7 +1502,7 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
         return {};
     }
     const auto action = params.value("action").toString();
-    const bool add = action == "add" || (action == "importDownload" && section->key == "mods");
+    const bool add = action == "add";
     const auto gameName = QFileInfo(instance->gameRoot()).fileName();
     auto game = childFolder(instanceFolder, {gameName}, add, error);
     if (!error.isEmpty())
@@ -1535,25 +1535,30 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
         const auto folder = childFolder(game, folders, add, error);
         if (!error.isEmpty())
             return {};
-        if (params.value("downloadCandidates").toBool() && !params.contains("action") && section->key == "mods")
-            return listDownloads(folder, *section, error);
+        if (add)
+            return addContent(instance, folder, *section, params, error);
+        if (section->toggle) {
+            auto snapshot = loadResources(instance, folder, *section, error);
+            if (!error.isEmpty())
+                return {};
+            if (params.contains("action"))
+                return editResources(folder, snapshot, params, error);
+            auto result = resourceListing(folder, *snapshot.model);
+            if (section->key == "mods" || section->key == "coremods" || section->key == "nilmods") {
+                QString ignored;
+                const auto config = childFolder(game, {"config"}, false, ignored);
+                if (config.descriptor)
+                    result.insert("configDirectory", config.path);
+            }
+            return result;
+        }
         if (params.contains("action")) {
-            if (add)
-                return addContent(folder, *section, params, error);
             if (section->key == "worlds" && params.value("action").toString() == "export")
                 return exportWorld(instanceFolder, folder, params, error);
             editFiles(folder, *section, params, error);
             return {};
         }
-        auto result = listing(folder, *section, error);
-        if (error.isEmpty() && (section->key == "mods" || section->key == "coremods" || section->key == "nilmods")) {
-            annotateModIssues(folder, instance, result);
-            QString ignored;
-            const auto config = childFolder(game, {"config"}, false, ignored);
-            if (config.descriptor)
-                result.insert("configDirectory", config.path);
-        }
-        return result;
+        return listing(folder, *section, error);
     } catch (const std::exception&) {
         error = tr("Could not read or save the selected Minecraft content.");
         return {};

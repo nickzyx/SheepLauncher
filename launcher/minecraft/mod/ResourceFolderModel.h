@@ -96,7 +96,8 @@ class ResourceFolderModel : public QAbstractListModel {
      *  Returns whether the removal was successful.
      */
     virtual bool uninstallResource(const QString& fileName, bool preserveMetadata = false);
-    virtual bool deleteResources(const QModelIndexList&);
+    using RemoveResource = std::function<bool(const Resource&)>;
+    virtual bool deleteResources(const QModelIndexList&, const RemoveResource& remove = {});
     virtual void deleteMetadata(const QModelIndexList&);
 
     /** Applies the given 'action' to the resources in 'indexes'.
@@ -104,6 +105,10 @@ class ResourceFolderModel : public QAbstractListModel {
      *  Returns whether the action was successfully applied to all resources.
      */
     virtual bool setResourceEnabled(const QModelIndexList& indexes, EnableAction action);
+    bool applyResourceEnabled(const QModelIndexList& indexes, EnableAction action, const Resource::Rename& rename = {});
+
+    // The caller provides checked inputs and owns the lifetime of this snapshot.
+    void loadSnapshot(const QFileInfoList& files, const QList<Metadata::ModStruct>& metadata, const QString& minecraftVersion);
 
     /** Creates a new update task and start it. Returns false if no update was done, like when an update is already underway. */
     virtual bool update();

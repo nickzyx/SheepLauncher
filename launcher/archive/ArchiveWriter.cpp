@@ -49,7 +49,7 @@ ArchiveWriter::~ArchiveWriter()
     }
 }
 
-Result<> ArchiveWriter::open()
+Result<> ArchiveWriter::open(int descriptor)
 {
     if (m_filename.isEmpty()) {
         return std::unexpected{ "'m_filename' not set." };
@@ -70,7 +70,9 @@ Result<> ArchiveWriter::open()
     }
 
     auto archiveNameW = m_filename.toStdWString();
-    if (archive_write_open_filename_w(m_archive, archiveNameW.data()) != ARCHIVE_OK) {
+    const auto status = descriptor >= 0 ? archive_write_open_fd(m_archive, descriptor)
+                                        : archive_write_open_filename_w(m_archive, archiveNameW.data());
+    if (status != ARCHIVE_OK) {
         return std::unexpected{ QString("Could not open archive %1 for writing: %2").arg(m_filename, archive_error_string(m_archive)) };
     }
 
@@ -177,22 +179,64 @@ Result<> ArchiveWriter::addFile(const QString& fileName, const QString& fileDest
             return std::unexpected{ QString("Failed to open file: %1").arg(file.errorString()) };
         }
 
-        constexpr qint64 chunkSize = 8192;
-        QByteArray buffer;
-        buffer.resize(chunkSize);
-
-        while (!file.atEnd()) {
-            auto bytesRead = file.read(buffer.data(), chunkSize);
-            if (bytesRead < 0) {
-                return std::unexpected{ QString("Error reading file: %1").arg(file.errorString()) };
-            }
-
-            if (archive_write_data(m_archive, buffer.constData(), bytesRead) < 0) {
-                return std::unexpected{ QString("Error writing data to archive: %1").arg(archive_error_string(m_archive)) };
-            }
-        }
+        return writeData(file, archive_entry_size(entry));
     }
 
+    return {};
+}
+
+Result<> ArchiveWriter::writeData(QIODevice& source, qint64 size)
+{
+    char buffer[64 * 1024];
+    while (size > 0) {
+        const auto read = source.read(buffer, qMin(size, qint64(sizeof(buffer))));
+        if (read <= 0) {
+            return std::unexpected{ QString("Error reading file: %1").arg(source.errorString()) };
+        }
+        if (archive_write_data(m_archive, buffer, read) != read) {
+            return std::unexpected{ QString("Error writing data to archive: %1").arg(archive_error_string(m_archive)) };
+        }
+        size -= read;
+    }
+    if (archive_write_finish_entry(m_archive) != ARCHIVE_OK) {
+        return std::unexpected{ QString("Failed to finish ZIP entry: %1").arg(archive_error_string(m_archive)) };
+    }
+    return {};
+}
+
+Result<> ArchiveWriter::addFile(const QString& destination, QIODevice& source, qint64 size, const QDateTime& modified)
+{
+    Handle<archive_entry, archive_entry_free> entry(archive_entry_new());
+    if (!entry || size < 0) {
+        return std::unexpected{ "Could not create archive file entry" };
+    }
+    archive_entry_set_pathname_utf8(entry, destination.toUtf8().constData());
+    archive_entry_set_filetype(entry, AE_IFREG);
+    archive_entry_set_perm(entry, 0600);
+    archive_entry_set_size(entry, size);
+    archive_entry_set_mtime(entry, modified.toSecsSinceEpoch(), 0);
+    if (archive_write_header(m_archive, entry) != ARCHIVE_OK) {
+        return std::unexpected{ QString("Failed to write header: %1").arg(archive_error_string(m_archive)) };
+    }
+    return writeData(source, size);
+}
+
+Result<> ArchiveWriter::addDirectory(const QString& destination)
+{
+    Handle<archive_entry, archive_entry_free> entry(archive_entry_new());
+    if (!entry) {
+        return std::unexpected{ "Could not create archive directory entry" };
+    }
+    archive_entry_set_pathname_utf8(entry, (destination + '/').toUtf8().constData());
+    archive_entry_set_filetype(entry, AE_IFDIR);
+    archive_entry_set_perm(entry, 0700);
+    archive_entry_set_size(entry, 0);
+    if (archive_write_header(m_archive, entry) != ARCHIVE_OK) {
+        return std::unexpected{ QString("Failed to write header: %1").arg(archive_error_string(m_archive)) };
+    }
+    if (archive_write_finish_entry(m_archive) != ARCHIVE_OK) {
+        return std::unexpected{ QString("Failed to finish ZIP entry: %1").arg(archive_error_string(m_archive)) };
+    }
     return {};
 }
 

@@ -224,24 +224,28 @@ bool ResourceFolderModel::uninstallResource(const QString& fileName, bool preser
     return false;
 }
 
-bool ResourceFolderModel::deleteResources(const QModelIndexList& indexes)
+bool ResourceFolderModel::deleteResources(const QModelIndexList& indexes, const RemoveResource& remove)
 {
     if (indexes.isEmpty()) {
         return true;
     }
 
-    for (auto i : indexes) {
-        if (i.column() != 0) {
+    bool succeeded = true;
+    for (const auto& i : indexes) {
+        if (!validateIndex(i) || i.column() != 0)
             continue;
-        }
 
         const auto& resource = m_resources.at(i.row());
-        resource->destroy(indexDir());
+        if (remove ? !remove(*resource) : !resource->destroy(indexDir())) {
+            succeeded = false;
+            if (remove)
+                break;
+        }
     }
 
-    update();
-
-    return true;
+    if (!remove)
+        update();
+    return succeeded;
 }
 
 void ResourceFolderModel::deleteMetadata(const QModelIndexList& indexes)
@@ -277,10 +281,11 @@ bool ResourceFolderModel::setResourceEnabled(const QModelIndexList& indexes, Ena
         }
     }
 
-    if (indexes.isEmpty()) {
-        return true;
-    }
+    return applyResourceEnabled(indexes, action);
+}
 
+bool ResourceFolderModel::applyResourceEnabled(const QModelIndexList& indexes, EnableAction action, const Resource::Rename& rename)
+{
     bool succeeded = true;
     for (const auto& idx : indexes) {
         if (!validateIndex(idx) || idx.column() != 0) {
@@ -293,8 +298,10 @@ bool ResourceFolderModel::setResourceEnabled(const QModelIndexList& indexes, Ena
 
         // Preserve the row, but change its ID
         auto oldId = resource->internalId();
-        if (!resource->enable(action)) {
+        if (!resource->enable(action, rename)) {
             succeeded = false;
+            if (rename)
+                break;
             continue;
         }
 
@@ -307,6 +314,24 @@ bool ResourceFolderModel::setResourceEnabled(const QModelIndexList& indexes, Ena
     }
 
     return succeeded;
+}
+
+void ResourceFolderModel::loadSnapshot(const QFileInfoList& files,
+                                       const QList<Metadata::ModStruct>& metadata,
+                                       const QString& minecraftVersion)
+{
+    Q_ASSERT(m_resources.isEmpty());
+    ResourceFolderLoadTask loader(dir(), indexDir(), m_isIndexed, false,
+                                  [this](const QFileInfo& file) { return createResource(file); });
+    loader.loadSnapshot(files, metadata);
+    beginResetModel();
+    for (const auto& resource : loader.result()->resources) {
+        if (!minecraftVersion.isEmpty())
+            resource->updateIssues(minecraftVersion);
+        m_resourcesIndex.insert(resource->internalId(), m_resources.size());
+        m_resources.append(resource);
+    }
+    endResetModel();
 }
 
 bool ResourceFolderModel::update()

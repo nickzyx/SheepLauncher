@@ -82,35 +82,7 @@ void ResourceFolderLoadTask::executeTask()
             entry = QFileInfo(newFilePath);
         }
 
-        Resource* resource = m_create_func(entry);
-        resource->moveToThread(m_mainThread);
-
-        if (resource->enabled()) {
-            if (m_result->resources.contains(resource->internalId())) {
-                m_result->resources[resource->internalId()]->setStatus(ResourceStatus::Installed);
-                // Delete the object we just created, since a valid one is already in the mods list.
-                delete resource;
-            } else {
-                m_result->resources[resource->internalId()].reset(resource);
-                m_result->resources[resource->internalId()]->setStatus(ResourceStatus::NoMetadata);
-            }
-        } else {
-            QString choppedId = resource->internalId().chopped(9);
-            if (m_result->resources.contains(choppedId)) {
-                m_result->resources[resource->internalId()].reset(resource);
-
-                auto metadata = m_result->resources[choppedId]->metadata();
-                if (metadata) {
-                    resource->setMetadata(*metadata);
-
-                    m_result->resources[resource->internalId()]->setStatus(ResourceStatus::Installed);
-                    m_result->resources.remove(choppedId);
-                }
-            } else {
-                m_result->resources[resource->internalId()].reset(resource);
-                m_result->resources[resource->internalId()]->setStatus(ResourceStatus::NoMetadata);
-            }
-        }
+        addResource(entry);
     }
 
     // Remove orphan metadata to prevent issues
@@ -143,14 +115,67 @@ void ResourceFolderLoadTask::getFromMetadata()
 
         auto metadata = Metadata::get(m_index_dir, entry);
 
-        if (!metadata.isValid()) {
-            continue;
-        }
+        addMetadata(metadata);
+    }
+}
 
-        auto* resource = m_create_func(QFileInfo(m_resource_dir.filePath(metadata.filename)));
-        resource->moveToThread(m_mainThread);
-        resource->setMetadata(metadata);
-        resource->setStatus(ResourceStatus::NotInstalled);
-        m_result->resources[resource->internalId()].reset(resource);
+void ResourceFolderLoadTask::loadSnapshot(const QFileInfoList& files, const QList<Metadata::ModStruct>& metadata)
+{
+    for (const auto& file : files)
+        addResource(file);
+    for (const auto& entry : metadata) {
+        if (!entry.isValid())
+            continue;
+        const auto matchingFiles = {entry.filename, entry.filename + ".disabled"};
+        for (const auto& filename : matchingFiles) {
+            const auto resource = m_result->resources.value(filename);
+            if (resource) {
+                resource->setMetadata(entry);
+                resource->setStatus(ResourceStatus::Installed);
+            }
+        }
+    }
+}
+
+void ResourceFolderLoadTask::addMetadata(const Metadata::ModStruct& metadata)
+{
+    if (!metadata.isValid())
+        return;
+
+    auto* resource = m_create_func(QFileInfo(m_resource_dir.filePath(metadata.filename)));
+    resource->moveToThread(m_mainThread);
+    resource->setMetadata(metadata);
+    resource->setStatus(ResourceStatus::NotInstalled);
+    m_result->resources[resource->internalId()].reset(resource);
+}
+
+void ResourceFolderLoadTask::addResource(const QFileInfo& entry)
+{
+    Resource* resource = m_create_func(entry);
+    resource->moveToThread(m_mainThread);
+
+    if (resource->enabled()) {
+        if (m_result->resources.contains(resource->internalId())) {
+            m_result->resources[resource->internalId()]->setStatus(ResourceStatus::Installed);
+            // Delete the object we just created, since a valid one is already in the mods list.
+            delete resource;
+        } else {
+            m_result->resources[resource->internalId()].reset(resource);
+            m_result->resources[resource->internalId()]->setStatus(ResourceStatus::NoMetadata);
+        }
+    } else {
+        QString choppedId = resource->internalId().chopped(9);
+        if (m_result->resources.contains(choppedId) && m_result->resources[choppedId]->metadata()) {
+            m_result->resources[resource->internalId()].reset(resource);
+
+            const auto enabledResource = m_result->resources.value(choppedId);
+            resource->setMetadata(*enabledResource->metadata());
+            resource->setStatus(ResourceStatus::Installed);
+            if (enabledResource->status() == ResourceStatus::NotInstalled)
+                m_result->resources.remove(choppedId);
+        } else {
+            m_result->resources[resource->internalId()].reset(resource);
+            m_result->resources[resource->internalId()]->setStatus(ResourceStatus::NoMetadata);
+        }
     }
 }

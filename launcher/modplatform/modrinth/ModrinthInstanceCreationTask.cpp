@@ -402,26 +402,30 @@ void ModrinthCreationTask::createInstance()
     downloadMods->start();
 }
 
+Result<ModrinthCreationTask::ManifestHeader> ModrinthCreationTask::manifestHeader(const QJsonObject& index)
+{
+    TRY_INTO(const auto& formatVersion, Json::requireInteger(index, "formatVersion", "modrinth.index.json"))
+    if (formatVersion != 1)
+        return std::unexpected(QString("Unknown format version: %1").arg(formatVersion));
+    TRY_INTO(const auto& game, Json::requireString(index, "game", "modrinth.index.json"))
+    if (game != "minecraft")
+        return std::unexpected("Unknown game: " + game);
+    return ManifestHeader{ index.value("name").toString(), index.value("versionId").toString() };
+}
+
 bool ModrinthCreationTask::parseManifest(const QString& indexPath, std::vector<File>& files, bool setInternalData, bool showOptionalDialog)
 {
     std::vector<File> optionalFiles;
     auto parse = [this, &indexPath, &setInternalData, &files, &optionalFiles] -> Result<> {
         TRY_INTO(const auto& obj, Json::requireObject(indexPath, "modrinth.index.json"))
-        TRY_INTO(const auto& formatVersion, Json::requireInteger(obj, "formatVersion", "modrinth.index.json"))
-        if (formatVersion != 1) {
-            return std::unexpected(QString("Unknown format version: %1").arg(formatVersion));
-        }
-        TRY_INTO(const auto& game, Json::requireString(obj, "game", "modrinth.index.json"))
-        if (game != "minecraft") {
-            return std::unexpected("Unknown game: " + game);
-        }
+        TRY_INTO(const auto& header, manifestHeader(obj))
 
         if (setInternalData) {
             if (m_managedVersionId.isEmpty()) {
-                m_managedVersionId = obj.value("versionId").toString();
+                m_managedVersionId = header.versionId;
             }
-            m_managedName = obj.value("name").toString();
-            m_manifestVersion = obj.value("versionId").toString();
+            m_managedName = header.name;
+            m_manifestVersion = header.versionId;
         }
 
         TRY_INTO(const auto& jsonFiles, Json::requireIsArrayOf<QJsonObject>(obj, "files", "modrinth.index.json"))

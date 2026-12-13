@@ -151,6 +151,8 @@ set(LAUNCH_SOURCES
     launch/LaunchStep.h
     launch/LaunchTask.cpp
     launch/LaunchTask.h
+    launch/LogFiles.cpp
+    launch/LogFiles.h
     launch/LogModel.cpp
     launch/LogModel.h
     launch/TaskStepWrapper.cpp
@@ -301,6 +303,8 @@ set(MINECRAFT_SOURCES
     minecraft/VersionFilterData.h
     minecraft/VersionFilterData.cpp
     minecraft/World.h
+    minecraft/ServerList.cpp
+    minecraft/ServerList.h
     minecraft/World.cpp
     minecraft/WorldList.h
     minecraft/WorldList.cpp
@@ -1345,6 +1349,7 @@ if(SHEEP_BACKEND)
         sheep/Accounts.cpp sheep/Accounts.h
         sheep/Library.cpp sheep/Library.h
         sheep/InstanceContent.cpp sheep/InstanceContent.h
+        sheep/SkinLibrary.cpp sheep/SkinLibrary.h
         sheep/InstanceDownloads.cpp sheep/InstanceDownloads.h
         sheep/InstanceSettings.cpp sheep/InstanceSettings.h
         sheep/InstanceVersions.cpp sheep/InstanceVersions.h

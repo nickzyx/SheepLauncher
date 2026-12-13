@@ -50,6 +50,7 @@
 #include "Application.h"
 #include "BuildConfig.h"
 #include "net/PasteUpload.h"
+#include "net/NetUtils.h"
 #include "settings/SettingsObject.h"
 #include "tools/BaseProfiler.h"
 
@@ -165,37 +166,10 @@ void APIPage::applySettings()
 
     QString msaClientID = ui->msaClientID->text();
     s->set("MSAClientIDOverride", msaClientID);
-    QUrl metaURL(ui->metaURL->text());
-    QUrl resourceURL(ui->resourceURL->text());
-    QUrl fmlLibsURL(ui->legacyFMLLibsURL->text());
-
-    auto addRequiredTrailingSlash = [](QUrl& url) {
-        if (!url.isEmpty() && !url.path().endsWith('/')) {
-            QString path = url.path();
-            path.append('/');
-            url.setPath(path);
-        }
-    };
-    addRequiredTrailingSlash(metaURL);
-    addRequiredTrailingSlash(resourceURL);
-    addRequiredTrailingSlash(fmlLibsURL);
-
-    auto isLocalhost = [](const QUrl& url) { return url.host() == "localhost" || url.host() == "127.0.0.1" || url.host() == "::1"; };
-    auto isUnsafe = [isLocalhost](const QUrl& url) { return !url.isEmpty() && url.scheme() == "http" && !isLocalhost(url); };
-    auto upgradeToHTTPS = [isUnsafe](QUrl& url) {
-        if (isUnsafe(url)) {
-            url.setScheme("https");
-        }
-    };
-
-    upgradeToHTTPS(metaURL);
-    upgradeToHTTPS(resourceURL);
-    upgradeToHTTPS(fmlLibsURL);
-
     s->set("FallbackMRBlockedMods", ui->FallbackMRBlockedMods->checkState());
-    s->set("MetaURLOverride", metaURL.toString());
-    s->set("ResourceURLOverride", resourceURL.toString());
-    s->set("LegacyFMLLibsURLOverride", fmlLibsURL.toString());
+    s->set("MetaURLOverride", Net::normalizeServerUrl(QUrl(ui->metaURL->text())));
+    s->set("ResourceURLOverride", Net::normalizeServerUrl(QUrl(ui->resourceURL->text())));
+    s->set("LegacyFMLLibsURLOverride", Net::normalizeServerUrl(QUrl(ui->legacyFMLLibsURL->text())));
     QString flameKey = ui->flameKey->text();
     s->set("FlameKeyOverride", flameKey);
     QString modrinthToken = ui->modrinthToken->text();

@@ -39,6 +39,18 @@
 
 #include <QRegularExpression>
 
+QString JavaCommon::normalizeJvmArgs(QString args)
+{
+    return args.replace(QStringLiteral("\r\n"), QStringLiteral(" ")).replace(u'\r', u' ').replace(u'\n', u' ');
+}
+
+QPair<int, int> JavaCommon::memoryRange(int minimum, int maximum)
+{
+    if (minimum > maximum)
+        std::swap(minimum, maximum);
+    return {minimum, maximum};
+}
+
 QString JavaCommon::jvmArgsError(const QString& jvmargs)
 {
     static const QRegularExpression s_memRegex("-Xm[sx]");

@@ -105,6 +105,8 @@ class ResourceAPI {
         Version mcVersion;
         QSet<ModLoaderType> loader;
         bool includeChangelog{};
+        bool useApiHeaders = true;
+        std::function<ModPlatform::IndexedVersion(QList<ModPlatform::IndexedVersion>)> selectVersion;
     };
 
    public:
@@ -129,7 +131,8 @@ class ResourceAPI {
     // helpers to omit the netJob stuff
     std::pair<NetJob::Ptr, ModPlatform::IndexedPack*> getProjectTask(const QString& addonId,
                                                                      bool loadExtra = false,
-                                                                     bool askRetry = true) const;
+                                                                     bool askRetry = true,
+                                                                     bool useApiHeaders = true) const;
     std::pair<NetJob::Ptr, QList<ModPlatform::IndexedPack>*> searchProjectsTask(const SearchArgs& args) const;
 
    protected:

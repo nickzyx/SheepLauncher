@@ -15,10 +15,10 @@ ModDetails ReadQuiltModInfo(const QByteArray& contents);
 ModDetails ReadForgeInfo(const QByteArray& contents);
 ModDetails ReadLiteModInfo(const QByteArray& contents);
 
-bool process(Mod& mod);
+bool process(Mod& mod, int descriptor = -1);
 
-bool processZIP(Mod& mod);
-bool processLitemod(Mod& mod);
+bool processZIP(Mod& mod, int descriptor = -1);
+bool processLitemod(Mod& mod, int descriptor = -1);
 
 /** Checks whether a file is valid as a mod or not. */
 bool validate(QFileInfo file);

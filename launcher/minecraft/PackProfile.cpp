@@ -485,14 +485,20 @@ bool PackProfile::customize(int index)
     return true;
 }
 
-bool PackProfile::revertToBase(int index)
+bool PackProfile::revertToBase(int index, bool fromDisk)
 {
     auto patch = getComponent(index);
-    if (!patch->isRevertible()) {
+    if (!patch) {
+        return false;
+    }
+    const QFileInfo localPatch(patch->getFilename());
+    const bool diskOverride = fromDisk && localPatch.isFile() && !localPatch.isSymLink() &&
+                              APPLICATION->metadataIndex()->hasUid(patch->getID());
+    if (!diskOverride && !patch->isRevertible()) {
         qCDebug(instanceProfileC) << d->m_instance->name() << "|" << "Patch" << patch->getID() << "is not revertible";
         return false;
     }
-    if (!patch->revert()) {
+    if (!patch->revert(diskOverride)) {
         qCCritical(instanceProfileC) << d->m_instance->name() << "|" << "Patch" << patch->getID() << "could not be reverted";
         return false;
     }
@@ -977,34 +983,71 @@ std::shared_ptr<LaunchProfile> PackProfile::getProfile() const
     return d->m_profile;
 }
 
+bool PackProfile::applyComponentVersion(const QString& uid, const QString& version, bool important)
+{
+    if (const auto component = getComponent(uid)) {
+        if (!component->revert()) {
+            return false;
+        }
+        const auto previous = component->m_version.isEmpty() ? component->getVersion() : component->m_version;
+        component->setVersion(version);
+        component->setImportant(important);
+        if (important && !previous.isEmpty() && previous != version) {
+            component->setUpdateAction(UpdateActionImportantChanged{ previous });
+        }
+    } else {
+        auto added = makeShared<Component>(this, uid);
+        added->setVersion(version);
+        added->setImportant(important);
+        appendComponent(added);
+    }
+    invalidateLaunchProfile();
+    return true;
+}
+
 bool PackProfile::setComponentVersion(const QString& uid, const QString& version, bool important)
 {
-    auto iter = d->componentIndex.find(uid);
-    if (iter != d->componentIndex.end()) {
-        ComponentPtr component = *iter;
-        // set existing
-        if (component->revert()) {
-            // set new version
-            auto oldVersion = component->getVersion();
-            component->setVersion(version);
-            component->setImportant(important);
-
-            if (important) {
-                component->setUpdateAction(UpdateAction{ UpdateActionImportantChanged{ oldVersion } });
-                resolve(Net::Mode::Online);
-            }
-
-            return true;
-        }
+    const bool existed = getComponent(uid) != nullptr;
+    if (!applyComponentVersion(uid, version, important)) {
         return false;
-    } else {
-        // add new
-        auto component = makeShared<Component>(this, uid);
-        component->m_version = version;
-        component->m_important = important;
-        appendComponent(component);
-        return true;
     }
+    if (existed && important) {
+        resolve(Net::Mode::Online);
+    }
+    return true;
+}
+
+bool PackProfile::selectComponentVersion(const Meta::Version& selected, bool enable)
+{
+    if (d->m_updateTask || (!d->loaded && !load())) {
+        return false;
+    }
+    const auto uid = selected.uid();
+    const bool minecraft = uid == "net.minecraft";
+    const auto existing = getComponent(uid);
+    const bool important = minecraft || (existing && !existing->isRemovable());
+    if (!applyComponentVersion(uid, selected.version(), important)) {
+        return false;
+    }
+    const auto component = getComponent(uid);
+    component->cacheVersionSelection(selected);
+    if (enable) {
+        component->setEnabled(true);
+    }
+
+    if (minecraft) {
+        auto settings = d->m_instance->settings();
+        if (settings->get("UseLatestMinecraftVersion").toBool()) {
+            settings->set("UseLatestMinecraftVersion", false);
+        }
+        if (APPLICATION->settings()->get("AutomaticJavaSwitch").toBool() && settings->get("AutomaticJava").toBool() &&
+            settings->get("OverrideJavaLocation").toBool()) {
+            settings->set("OverrideJavaLocation", false);
+            settings->set("JavaPath", "");
+        }
+    }
+    resolve(Net::Mode::Online);
+    return true;
 }
 
 QString PackProfile::storedComponentVersion(const QString& uid)

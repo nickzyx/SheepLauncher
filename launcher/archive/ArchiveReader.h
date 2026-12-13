@@ -39,6 +39,8 @@ namespace MMCZip {
 class ArchiveReader {
    public:
     explicit ArchiveReader(QString fileName) : m_archivePath(std::move(fileName)) {}
+    // Read a ZIP through a caller-owned descriptor held open during parsing.
+    explicit ArchiveReader(int zipDescriptor, qsizetype readLimit = 0) : m_zipDescriptor(zipDescriptor), m_readLimit(readLimit) {}
     virtual ~ArchiveReader() = default;
 
     QStringList getFiles();
@@ -53,6 +55,9 @@ class ArchiveReader {
 
         QString filename();
         bool isFile();
+        bool isDirectory();
+        bool isLink();
+        qint64 read(char* buffer, qsizetype size);
         QDateTime dateTime();
         const char* error();
 
@@ -68,6 +73,7 @@ class ArchiveReader {
         friend ArchiveReader;
         Handle<struct archive, archive_read_free> m_archive;
         archive_entry* m_entry;
+        qsizetype m_readLimit = 0;
     };
 
     Result<std::unique_ptr<File>> goToFile(const QString& filename);
@@ -76,7 +82,11 @@ class ArchiveReader {
     Result<> parse(const std::function<Result<bool>(File*)>&);
 
    private:
+    Result<> open(File& file) const;
+
     QString m_archivePath;
+    std::optional<int> m_zipDescriptor;
+    qsizetype m_readLimit = 0;
     size_t m_blockSize = 10240;
 
     QStringList m_fileNames;

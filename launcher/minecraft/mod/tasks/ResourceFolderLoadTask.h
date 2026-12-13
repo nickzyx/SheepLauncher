@@ -69,8 +69,14 @@ class ResourceFolderLoadTask : public Task {
 
     void executeTask() override;
 
+    // Populate from inputs already validated by a headless caller. No cleanup or renaming.
+    void loadSnapshot(const QFileInfoList& files, const QList<Metadata::ModStruct>& metadata);
+
+
    private:
     void getFromMetadata();
+    void addMetadata(const Metadata::ModStruct& metadata);
+    void addResource(const QFileInfo& entry);
 
    private:
     QDir m_resource_dir, m_index_dir;

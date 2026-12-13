@@ -19,6 +19,9 @@
 
 #pragma once
 
+#include <optional>
+
+#include "net/ApiHeaderProxy.h"
 #include "net/NetJob.h"
 #include "tasks/SequentialTask.h"
 
@@ -36,6 +39,12 @@ class ResourceDownloadTask : public SequentialTask {
                                   bool isIndexed = true,
                                   QString downloadReason = "standalone",
                                   QString dependentOn = "");
+    // A staged transaction can use the same request without a live resource model.
+    static Net::Request::Ptr makeDownloadRequest(const ModPlatform::IndexedVersion& version,
+                                                 const QString& destination,
+                                                 std::optional<Net::ModrinthDownloadMeta> metadata,
+                                                 std::unique_ptr<Net::Sink> sink = {});
+
     const QString& getFilename() const { return m_pack_version.fileName; }
     const QVariant& getVersionID() const { return m_pack_version.fileId; }
     const ModPlatform::IndexedVersion& getVersion() const { return m_pack_version; }

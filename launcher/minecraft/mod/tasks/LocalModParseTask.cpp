@@ -565,24 +565,24 @@ ModDetails ReadNilModInfo(const QByteArray& contents, QString fname)
     return details;
 }
 
-bool process(Mod& mod)
+bool process(Mod& mod, int descriptor)
 {
     switch (mod.type()) {
         case ResourceType::ZIPFILE:
-            return processZIP(mod);
+            return processZIP(mod, descriptor);
         case ResourceType::LITEMOD:
-            return processLitemod(mod);
+            return processLitemod(mod, descriptor);
         default:
             qWarning() << "Invalid type" << mod.type() << "for mod parse task!";
             return false;
     }
 }
 
-bool processZIP(Mod& mod)
+bool processZIP(Mod& mod, int descriptor)
 {
     ModDetails details;
 
-    MMCZip::ArchiveReader zip(mod.fileinfo().filePath());
+    auto zip = descriptor < 0 ? MMCZip::ArchiveReader(mod.fileinfo().filePath()) : MMCZip::ArchiveReader(descriptor, 4 * 1024 * 1024);
 
     bool baseForgePopulated = false;
     bool isNilMod = false;
@@ -680,11 +680,11 @@ bool processZIP(Mod& mod)
     return false;  // no valid mod found in archive
 }
 
-bool processLitemod(Mod& mod)
+bool processLitemod(Mod& mod, int descriptor)
 {
     ModDetails details;
 
-    MMCZip::ArchiveReader zip(mod.fileinfo().filePath());
+    auto zip = descriptor < 0 ? MMCZip::ArchiveReader(mod.fileinfo().filePath()) : MMCZip::ArchiveReader(descriptor, 4 * 1024 * 1024);
 
     if (const auto dataRes = zip.readFile("litemod.json"); dataRes) {
         details = ReadLiteModInfo(dataRes.value());

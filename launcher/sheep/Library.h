@@ -16,7 +16,7 @@ class Library : public QObject {
    public:
     using Reply = RuntimeCatalog::Reply;
     RuntimeCatalog catalog;
-    bool staging() const { return creating; }
+    bool staging() const { return creating || pendingEdits > 0; }
     QJsonArray instances() const;
     QJsonArray groups() const;
     QJsonObject details(const QString& id, QString& error) const;
@@ -32,6 +32,7 @@ class Library : public QObject {
    private:
     void stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon = "default");
     bool creating = false;
+    int pendingEdits = 0;
 };
 
 }  // namespace Sheep

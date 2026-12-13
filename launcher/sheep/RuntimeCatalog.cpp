@@ -18,6 +18,7 @@
 #include "JavaCommon.h"
 #include "SysInfo.h"
 #include "java/JavaChecker.h"
+#include "java/JavaInstallList.h"
 #include "java/JavaUtils.h"
 #include "java/download/ArchiveDownloadTask.h"
 #include "java/download/ManifestDownloadTask.h"
@@ -26,7 +27,6 @@
 #endif
 #include "meta/Index.h"
 #include "settings/SettingsObject.h"
-#include "tasks/ConcurrentTask.h"
 
 namespace Sheep {
 namespace {
@@ -67,35 +67,6 @@ bool isJavaExecutable(const QFileInfo& file)
     return file.isFile() && file.isExecutable();
 }
 
-QJsonObject javaResult()
-{
-    const auto configuredPath = APPLICATION->settings()->get("JavaPath").toString();
-    const auto resolved = FS::ResolveExecutable(configuredPath);
-    const auto selected = resolved.isEmpty() ? configuredPath : resolved;
-    QSet<QString> seen;
-    QStringList paths;
-    const auto add = [&paths, &seen](const QString& path) {
-        if (path.isEmpty()) {
-            return;
-        }
-        const auto canonical = QFileInfo(path).canonicalFilePath();
-        const auto key = canonical.isEmpty() ? path : canonical;
-        if (!seen.contains(key)) {
-            seen.insert(key);
-            paths.append(path);
-        }
-    };
-
-    add(selected);
-    for (const auto& candidate : JavaUtils().FindJavaPaths()) {
-        const QFileInfo file(FS::ResolveExecutable(candidate));
-        if (isJavaExecutable(file)) {
-            add(file.absoluteFilePath());
-        }
-    }
-    return {{"paths", QJsonArray::fromStringList(paths)}, {"selected", selected}};
-}
-
 void saveJavaSelection(const QString& path, const JavaChecker::Result& details, bool preserveAutomatic)
 {
     auto* settings = APPLICATION->settings();
@@ -126,6 +97,27 @@ QString installationId(const QString& executable)
     const QFileInfo installation(root.filePath(id));
     return installation.isDir() && !installation.isSymLink() ? id : QString{};
 }
+
+// Filter unsafe executables before Prism starts any checker processes.
+class HeadlessJavaList final : public JavaInstallList {
+   public:
+    explicit HeadlessJavaList(bool managed) : JavaInstallList(nullptr, managed) {}
+
+    QStringList candidatePaths() const override
+    {
+        QSet<QString> seen;
+        QStringList paths;
+        for (const auto& path : JavaInstallList::candidatePaths()) {
+            const QFileInfo executable(FS::ResolveExecutable(path));
+            if (!isJavaExecutable(executable) || seen.contains(executable.canonicalFilePath()) ||
+                (m_only_managed_versions && installationId(executable.absoluteFilePath()).isEmpty()))
+                continue;
+            seen.insert(executable.canonicalFilePath());
+            paths.append(executable.absoluteFilePath());
+        }
+        return paths;
+    }
+};
 
 bool safeInstallationId(const QString& id)
 {
@@ -221,7 +213,15 @@ void RuntimeCatalog::versions(Reply reply, bool refresh)
 
 void RuntimeCatalog::javaList(Reply reply)
 {
-    reply(javaResult(), {});
+    const auto configured = APPLICATION->settings()->get("JavaPath").toString();
+    const auto resolved = FS::ResolveExecutable(configured);
+    const auto selected = resolved.isEmpty() ? configured : resolved;
+    auto paths = HeadlessJavaList(false).candidatePaths();
+    if (!selected.isEmpty()) {
+        paths.removeIf([&](const auto& path) { return QFileInfo(path) == QFileInfo(selected); });
+        paths.prepend(selected);
+    }
+    reply({{"paths", QJsonArray::fromStringList(paths)}, {"selected", selected}}, {});
 }
 
 void RuntimeCatalog::selectJava(const QString& path, Reply reply, bool preserveAutomatic)
@@ -308,38 +308,18 @@ void RuntimeCatalog::detectJava(bool managed, Reply reply)
     if (JavaUtils::getJavaCheckPath().isEmpty())
         return reply({}, tr("The Prism Java checker is missing from this installation."));
 
-    const auto candidates = managed ? getPrismJavaBundle() : JavaUtils().FindJavaPaths();
-    auto results = std::make_shared<QList<JavaChecker::Result>>();
-    auto task = makeShared<ConcurrentTask>(tr("Detecting Java installations"),
-                                           std::max(1, APPLICATION->settings()->get("NumberOfConcurrentTasks").toInt()));
-    QSet<QString> seen;
-    for (const auto& candidate : candidates) {
-        const QFileInfo executable(FS::ResolveExecutable(candidate));
-        if (!isJavaExecutable(executable) || seen.contains(executable.canonicalFilePath()) ||
-            (managed && installationId(executable.absoluteFilePath()).isEmpty())) {
-            continue;
-        }
-        seen.insert(executable.canonicalFilePath());
-        auto checker = makeShared<JavaChecker>(executable.absoluteFilePath(), QString{});
-        connect(checker.get(), &JavaChecker::checkFinished, task.get(), [results](const JavaChecker::Result& result) {
-            if (result.validity == JavaChecker::Result::Validity::Valid)
-                results->append(result);
-        });
-        task->addTask(checker);
-    }
-    afterLoad(task, this, [results, managed, reply = std::move(reply)](const QString& error) {
-        std::sort(results->begin(), results->end(), [](const auto& left, const auto& right) {
-            return left.javaVersion == right.javaVersion ? left.path < right.path : right.javaVersion < left.javaVersion;
-        });
+    const auto list = std::make_shared<HeadlessJavaList>(managed);
+    afterLoad(list->getLoadTask(), this, [list, managed, reply = std::move(reply)](const QString& error) {
         QJsonArray result;
-        for (const auto& runtime : *results) {
-            const auto installation = managed ? installationId(runtime.path) : QString{};
+        for (int i = 0; i < list->count(); ++i) {
+            const auto runtime = std::static_pointer_cast<JavaInstall>(list->at(i));
+            const auto installation = managed ? installationId(runtime->path) : QString{};
             if (managed && installation.isEmpty())
                 continue;
             result.append(QJsonObject{
-                {"id", installation}, {"path", runtime.path}, {"version", runtime.javaVersion.toString()},
+                {"id", installation}, {"path", runtime->path}, {"version", runtime->id.toString()},
                 {"removable", managed && removableInstallation(installation)},
-                {"major", runtime.javaVersion.major()}, {"architecture", runtime.realPlatform}, {"is64Bit", runtime.is_64bit},
+                {"major", runtime->id.major()}, {"architecture", runtime->arch}, {"is64Bit", runtime->is_64bit},
             });
         }
         reply({{"installations", result}}, error);

@@ -87,6 +87,8 @@ class V1 {
      * */
     static auto getIndexForMod(const QDir& indexDir, const QString& slug) -> Mod;
 
+    static auto parseModIndex(const QByteArray& contents, const QString& slug) -> Mod;
+
     /* Gets the metadata for a mod with a particular id.
      * If the mod doesn't have a metadata, it simply returns an empty Mod object.
      * */

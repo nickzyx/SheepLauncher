@@ -101,7 +101,7 @@ class PackProfile : public QAbstractListModel {
 
     bool customize(int index);
 
-    bool revertToBase(int index);
+    bool revertToBase(int index, bool fromDisk = false);
 
     /// reload the list, reload all components, resolve dependencies
     Result<> reload(Net::Mode netmode);
@@ -124,6 +124,8 @@ class PackProfile : public QAbstractListModel {
     QString storedComponentVersion(const QString& uid);
 
     bool setComponentVersion(const QString& uid, const QString& version, bool important = false);
+
+    bool selectComponentVersion(const Meta::Version& selected, bool enable = false);
 
     bool installEmpty(const QString& uid, const QString& name);
 
@@ -160,6 +162,7 @@ class PackProfile : public QAbstractListModel {
     bool updateLatestMinecraft(bool onlyRelease = true);
 
    private:
+    bool applyComponentVersion(const QString& uid, const QString& version, bool important);
     void scheduleSave();
     bool saveIsScheduled() const;
 

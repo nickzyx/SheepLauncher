@@ -39,6 +39,7 @@
 
 #include <QDebug>
 #include <algorithm>
+#include <utility>
 
 #include "Application.h"
 #include "java/JavaChecker.h"
@@ -66,11 +67,16 @@ Task::Ptr JavaInstallList::getCurrentTask()
     return nullptr;
 }
 
+QStringList JavaInstallList::candidatePaths() const
+{
+    return m_only_managed_versions ? getPrismJavaBundle() : JavaUtils().FindJavaPaths();
+}
+
 void JavaInstallList::load()
 {
     if (m_status != Status::InProgress) {
         m_status = Status::InProgress;
-        m_load_task.reset(new JavaListLoadTask(this, m_only_managed_versions));
+        m_load_task.reset(new JavaListLoadTask(this, candidatePaths()));
         m_load_task->start();
     }
 }
@@ -150,7 +156,7 @@ void JavaInstallList::sortVersions()
     endResetModel();
 }
 
-JavaListLoadTask::JavaListLoadTask(JavaInstallList* vlist, bool onlyManagedVersions) : Task(), m_only_managed_versions(onlyManagedVersions)
+JavaListLoadTask::JavaListLoadTask(JavaInstallList* vlist, QStringList candidates) : Task(), m_candidates(std::move(candidates))
 {
     m_list = vlist;
     m_current_recommended = NULL;
@@ -159,9 +165,6 @@ JavaListLoadTask::JavaListLoadTask(JavaInstallList* vlist, bool onlyManagedVersi
 void JavaListLoadTask::executeTask()
 {
     setStatus(tr("Detecting Java installations..."));
-
-    JavaUtils ju;
-    QList<QString> candidate_paths = m_only_managed_versions ? getPrismJavaBundle() : ju.FindJavaPaths();
 
     ConcurrentTask::Ptr job(new ConcurrentTask("Java detection", APPLICATION->settings()->get("NumberOfConcurrentTasks").toInt()));
     m_job.reset(job);
@@ -172,7 +175,7 @@ void JavaListLoadTask::executeTask()
 
     qDebug() << "Probing the following Java paths: ";
     int id = 0;
-    for (QString candidate : candidate_paths) {
+    for (const auto& candidate : std::as_const(m_candidates)) {
         auto checker = new JavaChecker(candidate, "", 0, 0, id);
         connect(checker, &JavaChecker::checkFinished, this, [this](const JavaChecker::Result& result) { m_results << result; });
         job->addTask(Task::Ptr(checker));

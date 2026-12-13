@@ -43,7 +43,7 @@
 #include "ui/themes/ThemeManager.h"
 
 #include <FileSystem.h>
-#include <GZip.h>
+#include "launch/LogFiles.h"
 #include <QDir>
 #include <QFileSystemWatcher>
 #include <QShortcut>
@@ -315,36 +315,36 @@ void OtherLogsPage::reload()
             m_model->setOverflowMessage(tr("Cannot display this log since the log length surpassed %1 lines.").arg(m_model->getMaxLines()));
         }
         m_model->clear();
-        if (file.fileName().endsWith(".gz")) {
-            QByteArray buffer;
-            auto error = GZip::readGzFileByBlocks(&file, [handleLine, &buffer](const QByteArray& d) {
-                const auto block = buffer + d;
-                auto view = QByteArrayView{ block };
-
-                qsizetype newlineIndex = -1;
-                while ((newlineIndex = view.indexOf('\n')) != -1) {
-                    if (handleLine(QString::fromUtf8(view.first(newlineIndex)))) {
-                        buffer.clear();
-                        return false;
-                    }
-                    view = view.sliced(newlineIndex + 1);
+        QByteArray buffer;
+        bool lineTooBig = false;
+        const auto error = LogFiles::readBlocks(file, file.fileName().endsWith(".gz", Qt::CaseInsensitive),
+                                               [&](const QByteArray& data) {
+            const auto block = buffer + data;
+            auto view = QByteArrayView{ block };
+            qsizetype newlineIndex;
+            while ((newlineIndex = view.indexOf('\n')) != -1) {
+                if (handleLine(QString::fromUtf8(view.first(newlineIndex)))) {
+                    buffer.clear();
+                    return false;
                 }
-
-                buffer = QByteArray{ view };
-                return true;
-            });
-
-            if (!error.isEmpty()) {
-                setPlainText(tr("The file (%1) encountered an error when reading: %2.").arg(file.fileName(), error));
-                return;
+                view = view.sliced(newlineIndex + 1);
             }
-            if (!buffer.isEmpty()) {
-                handleLine(QString::fromUtf8(buffer));
-            }
-        } else {
-            while (!file.atEnd() && !handleLine(QString::fromUtf8(file.readLine()))) {
-            }
+            lineTooBig = view.size() > 12 * 1024 * 1024;
+            if (lineTooBig)
+                return false;
+            buffer = QByteArray{ view };
+            return true;
+        });
+        if (lineTooBig) {
+            showTooBig();
+            return;
         }
+        if (!error.isEmpty()) {
+            setPlainText(tr("The file (%1) encountered an error when reading: %2.").arg(file.fileName(), error));
+            return;
+        }
+        if (!buffer.isEmpty())
+            handleLine(QString::fromUtf8(buffer));
 
         if (m_instance) {
             ui->text->setModel(m_proxy);
@@ -516,12 +516,8 @@ QStringList OtherLogsPage::getPaths()
     for (QString searchPath : m_logSearchPaths) {
         QDir searchDir(searchPath);
 
-        QStringList filters{ "*.log", "*.log.gz" };
-
-        if (searchPath != m_basePath)
-            filters.append("*.txt");
-
-        QStringList entries = searchDir.entryList(filters, QDir::Files | QDir::Readable, QDir::SortFlag::Time);
+        const auto entries = searchDir.entryList(LogFiles::nameFilters(searchPath == m_basePath),
+                                                 QDir::Files | QDir::Readable, QDir::SortFlag::Time);
 
         for (const QString& name : entries)
             result.append(baseDir.relativeFilePath(searchDir.filePath(name)));

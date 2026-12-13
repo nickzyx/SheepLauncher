@@ -272,37 +272,43 @@ void V1::deleteModIndex(const QDir& indexDir, QString& modSlug)
 
 auto V1::getIndexForMod(const QDir& indexDir, const QString& slug) -> Mod
 {
-    Mod mod;
-
     auto normalizedFname = indexFileName(slug);
     auto realFname = getRealIndexName(indexDir, normalizedFname, true);
     if (realFname.isEmpty()) {
         return {};
     }
 
+    QFile file(indexDir.absoluteFilePath(realFname));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return parseModIndex(file.readAll(), slug);
+}
+
+auto V1::parseModIndex(const QByteArray& contents, const QString& slug) -> Mod
+{
+    Mod mod;
     toml::table table;
 #if TOML_EXCEPTIONS
     // Catch std::exception instead of toml::parse_error to work around
     // the latter not being caught here when compiled with libc++.
     // See https://github.com/PrismLauncher/PrismLauncher/issues/6047.
     try {
-        table = toml::parse_file(StringUtils::toStdString(indexDir.absoluteFilePath(realFname)));
+        table = toml::parse(std::string_view(contents.constData(), contents.size()));
     } catch (const std::exception& err) {
-        qWarning() << QString("Could not open file %1!").arg(normalizedFname);
+        qWarning() << QString("Could not open file %1!").arg(slug);
         qWarning() << "Reason:" << QString(err.what());
         return {};
     }
 #else
-    toml::parse_result result = toml::parse_file(StringUtils::toStdString(indexDir.absoluteFilePath(realFname)));
+    toml::parse_result result = toml::parse(std::string_view(contents.constData(), contents.size()));
     if (!result) {
-        qWarning() << QString("Could not open file %1!").arg(normalizedFname);
+        qWarning() << QString("Could not open file %1!").arg(slug);
         qWarning() << "Reason:" << result.error().description();
         return {};
     }
     table = result.table();
 #endif
-
-    // index_file.close();
 
     mod.slug = slug;
 

@@ -331,15 +331,9 @@ void JavaSettingsWidget::saveSettings()
     }
 
     if (memory) {
-        int min = m_ui->minMemSpinBox->value();
-        int max = m_ui->maxMemSpinBox->value();
-        if (min < max) {
-            settings->set("MinMemAlloc", min);
-            settings->set("MaxMemAlloc", max);
-        } else {
-            settings->set("MinMemAlloc", max);
-            settings->set("MaxMemAlloc", min);
-        }
+        const auto [minimum, maximum] = JavaCommon::memoryRange(m_ui->minMemSpinBox->value(), m_ui->maxMemSpinBox->value());
+        settings->set("MinMemAlloc", minimum);
+        settings->set("MaxMemAlloc", maximum);
         settings->set("LowMemWarning", m_ui->lowMemWarningCheckBox->isChecked());
     } else {
         settings->reset("MinMemAlloc");
@@ -355,7 +349,7 @@ void JavaSettingsWidget::saveSettings()
     }
 
     if (javaArgs) {
-        settings->set("JvmArgs", m_ui->jvmArgsTextBox->toPlainText().replace("\n", " "));
+        settings->set("JvmArgs", JavaCommon::normalizeJvmArgs(m_ui->jvmArgsTextBox->toPlainText()));
     } else {
         settings->reset("JvmArgs");
     }

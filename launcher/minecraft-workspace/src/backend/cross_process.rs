@@ -294,10 +294,70 @@ fn rust_rpc_client_manages_a_local_library_and_shuts_down() {
     );
 
     verify_editor(&backend, &source);
+    verify_local_mod_import(&backend, &source, &root.join("Downloads"));
     backend.disconnect();
     companion.verify_stopped();
     assert!(!lock.exists());
     assert!(!data.join("accounts.json").exists());
+}
+
+fn verify_local_mod_import(backend: &Backend, instance: &Path, downloads: &Path) {
+    fs::create_dir(downloads).unwrap();
+    let selected = downloads.join("selected.jar");
+    fs::write(&selected, "selected").unwrap();
+    fs::write(downloads.join("unrelated.jar"), "unrelated").unwrap();
+    request(
+        backend,
+        "settings.update",
+        json!({"changes":{"DownloadsDir":downloads,"MoveModsFromDownloadsDir":"true",
+                          "DownloadsDirWatchRecursive":"true"}}),
+    );
+    // Even an older client asking for candidates must only see installed mods.
+    let listed = request(
+        backend,
+        "instances.content",
+        json!({"instanceId":"Seed","section":"mods","downloadCandidates":true}),
+    );
+    let mods = instance.join(".minecraft/mods");
+    assert_eq!(listed["directory"], json!(mods));
+    assert!(listed.get("move").is_none());
+
+    request(
+        backend,
+        "instances.content.update",
+        json!({"instanceId":"Seed","section":"mods","action":"add","paths":[selected]}),
+    );
+    // Prism only moves blocked downloads. Local imports always preserve the original.
+    assert_eq!(fs::read_to_string(&selected).unwrap(), "selected");
+    assert_eq!(
+        fs::read_to_string(mods.join("selected.jar")).unwrap(),
+        "selected"
+    );
+    assert!(!mods.join("unrelated.jar").exists());
+
+    for (name, depends) in [("parent", json!({"child":"*"})), ("child", json!({}))] {
+        let file = fs::File::create(mods.join(format!("{name}.jar"))).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        archive
+            .start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        serde_json::to_writer(
+            &mut archive,
+            &json!({"schemaVersion":1,"id":name,"name":name,"version":"1.0.0","depends":depends}),
+        )
+        .unwrap();
+        archive.finish().unwrap();
+    }
+    let mut change = json!({"instanceId":"Seed","section":"mods","action":"enable",
+                            "enabled":false,"ids":["child.jar"]});
+    let prompt = request(backend, "instances.content.update", change.clone());
+    assert!(prompt["confirmation"]["token"].is_string());
+    assert!(mods.join("child.jar").exists());
+    change["applyRelated"] = json!(true);
+    change["confirmationToken"] = prompt["confirmation"]["token"].clone();
+    request(backend, "instances.content.update", change);
+    assert!(mods.join("parent.jar.disabled").exists());
+    assert!(mods.join("child.jar.disabled").exists());
 }
 
 fn fixture_backend(executable: &Path, root: &Path) -> (Companion, Backend, Receiver<Event>) {
@@ -323,6 +383,47 @@ fn fixture_backend(executable: &Path, root: &Path) -> (Companion, Backend, Recei
         json!({"version": 1})
     );
     (companion, backend, events)
+}
+
+#[test]
+fn wardrobe_uses_prism_skin_directory() {
+    let Some(executable) = env::var_os("SHEEP_TEST_BACKEND") else {
+        return;
+    };
+    let fixture = tempfile::Builder::new()
+        .prefix("sheep-skins-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    for folder in ["home", "data"] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.join(folder))
+            .unwrap();
+    }
+    let (mut companion, backend, _events) = fixture_backend(Path::new(&executable), &root);
+    let wardrobe = root.join("custom-skins");
+    request(
+        &backend,
+        "settings.update",
+        json!({"changes":{"SkinsDir":wardrobe}}),
+    );
+    let source = root.join("local-slim.png");
+    let bytes = include_bytes!("../../resources/skins/textures/Alex_Slim.png");
+    fs::write(&source, bytes).unwrap();
+    let imported = request(&backend, "skins.import", json!({"path":source}));
+    assert_eq!(imported["model"], "SLIM");
+    assert!(wardrobe.join("local-slim.png").is_file());
+    let list = request(&backend, "skins.list", json!({}));
+    assert_eq!(list["items"], json!([imported]));
+    let output = root.join("export.png");
+    let export = json!({"path":output,"png":imported["png"]});
+    request(&backend, "skins.export", export.clone());
+    assert_eq!(fs::read(output).unwrap(), bytes.as_slice());
+    assert!(complete(backend.request("skins.export", export)).is_err());
+    backend.disconnect();
+    companion.verify_stopped();
 }
 
 #[test]
@@ -364,7 +465,10 @@ fn global_settings_are_validated_redacted_and_persisted() {
             "RequestTimeout":"27", "ProxyType":"None", "ProxyPass":"synthetic-password",
             "InstanceDir":"primary", "AdditionalInstanceDirs":"[\"secondary\"]",
             "CentralModsDir":"shared/mods", "SkinsDir":root.join("custom-skins"),
-            "MaxMemAlloc":"4096", "RecordGameTime":"false"
+            "MaxMemAlloc":"4096", "RecordGameTime":"false",
+            "ResourceURLOverride":"http://example.invalid:80/cache?custom=1#section",
+            "LegacyFMLLibsURLOverride":"http://[::1]:8080/cache",
+            "JvmArgs":"-Dfirst=true\n-Dsecond=true"
         }}),
     );
     let library = complete(backend.instances()).unwrap();
@@ -373,8 +477,18 @@ fn global_settings_are_validated_redacted_and_persisted() {
     assert_eq!(library.skins_directory, Some(root.join("custom-skins")));
     assert!(!updated.to_string().contains("synthetic-password"));
     assert_eq!(updated["values"]["ProxyPass"], "••••••••");
+    assert_eq!(
+        updated["values"]["ResourceURLOverride"],
+        "https://example.invalid:80/cache/?custom=1#section"
+    );
+    assert_eq!(
+        updated["values"]["LegacyFMLLibsURLOverride"],
+        "http://[::1]:8080/cache/"
+    );
+    assert_eq!(updated["values"]["JvmArgs"], "-Dfirst=true -Dsecond=true");
     for invalid in [
         json!({"RequestTimeout":"5","ProxyPort":"66000"}),
+        json!({"JvmArgs":"-Xmx4G"}),
         json!({"InstanceDir":"../home"}),
         json!({"InstanceDir":"link/games"}),
         json!({"InstanceDir":"secondary"}),

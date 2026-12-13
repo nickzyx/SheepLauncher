@@ -19,12 +19,12 @@
 #include "GetModDependenciesTask.h"
 
 #include <QDebug>
+#include <QRegularExpression>
 #include <algorithm>
 #include <memory>
 #include <utility>
-#include "Json.h"
 #include "QObjectPtr.h"
-#include "Result.h"
+#include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
 #include "minecraft/mod/MetadataHandler.h"
 #include "minecraft/mod/ModFolderModel.h"
@@ -32,7 +32,6 @@
 #include "modplatform/ModIndex.h"
 #include "modplatform/ResourceAPI.h"
 #include "tasks/SequentialTask.h"
-#include "ui/pages/modplatform/ModModel.h"
 
 namespace {
 
@@ -108,12 +107,37 @@ GetModDependenciesTask::GetModDependenciesTask(MinecraftInstance* instance,
     prepare();
 }
 
+GetModDependenciesTask::GetModDependenciesTask(Version version,
+                                               QSet<ModLoaderType> loaders,
+                                               QList<std::shared_ptr<PackDependency>> selected,
+                                               VerifyCandidates verifyCandidates)
+    : SequentialTask(tr("Get dependencies"))
+    , m_verifyCandidates(std::move(verifyCandidates))
+    , m_selected(std::move(selected))
+    , m_version(std::move(version))
+    , m_loaderType(std::move(loaders))
+{
+    for (const auto& item : m_selected) {
+        m_verifiedVersions.insert(item->pack->addonId.toString(), item->version.fileId.toString());
+    }
+    prepare();
+}
+
+void GetModDependenciesTask::executeTask()
+{
+    if (!m_verificationError.isEmpty()) {
+        emitFailed(m_verificationError);
+        return;
+    }
+    SequentialTask::executeTask();
+}
+
 void GetModDependenciesTask::prepare()
 {
     for (const auto& sel : m_selected) {
         if (checkDependencies(sel, m_version, m_loaderType)) {
             for (const auto& dep : getDependenciesForVersion(sel->version, sel->pack->provider)) {
-                addTask(prepareDependencyTask(dep, sel->pack->provider, 20));
+                queueRequirement(dep, sel->pack->provider, 20);
             }
         }
     }
@@ -138,6 +162,9 @@ ModPlatform::Dependency GetModDependenciesTask::getOverride(const ModPlatform::D
 QList<ModPlatform::Dependency> GetModDependenciesTask::getDependenciesForVersion(const ModPlatform::IndexedVersion& version,
                                                                                  const ModPlatform::ResourceProvider providerName)
 {
+    if (m_verifyCandidates) {
+        return verifiedRequirements(version, providerName);
+    }
     QList<ModPlatform::Dependency> cDependencies;
     for (auto verDep : version.dependencies) {
         if (verDep.type != ModPlatform::DependencyType::REQUIRED) {
@@ -176,10 +203,107 @@ QList<ModPlatform::Dependency> GetModDependenciesTask::getDependenciesForVersion
     return cDependencies;
 }
 
+QList<ModPlatform::Dependency> GetModDependenciesTask::verifiedRequirements(const ModPlatform::IndexedVersion& version,
+                                                                               ModPlatform::ResourceProvider provider)
+{
+    static const QRegularExpression idPattern(QStringLiteral("\\A[A-Za-z0-9_-]{1,64}\\z"));
+    QList<ModPlatform::Dependency> requirements;
+    for (const auto& dependency : version.dependencies) {
+        if (dependency.type != ModPlatform::DependencyType::REQUIRED) {
+            continue;
+        }
+        const auto project = dependency.addonId.toString();
+        const auto& pin = dependency.version;
+        if ((project.isEmpty() && pin.isEmpty()) || (!project.isEmpty() && !idPattern.match(project).hasMatch()) ||
+            (!pin.isEmpty() && !idPattern.match(pin).hasMatch())) {
+            m_verificationError = tr("A required dependency has no valid project or version reference.");
+            break;
+        }
+        if (++m_requiredEdges > 256) {
+            m_verificationError = tr("This version has too many required dependencies to install together.");
+            break;
+        }
+
+        auto resolved = getOverride(dependency, provider);
+        const auto key = resolved.addonId.toString() + '/' + resolved.version;
+        if (!m_queuedRequirements.contains(key)) {
+            m_queuedRequirements.insert(key);
+            requirements.append(std::move(resolved));
+        }
+    }
+
+    return requirements;
+}
+
+void GetModDependenciesTask::queueRequirement(const ModPlatform::Dependency& requirement,
+                                              ModPlatform::ResourceProvider provider,
+                                              int level)
+{
+    auto task = prepareDependencyTask(requirement, provider, level);
+    if (m_verifyCandidates && !requirement.version.isEmpty()) {
+        // Resolve pins before making a channel choice for a project-only requirement.
+        m_queue.prepend(std::move(task));
+    } else {
+        addTask(std::move(task));
+    }
+}
+
+void GetModDependenciesTask::acceptVerifiedVersion(const std::shared_ptr<PackDependency>& dep, int level)
+{
+    const auto provider = dep->pack->provider;
+    const auto project = dep->version.addonId.toString();
+    const auto file = dep->version.fileId.toString();
+    if (dep->dependency.addonId.toString().isEmpty()) {
+        // Resolve a version-only reference to its project before checking its
+        // other releases against the local files, just like a direct pin.
+        const auto requirement = getOverride({ .addonId = dep->version.addonId, .type = dep->dependency.type, .version = file }, provider);
+        const auto key = requirement.addonId.toString() + '/' + requirement.version;
+        m_packDependencies.removeOne(dep);
+        if (!m_queuedRequirements.contains(key)) {
+            m_queuedRequirements.insert(key);
+            queueRequirement(requirement, provider, level);
+        }
+        return;
+    }
+
+    if (auto existing = m_verifiedVersions.constFind(project); existing != m_verifiedVersions.cend()) {
+        m_packDependencies.removeOne(dep);
+        if (!dep->dependency.version.isEmpty() && *existing != dep->dependency.version) {
+            emitFailed(tr("Required dependencies specify conflicting versions of project %1.").arg(project));
+        }
+        return;
+    }
+    if (level == 0 || m_verifiedVersions.size() >= 32) {
+        emitFailed(tr("This version has too many required dependencies to install together."));
+        return;
+    }
+
+    m_verifiedVersions.insert(project, file);
+    const auto requirements = getDependenciesForVersion(dep->version, provider);
+    if (!m_verificationError.isEmpty()) {
+        emitFailed(m_verificationError);
+        return;
+    }
+    for (const auto& requirement : requirements) {
+        queueRequirement(requirement, provider, level - 1);
+    }
+}
+
 Task::Ptr GetModDependenciesTask::getProjectInfoTask(const std::shared_ptr<PackDependency>& pDep)
 {
     auto provider = pDep->pack->provider;
-    auto [info, responseInfo] = getAPI(provider)->getProjectTask(pDep->pack->addonId.toString(), false, false);
+    auto [info, responseInfo] = getAPI(provider)->getProjectTask(pDep->pack->addonId.toString(), false, false, !m_verifyCandidates);
+    if (m_verifyCandidates) {
+        connect(info.get(), &NetJob::succeeded, this, [this, responseInfo, pDep] {
+            if (responseInfo->addonId != pDep->dependency.addonId || responseInfo->provider != pDep->pack->provider ||
+                responseInfo->resourceType != ModPlatform::ResourceType::Mod) {
+                emitFailed(tr("A required dependency does not match its Modrinth project."));
+                return;
+            }
+            *pDep->pack = *responseInfo;
+        });
+        return info;
+    }
     connect(info.get(), &NetJob::succeeded, this, [responseInfo, pDep] { *pDep->pack = *responseInfo; });
     QObject::connect(info.get(), &NetJob::failed, this, [this, info, pDep] {
         logWarning(tr("Failed to fetch information for dependency %1, it will not be installed.").arg(pDep->pack->addonId.toString()));
@@ -191,6 +315,10 @@ Task::Ptr GetModDependenciesTask::getProjectInfoTask(const std::shared_ptr<PackD
 
 void GetModDependenciesTask::subTaskFailed(Task::Ptr task, const QString& msg)
 {
+    if (m_verifyCandidates) {
+        SequentialTask::subTaskFailed(task, msg);
+        return;
+    }
     ConcurrentTask::subTaskFailed(task, msg);
     m_failed.remove(task.get());
 }
@@ -220,6 +348,53 @@ Task::Ptr GetModDependenciesTask::prepareDependencyTask(const ModPlatform::Depen
         .dependency = dep, .mcVersion = m_version, .loader = m_loaderType, .includeChangelog = true
     };
     ResourceAPI::Callback<ModPlatform::IndexedVersion> callbacks;
+    if (m_verifyCandidates) {
+        // The project catalog lets the caller detect differing installed
+        // versions even when a required edge pins a specific file.
+        if (!dep.addonId.toString().isEmpty()) {
+            args.dependency.version.clear();
+        }
+        args.includeChangelog = false;
+        args.useApiHeaders = false;
+        args.selectVersion = [this, pDep](const auto& candidates) {
+            if (!isRunning()) {
+                return ModPlatform::IndexedVersion{};
+            }
+            const auto project = pDep->dependency.addonId.toString();
+            if (auto existing = m_verifiedVersions.constFind(project); existing != m_verifiedVersions.cend()) {
+                return ModPlatform::IndexedVersion{ .addonId = project, .fileId = *existing };
+            }
+            auto choice = m_verifyCandidates(pDep->dependency, candidates);
+            if (!choice) {
+                m_verificationError = choice.error();
+                return ModPlatform::IndexedVersion{};
+            }
+            pDep->installed = choice->installed;
+            return std::move(choice->version);
+        };
+        callbacks.onSucceed = [this, pDep, level](const auto& version) {
+            if (!isRunning()) {
+                return;
+            }
+            if (!version.fileId.isValid()) {
+                emitFailed(m_verificationError.isEmpty() ? tr("Could not resolve a required dependency.") : m_verificationError);
+                return;
+            }
+            pDep->version = version;
+            acceptVerifiedVersion(pDep, level);
+        };
+        callbacks.onFail = [this](const QString& reason, int) {
+            if (isRunning()) {
+                emitFailed(reason.isEmpty() ? tr("Could not resolve a required dependency.") : reason);
+            }
+        };
+        auto version = getAPI(provider)->getDependencyVersion(args, callbacks);
+        if (auto* netJob = dynamic_cast<NetJob*>(version.get())) {
+            netJob->setAskRetry(false);
+        }
+        tasks->addTask(version);
+        return tasks;
+    }
     callbacks.onFail = [](const QString& reason, int) {
         qCritical() << tr("A network error occurred. Could not load project dependencies:%1").arg(reason);
     };

@@ -120,6 +120,7 @@ class MinecraftInstance : public BaseInstance {
     ShaderPackFolderModel* shaderPackList();
     DataPackFolderModel* dataPackList();
     QList<ResourceFolderModel*> resourceLists();
+    std::unique_ptr<ResourceFolderModel> createResourceModel(const QString& id, const QDir& directory, bool createDirectory);
     WorldList* worldList();
 
     //////  Launch stuff //////

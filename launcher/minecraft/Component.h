@@ -73,6 +73,9 @@ class Component : public QObject, public ProblemProvider {
     QString getID();
     QString getName();
     QString getVersion();
+    const QString& requestedVersion() const { return m_version; }
+    const Meta::RequireSet& cachedRequirements() const { return m_cachedRequires; }
+    const Meta::RequireSet& cachedConflicts() const { return m_cachedConflicts; }
     std::shared_ptr<Meta::Version> getMeta();
     QDateTime getReleaseDateTime();
 
@@ -89,8 +92,10 @@ class Component : public QObject, public ProblemProvider {
     void resetComponentProblems();
 
     void setVersion(const QString& version);
+    void cacheVersionSelection(const Meta::Version& version);
     bool customize();
-    bool revert();
+    bool revert(bool fromDisk = false);
+    bool loadLocalVersionData(const QJsonObject& document);
 
     void updateCachedData();
 

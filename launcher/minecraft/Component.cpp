@@ -330,9 +330,9 @@ bool Component::customize()
     return true;
 }
 
-bool Component::revert()
+bool Component::revert(bool fromDisk)
 {
-    if (!isCustom()) {
+    if (!isCustom() && !fromDisk) {
         // already not custom
         return true;
     }
@@ -359,6 +359,17 @@ bool Component::revert()
     return result;
 }
 
+bool Component::loadLocalVersionData(const QJsonObject& document)
+{
+    auto metadata = std::make_shared<Meta::Version>(m_uid, m_version);
+    if (!metadata->parse(document) || !metadata->data()) {
+        return false;
+    }
+    m_metaVersion = std::move(metadata);
+    m_loaded = true;
+    return true;
+}
+
 /**
  * deep inspecting compare for requirement sets
  * By default, only uids are compared for set operations.
@@ -381,6 +392,17 @@ static bool deepCompare(const std::set<Meta::Require>& a, const std::set<Meta::R
         }
     }
     return true;
+}
+
+void Component::cacheVersionSelection(const Meta::Version& version)
+{
+    if (m_cachedVersion != version.version() || !deepCompare(m_cachedRequires, version.requiredSet()) ||
+        !deepCompare(m_cachedConflicts, version.conflictsSet())) {
+        m_cachedVersion = version.version();
+        m_cachedRequires = version.requiredSet();
+        m_cachedConflicts = version.conflictsSet();
+        emit dataChanged();
+    }
 }
 
 void Component::updateCachedData()

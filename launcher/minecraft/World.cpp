@@ -121,40 +121,16 @@ QString GameType::toLogString() const
     return "Undefined";
 }
 
-std::unique_ptr<nbt::tag_compound> parseLevelDat(QByteArray data)
+static std::unique_ptr<nbt::tag_compound> parseLevelDat(const QByteArray& data)
 {
-    QByteArray output;
-    if (!GZip::unzip(data, output)) {
-        return nullptr;
-    }
-    std::istringstream foo(std::string(output.constData(), output.size()));
     try {
-        auto pair = nbt::io::read_compound(foo);
-
-        if (pair.first != "")
-            return nullptr;
-
-        if (pair.second == nullptr)
-            return nullptr;
-
-        return std::move(pair.second);
-    } catch (const nbt::io::input_error& e) {
+        std::istringstream stream(data.toStdString());
+        auto [name, root] = nbt::io::read_compound(stream);
+        return name.empty() ? std::move(root) : nullptr;
+    } catch (const std::exception& e) {
         qWarning() << "Unable to parse level.dat:" << e.what();
         return nullptr;
     }
-}
-
-QByteArray serializeLevelDat(nbt::tag_compound* levelInfo)
-{
-    std::ostringstream s;
-    try {
-        nbt::io::write_tag("", *levelInfo, s);
-    } catch (const std::exception& e) {
-        qWarning() << "Unable to serialize level.dat:" << e.what();
-        return QByteArray();
-    }
-    QByteArray val(s.str().data(), (int)s.str().size());
-    return val;
 }
 
 QString getDatFromFS(const QFileInfo& root, QString file)
@@ -194,7 +170,7 @@ QByteArray getWorldGenDataFromFS(const QFileInfo& file)
     return getDatDataFromFS(file, "data/minecraft/world_gen_settings.dat");
 }
 
-bool putLevelDatDataToFS(const QFileInfo& file, QByteArray& data)
+static bool putLevelDatDataToFS(const QFileInfo& file, const QByteArray& data)
 {
     auto fullFilePath = getLevelDatFromFS(file);
     if (fullFilePath.isNull()) {
@@ -204,11 +180,7 @@ bool putLevelDatDataToFS(const QFileInfo& file, QByteArray& data)
     if (!f.open(QIODevice::WriteOnly)) {
         return false;
     }
-    QByteArray compressed;
-    if (!GZip::zip(data, compressed)) {
-        return false;
-    }
-    if (f.write(compressed) != compressed.size()) {
+    if (f.write(data) != data.size()) {
         f.cancelWriting();
         return false;
     }
@@ -252,19 +224,17 @@ void World::loadMetadata()
     m_metadataLoaded = true;
 }
 
-bool World::resetIcon()
+bool World::resetIcon(IconRemoval removal)
 {
     if (m_iconFile.isNull()) {
         return false;
     }
-    if (QFile(m_iconFile).remove()) {
+    if (removal == IconRemoval::Trash ? FS::trash(m_iconFile) : QFile::remove(m_iconFile)) {
         m_iconFile = QString();
         return true;
     }
     return false;
 }
-
-int64_t loadSeed(QByteArray data);
 
 void World::readFromFS(const QFileInfo& file)
 {
@@ -273,12 +243,13 @@ void World::readFromFS(const QFileInfo& file)
         m_isValid = false;
         return;
     }
-    loadFromLevelDat(bytes);
     m_levelDatTime = file.lastModified();
-    if (m_randomSeed == 0) {
+    loadFromLevelDat(bytes);
+    if (m_isValid && !m_randomSeed) {
         bytes = getWorldGenDataFromFS(file);
-        if (!bytes.isEmpty()) {
-            m_randomSeed = loadSeed(bytes);
+        QByteArray uncompressed;
+        if (!bytes.isEmpty() && GZip::unzip(bytes, uncompressed)) {
+            m_randomSeed = readWorldGenSeed(uncompressed);
         }
     }
 }
@@ -297,8 +268,7 @@ void World::readFromZip(const QFileInfo& file)
                 m_levelDatTime = file->dateTime();
                 TRY_INTO(const auto& data, file->readAll())
                 loadFromLevelDat(data);
-                m_isValid = true;
-                return true;
+                return m_isValid;
             }
             return false;
         });
@@ -332,39 +302,40 @@ bool World::install(const QString& to, const QString& name)
     return ok;
 }
 
+QByteArray World::renamedLevelDat(const QByteArray& data, const QString& name)
+{
+    auto root = parseLevelDat(data);
+    if (!root || !root->has_key("Data", nbt::tag_type::Compound)) {
+        return {};
+    }
+    try {
+        root->at("Data").as<nbt::tag_compound>().put("LevelName", name.toUtf8().toStdString());
+        std::ostringstream stream;
+        nbt::io::write_tag("", *root, stream);
+        QByteArray compressed;
+        if (GZip::zip(QByteArray::fromStdString(stream.str()), compressed)) {
+            return compressed;
+        }
+    } catch (const std::exception& e) {
+        qWarning() << "Unable to serialize level.dat:" << e.what();
+    }
+    return {};
+}
+
 bool World::rename(const QString& newName)
 {
     if (m_containerFile.isFile()) {
         return false;
     }
 
-    auto data = getLevelDatDataFromFS(m_containerFile);
-    if (data.isEmpty()) {
+    QByteArray uncompressed;
+    if (!GZip::unzip(getLevelDatDataFromFS(m_containerFile), uncompressed)) {
         return false;
     }
-
-    auto worldData = parseLevelDat(data);
-    if (!worldData) {
+    const auto data = renamedLevelDat(uncompressed, newName);
+    if (data.isEmpty() || !putLevelDatDataToFS(m_containerFile, data)) {
         return false;
     }
-    nbt::value* valPtr = nullptr;
-    try {
-        valPtr = &worldData->at("Data");
-    } catch (const std::out_of_range&) {
-        return false;
-    }
-    auto& val = *valPtr;
-    if (val.get_type() != nbt::tag_type::Compound) {
-        return false;
-    }
-    auto& dataCompound = val.as<nbt::tag_compound>();
-    dataCompound.put("LevelName", nbt::value_initializer(newName.toUtf8().data()));
-    data = serializeLevelDat(worldData.get());
-    if (data.isEmpty()) {
-        return false;
-    }
-
-    putLevelDatDataToFS(m_containerFile, data);
 
     m_actualName = newName;
 
@@ -439,80 +410,61 @@ optional<int> read_int(nbt::value& parent, const char* name)
     }
 }
 
-GameType read_gametype(nbt::value& parent, const char* name)
-{
-    return GameType(read_int(parent, name));
-}
-
 }  // namespace
 
-int64_t loadSeed(QByteArray data)
+optional<int64_t> World::readWorldGenSeed(const QByteArray& data)
 {
-    auto levelData = parseLevelDat(data);
-    if (!levelData) {
-        return 0;
+    auto root = parseLevelDat(data);
+    if (!root || !root->has_key("data", nbt::tag_type::Compound)) {
+        return nullopt;
     }
+    return read_long(root->at("data"), "seed");
+}
 
-    nbt::value* valPtr = nullptr;
-    try {
-        valPtr = &levelData->at("data");
-    } catch (const std::out_of_range&) {
-        return 0;
+optional<World::LevelMetadata> World::readLevelMetadata(const QByteArray& data)
+{
+    auto root = parseLevelDat(data);
+    if (!root || !root->has_key("Data", nbt::tag_type::Compound)) {
+        return nullopt;
     }
-    nbt::value& val = *valPtr;
-
-    try {
-        return read_long(val, "seed").value_or(0);
-    } catch (const std::out_of_range&) {
+    auto& level = root->at("Data");
+    optional<int64_t> seed;
+    if (level.as<nbt::tag_compound>().has_key("WorldGenSettings", nbt::tag_type::Compound)) {
+        seed = read_long(level.at("WorldGenSettings"), "seed");
     }
-    return 0;
+    if (!seed) {
+        seed = read_long(level, "RandomSeed");
+    }
+    return LevelMetadata{
+        read_string(level, "LevelName").value_or(QString()),
+        read_long(level, "LastPlayed"),
+        GameType(read_int(level, "GameType")),
+        seed,
+    };
 }
 
 void World::loadFromLevelDat(QByteArray data)
 {
-    auto levelData = parseLevelDat(data);
-    if (!levelData) {
+    QByteArray uncompressed;
+    if (!GZip::unzip(data, uncompressed)) {
         m_isValid = false;
         return;
     }
-
-    nbt::value* valPtr = nullptr;
-    try {
-        valPtr = &levelData->at("Data");
-    } catch (const std::out_of_range& e) {
-        qWarning().nospace() << "Unable to read NBT tags from " << m_folderName << ": " << e.what();
-        m_isValid = false;
+    const auto level = readLevelMetadata(uncompressed);
+    m_isValid = level.has_value();
+    if (!m_isValid) {
         return;
     }
-    nbt::value& val = *valPtr;
 
-    m_isValid = val.get_type() == nbt::tag_type::Compound;
-    if (!m_isValid)
-        return;
-
-    auto name = read_string(val, "LevelName");
-    m_actualName = name ? *name : m_folderName;
-
-    auto timestamp = read_long(val, "LastPlayed");
-    m_lastPlayed = timestamp ? QDateTime::fromMSecsSinceEpoch(*timestamp) : m_levelDatTime;
-
-    m_gameType = read_gametype(val, "GameType");
-
-    optional<int64_t> randomSeed;
-    try {
-        auto& WorldGen_val = val.at("WorldGenSettings");
-        randomSeed = read_long(WorldGen_val, "seed");
-    } catch (const std::out_of_range&) {
-    }
-    if (!randomSeed) {
-        randomSeed = read_long(val, "RandomSeed");
-    }
-    m_randomSeed = randomSeed ? *randomSeed : 0;
+    m_actualName = level->name.isNull() ? m_folderName : level->name;
+    m_lastPlayed = level->lastPlayed ? QDateTime::fromMSecsSinceEpoch(*level->lastPlayed) : m_levelDatTime;
+    m_gameType = level->gameType;
+    m_randomSeed = level->seed;
 
     qDebug() << "World Name:" << m_actualName;
     qDebug() << "Last Played:" << m_lastPlayed.toString();
-    if (randomSeed) {
-        qDebug() << "Seed:" << *randomSeed;
+    if (m_randomSeed) {
+        qDebug() << "Seed:" << *m_randomSeed;
     }
     qDebug() << "Size:" << m_size;
     qDebug() << "GameType:" << m_gameType.toLogString();

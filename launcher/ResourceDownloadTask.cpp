@@ -69,30 +69,9 @@ ResourceDownloadTask::ResourceDownloadTask(ModPlatform::IndexedPack::Ptr pack,
     m_filesNetJob.reset(new NetJob(tr("Resource download"), APPLICATION->network()));
     m_filesNetJob->setStatus(tr("Downloading resource:\n%1").arg(m_pack_version.downloadUrl));
 
-    auto action = Net::ApiRequest::makeFile(
-        m_pack_version.downloadUrl, m_pack_model->dir().absoluteFilePath(getFilename()), Net::Request::Option::NoOptions,
+    auto action = makeDownloadRequest(
+        m_pack_version, m_pack_model->dir().absoluteFilePath(getFilename()),
         createModrinthMeta(m_pack_model->instance(), std::move(downloadReason), std::move(dependentOn)));
-    if (!m_pack_version.hashType.isEmpty() && !m_pack_version.hash.isEmpty()) {
-        switch (Hashing::algorithmFromString(m_pack_version.hashType)) {
-            case Hashing::Algorithm::Md4:
-                action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Md4, m_pack_version.hash));
-                break;
-            case Hashing::Algorithm::Md5:
-                action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Md5, m_pack_version.hash));
-                break;
-            case Hashing::Algorithm::Sha1:
-                action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Sha1, m_pack_version.hash));
-                break;
-            case Hashing::Algorithm::Sha256:
-                action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Sha256, m_pack_version.hash));
-                break;
-            case Hashing::Algorithm::Sha512:
-                action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Sha512, m_pack_version.hash));
-                break;
-            default:
-                break;
-        }
-    }
     m_filesNetJob->addNetAction(action);
     connect(m_filesNetJob.get(), &NetJob::succeeded, this, &ResourceDownloadTask::downloadSucceeded);
     connect(m_filesNetJob.get(), &NetJob::progress, this, &ResourceDownloadTask::downloadProgressChanged);
@@ -100,6 +79,41 @@ ResourceDownloadTask::ResourceDownloadTask(ModPlatform::IndexedPack::Ptr pack,
     connect(m_filesNetJob.get(), &NetJob::failed, this, &ResourceDownloadTask::downloadFailed);
 
     addTask(m_filesNetJob);
+}
+
+Net::Request::Ptr ResourceDownloadTask::makeDownloadRequest(const ModPlatform::IndexedVersion& version,
+                                                            const QString& destination,
+                                                            std::optional<Net::ModrinthDownloadMeta> metadata,
+                                                            std::unique_ptr<Net::Sink> sink)
+{
+    auto action = metadata ? Net::ApiRequest::makeFile(version.downloadUrl, destination, Net::Request::Option::NoOptions,
+                                                       std::move(*metadata))
+                           : Net::Request::makeFile(version.downloadUrl, destination);
+    if (sink) {
+        action->setSink(std::move(sink));
+    }
+    if (!version.hashType.isEmpty() && !version.hash.isEmpty()) {
+        switch (Hashing::algorithmFromString(version.hashType)) {
+            case Hashing::Algorithm::Md4:
+                action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Md4, version.hash));
+                break;
+            case Hashing::Algorithm::Md5:
+                action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Md5, version.hash));
+                break;
+            case Hashing::Algorithm::Sha1:
+                action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Sha1, version.hash));
+                break;
+            case Hashing::Algorithm::Sha256:
+                action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Sha256, version.hash));
+                break;
+            case Hashing::Algorithm::Sha512:
+                action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Sha512, version.hash));
+                break;
+            default:
+                break;
+        }
+    }
+    return action;
 }
 
 void ResourceDownloadTask::downloadSucceeded()

@@ -161,10 +161,13 @@ void Resource::updateIssues(const MinecraftInstance* inst)
         return;
     }
 
-    auto* profile = inst->getPackProfile();
-    QString mcVersion = profile->getComponentVersion("net.minecraft");
+    updateIssues(inst->getPackProfile()->getComponentVersion("net.minecraft"));
+}
 
-    if (!m_metadata->mcVersions.empty() && !m_metadata->mcVersions.contains(mcVersion)) {
+void Resource::updateIssues(const QString& minecraftVersion)
+{
+    m_issues.clear();
+    if (m_metadata && !m_metadata->mcVersions.empty() && !m_metadata->mcVersions.contains(minecraftVersion)) {
         // delay translation until issues() is called
         m_issues.append(QT_TRANSLATE_NOOP("Resource", "Not marked as compatible with the instance's game version."));
     }
@@ -257,52 +260,39 @@ bool Resource::applyFilter(const QRegularExpression& filter) const
     return false;
 }
 
-bool Resource::enable(EnableAction action)
+QString Resource::enabledPath(EnableAction action) const
 {
-    if (m_type == ResourceType::UNKNOWN || m_type == ResourceType::FOLDER) {
+    if (m_type == ResourceType::UNKNOWN || m_type == ResourceType::FOLDER)
+        return {};
+
+    const bool enable = action == EnableAction::TOGGLE ? !enabled() : action == EnableAction::ENABLE;
+    if (enabled() == enable)
+        return {};
+
+    auto path = m_fileInfo.absoluteFilePath();
+    if (!enable)
+        return path + ".disabled";
+    return path.endsWith(".disabled") ? path.chopped(9) : QString{};
+}
+
+bool Resource::enable(EnableAction action, const Rename& rename)
+{
+    auto path = enabledPath(action);
+    if (path.isEmpty())
         return false;
-    }
 
-    QString path = m_fileInfo.absoluteFilePath();
-    QFile file(path);
-
-    bool enable = true;
-    switch (action) {
-        case EnableAction::ENABLE:
-            enable = true;
-            break;
-        case EnableAction::DISABLE:
-            enable = false;
-            break;
-        case EnableAction::TOGGLE:
-        default:
-            enable = !enabled();
-            break;
-    }
-
-    if (m_enabled == enable) {
-        return false;
-    }
-
-    if (enable) {
-        // m_enabled is false, but there's no '.disabled' suffix.
-        // TODO: Report error?
-        if (!path.endsWith(".disabled")) {
+    if (rename) {
+        if (!rename(m_fileInfo.absoluteFilePath(), path))
             return false;
-        }
-        path.chop(9);
     } else {
-        path += ".disabled";
-        if (QFile::exists(path)) {
+        if (enabled() && QFile::exists(path))
             path = FS::getUniqueResourceName(path);
-        }
-    }
-    if (!file.rename(path)) {
-        return false;
+        if (!QFile::rename(m_fileInfo.absoluteFilePath(), path))
+            return false;
     }
 
+    const bool enable = !enabled();
     setFile(QFileInfo(path));
-
     m_enabled = enable;
     return true;
 }

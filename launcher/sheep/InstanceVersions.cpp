@@ -23,7 +23,6 @@
 #include "minecraft/ModLoaderType.h"
 #include "minecraft/OneSixVersionFormat.h"
 #include "minecraft/PackProfile.h"
-#include "minecraft/ProfileUtils.h"
 
 namespace Sheep {
 namespace {
@@ -56,11 +55,8 @@ bool hasCatalog(PackProfile* profile, const QString& uid)
 
 bool supportsMinecraft(const Meta::Version::Ptr& version, const QString& baseVersion)
 {
-    for (const auto& requirement : version->requiredSet()) {
-        if (requirement.uid == minecraft && !requirement.equalsVersion.isEmpty())
-            return requirement.equalsVersion == baseVersion;
-    }
-    return true;
+    const auto required = version->requiredVersion(minecraft);
+    return required.isEmpty() || required == baseVersion;
 }
 
 bool loaderSupported(const QString& uid, const QString& version)
@@ -294,13 +290,13 @@ QFileInfo overrideFile(MinecraftInstance* instance, const ComponentPtr& componen
 
 QFileInfo cachedVersionFile(const ComponentPtr& component)
 {
-    if (component->m_version.isEmpty() || component->m_version.contains('/') || component->m_version.contains('\\'))
+    if (component->requestedVersion().isEmpty() || component->requestedVersion().contains('/') || component->requestedVersion().contains('\\'))
         return {};
     const QDir cache(QDir::current().filePath("meta"));
     const QFileInfo package(cache.filePath(component->getID()));
     if (QFileInfo(cache.absolutePath()).isSymLink() || package.isSymLink())
         return {};
-    const QFileInfo file(QDir(package.absoluteFilePath()).filePath(component->m_version + ".json"));
+    const QFileInfo file(QDir(package.absoluteFilePath()).filePath(component->requestedVersion() + ".json"));
     if (!file.isFile() || file.isSymLink() || file.size() > maxPatchBytes)
         return {};
     return file;
@@ -314,13 +310,9 @@ bool loadCachedComponent(const ComponentPtr& component)
     QFile file(cached.absoluteFilePath());
     if (!cached.isFile() || !file.open(QIODevice::ReadOnly))
         return false;
-    const auto document = QJsonDocument::fromJson(file.read(maxPatchBytes + 1));
-    auto metadata = std::make_shared<Meta::Version>(component->getID(), component->m_version);
-    if (!document.isObject() || !metadata->parse(document.object()) || !metadata->data())
-        return false;
-    component->m_metaVersion = metadata;
-    component->m_loaded = true;
-    return true;
+    const auto bytes = file.read(maxPatchBytes + 1);
+    const auto document = QJsonDocument::fromJson(bytes);
+    return bytes.size() <= maxPatchBytes && document.isObject() && component->loadLocalVersionData(document.object());
 }
 
 QJsonObject snapshot(MinecraftInstance* instance, PackProfile* profile)
@@ -431,7 +423,7 @@ bool setVersion(MinecraftInstance* instance, PackProfile* profile, const QString
             const auto installed = profile->getComponent(row);
             if (!loaderFor(installed->getID()) || !installed->isEnabled())
                 continue;
-            const auto requirements = installed->m_cachedRequires;
+            const auto& requirements = installed->cachedRequirements();
             const bool incompatible = std::any_of(requirements.begin(), requirements.end(), [&version](const auto& requirement) {
                 return requirement.uid == minecraft && !requirement.equalsVersion.isEmpty() && requirement.equalsVersion != version;
             });
@@ -448,32 +440,9 @@ bool setVersion(MinecraftInstance* instance, PackProfile* profile, const QString
             return false;
         }
     }
-    if (component && component->m_important) {
-        const auto previous = component->m_version;
-        component->setVersion(version);
-        if (!previous.isEmpty() && previous != version)
-            component->setUpdateAction(UpdateActionImportantChanged{previous});
-        // Prism's launch task resolves dependency changes after this staged edit is saved.
-        if (uid == minecraft && previous != version) {
-            auto settings = instance->settings();
-            if (settings->get("UseLatestMinecraftVersion").toBool())
-                settings->set("UseLatestMinecraftVersion", false);
-            if (APPLICATION->settings()->get("AutomaticJavaSwitch").toBool() &&
-                settings->get("AutomaticJava").toBool() && settings->get("OverrideJavaLocation").toBool()) {
-                settings->set("OverrideJavaLocation", false);
-                settings->set("JavaPath", "");
-            }
-        }
-    } else if (!profile->setComponentVersion(uid, version, uid == minecraft)) {
+    if (!profile->selectComponentVersion(*selected, loaderFor(uid).has_value())) {
         error = QObject::tr("Prism could not set the component version.");
         return false;
-    }
-    if (const auto installed = profile->getComponent(uid)) {
-        installed->m_cachedVersion = version;
-        installed->m_cachedRequires = selected->requiredSet();
-        installed->m_cachedConflicts = selected->conflictsSet();
-        if (loaderFor(uid))
-            installed->setEnabled(true);
     }
     return true;
 }
@@ -486,6 +455,10 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
     const auto action = params.value("action").toString();
     if (action.isEmpty())
         return snapshot(instance, profile);
+    if (profile->getCurrentTask()) {
+        error = QObject::tr("Wait for Prism to finish resolving the instance components before editing them.");
+        return {};
+    }
     const auto uid = params.value("uid").toString();
     if (action == "add-empty") {
         const auto name = params.value("name").toString().trimmed();
@@ -526,22 +499,24 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
             error = QObject::tr("The component's override path is unavailable.");
             return {};
         }
+        if (action == "open-override") {
+            if (!override.isFile() || !APPLICATION->openJsonEditor(override.absoluteFilePath())) {
+                error = QObject::tr("Could not open the component override in the JSON editor.");
+                return {};
+            }
+            return snapshot(instance, profile);
+        }
         bool success = false;
         if (action == "remove" && component->isRemovable()) {
             success = profile->remove(row);
         } else if (action == "customize" && !override.exists() && loadCachedComponent(component)) {
             success = profile->customize(row);
-        } else if (action == "revert" && hasCatalog(profile, uid)) {
+        } else if (action == "revert" && hasCatalog(profile, uid) && override.size() <= maxPatchBytes) {
             APPLICATION->metadataIndex()->get(uid);
-            if (!component->isCustom() && override.isFile() && override.size() <= maxPatchBytes) {
-                component->m_file = ProfileUtils::parseJsonFile(override, false);
-                component->m_metaVersion.reset();
-            }
-            if (component->isRevertible())
-                success = profile->revertToBase(row);
+            success = profile->revertToBase(row, true);
         } else if ((action == "enable" || action == "disable") && component->canBeDisabled()) {
             if (action == "enable") {
-                for (const auto& conflict : component->m_cachedConflicts) {
+                for (const auto& conflict : component->cachedConflicts()) {
                     if (auto installed = profile->getComponent(conflict.uid); installed && installed->isEnabled()) {
                         error = QObject::tr("Disable or remove %1 before enabling this component.").arg(installed->getName());
                         return {};

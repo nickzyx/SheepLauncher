@@ -43,6 +43,7 @@
 #include <QSet>
 #include <QSharedPointer>
 #include <QVariant>
+#include <functional>
 
 /*!
  * List of available Mojang accounts.
@@ -96,7 +97,7 @@ class AccountList : public QAbstractListModel {
      */
     void setListFilePath(QString path, bool autosave = false);
 
-    bool loadList();
+    bool loadList(const std::function<bool(const QJsonObject&)>& validate = {});
     bool loadV3(QJsonObject& root);
     bool saveList(bool replaceDirectory = true);
 

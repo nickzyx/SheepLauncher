@@ -38,6 +38,7 @@
 #include "MinecraftInstance.h"
 #include "Application.h"
 #include "BuildConfig.h"
+#include "launch/LogFiles.h"
 #include "Json.h"
 #include "QObjectPtr.h"
 #include "settings/Setting.h"
@@ -1089,7 +1090,11 @@ QMap<QString, QString> MinecraftInstance::makeProfileVarMapping(std::shared_ptr<
 
 QStringList MinecraftInstance::getLogFileSearchPaths()
 {
-    return { FS::PathCombine(gameRoot(), "crash-reports"), FS::PathCombine(gameRoot(), "logs"), gameRoot() };
+    const auto root = gameRoot();
+    auto paths = LogFiles::instanceDirectories();
+    for (auto& path : paths)
+        path = path.isEmpty() ? root : FS::PathCombine(root, path);
+    return paths;
 }
 
 QString MinecraftInstance::getStatusbarDescription()
@@ -1314,6 +1319,22 @@ QString MinecraftInstance::launchJavaSetting(const QString& key) const
         }
     }
     return m_settings->get(key).toString();
+}
+
+std::unique_ptr<ResourceFolderModel> MinecraftInstance::createResourceModel(const QString& id, const QDir& directory, bool createDirectory)
+{
+    const bool indexed = !APPLICATION->settings()->get("ModMetadataDisabled").toBool();
+    if (id == "mods" || id == "coremods" || id == "nilmods")
+        return std::make_unique<ModFolderModel>(directory, this, indexed, createDirectory, id);
+    if (id == "resourcepacks")
+        return std::make_unique<ResourcePackFolderModel>(directory, this, indexed, createDirectory);
+    if (id == "texturepacks")
+        return std::make_unique<TexturePackFolderModel>(directory, this, indexed, createDirectory);
+    if (id == "shaderpacks")
+        return std::make_unique<ShaderPackFolderModel>(directory, this, indexed, createDirectory);
+    if (id == "datapacks")
+        return std::make_unique<DataPackFolderModel>(directory.absolutePath(), this, indexed, createDirectory);
+    return {};
 }
 
 ModFolderModel* MinecraftInstance::loaderModList()

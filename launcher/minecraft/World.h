@@ -14,6 +14,7 @@
  */
 
 #pragma once
+#include <QByteArray>
 #include <QDateTime>
 #include <QFileInfo>
 #include <optional>
@@ -31,6 +32,18 @@ struct GameType {
 
 class World {
    public:
+    struct LevelMetadata {
+        QString name;
+        std::optional<int64_t> lastPlayed;
+        GameType gameType;
+        std::optional<int64_t> seed;
+    };
+
+    // The byte-based API lets callers supply decompressed data from a bounded read.
+    static std::optional<LevelMetadata> readLevelMetadata(const QByteArray& data);
+    static std::optional<int64_t> readWorldGenSeed(const QByteArray& data);
+    static QByteArray renamedLevelDat(const QByteArray& data, const QString& name);
+
     explicit World(const QFileInfo& file);
     QString folderName() const { return m_folderName; }
     QString name() const { return m_actualName; }
@@ -38,7 +51,7 @@ class World {
     int64_t bytes() const { return m_size; }
     QDateTime lastPlayed() const { return m_lastPlayed; }
     GameType gameType() const { return m_gameType; }
-    int64_t seed() const { return m_randomSeed; }
+    int64_t seed() const { return m_randomSeed.value_or(0); }
     bool isValid() const { return m_isValid; }
     bool isOnFS() const { return m_containerFile.isDir(); }
     QFileInfo container() const { return m_containerFile; }
@@ -50,7 +63,8 @@ class World {
     void loadMetadata();
     bool isMetadataLoaded() const { return m_metadataLoaded; }
     // remove the icon file, if any
-    bool resetIcon();
+    enum class IconRemoval { Delete, Trash };
+    bool resetIcon(IconRemoval removal = IconRemoval::Delete);
 
     bool rename(const QString& to);
     bool install(const QString& to, const QString& name = QString());
@@ -90,7 +104,7 @@ class World {
     QDateTime m_levelDatTime;
     QDateTime m_lastPlayed;
     int64_t m_size = 0;
-    int64_t m_randomSeed = 0;
+    std::optional<int64_t> m_randomSeed;
     GameType m_gameType;
     bool m_isValid = false;
 };

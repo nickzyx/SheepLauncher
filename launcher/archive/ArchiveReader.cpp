@@ -71,6 +71,8 @@ Result<QByteArray> ArchiveReader::File::readAll()
 
     int status = 0;
     while ((status = archive_read_data_block(m_archive.get(), &buff, &size, &offset)) == ARCHIVE_OK) {
+        if (m_readLimit > 0 && size > static_cast<size_t>(m_readLimit - data.size()))
+            return std::unexpected{ QString("Archive entry exceeds the read limit: %1").arg(filename()) };
         data.append(static_cast<const char*>(buff), static_cast<qsizetype>(size));
     }
     if (status != ARCHIVE_EOF && status != ARCHIVE_OK) {
@@ -92,16 +94,33 @@ int ArchiveReader::File::readNextHeader()
     return archive_read_next_header(m_archive.get(), &m_entry);
 }
 
+Result<> ArchiveReader::open(File& file) const
+{
+    auto* archive = file.m_archive.get();
+    if (!archive) {
+        return std::unexpected{ "Failed to allocate archive reader" };
+    }
+    if (m_zipDescriptor) {
+        file.m_readLimit = m_readLimit;
+        if (archive_read_support_format_zip(archive) != ARCHIVE_OK ||
+            archive_read_open_fd(archive, *m_zipDescriptor, m_blockSize) != ARCHIVE_OK) {
+            return std::unexpected{ QString("Failed to open ZIP descriptor: %1").arg(file.error()) };
+        }
+        return {};
+    }
+    archive_read_support_format_all(archive);
+    archive_read_support_filter_all(archive);
+    auto fileName = m_archivePath.toStdWString();
+    if (archive_read_open_filename_w(archive, fileName.data(), m_blockSize) != ARCHIVE_OK) {
+        return std::unexpected{ QString("Failed to open archive file %1: %2").arg(m_archivePath, file.error()) };
+    }
+    return {};
+}
+
 auto ArchiveReader::goToFile(const QString& filename) -> Result<std::unique_ptr<File>>
 {
     auto f = std::make_unique<File>();
-    auto* a = f->m_archive.get();
-    archive_read_support_format_all(a);
-    archive_read_support_filter_all(a);
-    auto fileName = m_archivePath.toStdWString();
-    if (archive_read_open_filename_w(a, fileName.data(), m_blockSize) != ARCHIVE_OK) {
-        return std::unexpected{ QString("Failed to open archive file %1: %2").arg(m_archivePath, archive_error_string(a)) };
-    }
+    TRY(open(*f))
 
     while (f->readNextHeader() == ARCHIVE_OK) {
         if (f->filename() == filename) {
@@ -110,7 +129,7 @@ auto ArchiveReader::goToFile(const QString& filename) -> Result<std::unique_ptr<
         TRY(f->skip())
     }
 
-    archive_read_close(a);
+    archive_read_close(f->m_archive.get());
     return std::unexpected{ "File not found" };
 }
 
@@ -227,22 +246,20 @@ Result<> ArchiveReader::File::writeFile(archive* out, const QString& targetFileN
 Result<> ArchiveReader::parse(const std::function<Result<bool>(File*)>& doStuff)
 {
     auto f = std::make_unique<File>();
-    auto* a = f->m_archive.get();
-    archive_read_support_format_all(a);
-    archive_read_support_filter_all(a);
-    auto fileName = m_archivePath.toStdWString();
-    if (archive_read_open_filename_w(a, fileName.data(), m_blockSize) != ARCHIVE_OK) {
-        return std::unexpected{ QString("Failed to open archive file %1: %2").arg(m_archivePath, f->error()) };
-    }
+    TRY(open(*f))
 
-    while (f->readNextHeader() == ARCHIVE_OK) {
+    int status;
+    while ((status = f->readNextHeader()) == ARCHIVE_OK) {
         TRY_INTO(const bool shouldStop, doStuff(f.get()))
         if (shouldStop) {
             break;
         }
     }
+    if (m_zipDescriptor && status != ARCHIVE_OK && status != ARCHIVE_EOF) {
+        return std::unexpected{ QString("Failed to read ZIP entry: %1").arg(f->error()) };
+    }
 
-    archive_read_close(a);
+    archive_read_close(f->m_archive.get());
     return {};
 }
 
@@ -258,6 +275,21 @@ bool ArchiveReader::File::isFile()
 {
     return (archive_entry_filetype(m_entry) & AE_IFMT) == AE_IFREG;
 }
+bool ArchiveReader::File::isDirectory()
+{
+    return archive_entry_filetype(m_entry) == AE_IFDIR;
+}
+
+bool ArchiveReader::File::isLink()
+{
+    return archive_entry_hardlink(m_entry) || archive_entry_symlink(m_entry);
+}
+
+qint64 ArchiveReader::File::read(char* buffer, qsizetype size)
+{
+    return archive_read_data(m_archive.get(), buffer, size);
+}
+
 Result<> ArchiveReader::File::skip()
 {
     if (archive_read_data_skip(m_archive.get()) < ARCHIVE_OK) {

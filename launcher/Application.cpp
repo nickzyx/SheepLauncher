@@ -987,7 +987,9 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
         m_settings->get("InstanceDir");
         m_settings->get("CentralModsDir");
         m_settings->get("IconsDir");
-        m_settings->get("DownloadsDir");
+        // The headless backend only needs this bookmark during blocked-mod resolution.
+        if (!backend)
+            m_settings->get("DownloadsDir");
         m_settings->get("SkinsDir");
         m_settings->get("JavaDir");
         m_settings->get("TemplateDir");

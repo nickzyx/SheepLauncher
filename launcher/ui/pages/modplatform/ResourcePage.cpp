@@ -52,6 +52,7 @@
 
 #include "Application.h"
 #include "Json.h"
+#include "settings/SettingsObject.h"
 #include "ui/dialogs/ResourceDownloadDialog.h"
 #include "ui/pages/modplatform/ResourceModel.h"
 #include "ui/widgets/ProjectItem.h"

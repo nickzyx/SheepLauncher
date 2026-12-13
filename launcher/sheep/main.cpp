@@ -22,6 +22,7 @@
 #include "InstanceList.h"
 #include "LaunchSession.h"
 #include "Library.h"
+#include "SkinLibrary.h"
 #include "settings/SettingsObject.h"
 
 namespace {
@@ -150,6 +151,10 @@ class Server final : public QObject {
                     return error(id, -32005, failure);
             }
             result = accounts.snapshot();
+        } else if (method == "skins.list" || method == "skins.import" || method == "skins.export") {
+            QString failure;
+            const auto skins = Sheep::skinLibrary(method, params, failure);
+            return reply(skins, failure);
         } else if (method == "settings.get") {
             return reply(Sheep::globalSettings(), {});
         } else if (method == "settings.update") {

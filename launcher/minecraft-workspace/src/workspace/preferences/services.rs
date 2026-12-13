@@ -132,28 +132,6 @@ fn parse_http_url(value: &str) -> Option<Url> {
     Url::parse(value).ok().filter(Url::has_host)
 }
 
-fn normalize_server_url(value: &str) -> Option<String> {
-    let mut url = parse_http_url(value)?;
-    if url.scheme() == "http"
-        && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-    {
-        // The URL parser removes an explicitly configured default port.
-        let port = value
-            .split_once("://")?
-            .1
-            .split(['/', '?', '#'])
-            .next()?
-            .rsplit_once(':')
-            .and_then(|(_, port)| port.parse().ok());
-        url.set_scheme("https").ok()?;
-        url.set_port(port.or(url.port())).ok()?;
-    }
-    if !url.path().ends_with('/') {
-        url.path_segments_mut().ok()?.push("");
-    }
-    Some(url.to_string())
-}
-
 fn microsoft_client_id(value: &str) -> bool {
     let value = value.as_bytes();
     value.len() == 36
@@ -214,13 +192,6 @@ pub(super) fn validate(group: &Edits, values: &Edits) -> Result<(), String> {
 }
 
 pub(super) fn normalize(changes: &mut Edits) {
-    for (key, _) in SERVER_KEYS {
-        if let Some(value) = changes.get_mut(key)
-            && let Some(normalized) = normalize_server_url(value)
-        {
-            *value = normalized;
-        }
-    }
     if let Some(value) = changes.get_mut("JsonEditor")
         && let Some(path) = tools::resolve_editor(value)
     {
@@ -347,20 +318,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn server_url_keeps_query_and_fragment_after_normalized_path() {
-        assert_eq!(
-            normalize_server_url("http://example.com/meta%20data?custom=1#section").as_deref(),
-            Some("https://example.com/meta%20data/?custom=1#section")
-        );
-        assert_eq!(
-            normalize_server_url("http://[::1]:8080/cache").as_deref(),
-            Some("http://[::1]:8080/cache/")
-        );
-        assert_eq!(
-            normalize_server_url("http://example.com:80/cache").as_deref(),
-            Some("https://example.com:80/cache/")
-        );
-        assert!(normalize_server_url("https:///example.com").is_none());
+    fn server_urls_must_have_a_host() {
+        assert!(parse_http_url("https:///example.com").is_none());
+        assert!(parse_http_url("http://[::1]:8080/cache").is_some());
     }
 
     #[test]

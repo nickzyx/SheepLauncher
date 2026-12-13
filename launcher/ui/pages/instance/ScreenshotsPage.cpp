@@ -216,7 +216,8 @@ class FilterModel : public QIdentityProxyModel {
             static_cast<QFileSystemModel*>(model)->setNameFilterDisables(true);
             static_cast<QFileSystemModel*>(model)->setNameFilterDisables(false);
         }
-        return model->setData(mapToSource(index), value.toString() + ".png", role);
+        const auto filename = value.toString() + ".png";
+        return ScreenShot::acceptsFilename(filename) && model->setData(mapToSource(index), filename, role);
     }
 
    private:
@@ -273,7 +274,7 @@ ScreenshotsPage::ScreenshotsPage(QString path, QWidget* parent)
     m_filterModel->setSourceModel(m_model.get());
     m_model->setFilter(QDir::Files);
     m_model->setReadOnly(false);
-    m_model->setNameFilters({ "*.png" });
+    m_model->setNameFilters(ScreenShot::nameFilters());
     m_model->setNameFilterDisables(false);
     // Sorts by modified date instead of creation date because that column is not available and would require subclassing, this should work
     // considering screenshots aren't modified after creation.

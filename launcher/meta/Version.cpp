@@ -16,6 +16,7 @@
 #include "Version.h"
 
 #include <QDateTime>
+#include <algorithm>
 
 #include "JsonFormat.h"
 
@@ -40,6 +41,12 @@ QString Meta::Version::typeString() const
 QDateTime Meta::Version::time() const
 {
     return QDateTime::fromMSecsSinceEpoch(m_time * 1000, Qt::UTC);
+}
+
+QString Meta::Version::requiredVersion(const QString& uid) const
+{
+    const auto requirement = std::ranges::find(m_requires, uid, &Meta::Require::uid);
+    return requirement == m_requires.end() ? QString{} : requirement->equalsVersion;
 }
 
 Result<> Meta::Version::parse(const QJsonObject& obj)
