@@ -109,7 +109,7 @@ bool LaunchController::headlessAccountMatches() const
 {
     const auto* accounts = APPLICATION->accounts();
     if (m_headlessAccountPinned) {
-        // A shortcut is bound to a saved profile, even if the default changes during refresh.
+        // A pinned launch is bound to a saved profile, even if the default changes during refresh.
         const int index = accounts && m_accountToUse ? accounts->findAccountByProfileId(m_headlessAccountId, Qt::CaseInsensitive) : -1;
         return index >= 0 && accounts->at(index) == m_accountToUse;
     }

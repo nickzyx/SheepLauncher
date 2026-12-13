@@ -202,6 +202,9 @@ impl Editor {
                     icon,
                     selected,
                 )
+                .when(page == Page::MINECRAFT, |row| {
+                    row.accessibility_id("editor-nav-Minecraft")
+                })
                 .when(dirty, |r| {
                     r.child(
                         div()

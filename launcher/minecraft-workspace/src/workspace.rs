@@ -883,18 +883,25 @@ impl Workspace {
         let id = id.to_owned();
         let name = instance.name.clone();
         let console = ConsoleBehavior::load(&launcher, instance);
+        let pinned = shortcut
+            .and_then(|shortcut| shortcut.profile.as_deref())
+            .or(instance.instance_account_id.as_deref());
+        let player_face = match pinned {
+            Some(profile) => self
+                .profiles()
+                .iter()
+                .find(|account| account.id.eq_ignore_ascii_case(profile)),
+            None => self.active_account(),
+        }
+        .and_then(|account| account.face());
         let backend_id = self.sheep.next_launch();
         self.launcher_error = None;
         let replaced_tab = self.tabs.open_game(game_tab, source_pane);
-        let account = match shortcut.and_then(|s| s.profile.as_ref()) {
-            Some(profile) => self.profiles().iter().find(|a| a.id == *profile),
-            None => self.active_account(),
-        };
         self.sessions.push(Session {
             id: id.clone(),
             key: key.clone(),
             name,
-            player_face: account.and_then(|account| account.face()),
+            player_face,
             game: None,
             backend_id: backend_id.clone(),
             progress: None,

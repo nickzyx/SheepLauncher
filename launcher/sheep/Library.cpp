@@ -244,6 +244,7 @@ QJsonArray Library::instances() const
         const bool locked = !lockInstance(instance->id(), lockError);
         // Reading the stored version loads the local component index without resolving downloads.
         const auto version = profile->storedComponentVersion("net.minecraft");
+        const auto pinnedAccount = instanceAccountId(*instance);
         const auto installed = profile->getModLoaders();
         const auto filesystem = FS::statFS(instance->instanceRoot());
         const bool canLink = FS::canLinkOnFS(filesystem) && FS::canLinkOnFS(destination);
@@ -260,6 +261,7 @@ QJsonArray Library::instances() const
             { "lastLaunch", qMax<qint64>(0, instance->lastLaunch()) },
             { "version", version }, { "icon", instance->iconKey() },
             { "loaders", loaders },
+            { "instanceAccountId", pinnedAccount ? QJsonValue(*pinnedAccount) : QJsonValue(QJsonValue::Null) },
             { "packPlatform", instance->isManagedPack() ? instance->getManagedPackType() : QString() },
             { "packId", instance->isManagedPack() ? instance->getManagedPackID() : QString() },
             { "showGameTime", settings->get("ShowGameTime").toBool() },

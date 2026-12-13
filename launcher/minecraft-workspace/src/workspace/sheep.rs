@@ -403,6 +403,7 @@ impl Workspace {
                     pack_id: record.pack_id,
                     path: record.path,
                     game_root: record.game_root,
+                    instance_account_id: record.instance_account_id,
                     locked: record.locked,
                     max_mib: record.max_mib,
                     min_mib: record.min_mib,

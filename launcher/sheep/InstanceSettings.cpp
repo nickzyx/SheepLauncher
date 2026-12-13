@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
 #include <utility>
@@ -19,6 +20,7 @@
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/ModLoaderType.h"
 #include "minecraft/PackProfile.h"
+#include "minecraft/auth/AccountList.h"
 #include "settings/OverrideSetting.h"
 #include "settings/Setting.h"
 #include "settings/SettingsObject.h"
@@ -31,7 +33,28 @@ QString tr(const char* text)
     return QCoreApplication::translate("InstanceSettings", text);
 }
 
-enum class Kind { Flag, Text, JavaPath, JavaArguments, WindowDimension, Memory, Environment, Loaders, LatestType, Target, World };
+enum class Kind { Flag, Text, JavaPath, JavaArguments, WindowDimension, Memory, Environment, Loaders, LatestType, Target, World, Account };
+
+QString canonicalProfileId(const QString& id)
+{
+    static const QRegularExpression hexId(QStringLiteral("\\A[0-9a-fA-F]{32}\\z"));
+    return hexId.match(id).hasMatch() && id != QString(32, '0') ? id.toLower() : QStringLiteral("");
+}
+
+QJsonArray savedProfiles()
+{
+    QJsonArray profiles;
+    const auto* accounts = APPLICATION->accounts();
+    if (!accounts)
+        return profiles;
+    for (int row = 0; row < accounts->count(); ++row) {
+        const auto account = accounts->at(row);
+        const auto id = canonicalProfileId(account->profileId());
+        if (account->accountType() == AccountType::MSA && !id.isEmpty())
+            profiles.append(QJsonObject{{"id", id}, {"name", account->profileName()}});
+    }
+    return profiles;
+}
 
 struct Field {
     const char* key;
@@ -94,6 +117,8 @@ constexpr Field fields[] = {
     {"ModDownloadLoaders", Kind::Loaders, "OverrideModDownloadLoaders"},
     {"UseLatestMinecraftVersion", Kind::Flag},
     {"UseLatestMinecraftVersionType", Kind::LatestType},
+    {"InstanceAccountId", Kind::Account, "UseAccountForInstance"},
+    {"UseAccountForInstance", Kind::Flag},
 };
 
 const Field* settingField(const QString& key)
@@ -122,6 +147,8 @@ QJsonValue toJson(Kind kind, const QVariant& value)
             return QJsonArray::fromStringList(Json::toStringList(value.toString()));
         case Kind::LatestType:
             return value.toString() == "release" ? QStringLiteral("release") : QStringLiteral("any");
+        case Kind::Account:
+            return canonicalProfileId(value.toString());
         default:
             return value.toString();
     }
@@ -166,6 +193,14 @@ QString validate(Kind kind, QJsonValue& value)
     switch (kind) {
         case Kind::Flag:
             return value.isBool() ? QString{} : tr("Expected a boolean.");
+        case Kind::Account: {
+            const auto raw = value.toString();
+            const auto id = canonicalProfileId(raw);
+            if (!value.isString() || (!raw.isEmpty() && id.isEmpty()))
+                return tr("Choose a saved Microsoft account.");
+            value = id;
+            return {};
+        }
         case Kind::WindowDimension:
             return value.toInt() >= 1 && value.toInt() <= 65536 ? QString{} : tr("Enter a whole number between 1 and 65536 pixels.");
         case Kind::Memory:
@@ -253,6 +288,7 @@ State loadState(MinecraftInstance* instance)
         }
     }
     state.values.insert("OverrideWindow", settings->get("OverrideWindow").toBool() || settings->get("OverrideMiscellaneous").toBool());
+    state.values.insert("InstanceAccountId", instanceAccountId(*instance).value_or(QString()));
 
     auto* profile = instance->getPackProfile();
     profile->storedComponentVersion("net.minecraft");
@@ -326,6 +362,18 @@ bool prepareChanges(State& state, const QJsonValue& changes, QString& error)
         if (!gate.isEmpty() && !state.values.value(gate).toBool())
             state.values.insert(field.key, state.defaults.value(field.key));
     }
+    if (state.values.value("UseAccountForInstance").toBool() &&
+        (state.changes.contains("UseAccountForInstance") || state.changes.contains("InstanceAccountId"))) {
+        const auto* accounts = APPLICATION->accounts();
+        const auto profile = state.values.value("InstanceAccountId").toString();
+        const int index = accounts && !profile.isEmpty() ? accounts->findAccountByProfileId(profile, Qt::CaseInsensitive) : -1;
+        if (index < 0 || accounts->at(index)->accountType() != AccountType::MSA) {
+            error = tr("Choose a saved Microsoft account for this instance.");
+            return false;
+        }
+        if (state.changes.contains("InstanceAccountId"))
+            state.changes.insert("InstanceAccountId", accounts->at(index)->profileId());
+    }
 
     if (state.values.value("OverrideMemory").toBool() &&
         (state.changes.contains("MinMemAlloc") || state.changes.contains("MaxMemAlloc"))) {
@@ -359,6 +407,14 @@ void saveChanges(MinecraftInstance* instance, const State& state)
 
 }
 
+std::optional<QString> instanceAccountId(MinecraftInstance& instance)
+{
+    auto* settings = instance.settings();
+    if (!settings->get("UseAccountForInstance").toBool())
+        return std::nullopt;
+    return canonicalProfileId(settings->get("InstanceAccountId").toString());
+}
+
 QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& params, QString& error)
 {
     if (!instance) {
@@ -384,9 +440,10 @@ QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& par
         {"values", state.values},
         {"defaults", state.defaults},
         {"modLoaders", state.loaders},
+        {"accounts", savedProfiles()},
         {"capabilities", QJsonObject{
             {"paneWindowManaged", true},
-            {"accountSelection", false},
+            {"accountSelection", true},
             {"performance", performance},
             {"gameMode", bool(capabilities & Application::SupportsGameMode)},
             {"mangoHud", bool(capabilities & Application::SupportsMangoHud)},

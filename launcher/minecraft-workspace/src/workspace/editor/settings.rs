@@ -1,7 +1,7 @@
 use super::navigation::muted;
 use super::shell::{card_row, setting_row};
 use super::*;
-use gpui::relative;
+use gpui::{AccessibleAction, Toggled, relative};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -48,6 +48,7 @@ struct Group {
 impl Group {
     fn toggle_label(&self) -> Key {
         match self.key {
+            "UseAccountForInstance" => "Use launcher account",
             "JoinServerOnLaunch" => "Enable Quick Play",
             "UseLatestMinecraftVersion" => "Update Minecraft on launch",
             "GlobalDataPacksEnabled" => "Enable global data packs",
@@ -101,6 +102,13 @@ const GROUPS: &[Group] = &[
                 "Quit the launcher when the game closes",
             ),
         ],
+    },
+    Group {
+        tab: Minecraft,
+        key: "UseAccountForInstance",
+        name: "Minecraft Account",
+        hint: "",
+        fields: &[("InstanceAccountId", "Account for this instance")],
     },
     Group {
         tab: Minecraft,
@@ -247,12 +255,20 @@ struct Loader {
     label: String,
 }
 
+#[derive(Deserialize)]
+struct SavedProfile {
+    id: String,
+    name: String,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
     values: Object,
     defaults: Object,
     mod_loaders: Vec<Loader>,
+    #[serde(default)]
+    accounts: Vec<SavedProfile>,
     capabilities: Value,
 }
 
@@ -303,7 +319,7 @@ impl Settings {
             for &(key, label) in g.fields {
                 if let Some(value) = self.draft.get(key)
                     && (value.is_number() || value.is_string())
-                    && key != "UseLatestMinecraftVersionType"
+                    && !matches!(key, "UseLatestMinecraftVersionType" | "InstanceAccountId")
                 {
                     let text = value
                         .as_str()
@@ -333,6 +349,8 @@ impl Settings {
         GROUPS.iter().filter(move |g| {
             g.tab == tab
                 && (g.key != "OverridePerformance" || self.data.capabilities["performance"] == true)
+                && (g.key != "UseAccountForInstance"
+                    || self.data.capabilities["accountSelection"] == true)
         })
     }
 
@@ -897,7 +915,147 @@ impl Editor {
         }
     }
 
+    fn account_settings(&self, cx: &Context<Self>) -> Div {
+        let settings = &self.settings;
+        let enabled = self.editable() && !settings.loading && !settings.saving && !settings.testing;
+        let pinned = settings
+            .enabled("UseAccountForInstance")
+            .then(|| settings.draft["InstanceAccountId"].as_str().unwrap_or(""));
+        let unavailable = pinned.is_some_and(|id| {
+            !settings
+                .data
+                .accounts
+                .iter()
+                .any(|account| account.id == id)
+        });
+        let mut choices = shell::card()
+            .id("instance-account-selection")
+            .accessibility_id("instance-account-selection")
+            .role(Role::RadioGroup)
+            .aria_label(translate("Account for this instance"))
+            .child(card_row(false).child(self.account_option(
+                "instance-account-default".into(),
+                translate("Use launcher account"),
+                None,
+                pinned.is_none(),
+                enabled,
+                cx,
+            )));
+        for (index, account) in settings.data.accounts.iter().enumerate() {
+            choices = choices.child(card_row(true).child(self.account_option(
+                format!("instance-account-profile/{index}").into(),
+                account.name.clone().into(),
+                Some(account.id.clone()),
+                pinned == Some(account.id.as_str()),
+                enabled,
+                cx,
+            )));
+        }
+        let unavailable_label = translate(
+            "The saved account is unavailable. Choose another account or use the launcher account.",
+        );
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(section_title("Minecraft Account"))
+            .when(unavailable, |section| {
+                section.child(
+                    muted(unavailable_label.clone())
+                        .id("instance-account-unavailable")
+                        .accessibility_id("instance-account-unavailable")
+                        .role(Role::Alert)
+                        .aria_label(unavailable_label)
+                        .a11y_synthetic_children(|tree| {
+                            tree.parent_node().set_live(accesskit::Live::Assertive)
+                        }),
+                )
+            })
+            .child(choices)
+    }
+
+    fn account_option(
+        &self,
+        id: SharedString,
+        label: SharedString,
+        account: Option<String>,
+        checked: bool,
+        enabled: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let row = div()
+            .id(id.clone())
+            .accessibility_id(id)
+            .role(Role::RadioButton)
+            .aria_label(label.clone())
+            .aria_toggled(if checked {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .flex()
+            .items_center()
+            .min_h(px(28.))
+            .gap_2()
+            .px_2()
+            .rounded(px(5.))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_none()
+                    .size(px(14.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(color(if checked {
+                        "window.accent"
+                    } else {
+                        "window.border"
+                    }))
+                    .when(checked, |dot| {
+                        dot.child(div().size(px(6.)).rounded_full().bg(color("window.accent")))
+                    }),
+            )
+            .child(div().min_w_0().truncate().child(label));
+        if !enabled {
+            return crate::workspace::view::disabled_control(row.opacity(0.52));
+        }
+        let activate = move |editor: &mut Self, cx: &mut Context<Self>| {
+            let settings = &mut editor.settings;
+            if settings.loading || settings.saving || settings.testing {
+                return;
+            }
+            settings
+                .draft
+                .insert("UseAccountForInstance".into(), json!(account.is_some()));
+            settings.draft.insert(
+                "InstanceAccountId".into(),
+                json!(account.as_deref().unwrap_or("")),
+            );
+            settings.notice = None;
+            cx.notify();
+        };
+        let click = activate.clone();
+        let editor = cx.weak_entity();
+        row.focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .hover(|row| row.bg(color("window.hover")))
+            .focus_visible(|row| row.border_color(color("window.accent")))
+            .on_click(cx.listener(move |editor, _, _, cx| click(editor, cx)))
+            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                let _ = editor.update(cx, |editor, cx| activate(editor, cx));
+            })
+    }
+
     fn settings_group(&self, g: &'static Group, cx: &Context<Self>) -> Div {
+        if g.key == "UseAccountForInstance" {
+            return self.account_settings(cx);
+        }
         let s = &self.settings;
         let on = s.enabled(g.key);
         let toggle = s.data.values.contains_key(g.key);
@@ -1026,13 +1184,21 @@ impl Editor {
         let busy = s.loading || s.saving || s.testing;
         let loaded = !s.data.values.is_empty();
         let can_apply = loaded && self.editable() && !busy;
+        let can_save = dirty && can_apply;
         let content = section_scroll("instance-settings-sections", &s.scroll)
             .when(!loaded, |d| {
-                d.child(muted(if s.loading {
+                let label = if s.loading {
                     "Loading instance settings…"
                 } else {
                     "Settings unavailable"
-                }))
+                };
+                d.child(
+                    muted(label)
+                        .id("instance-settings-state")
+                        .accessibility_id("instance-settings-state")
+                        .role(Role::Status)
+                        .aria_label(label),
+                )
             })
             .when(loaded, |d| {
                 d.children(
@@ -1059,6 +1225,19 @@ impl Editor {
                 d.child(
                     div()
                         .id("settings-feedback")
+                        .accessibility_id("settings-feedback")
+                        .role(if s.error { Role::Alert } else { Role::Status })
+                        .aria_label(text.clone())
+                        .a11y_synthetic_children({
+                            let error = s.error;
+                            move |tree| {
+                                tree.parent_node().set_live(if error {
+                                    accesskit::Live::Assertive
+                                } else {
+                                    accesskit::Live::Polite
+                                })
+                            }
+                        })
                         .max_h(px(72.))
                         .overflow_y_scroll()
                         .px_4()
@@ -1129,12 +1308,24 @@ impl Editor {
                             } else {
                                 "Save Changes"
                             },
-                            dirty && can_apply,
+                            can_save,
                         )
-                        .on_click(cx.listener(|e, _, window, cx| {
-                            window.focus(&e.focus, cx);
-                            e.apply_settings(false, cx)
-                        })),
+                        .accessibility_id("save-settings")
+                        .when(!can_save, crate::workspace::view::disabled_control)
+                        .when(can_save, |button| {
+                            let editor = cx.weak_entity();
+                            button
+                                .on_click(cx.listener(|e, _, window, cx| {
+                                    window.focus(&e.focus, cx);
+                                    e.apply_settings(false, cx)
+                                }))
+                                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                                    let _ = editor.update(cx, |editor, cx| {
+                                        window.focus(&editor.focus, cx);
+                                        editor.apply_settings(false, cx);
+                                    });
+                                })
+                        }),
                     ),
             )
     }

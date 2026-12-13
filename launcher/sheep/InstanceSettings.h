@@ -4,12 +4,15 @@
 
 #include <QJsonObject>
 #include <functional>
+#include <optional>
 
 class MinecraftInstance;
 class QObject;
 
 namespace Sheep {
 
+// An empty ID with the override enabled represents an unavailable pin.
+std::optional<QString> instanceAccountId(MinecraftInstance& instance);
 QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& params, QString& error);
 
 void testInstanceJava(MinecraftInstance* instance,

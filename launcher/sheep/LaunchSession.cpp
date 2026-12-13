@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "Application.h"
+#include "InstanceSettings.h"
 #include "LaunchController.h"
 #include "launch/LaunchTask.h"
 #include "minecraft/MinecraftInstance.h"
@@ -41,17 +42,20 @@ QString LaunchSession::start()
     if (!requestedId.isUndefined() && !requestedId.isString()) {
         return tr("accountId must be a string.");
     }
-    if (!requestedId.isUndefined() && requestedId.toString() != activeId) {
-        return tr("The active Minecraft account has changed. Choose the account again and retry.");
-    }
-
-    // A shortcut may pin a profile for just this launch. Never change the library default.
-    if (m_options.contains("profileId")) {
-        const auto profileId = m_options.value("profileId").toString();
+    const bool shortcutAccount = m_options.contains("profileId");
+    const auto pinnedAccount = shortcutAccount
+        ? std::optional(m_options.value("profileId").toString().toLower())
+        : instanceAccountId(*m_instance);
+    if (pinnedAccount) {
+        const auto& profileId = *pinnedAccount;
         const int index = accounts && !profileId.isEmpty() ? accounts->findAccountByProfileId(profileId, Qt::CaseInsensitive) : -1;
         account = index >= 0 ? accounts->at(index) : nullptr;
-        if (!account || account->profileId().toLower() != profileId)
-            return tr("The shortcut account is unavailable. Sign in to that account and retry.");
+        if (!account || account->accountType() != AccountType::MSA) {
+            return shortcutAccount ? tr("The shortcut account is unavailable. Sign in to that account and retry.")
+                                   : tr("The account selected for this instance is unavailable. Choose a saved account in instance settings or use the launcher account.");
+        }
+    } else if (!requestedId.isUndefined() && requestedId.toString() != activeId) {
+        return tr("The active Minecraft account has changed. Choose the account again and retry.");
     }
 
     QString demoUsername;
@@ -156,7 +160,7 @@ QString LaunchSession::start()
     m_controller = new LaunchController;
     m_controller->setParent(this);
     m_controller->setInstance(m_instance);
-    m_controller->setHeadlessAccount(account, m_options.contains("profileId"));
+    m_controller->setHeadlessAccount(account, pinnedAccount.has_value());
     m_controller->setOfflineName(demoUsername);
     m_controller->setLaunchOptions(std::move(options));
     m_controller->setTargetToJoin(std::move(quickPlay));
