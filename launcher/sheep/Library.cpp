@@ -518,6 +518,18 @@ QJsonArray Library::groups() const
     return QJsonArray::fromStringList(APPLICATION->instances()->getGroups());
 }
 
+QJsonObject Library::groupIcons() const
+{
+    auto* list = APPLICATION->instances();
+    QJsonObject icons;
+    for (const auto& group : list->getGroups()) {
+        const auto icon = list->getGroupIconKey(group);
+        if (!group.isEmpty() && !icon.isEmpty())
+            icons.insert(group, icon);
+    }
+    return icons;
+}
+
 QJsonObject Library::details(const QString& id, QString& error) const
 {
     const auto* instance = APPLICATION->instances()->getInstanceById(id);
@@ -788,15 +800,14 @@ QString Library::editGroup(const QJsonObject& params, const QString& method)
     if (!validLabel(name)) {
         return tr("Enter a valid group name.");
     }
-    const auto group = name.toString().trimmed();
+    const auto group = method == "groups.icon" ? name.toString() : name.toString().trimmed();
     auto* list = APPLICATION->instances();
     const auto existing = list->getGroups();
     if (method == "groups.create") {
         if (existing.contains(group)) {
             return tr("A group with this name already exists.");
         }
-        list->setGroupIconKey(group, {});
-        return {};
+        return list->setGroupIconKey(group, {}) ? QString() : tr("Could not save the new group.");
     }
     if (!existing.contains(group)) {
         return tr("Unknown group.");
@@ -804,6 +815,13 @@ QString Library::editGroup(const QJsonObject& params, const QString& method)
     if (method == "groups.remove") {
         list->deleteGroup(group);
         return {};
+    }
+    if (method == "groups.icon") {
+        const auto icon = params.value("icon");
+        const auto key = icon.toString();
+        if (!icon.isString() || (!isBuiltInIcon(key) && !isCustomInstanceIcon(key)))
+            return tr("Choose a built-in or installed custom group icon.");
+        return list->setGroupIconKey(group, key) ? QString() : tr("Could not save the group icon.");
     }
 
     const auto newName = params.value("newName");

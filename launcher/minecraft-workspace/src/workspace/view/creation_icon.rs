@@ -21,10 +21,7 @@ impl Workspace {
         creation: &Creation,
         cx: &Context<Self>,
     ) -> Div {
-        let mut builtins = instance_icon_choices();
-        if let Some((_, label)) = builtins.iter_mut().find(|(key, _)| key == "grass") {
-            *label = "Grass".into();
-        }
+        let builtins = picker_builtin_icons();
         let (default_key, default_label) = match creation.source {
             "custom" => ("grass", "Grass · Default"),
             _ => (creation.source, "Source default"),
@@ -74,12 +71,6 @@ impl Workspace {
                     .child(div().min_w_0().truncate().child(label.to_owned())),
             )
             .when_some(creation.icon_picker.as_ref(), |body, picker| {
-                let mut custom: Vec<_> = self
-                    .launcher
-                    .iter()
-                    .flat_map(|store| store.custom_icons.keys())
-                    .collect();
-                custom.sort_by_cached_key(|key| (key.to_lowercase(), key.as_str()));
                 let choices = div()
                     .id("creation-icon-choices")
                     .accessibility_id("creation-icon-choices")
@@ -98,16 +89,18 @@ impl Workspace {
                         picker,
                         cx,
                     ))
-                    .children(custom.into_iter().enumerate().map(|(index, key)| {
-                        self.creation_icon_choice(
-                            format!("creation-icon-custom/{index}"),
-                            Some(key),
-                            key,
-                            key,
-                            picker,
-                            cx,
-                        )
-                    }))
+                    .children(self.installed_icon_keys().into_iter().enumerate().map(
+                        |(index, key)| {
+                            self.creation_icon_choice(
+                                format!("creation-icon-custom/{index}"),
+                                Some(key),
+                                key,
+                                key,
+                                picker,
+                                cx,
+                            )
+                        },
+                    ))
                     .children(builtins.iter().map(|(key, label)| {
                         self.creation_icon_choice(
                             format!("creation-icon-built-in/{key}"),
@@ -155,34 +148,13 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let checked = picker.selected.as_deref() == choice;
+        let artwork = self.creation_artwork(image, choice.is_none()).size(px(23.));
         let choice = choice.map(str::to_owned);
-        copy::copy_action(
-            div()
-                .id(id.clone())
-                .accessibility_id(id)
-                .role(Role::RadioButton)
-                .aria_label(label.to_owned())
-                .aria_toggled(if checked {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                })
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .h(px(30.))
-                .px_2()
-                .rounded(px(5.))
-                .border_1()
-                .border_color(if checked {
-                    color("window.accent")
-                } else {
-                    gpui::transparent_black().into()
-                })
-                .when(checked, |tile| tile.bg(color("window.selection")))
-                .child(self.creation_artwork(image, choice.is_none()).size(px(23.)))
-                .child(div().min_w_0().truncate().child(label.to_owned())),
+        picker_icon_choice(
+            id,
+            label,
+            artwork,
+            checked,
             !self.busy,
             cx,
             move |this, _, cx| {
@@ -196,4 +168,64 @@ impl Workspace {
             },
         )
     }
+
+    pub(super) fn installed_icon_keys(&self) -> Vec<&str> {
+        let mut keys: Vec<_> = self
+            .launcher
+            .iter()
+            .flat_map(|store| store.custom_icons.keys().map(String::as_str))
+            .collect();
+        keys.sort_by_cached_key(|key| (key.to_lowercase(), *key));
+        keys
+    }
+}
+
+pub(super) fn picker_builtin_icons() -> Vec<(String, String)> {
+    let mut choices = instance_icon_choices();
+    if let Some((_, label)) = choices.iter_mut().find(|(key, _)| key == "grass") {
+        *label = "Grass".into();
+    }
+    choices
+}
+
+pub(super) fn picker_icon_choice(
+    id: String,
+    label: &str,
+    artwork: impl IntoElement,
+    checked: bool,
+    enabled: bool,
+    cx: &Context<Workspace>,
+    activate: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Clone + 'static,
+) -> Stateful<Div> {
+    copy::copy_action(
+        div()
+            .id(id.clone())
+            .accessibility_id(id)
+            .role(Role::RadioButton)
+            .aria_label(label.to_owned())
+            .aria_toggled(if checked {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .h(px(30.))
+            .px_2()
+            .rounded(px(5.))
+            .border_1()
+            .border_color(if checked {
+                color("window.accent")
+            } else {
+                gpui::transparent_black().into()
+            })
+            .when(checked, |tile| tile.bg(color("window.selection")))
+            .child(artwork)
+            .child(div().min_w_0().truncate().child(label.to_owned())),
+        enabled,
+        cx,
+        activate,
+    )
 }

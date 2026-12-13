@@ -291,25 +291,26 @@ QString InstanceList::getGroupIconKey(const GroupId& groupName) const
     return {};
 }
 
-void InstanceList::setGroupIconKey(const GroupId& groupName, const QString& iconKey)
+bool InstanceList::setGroupIconKey(const GroupId& groupName, const QString& iconKey)
 {
     if (groupName.isEmpty())
-        return;
+        return false;
 
-    bool modified = false;
-    if (m_groupDataCache.contains(groupName)) {
-        if (m_groupDataCache[groupName].iconKey != iconKey) {
-            m_groupDataCache[groupName].iconKey = iconKey;
-            modified = true;
-        }
-    } else {
-        m_groupDataCache[groupName].iconKey = iconKey;
-        modified = true;
-    }
+    const auto existing = m_groupDataCache.constFind(groupName);
+    const bool hadGroup = existing != m_groupDataCache.constEnd();
+    const auto previous = hadGroup ? existing->iconKey : QString();
+    if (hadGroup && previous == iconKey)
+        return true;
 
-    if (modified) {
-        saveGroupList();
-    }
+    m_groupDataCache[groupName].iconKey = iconKey;
+    if (saveGroupList())
+        return true;
+
+    if (hadGroup)
+        m_groupDataCache[groupName].iconKey = previous;
+    else
+        m_groupDataCache.remove(groupName);
+    return false;
 }
 
 void InstanceList::deleteGroup(const GroupId& name)
@@ -764,12 +765,12 @@ void InstanceList::decreaseGroupCount(const QString& group)
     }
 }
 
-void InstanceList::saveGroupList()
+bool InstanceList::saveGroupList()
 {
     qDebug() << "Will save group list now.";
     if (!m_instancesProbed) {
         qDebug() << "Group saving prevented because we don't know the full list of instances yet.";
-        return;
+        return false;
     }
 
     QString groupFileName = QDir::current().filePath("instgroups.json");
@@ -816,9 +817,10 @@ void InstanceList::saveGroupList()
     auto res = FS::write(groupFileName, doc.toJson());
     if (!res) {
         qCritical() << "Failed to write instance group file :" << res.error();
-    } else {
-        qDebug() << "Group list saved.";
+        return false;
     }
+    qDebug() << "Group list saved.";
+    return true;
 }
 
 void InstanceList::loadGroupList()

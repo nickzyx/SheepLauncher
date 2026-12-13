@@ -5,10 +5,13 @@ use gpui::{
     Window, div, prelude::*,
 };
 
-use super::{IconLocation, icon_button, pane_units, workspace_action};
+use super::{
+    IconLocation, creation_icon::picker_builtin_icons, disabled_control, icon_button, pane_units,
+    workspace_action,
+};
 use crate::{
     client::Instance,
-    icons::glyph,
+    icons::{glyph, library_icon},
     macos,
     workspace::{Workspace, preferences::translate, theme::color},
 };
@@ -77,8 +80,9 @@ impl Workspace {
         sections.sort_by_cached_key(|(name, _)| name.to_lowercase());
         sections
             .into_iter()
-            .map(|(name, instances)| {
-                self.library_group(name, &instances, pane, ready, cx)
+            .enumerate()
+            .map(|(index, (name, instances))| {
+                self.library_group(index, name, &instances, pane, ready, cx)
                     .into_any_element()
             })
             .collect()
@@ -100,6 +104,7 @@ impl Workspace {
 
     fn library_group(
         &self,
+        index: usize,
         name: &str,
         instances: &[&Instance],
         pane: u64,
@@ -116,6 +121,14 @@ impl Workspace {
         } else {
             self.groups.get(name).copied().unwrap_or(false)
         };
+        let group_icon = self.group_icons.get(name);
+        let icon_label = group_icon.map(|key| {
+            let label = picker_builtin_icons()
+                .into_iter()
+                .find_map(|(id, label)| (id == *key).then_some(label))
+                .unwrap_or_else(|| key.clone());
+            format!("Group icon: {label}")
+        });
         let header = div()
             .id("disclosure")
             .flex_1()
@@ -137,7 +150,21 @@ impl Workspace {
                 )
                 .size(pane_units(10.)),
             )
-            .when(!name.is_empty(), |row| {
+            .when_some(group_icon.zip(icon_label.as_ref()), |row, (key, label)| {
+                let artwork = div()
+                    .id("group-icon")
+                    .when(cx.is_some(), |image| {
+                        image
+                            .accessibility_id(format!("pane/{pane}/group-icon/{index}"))
+                            .role(Role::Image)
+                            .aria_label(label.clone())
+                    })
+                    .size(pane_units(17.))
+                    .flex_none()
+                    .child(library_icon(self.launcher.as_ref(), key).size_full());
+                row.child(artwork)
+            })
+            .when(!name.is_empty() && group_icon.is_none(), |row| {
                 row.child(
                     glyph("viewfolder", color("window.mutedText").into()).size(pane_units(17.)),
                 )
@@ -166,6 +193,7 @@ impl Workspace {
                     .role(Role::Button)
                     .accessibility_id(format!("pane/{pane}/group/{name}"))
                     .aria_label(title.clone())
+                    .when_some(icon_label, |row, label| row.aria_description(label))
                     .aria_expanded(!collapsed)
                     .focus_visible(|row| row.bg(color("window.selection")))
                     .when(ready, |row| {
@@ -188,7 +216,8 @@ impl Workspace {
                     IconLocation::Pane,
                     cx,
                 )
-                .when(!ready, |button| button.cursor_default()),
+                .accessibility_id(format!("pane/{pane}/group-options/{index}"))
+                .when(!ready, |button| disabled_control(button.cursor_default())),
                 move |this, window, cx| this.group_menu(&menu_name, menu_anchor.get(), window, cx),
                 cx,
             );
@@ -314,10 +343,12 @@ impl Workspace {
         let add = translate("Add Instance…");
         let rename = translate("Rename Group…");
         let remove = translate("Remove Group…");
+        let change_icon = translate("Change Group Icon…");
         let mut items = vec![(add.as_ref(), true)];
         if !name.is_empty() {
             items.push((rename.as_ref(), true));
             items.push((remove.as_ref(), true));
+            items.push((change_icon.as_ref(), true));
         }
         let Some(reply) = macos::show_context_menu(window, at, &items) else {
             return;
@@ -337,6 +368,7 @@ impl Workspace {
                         0 => this.open_add_in_group(&name, cx),
                         1 if !name.is_empty() => this.open_rename_group(&name, cx),
                         2 if !name.is_empty() => this.open_remove_group(&name, cx),
+                        3 if !name.is_empty() => this.open_group_icon(&name, cx),
                         _ => {}
                     }
                 });

@@ -118,7 +118,7 @@ class InstanceList : public QAbstractListModel {
     void setInstanceGroup(const InstanceId& id, GroupId name);
 
     QString getGroupIconKey(const GroupId& groupName) const;
-    void setGroupIconKey(const GroupId& groupName, const QString& iconKey);
+    bool setGroupIconKey(const GroupId& groupName, const QString& iconKey);
 
     void deleteGroup(const GroupId& name);
     void renameGroup(const GroupId& src, const GroupId& dst);
@@ -179,7 +179,7 @@ class InstanceList : public QAbstractListModel {
     void updateTotalPlayTime();
     void add(std::vector<std::unique_ptr<MinecraftInstance>>& list);
     void loadGroupList();
-    void saveGroupList();
+    bool saveGroupList();
     QList<InstanceId> discoverInstances();
     std::unique_ptr<MinecraftInstance> loadInstance(const InstanceId& id);
 

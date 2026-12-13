@@ -19,6 +19,7 @@ class Library : public QObject {
     bool staging() const { return creating || pendingEdits > 0; }
     QJsonArray instances() const;
     QJsonArray groups() const;
+    QJsonObject groupIcons() const;
     QJsonObject details(const QString& id, QString& error) const;
     QJsonObject shortcutOptions(const QString& id, QString& error) const;
     QJsonObject shortcut(const QString& id, const QJsonObject& params, QString& error);

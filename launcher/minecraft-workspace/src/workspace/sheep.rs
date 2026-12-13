@@ -356,6 +356,7 @@ impl Workspace {
             instances: mut records,
             can_undo_trash,
             groups,
+            group_icons,
             mods_directory,
             skins_directory,
             custom_icons,
@@ -444,6 +445,7 @@ impl Workspace {
                 })
             })
             .collect();
+        self.group_icons = group_icons;
         self.groups = groups
             .into_iter()
             .chain(
@@ -701,6 +703,7 @@ impl Workspace {
                 state.discovery += 1;
                 self.instances.clear();
                 self.groups.clear();
+                self.group_icons.clear();
                 self.global_play_time = None;
                 self.dialog = None;
                 self.palette = None;

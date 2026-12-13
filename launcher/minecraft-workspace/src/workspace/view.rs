@@ -3,6 +3,7 @@ mod add;
 mod backdrop;
 mod copy;
 mod creation_icon;
+mod group_icon;
 mod groups;
 mod instance_icons;
 mod instance_sidebar;
@@ -1540,16 +1541,23 @@ impl Workspace {
         let destructive_dialog = matches!(dialog, Dialog::Remove { .. } | Dialog::StopGame { .. });
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
+        let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
         let use_accessible_actions = creation_dialog
             || shortcut_dialog
             || destructive_dialog
             || account_dialog
-            || icon_dialog;
+            || icon_dialog
+            || group_icon_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { creation, version, .. } => (
                 "New Instance", self.creation_body(cx).into_any_element(),
                 Some(("Create Instance", ready && creation.ready(version.as_deref(),cx), false)),
+            ),
+            Dialog::GroupIcon(picker) => (
+                "Change Group Icon",
+                self.group_icon_body(picker, cx).into_any_element(),
+                Some(("Use Icon", ready && picker.selected.is_some(), false)),
             ),
             Dialog::Icon(picker) => (
                 "Change Icon",
@@ -1701,7 +1709,7 @@ impl Workspace {
         };
 
         let (body_error, footer_error) =
-            if creation_dialog || shortcut_dialog || account_dialog || icon_dialog {
+            if creation_dialog || shortcut_dialog || account_dialog || icon_dialog || group_icon_dialog {
                 (
                     None,
                     self.dialog_error.as_deref().or_else(|| match dialog {
@@ -1715,6 +1723,7 @@ impl Workspace {
         let (close_id, submit_id) = match dialog {
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
+            Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
             Dialog::StopGame { .. } => ("stop-game-cancel", "stop-game-confirm"),
             Dialog::Remove { .. } => ("delete-instance-cancel", "delete-instance-confirm"),
@@ -1724,6 +1733,10 @@ impl Workspace {
             Dialog::Add { .. } => Some(("creation-dialog", title.to_owned())),
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
+            Dialog::GroupIcon(picker) => Some((
+                "group-icon-dialog",
+                format!("{title}: {}", picker.name),
+            )),
             Dialog::LaunchAccount(account) => Some((
                 "launch-account-dialog",
                 format!("{title}: {}", account.instance_name),
@@ -1780,6 +1793,7 @@ impl Workspace {
                         match dialog {
                             Dialog::LaunchAccount(account) => Some(&account.focus),
                             Dialog::Icon(picker) => Some(&picker.focus),
+                            Dialog::GroupIcon(picker) => Some(&picker.focus),
                             _ => None,
                         },
                         |card, focus| card.track_focus(focus),
@@ -1823,6 +1837,8 @@ impl Workspace {
                     .when_some(footer_error, |card, error| {
                         let id = if creation_dialog {
                             "creation-error"
+                        } else if group_icon_dialog {
+                            "group-icon-error"
                         } else if icon_dialog {
                             "instance-icon-error"
                         } else if account_dialog {
@@ -1857,6 +1873,13 @@ impl Workspace {
                                     div()
                                         .mr_auto()
                                         .text_color(color("window.mutedText"))
+                                        .id("dialog-working-status")
+                                        .when(group_icon_dialog, |status| {
+                                            status
+                                                .accessibility_id("group-icon-status")
+                                                .role(Role::Status)
+                                                .aria_label(super::preferences::translate("Working…"))
+                                        })
                                         .child(super::preferences::translate("Working…")),
                                 )
                             })

@@ -528,6 +528,8 @@ pub struct Library {
     pub instances: Vec<InstanceRecord>,
     #[serde(default)]
     pub groups: Vec<String>,
+    #[serde(default, rename = "groupIcons")]
+    pub group_icons: std::collections::BTreeMap<String, String>,
     #[serde(rename = "modsDirectory")]
     pub mods_directory: Option<PathBuf>,
     #[serde(rename = "skinsDirectory")]

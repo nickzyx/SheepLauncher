@@ -214,6 +214,7 @@ class Server final : public QObject {
         } else if (method == "instances.list") {
             result.insert("instances", library.instances());
             result.insert("groups", library.groups());
+            result.insert("groupIcons", library.groupIcons());
             result.insert("canUndoTrash", APPLICATION->instances()->trashedSomething());
             const auto settings = APPLICATION->settings();
             result.insert("modsDirectory", QDir(settings->get("CentralModsDir").toString()).absolutePath());
@@ -282,7 +283,7 @@ class Server final : public QObject {
             return library.managedPack(method, params, reply);
         } else if (method == "instances.create" || method == "instances.import") {
             return library.create(params, method == "instances.import", reply);
-        } else if (method == "groups.create" || method == "groups.rename" || method == "groups.remove") {
+        } else if (method == "groups.create" || method == "groups.rename" || method == "groups.remove" || method == "groups.icon") {
             return reply({}, library.editGroup(params, method));
         } else if (method == "instances.copy" || method == "instances.rename" || method == "instances.group" ||
                    method == "instances.remove" || method == "instances.memory" || method == "instances.icon" || method == "instances.notes") {
