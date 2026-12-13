@@ -69,6 +69,7 @@ impl Editor {
                                 TextInput::new("", "Filter log lines", cx)
                                     .inset()
                                     .accessible_label("Filter log lines")
+                                    .accessible_id("archived-log-filter")
                             });
                             cx.observe(&search, |_, _, cx| cx.notify()).detach();
                             LogFile {
@@ -101,7 +102,24 @@ impl Editor {
         cx.notify();
     }
 
+    fn reload_archived_log(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Files(Logs)
+            && self.available
+            && self.backend.is_some()
+            && !self.content.loading
+            && !self.content.saving
+            && let Some(log) = &self.content.log
+        {
+            self.read_log_file(log.name.clone(), cx);
+        }
+    }
+
     pub(super) fn archived_log(&self, file: &LogFile, width: f32, cx: &Context<Self>) -> Div {
+        let ready = self.available
+            && self.backend.is_some()
+            && !self.content.loading
+            && !self.content.saving;
+        let editor = cx.weak_entity();
         let (font, points) = theme::console_font();
         let columns = if file.wrap {
             (width / (points * 0.65)).max(20.) as usize
@@ -168,6 +186,35 @@ impl Editor {
                     .child(div().flex_1().min_w_0().truncate().child(file.name.clone()))
                     .when(file.truncated, |r| r.child(muted("Partial log")))
                     .child(
+                        button("reload-log", "Reload", ready)
+                            .accessibility_id("archived-log-reload")
+                            .when(!ready, disabled_control)
+                            .when(ready, |b| {
+                                b.on_click(cx.listener(|e, _, _, cx| e.reload_archived_log(cx)))
+                                    .on_key_down(cx.listener(
+                                        |e, event: &gpui::KeyDownEvent, window, cx| {
+                                            if matches!(
+                                                event.keystroke.key.as_str(),
+                                                "space" | "enter"
+                                            ) && !event.keystroke.modifiers.modified()
+                                            {
+                                                if !event.is_held {
+                                                    e.reload_archived_log(cx);
+                                                }
+                                                window.prevent_default();
+                                                cx.stop_propagation();
+                                            }
+                                        },
+                                    ))
+                                    .on_a11y_action(
+                                        gpui::AccessibleAction::Click,
+                                        move |_, _, cx| {
+                                            let _ = editor.update(cx, Editor::reload_archived_log);
+                                        },
+                                    )
+                            }),
+                    )
+                    .child(
                         button("bottom-log", "Bottom", count > 0).on_click(cx.listener(
                             move |e, _, _, _| {
                                 if let Some(log) = &e.content.log {
@@ -219,6 +266,15 @@ impl Editor {
                         }),
                     ),
             )
+            .when(self.content.loading, |panel| {
+                panel.child(
+                    muted("Loading log…")
+                        .id("archived-log-loading")
+                        .accessibility_id("archived-log-loading")
+                        .role(Role::Status)
+                        .aria_label("Loading log…"),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -240,6 +296,14 @@ impl Editor {
                         |body| {
                             body.child(
                                 muted(if filter.is_empty() {
+                                    "Empty log"
+                                } else {
+                                    "No matching lines"
+                                })
+                                .id("archived-log-empty")
+                                .accessibility_id("archived-log-empty")
+                                .role(Role::Status)
+                                .aria_label(if filter.is_empty() {
                                     "Empty log"
                                 } else {
                                     "No matching lines"

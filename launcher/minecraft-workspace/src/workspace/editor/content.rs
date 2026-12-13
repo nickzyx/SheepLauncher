@@ -1298,6 +1298,12 @@ impl Editor {
                             .role(Role::Alert)
                             .aria_label(message.clone())
                     })
+                    .when(section == Logs && c.log.is_some(), |notice| {
+                        notice
+                            .accessibility_id("archived-log-error")
+                            .role(Role::Alert)
+                            .aria_label(message.clone())
+                    })
                     .when(section.is_resource(), |status| {
                         status
                             .accessibility_id(section.resource_accessibility_id("error"))
