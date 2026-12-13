@@ -15,6 +15,7 @@ const SETTINGS: &str = "launcher-settings.json";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Instance {
+    pub uuid: String,
     pub id: String,
     pub name: String,
     pub icon_key: String,

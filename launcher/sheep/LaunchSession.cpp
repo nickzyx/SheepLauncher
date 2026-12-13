@@ -35,7 +35,7 @@ QString LaunchSession::start()
     }
 
     const auto* accounts = APPLICATION->accounts();
-    const auto account = accounts ? accounts->defaultAccount() : nullptr;
+    auto account = accounts ? accounts->defaultAccount() : nullptr;
     const auto activeId = account ? account->profileId().toLower() : QString();
     const auto requestedId = m_options.value("accountId");
     if (!requestedId.isUndefined() && !requestedId.isString()) {
@@ -45,10 +45,20 @@ QString LaunchSession::start()
         return tr("The active Minecraft account has changed. Choose the account again and retry.");
     }
 
+    // A shortcut may pin a profile for just this launch. Never change the library default.
+    if (m_options.contains("profileId")) {
+        const auto profileId = m_options.value("profileId").toString();
+        const int index = accounts && !profileId.isEmpty() ? accounts->findAccountByProfileId(profileId, Qt::CaseInsensitive) : -1;
+        account = index >= 0 ? accounts->at(index) : nullptr;
+        if (!account || account->profileId().toLower() != profileId)
+            return tr("The shortcut account is unavailable. Sign in to that account and retry.");
+    }
+
     QString demoUsername;
     if (account) {
         static const QRegularExpression profileIdPattern(QStringLiteral("\\A[0-9a-f]{32}\\z"));
-        if (account->accountType() != AccountType::MSA || !profileIdPattern.match(activeId).hasMatch() || activeId == QString(32, '0')) {
+        if (account->accountType() != AccountType::MSA || !profileIdPattern.match(account->profileId().toLower()).hasMatch() ||
+            account->profileId() == QString(32, '0')) {
             return tr("The active account has no valid Microsoft Minecraft profile. Sign in again and retry.");
         }
         if (m_options.contains("username")) {
@@ -146,7 +156,7 @@ QString LaunchSession::start()
     m_controller = new LaunchController;
     m_controller->setParent(this);
     m_controller->setInstance(m_instance);
-    m_controller->setHeadlessAccount(account);
+    m_controller->setHeadlessAccount(account, m_options.contains("profileId"));
     m_controller->setOfflineName(demoUsername);
     m_controller->setLaunchOptions(std::move(options));
     m_controller->setTargetToJoin(std::move(quickPlay));

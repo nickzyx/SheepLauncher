@@ -1631,3 +1631,11 @@ if(CLANG_FORMAT)
 else()
     message(WARNING "Unable to find `clang-format`. Not creating custom target")
 endif()
+
+if(APPLE AND TARGET sheep-backend)
+    # The headless backend has no active Qt icon theme. Use the GPUI picker artwork.
+    set(SHEEP_INSTANCE_ICONS "${CMAKE_CURRENT_SOURCE_DIR}/minecraft-workspace/resources/multimc/32x32/instances")
+    file(GLOB SHEEP_INSTANCE_PNGS CONFIGURE_DEPENDS "${SHEEP_INSTANCE_ICONS}/*.png")
+    qt_add_resources(sheep-backend "sheep_shortcuts" PREFIX "/sheep/instances"
+                     BASE "${SHEEP_INSTANCE_ICONS}" FILES ${SHEEP_INSTANCE_PNGS})
+endif()

@@ -21,6 +21,7 @@ pub(super) enum InstanceAction {
     ConfigFolder,
     InstanceFolder,
     Copy,
+    Shortcut,
     Delete,
 }
 
@@ -52,6 +53,7 @@ impl Workspace {
             ConfigFolder => "Config Folder",
             InstanceFolder => "Instance Folder",
             Copy => "Copy Instance",
+            Shortcut => "Create Shortcut",
             Delete => "Delete",
         }
     }
@@ -119,6 +121,7 @@ impl Workspace {
             InstanceFolder => self.open_instance_folder(id, None, cx),
             Rename => self.open_instance_rename(instance.clone(), cx),
             Copy => self.open_instance_copy(instance.clone(), cx),
+            Shortcut => self.open_instance_shortcut(instance.clone(), cx),
             Delete => self.open_instance_delete(instance.clone(), cx),
         }
     }

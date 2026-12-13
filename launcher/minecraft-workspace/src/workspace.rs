@@ -9,6 +9,7 @@ mod panes;
 mod preferences;
 mod scrollbar;
 mod sheep;
+mod shortcut;
 mod tab_icons;
 pub use preferences::OpenLauncherSettings;
 mod tabs;
@@ -142,6 +143,7 @@ enum Dialog {
         rename_folder: RenameFolder,
     },
     Copy(Box<copy::CopyDialog>),
+    Shortcut(Box<shortcut::ShortcutDialog>),
     Remove {
         id: String,
         name: String,
@@ -177,6 +179,7 @@ impl Dialog {
             } => name,
             Self::Rename { value, .. } => value,
             Self::Copy(copy) => &copy.name,
+            Self::Shortcut(shortcut) if shortcut.created.is_none() => &shortcut.name,
             Self::Edit { minimum, .. } => minimum,
             _ => return None,
         })
@@ -264,7 +267,11 @@ impl Drop for Workspace {
 }
 
 impl Workspace {
-    pub fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        window: &Window,
+        shortcut: Option<crate::backend::Shortcut>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         macos::bind_overview_window(window);
         let refresh = cx.spawn(async move |workspace, cx| {
             let mut last_session_check = Instant::now();
@@ -416,6 +423,10 @@ impl Workspace {
             _game_shortcuts: game_shortcuts,
             _shortcut_recorder: shortcut_recorder,
         };
+        if let Some(shortcut) = shortcut {
+            workspace.sheep.data_override = Some(shortcut.data);
+            workspace.sheep.pending_shortcuts.push_back(shortcut.launch);
+        }
         workspace.open_library(cx);
         workspace.apply_shortcuts(cx);
         workspace
@@ -800,6 +811,18 @@ impl Workspace {
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        self.launch_with_options(id, target, source_pane, viewport, None, cx);
+    }
+
+    fn launch_with_options(
+        &mut self,
+        id: &str,
+        target: Option<QuickPlay>,
+        source_pane: Option<u64>,
+        viewport: Size<Pixels>,
+        shortcut: Option<&crate::backend::ShortcutLaunch>,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy {
             return;
         }
@@ -863,11 +886,15 @@ impl Workspace {
         let backend_id = self.sheep.next_launch();
         self.launcher_error = None;
         let replaced_tab = self.tabs.open_game(game_tab, source_pane);
+        let account = match shortcut.and_then(|s| s.profile.as_ref()) {
+            Some(profile) => self.profiles().iter().find(|a| a.id == *profile),
+            None => self.active_account(),
+        };
         self.sessions.push(Session {
             id: id.clone(),
             key: key.clone(),
             name,
-            player_face: self.active_account().and_then(|account| account.face()),
+            player_face: account.and_then(|account| account.face()),
             game: None,
             backend_id: backend_id.clone(),
             progress: None,
@@ -889,7 +916,7 @@ impl Workspace {
             .detach();
         }
 
-        self.start_sheep_game(&backend_id, &id, &key, &tab, target, cx);
+        self.start_sheep_game(&backend_id, &id, &key, &tab, target, shortcut, cx);
     }
 
     fn finish_start(
@@ -1229,6 +1256,7 @@ impl Workspace {
                 }), false, cx);
             }
             Some(Dialog::Copy(_)) => self.submit_copy(cx),
+            Some(Dialog::Shortcut(_)) => self.submit_shortcut(cx),
             Some(Dialog::Rename {
                 id,
                 value,

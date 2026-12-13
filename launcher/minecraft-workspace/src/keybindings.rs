@@ -240,6 +240,7 @@ pub enum InstanceAction {
     New,
     Delete,
     Rename,
+    CreateShortcut,
 }
 
 const INSTANCE_SHORTCUTS: &[Shortcut<InstanceAction>] = &[
@@ -254,6 +255,12 @@ const INSTANCE_SHORTCUTS: &[Shortcut<InstanceAction>] = &[
         InstanceAction::Rename,
         "rename_instance",
         "Rename Instance",
+        &[],
+    ),
+    Shortcut::new(
+        InstanceAction::CreateShortcut,
+        "create_instance_shortcut",
+        "Create Shortcut",
         &[],
     ),
 ];

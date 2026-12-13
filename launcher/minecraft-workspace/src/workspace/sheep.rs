@@ -19,6 +19,8 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct Connection {
+    pub(super) data_override: Option<PathBuf>,
+    pub(super) pending_shortcuts: VecDeque<backend::ShortcutLaunch>,
     pub(super) mods_directory: Option<PathBuf>,
     pub(super) skins_directory: Option<PathBuf>,
     pub(super) show_mod_issues: bool,
@@ -95,13 +97,14 @@ impl Workspace {
         super::preferences::apply_appearance(&preferences, cx);
         self.ungrouped_collapsed = self.settings.collapsed_groups.contains("");
         self.launcher = Some(preferences);
-        let config = match backend::Configuration::detect(&root) {
-            Ok(config) => config,
-            Err(error) => {
-                self.launcher_error = Some(error);
-                return;
-            }
-        };
+        let config =
+            match backend::Configuration::detect(&root, self.sheep.data_override.as_deref()) {
+                Ok(config) => config,
+                Err(error) => {
+                    self.launcher_error = Some(error);
+                    return;
+                }
+            };
         self.sheep.connecting = true;
         let start = cx.background_executor().spawn(config.start());
         cx.spawn(async move |workspace, cx| {
@@ -391,6 +394,7 @@ impl Workspace {
                     .filter(|icon| !icon.is_empty())
                     .unwrap_or_else(|| "grass".into());
                 Some(Instance {
+                    uuid: record.uuid,
                     id: record.id,
                     name: record.name,
                     icon_key,
@@ -463,6 +467,55 @@ impl Workspace {
             self.select_library_instance(*pane, &id, cx);
         }
         cx.notify();
+        for request in self.sheep.pending_shortcuts.drain(..) {
+            let home = self.home;
+            cx.defer(move |cx| {
+                let _ = home.update(cx, |workspace, window, cx| {
+                    cx.activate(true);
+                    window.activate_window();
+                    let mut matches = workspace
+                        .instances
+                        .iter()
+                        .filter(|i| i.uuid == request.uuid);
+                    let Some(instance) = matches.next() else {
+                        workspace.report_error(
+                            "Shortcut instance not found. It may have been removed.".into(),
+                            cx,
+                        );
+                        return;
+                    };
+                    if matches.next().is_some() {
+                        workspace.report_error(
+                            "More than one instance has this shortcut ID.".into(),
+                            cx,
+                        );
+                        return;
+                    }
+                    if workspace.busy {
+                        workspace.report_error(
+                            "The launcher is busy. Open the shortcut again when it finishes."
+                                .into(),
+                            cx,
+                        );
+                        return;
+                    }
+                    let id = instance.id.clone();
+                    let target = request
+                        .world
+                        .clone()
+                        .map(super::QuickPlay::World)
+                        .or_else(|| request.server.clone().map(super::QuickPlay::Server));
+                    workspace.launch_with_options(
+                        &id,
+                        target,
+                        None,
+                        window.viewport_size(),
+                        Some(&request),
+                        cx,
+                    );
+                });
+            });
+        }
         if start_demo {
             self.open_smoke_test_panes(cx);
         }
@@ -507,6 +560,7 @@ impl Workspace {
         key: &Path,
         tab: &TabTarget,
         target: Option<super::QuickPlay>,
+        shortcut: Option<&backend::ShortcutLaunch>,
         cx: &mut Context<Self>,
     ) {
         let state = &mut self.sheep;
@@ -532,6 +586,12 @@ impl Workspace {
         launch::console::set_limits(key, &console_defaults);
         let mut parameters = backend::launch_parameters(launch_id, instance, tab, &agent);
         parameters["accountId"] = json!(self.active_account().map_or("", |a| a.id.as_str()));
+        if let Some(request) = shortcut {
+            parameters["instanceUuid"] = json!(request.uuid);
+            if let Some(profile) = &request.profile {
+                parameters["profileId"] = json!(profile);
+            }
+        }
         if let Some(target) = target {
             let (kind, value) = match target {
                 super::QuickPlay::World(name) => ("world", name),
@@ -559,6 +619,10 @@ impl Workspace {
 
     fn sheep_event(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
+            Event::Shortcut(request) => {
+                self.sheep.pending_shortcuts.push_back(request);
+                self.discover_sheep(cx);
+            }
             Event::Launch(event) => self.sheep_launch_event(event, cx),
             Event::Disconnected(error) => {
                 crate::macos::set_backend_pid(None);

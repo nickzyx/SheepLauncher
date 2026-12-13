@@ -41,6 +41,12 @@
 
 #include <QApplication>
 #include <QFileDialog>
+#ifdef Q_OS_MACOS
+#include <QBuffer>
+#include <QDataStream>
+#include <QImage>
+#include <QPainter>
+#endif
 
 #include <BuildConfig.h>
 #include <DesktopServices.h>
@@ -48,11 +54,92 @@
 
 namespace ShortcutUtils {
 
+#ifdef Q_OS_MACOS
+namespace {
+QByteArray macIcon(const QIcon& icon)
+{
+    // Each ICNS record holds its tag, its big-endian length (including the header), and PNG bytes.
+    QByteArray representations;
+    QDataStream records(&representations, QIODevice::WriteOnly);
+    const struct {
+        int size;
+        const char* tag;
+    } sizes[] = {{128, "ic07"}, {256, "ic08"}, {512, "ic09"}};
+    for (const auto& [size, tag] : sizes) {
+        const auto pixmap = icon.pixmap(size, size);
+        if (pixmap.isNull())
+            return {};
+        const auto scaled = pixmap.toImage().scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QImage canvas(size, size, QImage::Format_ARGB32);
+        canvas.fill(Qt::transparent);
+        QPainter painter(&canvas);
+        painter.drawImage((size - scaled.width()) / 2, (size - scaled.height()) / 2, scaled);
+        painter.end();
+
+        QBuffer png;
+        if (!png.open(QIODevice::WriteOnly) || !canvas.save(&png, "PNG"))
+            return {};
+        records.writeRawData(tag, 4);
+        records << quint32(8 + png.data().size());
+        records.writeRawData(png.data().constData(), png.data().size());
+    }
+
+    QByteArray result;
+    QDataStream header(&result, QIODevice::WriteOnly);
+    header.writeRawData("icns", 4);
+    header << quint32(8 + representations.size());
+    result.append(representations);
+    return result;
+}
+}
+
+QString createMacInstanceShortcut(const Shortcut& shortcut,
+                                  const QString& filePath,
+                                  const QString& executable,
+                                  QString& error,
+                                  const QString& bundleId,
+                                  const QIcon& artwork)
+{
+    if (!shortcut.instance || shortcut.instance->uuid().isEmpty()) {
+        error = QObject::tr("The instance has no stable launch ID.");
+        return {};
+    }
+    if (executable.contains("/AppTranslocation/")) {
+        error = QObject::tr("Move the launcher out of its extracted location before creating a shortcut.");
+        return {};
+    }
+
+    const auto key = shortcut.iconKey.isEmpty() ? shortcut.instance->iconKey() : shortcut.iconKey;
+    const auto icon = macIcon(artwork.isNull() ? APPLICATION->icons()->getIcon(key) : artwork);
+    if (icon.isEmpty()) {
+        error = QObject::tr("Could not encode the shortcut icon.");
+        return {};
+    }
+
+    QStringList args = { "--launch", shortcut.instance->uuid() };
+    args.append(shortcut.extraArgs);
+    const auto path = FS::createShortcut(filePath, executable, args, shortcut.name, icon, error, bundleId);
+    if (!path.isEmpty())
+        shortcut.instance->registerShortcut({ shortcut.name, path, shortcut.target });
+    return path;
+}
+#endif
+
 bool createInstanceShortcut(const Shortcut& shortcut, const QString& filePath)
 {
     if (!shortcut.instance)
         return false;
 
+#if defined(Q_OS_MACOS)
+    QString error;
+    if (!FS::ensureFilePathExists(filePath)) {
+        error = QObject::tr("Could not create the shortcut destination directory.");
+    } else if (!createMacInstanceShortcut(shortcut, filePath, QApplication::applicationFilePath(), error).isEmpty()) {
+        return true;
+    }
+    QMessageBox::critical(shortcut.parent, QObject::tr("Create Shortcut"), error);
+    return false;
+#else
     QString appPath = QApplication::applicationFilePath();
     auto icon = APPLICATION->icons()->icon(shortcut.iconKey.isEmpty() ? shortcut.instance->iconKey() : shortcut.iconKey);
     if (icon == nullptr) {
@@ -60,31 +147,7 @@ bool createInstanceShortcut(const Shortcut& shortcut, const QString& filePath)
     }
     QString iconPath;
     QStringList args;
-#if defined(Q_OS_MACOS)
-    if (appPath.startsWith("/private/var/")) {
-        QMessageBox::critical(shortcut.parent, QObject::tr("Create Shortcut"),
-                              QObject::tr("The launcher is in the folder it was extracted from, therefore it cannot create shortcuts."));
-        return false;
-    }
-
-    iconPath = FS::PathCombine(shortcut.instance->instanceRoot(), "Icon.icns");
-
-    QFile iconFile(iconPath);
-    if (!iconFile.open(QFile::WriteOnly)) {
-        QMessageBox::critical(shortcut.parent, QObject::tr("Create Shortcut"), QObject::tr("Failed to create icon for application: %1").arg(iconFile.errorString()));
-        return false;
-    }
-
-    QIcon iconObj = icon->icon();
-    bool success = iconObj.pixmap(1024, 1024).save(iconPath, "ICNS");
-    iconFile.close();
-
-    if (!success) {
-        iconFile.remove();
-        QMessageBox::critical(shortcut.parent, QObject::tr("Create Shortcut"), QObject::tr("Failed to create icon for application."));
-        return false;
-    }
-#elif defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
+#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
     if (appPath.startsWith("/tmp/.mount_")) {
         // AppImage!
         appPath = QProcessEnvironment::systemEnvironment().value(QStringLiteral("APPIMAGE"));
@@ -151,9 +214,7 @@ bool createInstanceShortcut(const Shortcut& shortcut, const QString& filePath)
 
     QString shortcutPath = FS::createShortcut(filePath, appPath, args, shortcut.name, iconPath);
     if (shortcutPath.isEmpty()) {
-#if not defined(Q_OS_MACOS)
         iconFile.remove();
-#endif
         QMessageBox::critical(shortcut.parent, QObject::tr("Create Shortcut"),
                               QObject::tr("Failed to create %1 shortcut!").arg(shortcut.targetString));
         return false;
@@ -161,6 +222,7 @@ bool createInstanceShortcut(const Shortcut& shortcut, const QString& filePath)
 
     shortcut.instance->registerShortcut({ shortcut.name, shortcutPath, shortcut.target });
     return true;
+#endif
 }
 
 bool createInstanceShortcutOnDesktop(const Shortcut& shortcut)

@@ -396,7 +396,17 @@ bool overrideFolder(const QString& overwrittenPath, const QString& overridePath)
  * Creates a shortcut to the specified target file at the specified destination path.
  * Returns null QString if creation failed; otherwise returns the path to the created shortcut.
  */
+#ifdef Q_OS_MACOS
+QString createShortcut(const QString& destination,
+                       const QString& target,
+                       const QStringList& args,
+                       const QString& name,
+                       const QByteArray& icon,
+                       QString& error,
+                       const QString& bundleId = {});
+#else
 QString createShortcut(QString destination, const QString& target, const QStringList& args, const QString& name, const QString& icon);
+#endif
 
 enum class FilesystemType : std::uint8_t {
     FAT,

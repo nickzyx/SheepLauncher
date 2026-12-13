@@ -4,11 +4,11 @@ use std::ops::Range;
 
 use crate::workspace::theme::color;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, Role, ShapedLine,
-    SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill,
-    point, prelude::*, px, relative,
+    AccessibleAction, App, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, FocusHandle, GlobalElementId,
+    InspectorElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, Point, Render, Role, ShapedLine, SharedString, Style, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, div, fill, point, prelude::*, px, relative,
 };
 
 enum Presentation {
@@ -23,6 +23,7 @@ pub(super) struct TextInput {
     placeholder: SharedString,
     translate_placeholder: bool,
     accessible_label: Option<SharedString>,
+    accessible_id: Option<&'static str>,
     anchor: usize,
     cursor: usize,
     marked: Option<Range<usize>>,
@@ -50,6 +51,7 @@ impl TextInput {
             placeholder: placeholder.into(),
             translate_placeholder: true,
             accessible_label: None,
+            accessible_id: None,
             marked: None,
             layout: None,
             multiline: false,
@@ -102,6 +104,11 @@ impl TextInput {
 
     pub(super) fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessible_label = Some(label.into());
+        self
+    }
+
+    pub(super) fn accessible_id(mut self, id: &'static str) -> Self {
+        self.accessible_id = Some(id);
         self
     }
 
@@ -386,9 +393,22 @@ impl EntityInputHandler for TextInput {
 impl Render for TextInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .id("text-input")
+            .id(self.accessible_id.unwrap_or("text-input"))
             .track_focus(&self.focus)
             .key_context("TextInput")
+            .when_some(self.accessible_id, |field, id| {
+                let input = cx.weak_entity();
+                field.accessibility_id(id).when(!self.secret, |field| {
+                    field.on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
+                        if let Some(accesskit::ActionData::Value(value)) = data {
+                            let _ = input.update(cx, |this, cx| {
+                                let end = this.value.encode_utf16().count();
+                                this.replace_text_in_range(Some(0..end), value, window, cx);
+                            });
+                        }
+                    })
+                })
+            })
             .when_some(self.accessible_label.clone(), |field, label| {
                 field
                     .role(if self.multiline {

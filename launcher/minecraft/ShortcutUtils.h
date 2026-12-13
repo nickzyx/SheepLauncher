@@ -54,6 +54,16 @@ struct Shortcut {
     ShortcutTarget target;
 };
 
+#ifdef Q_OS_MACOS
+/// Create and register a macOS shortcut with the supplied launcher executable.
+QString createMacInstanceShortcut(const Shortcut& shortcut,
+                                  const QString& filePath,
+                                  const QString& executable,
+                                  QString& error,
+                                  const QString& bundleId = {},
+                                  const QIcon& artwork = {});
+#endif
+
 /// Create an instance shortcut on the specified file path
 bool createInstanceShortcut(const Shortcut& shortcut, const QString& filePath);
 

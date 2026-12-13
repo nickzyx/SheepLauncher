@@ -104,6 +104,7 @@ pub(super) enum LibraryPicker {
     RenameInstance,
     DeleteInstance,
     Instance(InstanceCommand),
+    CreateShortcut,
 }
 
 impl LibraryPicker {
@@ -118,6 +119,7 @@ impl LibraryPicker {
             Self::RenameInstance => TabCommand::Instance(InstanceAction::Rename).label(),
             Self::DeleteInstance => TabCommand::Instance(InstanceAction::Delete).label(),
             Self::Instance(command) => command.label(),
+            Self::CreateShortcut => "Create Shortcut",
         }
     }
 
@@ -127,7 +129,8 @@ impl LibraryPicker {
             | Self::RemoveInstance
             | Self::RenameInstance
             | Self::DeleteInstance
-            | Self::Instance(_) => "Search instances",
+            | Self::Instance(_)
+            | Self::CreateShortcut => "Search instances",
             _ => "Search groups",
         }
     }
@@ -137,13 +140,15 @@ impl LibraryPicker {
             (Self::MoveInstance | Self::RenameInstance, true) => "Your library has no instances.",
             (Self::DeleteInstance, true) => "No stopped instances to delete.",
             (Self::Instance(_), true) => "No available instances.",
+            (Self::CreateShortcut, true) => "Your library has no instances.",
             (Self::RemoveInstance, true) => "No instances belong to a group.",
             (
                 Self::MoveInstance
                 | Self::RemoveInstance
                 | Self::RenameInstance
                 | Self::DeleteInstance
-                | Self::Instance(_),
+                | Self::Instance(_)
+                | Self::CreateShortcut,
                 false,
             ) => "No matching instances",
             (_, true) => "No groups yet. Use Create Group to add one.",
@@ -162,7 +167,8 @@ impl LibraryPicker {
             | Self::RemoveInstance
             | Self::RenameInstance
             | Self::DeleteInstance
-            | Self::Instance(_) => instances
+            | Self::Instance(_)
+            | Self::CreateShortcut => instances
                 .iter()
                 .filter(|instance| {
                     if matches!(self, Self::Instance(InstanceCommand::Inspect)) {
@@ -242,6 +248,10 @@ impl Workspace {
             InstanceAction::Delete => {
                 self.open_library_picker(LibraryPicker::DeleteInstance, window, cx)
             }
+            InstanceAction::CreateShortcut if self.sheep_backend().is_some() => {
+                self.open_library_picker(LibraryPicker::CreateShortcut, window, cx)
+            }
+            InstanceAction::CreateShortcut => {}
         }
     }
 
@@ -317,6 +327,18 @@ impl Workspace {
                         this.open_instance_delete(instance, cx);
                     }
                 });
+            }
+            (LibraryPicker::CreateShortcut, PickerTarget::Instance { id, .. }) => {
+                if let Some(instance) = self
+                    .instances
+                    .iter()
+                    .find(|instance| instance.id == id)
+                    .cloned()
+                {
+                    self.open_palette_form(window, cx, |this, cx| {
+                        this.open_instance_shortcut(instance, cx);
+                    });
+                }
             }
             (LibraryPicker::Instance(command), PickerTarget::Instance { id, .. }) => {
                 let Some(instance) = self

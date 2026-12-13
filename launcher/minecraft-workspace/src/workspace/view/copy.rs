@@ -1,8 +1,6 @@
-use gpui::{
-    Context, Div, KeyDownEvent, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
-};
+use gpui::{Context, Div, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px};
 
-use super::{color, field, form, glyph, library_icon, section_title, workspace_action};
+use super::{color, field, form, glyph, library_icon, section_title, workspace_button_action};
 use crate::workspace::{
     Dialog, GroupChoice, Workspace,
     copy::{CONTENT, CopyDialog, CopyMode},
@@ -340,7 +338,7 @@ fn copy_disclosure(
     )
 }
 
-fn copy_option(
+pub(super) fn copy_option(
     id: impl Into<SharedString>,
     label: SharedString,
     checked: bool,
@@ -413,33 +411,18 @@ fn copy_option(
     )
 }
 
-fn copy_action(
+pub(super) fn copy_action(
     element: Stateful<Div>,
     enabled: bool,
     cx: &Context<Workspace>,
     activate: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Clone + 'static,
 ) -> Stateful<Div> {
     if !enabled {
-        return element.opacity(0.52);
+        return super::disabled_control(element.opacity(0.52));
     }
-    let keyboard = activate.clone();
-    workspace_action(
-        element
-            .cursor_pointer()
-            .hover(|row| row.bg(color("window.hover")))
-            .focus_visible(|row| row.border_color(color("window.accent")))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "space" | "enter")
-                    && !event.keystroke.modifiers.modified()
-                {
-                    if !event.is_held {
-                        keyboard(this, window, cx);
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            })),
-        activate,
+    workspace_button_action(
+        element.hover(|row| row.bg(color("window.hover"))),
         cx,
+        activate,
     )
 }

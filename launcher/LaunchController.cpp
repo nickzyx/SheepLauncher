@@ -72,8 +72,9 @@ bool hasCurrentMinecraftToken(const Token& token)
 
 LaunchController::LaunchController() = default;
 
-void LaunchController::setHeadlessAccount(MinecraftAccountPtr account)
+void LaunchController::setHeadlessAccount(MinecraftAccountPtr account, bool pinned)
 {
+    m_headlessAccountPinned = pinned;
     m_headlessAccountId = account ? account->profileId().toLower() : QString();
     m_accountToUse = std::move(account);
 }
@@ -107,6 +108,11 @@ void LaunchController::executeTask()
 bool LaunchController::headlessAccountMatches() const
 {
     const auto* accounts = APPLICATION->accounts();
+    if (m_headlessAccountPinned) {
+        // A shortcut is bound to a saved profile, even if the default changes during refresh.
+        const int index = accounts && m_accountToUse ? accounts->findAccountByProfileId(m_headlessAccountId, Qt::CaseInsensitive) : -1;
+        return index >= 0 && accounts->at(index) == m_accountToUse;
+    }
     const auto current = accounts ? accounts->defaultAccount() : nullptr;
     return current == m_accountToUse && (!current || current->profileId().toLower() == m_headlessAccountId);
 }

@@ -68,11 +68,11 @@ AccountList::AccountList(QObject* parent) : QAbstractListModel(parent)
 
 AccountList::~AccountList() noexcept {}
 
-int AccountList::findAccountByProfileId(const QString& profileId) const
+int AccountList::findAccountByProfileId(const QString& profileId, Qt::CaseSensitivity sensitivity) const
 {
     for (int i = 0; i < count(); i++) {
         MinecraftAccountPtr account = at(i);
-        if (account->profileId() == profileId) {
+        if (account->profileId().compare(profileId, sensitivity) == 0) {
             return i;
         }
     }

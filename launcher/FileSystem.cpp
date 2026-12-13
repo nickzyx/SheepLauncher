@@ -48,6 +48,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QScopeGuard>
+#include <QTemporaryDir>
+#include <QXmlStreamWriter>
 #include <QStorageInfo>
 #include <QTextStream>
 #include <QUrl>
@@ -95,6 +98,11 @@ namespace fs = std::filesystem;
 #endif
 
 #elif defined(Q_OS_MACOS)
+#include <cerrno>
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <sys/attr.h>
 #include <sys/clonefile.h>
 #elif defined(Q_OS_WIN)
@@ -219,7 +227,7 @@ bool moveByCopy(const QString& source, const QString& dest)
     return true;
 }
 
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+#if defined(Q_OS_WIN)
 QString quoteArgs(const QStringList& args, const QString& wrap, const QString& escapeChar, bool wrapOnlyIfNeeded = false)
 {
     QString result;
@@ -1032,7 +1040,15 @@ QString quoteShortcutArgs(const QStringList& args)
 #ifdef Q_OS_WIN
     return quoteArgs(args, "\"", "\\\"", true);
 #elifdef Q_OS_MACOS
-    return quoteArgs(args, "\"", "\\\"");
+    QStringList quoted;
+    for (auto arg : args) {
+        arg.replace(u'\\', QStringLiteral("\\\\"));
+        arg.replace(u'"', QStringLiteral("\\\""));
+        arg.replace(u'$', QStringLiteral("\\$"));
+        arg.replace(u'`', QStringLiteral("\\`"));
+        quoted.append(u'"' + arg + u'"');
+    }
+    return quoted.join(u' ');
 #endif
 }
 #endif
@@ -1105,6 +1121,93 @@ QString getApplicationsDir()
     return QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
 }
 
+#ifdef Q_OS_MACOS
+QString createShortcut(const QString& destination,
+                       const QString& target,
+                       const QStringList& args,
+                       const QString& name,
+                       const QByteArray& icon,
+                       QString& error,
+                       const QString& bundleId)
+{
+    const QFileInfo destinationInfo(destination);
+    const auto parentPath = destinationInfo.absoluteDir().canonicalPath();
+    const auto bundleName = destinationInfo.fileName() + ".app";
+    if (parentPath.isEmpty()) {
+        error = QObject::tr("The shortcut destination directory does not exist.");
+        return {};
+    }
+    const int parent = ::open(QFile::encodeName(parentPath).constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (parent == -1) {
+        error = QObject::tr("Could not open the shortcut destination directory.");
+        return {};
+    }
+    const auto closeParent = qScopeGuard([parent] { ::close(parent); });
+
+    QTemporaryDir staged(PathCombine(parentPath, ".launcher-shortcut-XXXXXX"));
+    if (!staged.isValid()) {
+        error = QObject::tr("Could not stage the shortcut in the destination directory. %1").arg(staged.errorString());
+        return {};
+    }
+    QDir bundle(staged.path());
+    if (!bundle.mkpath("Contents/MacOS") || !bundle.mkpath("Contents/Resources")) {
+        error = QObject::tr("Could not create directories in the shortcut bundle.");
+        return {};
+    }
+
+    const auto write = [&](const QString& relative, const QByteArray& bytes, bool executable = false) {
+        QFile file(bundle.filePath(relative));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(bytes) != bytes.size() || !file.flush() ||
+            (executable && !file.setPermissions(file.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeGroup | QFileDevice::ExeOther))) {
+            error = QObject::tr("Could not write %1 for the shortcut. %2").arg(relative, file.errorString());
+            return false;
+        }
+        return true;
+    };
+
+    QStringList command{ target };
+    command.append(args);
+    const auto script = "#!/bin/bash\nexec " + quoteShortcutArgs(command).toUtf8() + '\n';
+    if (!write("Contents/MacOS/Run.command", script, true) || !write("Contents/Resources/Icon.icns", icon))
+        return {};
+
+    QByteArray plist;
+    QXmlStreamWriter xml(&plist);
+    xml.writeStartDocument();
+    xml.writeDTD("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">");
+    xml.writeStartElement("plist");
+    xml.writeAttribute("version", "1.0");
+    xml.writeStartElement("dict");
+    const auto property = [&](const QString& key, const QString& value) {
+        xml.writeTextElement("key", key);
+        xml.writeTextElement("string", value);
+    };
+    property("CFBundleExecutable", "Run.command");
+    property("CFBundleIconFile", "Icon.icns");
+    property("CFBundleName", name);
+    if (!bundleId.isEmpty())
+        property("CFBundleIdentifier", bundleId);
+    property("CFBundlePackageType", "APPL");
+    property("CFBundleShortVersionString", "1.0");
+    property("CFBundleVersion", "1.0");
+    xml.writeEndDocument();
+    if (xml.hasError()) {
+        error = QObject::tr("Could not encode the shortcut's application metadata.");
+        return {};
+    }
+    if (!write("Contents/Info.plist", plist))
+        return {};
+
+    const auto stagedName = QFile::encodeName(QFileInfo(staged.path()).fileName());
+    if (::renameatx_np(parent, stagedName.constData(), parent, QFile::encodeName(bundleName).constData(), RENAME_EXCL) != 0) {
+        error = errno == EEXIST ? QObject::tr("An item with this shortcut's name already exists in the destination directory.")
+                               : QObject::tr("Could not publish the shortcut in the destination directory.");
+        return {};
+    }
+    staged.setAutoRemove(false);
+    return PathCombine(parentPath, bundleName);
+}
+#else
 // Cross-platform Shortcut creation
 QString createShortcut(QString destination, const QString& target, const QStringList& args, const QString& name, const QString& icon)
 {
@@ -1115,81 +1218,7 @@ QString createShortcut(QString destination, const QString& target, const QString
         qWarning() << "Destination path can't be created!";
         return QString();
     }
-#if defined(Q_OS_MACOS)
-    QDir application = destination + ".app/";
-
-    if (application.exists()) {
-        qWarning() << "Application already exists!";
-        return QString();
-    }
-
-    if (!application.mkpath(".")) {
-        qWarning() << "Couldn't create application";
-        return QString();
-    }
-
-    QDir content = application.path() + "/Contents/";
-    QDir resources = content.path() + "/Resources/";
-    QDir binaryDir = content.path() + "/MacOS/";
-    QFile info(content.path() + "/Info.plist");
-
-    if (!(content.mkpath(".") && resources.mkpath(".") && binaryDir.mkpath("."))) {
-        qWarning() << "Couldn't create directories within application";
-        return QString();
-    }
-    if (!info.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        qWarning() << "Failed to open file" << info.fileName() << "for writing:" << info.errorString();
-        return QString();
-    }
-
-    QFile(icon).rename(resources.path() + "/Icon.icns");
-
-    // Create the Command file
-    QString exec = binaryDir.path() + "/Run.command";
-
-    QFile f(exec);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        qWarning() << "Failed to open file" << f.fileName() << "for writing:" << f.errorString();
-        return QString();
-    }
-    QTextStream stream(&f);
-
-    auto argstring = quoteShortcutArgs(args);
-
-    stream << "#!/bin/bash" << "\n";
-    stream << "\"" << target << "\" " << argstring << "\n";
-
-    stream.flush();
-    f.close();
-
-    f.setPermissions(f.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeGroup | QFileDevice::ExeOther);
-
-    // Generate the Info.plist
-    QTextStream infoStream(&info);
-    infoStream << "<?xml version=\"1.0\" encoding=\"UTF-8\"?> \n"
-                  "<!DOCTYPE plist PUBLIC \"-//Apple Computer//DTD PLIST 1.0//EN\" "
-                  "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"
-                  "<plist version=\"1.0\">\n"
-                  "<dict>\n"
-                  "    <key>CFBundleExecutable</key>\n"
-                  "    <string>Run.command</string>\n"  // The path to the executable
-                  "    <key>CFBundleIconFile</key>\n"
-                  "    <string>Icon.icns</string>\n"
-                  "    <key>CFBundleName</key>\n"
-                  "    <string>"
-               << name
-               << "</string>\n"  // Name of the application
-                  "    <key>CFBundlePackageType</key>\n"
-                  "    <string>APPL</string>\n"
-                  "    <key>CFBundleShortVersionString</key>\n"
-                  "    <string>1.0</string>\n"
-                  "    <key>CFBundleVersion</key>\n"
-                  "    <string>1.0</string>\n"
-                  "</dict>\n"
-                  "</plist>";
-
-    return application.path();
-#elif defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
+#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
     if (!destination.endsWith(".desktop")) {  // in case of isFlatpak destination is already populated
         destination += ".desktop";
     }
@@ -1268,6 +1297,7 @@ QString createShortcut(QString destination, const QString& target, const QString
     return QString();
 #endif
 }
+#endif
 
 bool overrideFolder(const QString& overwrittenPath, const QString& overridePath)
 {

@@ -124,6 +124,10 @@ impl Workspace {
             .mt(pane_units(INSTANCE_PANEL_TOP_INSET))
             .mb(pane_units(INSTANCE_PANEL_INSET + 1.));
         let panel = self.sidebar_panel(panel, Some(cx), 1.);
+        let label = self.sidebar_instance().map_or_else(
+            || translate("Instance Sidebar"),
+            |instance| format!("{} {}", translate("Selected instance:"), instance.name).into(),
+        );
         Some(
             div()
                 .flex()
@@ -136,7 +140,7 @@ impl Workspace {
                         .id("instance-sidebar")
                         .accessibility_id("instance-sidebar")
                         .role(Role::Group)
-                        .aria_label(translate("Instance Sidebar"))
+                        .aria_label(label)
                         .size_full()
                         .flex()
                         .flex_col()
@@ -305,6 +309,7 @@ impl Workspace {
             (Rename, "sidebar-rename"),
             (ChangeGroup, "sidebar-group"),
             (Copy, "sidebar-copy"),
+            (Shortcut, "sidebar-create-shortcut"),
             (Delete, "sidebar-delete"),
         ] {
             if !self.instance_action_enabled(instance, action) {
@@ -366,7 +371,7 @@ impl Workspace {
             .role(Role::Button)
             .aria_label(translate(self.instance_action_label(id, action)));
         if !enabled {
-            return button.opacity(0.45);
+            return disabled_control(button.opacity(0.45));
         }
         let id = id.to_owned();
         workspace_action(

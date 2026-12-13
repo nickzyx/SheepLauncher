@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#include <LocalPeer.h>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -30,11 +32,30 @@ namespace {
 constexpr int protocolVersion = 1;
 constexpr int maxRequest = 1024 * 1024;
 
+constexpr int maxShortcut = 8192;
+
+ApplicationId shortcutPeerId(const QDir& data)
+{
+    return ApplicationId::fromPathAndVersion(data.canonicalPath(), QStringLiteral("sheep-shortcut-v1"));
+}
+
 // One frontend owns the process and all its launch sessions. The socket lives
 // in a private, randomly named directory created by that frontend.
 class Server final : public QObject {
    public:
-    explicit Server(const QDir& data) : accounts(data.filePath("accounts.json")) {}
+    explicit Server(const QDir& data) : accounts(data.filePath("accounts.json"))
+    {
+        // Keep external launches separate from the private RPC command channel.
+        auto* shortcuts = new LocalPeer(this, shortcutPeerId(data));
+        connect(shortcuts, &LocalPeer::messageReceived, this, [this](const QByteArray& message) {
+            if (!ready || closing || message.size() > maxShortcut)
+                return;
+            const auto params = QJsonDocument::fromJson(message).object();
+            if (!params.isEmpty())
+                send({ { "method", "shortcut.open" }, { "params", params } });
+        });
+        shortcutPeer = shortcuts;
+    }
 
     bool listen(const QString& path)
     {
@@ -118,6 +139,8 @@ class Server final : public QObject {
         if (method == "hello") {
             if (params.value("version").toInt() != protocolVersion)
                 return error(id, -32001, "Unsupported Sheep protocol version");
+            if (!ready)
+                shortcutPeer->isClient();
             ready = true;
             result.insert("version", protocolVersion);
         } else if (!ready) {
@@ -187,6 +210,16 @@ class Server final : public QObject {
             QString failure;
             const auto details = library.details(params.value("instanceId").toString(), failure);
             return reply(details, failure);
+        } else if (method == "instances.shortcutOptions" || method == "instances.shortcut") {
+            const auto instanceId = params.value("instanceId").toString();
+            if (active.contains(instanceId))
+                return error(id, -32002, "Stop the instance before creating a shortcut");
+            if (method == "instances.shortcut" && params.contains("profileId") && !accounts.loadError().isEmpty())
+                return error(id, -32005, accounts.loadError());
+            QString failure;
+            const auto shortcut = method == "instances.shortcutOptions" ? library.shortcutOptions(instanceId, failure)
+                                                                       : library.shortcut(instanceId, params, failure);
+            return reply(shortcut, failure);
         } else if (method == "instances.settings" || method == "instances.settings.update" ||
                    method == "instances.content" || method == "instances.content.update" ||
                    method == "instances.downloads" || method == "instances.downloads.update" ||
@@ -245,6 +278,8 @@ class Server final : public QObject {
             auto* instance = APPLICATION->instances()->getInstanceById(instanceId);
             if (key.isEmpty() || key.size() > 128 || !instance || instance->id() != instanceId)
                 return error(id, -32602, "Invalid launch ID or unknown instance");
+            if (params.contains("instanceUuid") && params.value("instanceUuid").toString() != instance->uuid())
+                return error(id, -32002, "The instance associated with this shortcut has changed");
             if (sessions.contains(key) || active.contains(instanceId) || instance->isRunning())
                 return error(id, -32002, "Launch ID or instance already active");
 
@@ -299,6 +334,7 @@ class Server final : public QObject {
     QHash<QString, Sheep::LaunchSession*> sessions;
     QSet<QString> active;
     QHash<QString, std::shared_ptr<Sheep::InstanceLock>> launchLocks;
+    LocalPeer* shortcutPeer;
     bool ready = false;
     bool closing = false;
 };
@@ -313,6 +349,17 @@ int main(int argc, char** argv)
     sigemptyset(&signalsToUnblock);
     sigaddset(&signalsToUnblock, SIGCHLD);
     pthread_sigmask(SIG_UNBLOCK, &signalsToUnblock, nullptr);
+
+    if (argc == 5 && QByteArray(argv[1]) == "--forward-shortcut" && QByteArray(argv[3]) == "--request") {
+        const QDir data(QFile::decodeName(argv[2]));
+        const QByteArray request(argv[4]);
+        if (!data.isAbsolute() || !data.exists(".sheep.lock") || request.size() > maxShortcut)
+            return 2;
+        ::umask(0077);
+        QCoreApplication core(argc, argv);
+        LocalPeer peer(nullptr, shortcutPeerId(data));
+        return peer.sendMessage(request, 3000) ? 0 : 1;
+    }
 
     if (argc != 5 || QByteArray(argv[1]) != "--socket" || QByteArray(argv[3]) != "--data") {
         qCritical("Usage: sheep-backend --socket /private/directory/rpc --data /absolute/data/root");

@@ -141,6 +141,7 @@ impl PaletteItem {
                 InstanceAction::New => "create minecraft",
                 InstanceAction::Rename => "edit name",
                 InstanceAction::Delete => "remove trash",
+                InstanceAction::CreateShortcut => "desktop launcher application quick play",
             },
             Self::ChangeShortcut => {
                 "change edit configure keyboard shortcuts keybindings keybinds hotkeys remap keys"
@@ -490,6 +491,7 @@ impl Workspace {
         if let Some(input) = dialog.input().cloned() {
             let label = match dialog {
                 Dialog::Add { .. } | Dialog::Rename { .. } | Dialog::Copy(_) => "Instance name",
+                Dialog::Shortcut(_) => "Shortcut name",
                 Dialog::RenameTab { .. } => "Tab title",
                 Dialog::Edit { .. } => "Minimum memory (MiB)",
                 _ => "Group name",
@@ -922,7 +924,12 @@ impl Workspace {
                         .w_full()
                         .max_w(px(
                             if palette.form.is_some()
-                                && matches!(self.dialog, Some(Dialog::Add { .. } | Dialog::Copy(_)))
+                                && matches!(
+                                    self.dialog,
+                                    Some(
+                                        Dialog::Add { .. } | Dialog::Copy(_) | Dialog::Shortcut(_)
+                                    )
+                                )
                                 && !matches!(palette.search().page, Page::CreateChoice(_))
                             {
                                 500.
@@ -1200,20 +1207,29 @@ impl Workspace {
     }
 
     fn palette_back_chip(&self, label: &'static str, cx: &Context<Self>) -> Stateful<Div> {
-        palette_action(
-            div()
-                .id("palette-back")
-                .role(Role::Button)
-                .aria_label("Go back")
-                .flex_none()
-                .px(px(7.))
-                .rounded(palette_radius(7.))
-                .bg(color("commandPalette.badge"))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label),
-            Workspace::palette_back,
-            cx,
-        )
+        let (id, name) = match &self.dialog {
+            Some(Dialog::Shortcut(shortcut)) if shortcut.created.is_none() => {
+                ("shortcut-close", "Cancel")
+            }
+            Some(Dialog::Remove { .. }) => ("delete-instance-cancel", "Cancel"),
+            _ => ("palette-back", "Go back"),
+        };
+        let back = div()
+            .id(id)
+            .accessibility_id(id)
+            .role(Role::Button)
+            .aria_label(name)
+            .flex_none()
+            .px(px(7.))
+            .rounded(palette_radius(7.))
+            .bg(color("commandPalette.badge"))
+            .font_weight(FontWeight::MEDIUM)
+            .child(label);
+        if self.busy && self.has_palette_form() {
+            super::view::disabled_control(back)
+        } else {
+            palette_action(back, Workspace::palette_back, cx)
+        }
     }
 
     fn keybinding_editor(

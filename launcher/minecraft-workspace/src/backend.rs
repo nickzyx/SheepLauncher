@@ -23,6 +23,9 @@ use serde_json::{Value, json};
 
 use crate::macos::TabTarget;
 
+mod shortcut;
+pub use shortcut::{Shortcut, ShortcutLaunch};
+
 type Reply = Result<Value, String>;
 type Pending = Arc<Mutex<HashMap<u64, Sender<Reply>>>>;
 const MAX_PACKET: u64 = 16 * 1024 * 1024;
@@ -34,10 +37,8 @@ pub struct Configuration {
 }
 
 impl Configuration {
-    pub fn detect(root: &Path) -> Result<Self, String> {
-        let executable = env::var_os("SHEEP_BACKEND");
-        let data = env::var_os("SHEEP_DATA_DIR");
-        let executable = match executable {
+    fn backend_executable() -> Result<PathBuf, String> {
+        let executable = match env::var_os("SHEEP_BACKEND") {
             Some(path) => PathBuf::from(path),
             None => env::current_exe()
                 .map_err(|error| error.to_string())?
@@ -49,12 +50,18 @@ impl Configuration {
                 executable.display()
             ));
         }
-        let data = data
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("Sheep").join("prism"));
         if !executable.is_absolute() {
             return Err("SHEEP_BACKEND must be an absolute path to sheep-backend.".into());
         }
+        Ok(executable)
+    }
+
+    pub fn detect(root: &Path, override_data: Option<&Path>) -> Result<Self, String> {
+        let executable = Self::backend_executable()?;
+        let data = override_data
+            .map(Path::to_path_buf)
+            .or_else(|| env::var_os("SHEEP_DATA_DIR").map(PathBuf::from))
+            .unwrap_or_else(|| root.join("Sheep").join("prism"));
         if !data.is_absolute()
             || data
                 .components()
@@ -97,6 +104,10 @@ impl Configuration {
             .map_err(|error| format!("Couldn’t open Sheep data: {error}"))?;
         let socket = private.path().join("rpc");
         let mut child = Command::new(&self.executable)
+            .env(
+                "SHEEP_FRONTEND_EXECUTABLE",
+                env::current_exe().map_err(|e| e.to_string())?,
+            )
             .arg("--socket")
             .arg(&socket)
             .arg("--data")
@@ -359,6 +370,12 @@ fn read_messages(
                 };
                 let _ = reply.try_send(response);
             }
+        } else if message["method"] == "shortcut.open" {
+            if let Ok(launch) = serde_json::from_value::<ShortcutLaunch>(message["params"].take())
+                && launch.valid()
+            {
+                let _ = events.try_send(Event::Shortcut(launch));
+            }
         } else if message["method"] == "launch.event" {
             let launch = serde_json::from_value(message["params"].take()).map_err(|error| {
                 format!("The Sheep backend returned an invalid launch event: {error}")
@@ -522,6 +539,8 @@ pub struct JavaRuntimes {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceRecord {
+    #[serde(default)]
+    pub uuid: String,
     pub id: String,
     pub name: String,
     pub path: PathBuf,
@@ -567,6 +586,7 @@ pub struct InstanceRecord {
 }
 
 pub enum Event {
+    Shortcut(ShortcutLaunch),
     Launch(LaunchEvent),
     Disconnected(String),
 }

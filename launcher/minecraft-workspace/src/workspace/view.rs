@@ -4,6 +4,7 @@ mod backdrop;
 mod copy;
 mod groups;
 mod instance_sidebar;
+mod shortcut;
 mod tab_motion;
 mod tab_preview;
 mod tab_stack;
@@ -819,17 +820,21 @@ impl Workspace {
                     .then_some(&session.backend_id)
                     .zip(cx),
                 |pane, (id, cx)| {
+                    let element_id = format!("cancel-launch/{id}");
                     let id = id.clone();
-                    let button = button_with_hover(
-                        format!("cancel-launch/{id}"),
-                        "Cancel Launch",
-                        true,
-                        Style::Control,
-                        true,
-                    );
-                    pane.child(button.on_click(cx.listener(move |workspace, _, _, _| {
-                        workspace.cancel_sheep_launch(&id);
-                    })))
+                    let members = self.tabs.tab_members(tab);
+                    let pane_index = (members.len() > 1)
+                        .then(|| members.iter().position(|member| *member == tab))
+                        .flatten();
+                    let button = control("cancel-launch", "Cancel Launch", true)
+                        .on_click(cx.listener(move |workspace, _, _, _| {
+                            workspace.cancel_sheep_launch(&id);
+                        }))
+                        .id(element_id)
+                        .when_some(pane_index, |button, index| {
+                            button.accessibility_id(format!("cancel-launch/pane/{index}"))
+                        });
+                    pane.child(button)
                 },
             )
             .children(self.notice.as_ref().map(|notice| {
@@ -914,24 +919,15 @@ impl Workspace {
         );
         let actions = if let Some(cx) = cx {
             [
-                workspace_action(
-                    new_group
-                        .element
-                        .role(Role::Button)
-                        .aria_label(super::preferences::translate("New Group…"))
-                        .when(ready, |button| button.cursor_pointer())
-                        .focus_visible(|button| button.border_color(color("window.accent"))),
-                    |this, _, cx| {
-                        if this.sheep_backend().is_some()
-                            && !this.busy
-                            && this.dialog.is_none()
-                            && this.palette.is_none()
-                        {
-                            this.open_create_group(cx);
-                        }
-                    },
-                    cx,
-                ),
+                new_group.on_workspace_action(cx, |this, _, cx| {
+                    if this.sheep_backend().is_some()
+                        && !this.busy
+                        && this.dialog.is_none()
+                        && this.palette.is_none()
+                    {
+                        this.open_create_group(cx);
+                    }
+                }),
                 import.on_click(cx.listener(|this, _, _, cx| {
                     this.choose_sheep_pack(cx);
                 })),
@@ -988,7 +984,19 @@ impl Workspace {
                 )
             })
             .when_some(self.launcher_error.as_ref(), |list, error| {
-                list.child(error_box(error))
+                list.child(
+                    error_box(error)
+                        .id("launcher-error")
+                        .when(cx.is_some(), |region| {
+                            region
+                                .accessibility_id("launcher-error")
+                                .role(Role::Alert)
+                                .aria_label(error.clone())
+                                .a11y_synthetic_children(|tree| {
+                                    tree.parent_node().set_live(accesskit::Live::Assertive);
+                                })
+                        }),
+                )
             })
             .when_some(self.notice.as_ref(), |list, notice| {
                 list.child(
@@ -1116,7 +1124,7 @@ impl Workspace {
                 tile.tooltip(instance_tooltip(name.clone(), details, id.clone(), cx))
             });
         if !ready {
-            return tile.opacity(0.52);
+            return disabled_control(tile.opacity(0.52));
         }
         let menu_id = id.clone();
         let keyboard_id = id.clone();
@@ -1176,9 +1184,9 @@ impl Workspace {
             .on_a11y_action(AccessibleAction::Click, {
                 let workspace = workspace.clone();
                 let id = a11y_id.clone();
-                move |_, window, cx| {
+                move |_, _, cx| {
                     let _ = workspace
-                        .update(cx, |this, cx| this.activate_instance(pane, &id, window, cx));
+                        .update(cx, |this, cx| this.select_library_instance(pane, &id, cx));
                 }
             })
             .on_a11y_action(AccessibleAction::ShowContextMenu, move |_, window, cx| {
@@ -1264,6 +1272,7 @@ impl Workspace {
                 Rename,
                 ChangeGroup,
                 Copy,
+                Shortcut,
                 InstanceFolder,
                 MinecraftFolder,
                 ModsFolder,
@@ -1501,6 +1510,8 @@ impl Workspace {
 
     pub(super) fn dialog(&self, dialog: &Dialog, cx: &Context<Self>) -> AnyElement {
         let ready = !self.busy;
+        let shortcut_dialog = matches!(dialog, Dialog::Shortcut(_));
+        let deletion_dialog = matches!(dialog, Dialog::Remove { .. });
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { creation, version, .. } => (
@@ -1547,6 +1558,16 @@ impl Workspace {
                     .child(self.copy_body(copy, cx))
                     .into_any_element(),
                 Some(("Copy Instance", ready && copy.ready(cx), false)),
+            ),
+            Dialog::Shortcut(shortcut) => (
+                "Create Shortcut",
+                form()
+                    .when(shortcut.created.is_none(), |body| {
+                        body.child(field("Shortcut name", shortcut.name.clone()))
+                    })
+                    .child(self.shortcut_body(shortcut, cx))
+                    .into_any_element(),
+                shortcut.created.is_none().then(|| ("Create Shortcut", ready && shortcut.ready(cx), false)),
             ),
             Dialog::Rename { value, rename_folder, .. } => (
                 "Rename Instance",
@@ -1633,6 +1654,23 @@ impl Workspace {
             ),
         };
 
+        let (body_error, footer_error) = if shortcut_dialog {
+            (None, self.dialog_error.as_ref())
+        } else {
+            (self.dialog_error.as_ref(), None)
+        };
+        let (close_id, submit_id) = match dialog {
+            Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
+            Dialog::Remove { .. } => ("delete-instance-cancel", "delete-instance-confirm"),
+            _ => ("close-dialog", "confirm-dialog"),
+        };
+        let accessible_dialog = match dialog {
+            Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
+            Dialog::Remove { name, .. } => {
+                Some(("delete-instance-dialog", format!("Remove Instance: {name}")))
+            }
+            _ => None,
+        };
         let body = div()
             .id("dialog-body")
             .flex_1()
@@ -1641,9 +1679,7 @@ impl Workspace {
             .py_3()
             .overflow_y_scroll()
             .child(body)
-            .when_some(self.dialog_error.as_ref(), |body, error| {
-                body.child(error_box(error))
-            });
+            .when_some(body_error, |body, error| body.child(error_box(error)));
         let body = if let Dialog::Add { creation, .. } = dialog {
             with_scrollbar(
                 "creation-dialog-scrollbar",
@@ -1668,6 +1704,13 @@ impl Workspace {
             .occlude()
             .child(
                 div()
+                    .id("workspace-dialog-card")
+                    .when_some(accessible_dialog, |card, (id, label)| {
+                        card.accessibility_id(id)
+                            .role(Role::Dialog)
+                            .aria_label(label)
+                            .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
+                    })
                     .flex()
                     .flex_col()
                     .min_h_0()
@@ -1704,6 +1747,18 @@ impl Workspace {
                             .child(section_title(title)),
                     )
                     .child(body)
+                    .when_some(footer_error, |card, error| {
+                        card.child(
+                            error_box(error)
+                                .id("shortcut-error")
+                                .accessibility_id("shortcut-error")
+                                .role(Role::Alert)
+                                .aria_label(error.clone())
+                                .a11y_synthetic_children(|tree| {
+                                    tree.parent_node().set_live(accesskit::Live::Assertive);
+                                }),
+                        )
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -1723,28 +1778,39 @@ impl Workspace {
                                         .child(super::preferences::translate("Working…")),
                                 )
                             })
-                            .child(
-                                control(
-                                    "close-dialog",
-                                    if confirm.is_some() { "Cancel" } else { "Done" },
-                                    ready,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))),
-                            )
-                            .when_some(confirm, |footer, (label, enabled, danger)| {
-                                footer.child(
-                                    button(
-                                        "confirm-dialog",
-                                        label,
-                                        enabled,
-                                        if danger {
-                                            Style::Danger
-                                        } else {
-                                            Style::Primary
-                                        },
+                            .child({
+                                let label = if confirm.is_some() { "Cancel" } else { "Done" };
+                                let close = control(close_id, label, ready);
+                                if shortcut_dialog || deletion_dialog {
+                                    close.on_workspace_action(cx, |this, _, cx| {
+                                        this.close_dialog(cx)
+                                    })
+                                } else {
+                                    close.on_click(
+                                        cx.listener(|this, _, _, cx| this.close_dialog(cx)),
                                     )
-                                    .on_click(cx.listener(|this, _, _, cx| this.submit_dialog(cx))),
-                                )
+                                }
+                            })
+                            .when_some(confirm, |footer, (label, enabled, danger)| {
+                                let submit = button(
+                                    submit_id,
+                                    label,
+                                    enabled,
+                                    if danger {
+                                        Style::Danger
+                                    } else {
+                                        Style::Primary
+                                    },
+                                );
+                                footer.child(if shortcut_dialog || deletion_dialog {
+                                    submit.on_workspace_action(cx, |this, _, cx| {
+                                        this.submit_dialog(cx)
+                                    })
+                                } else {
+                                    submit.on_click(
+                                        cx.listener(|this, _, _, cx| this.submit_dialog(cx)),
+                                    )
+                                })
                             }),
                     ),
             )
@@ -2055,6 +2121,36 @@ pub(super) fn workspace_action(
         })
 }
 
+fn workspace_button_action(
+    element: Stateful<Div>,
+    cx: &Context<Workspace>,
+    activate: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Clone + 'static,
+) -> Stateful<Div> {
+    let keyboard = activate.clone();
+    workspace_action(
+        element
+            .cursor_pointer()
+            .focus_visible(|button| button.border_color(color("window.accent")))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                    && !event.keystroke.modifiers.modified()
+                {
+                    if !event.is_held {
+                        keyboard(this, window, cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            })),
+        activate,
+        cx,
+    )
+}
+
+pub(super) fn disabled_control(element: Stateful<Div>) -> Stateful<Div> {
+    element.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+}
+
 fn group_choice(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -2313,6 +2409,18 @@ impl Button {
         }
     }
 
+    fn on_workspace_action(
+        self,
+        cx: &Context<Workspace>,
+        activate: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Clone + 'static,
+    ) -> Stateful<Div> {
+        if self.enabled {
+            workspace_button_action(self.element, cx, activate)
+        } else {
+            self.visual()
+        }
+    }
+
     fn visual(self) -> Stateful<Div> {
         self.element
             .when(!self.enabled, |button| button.opacity(0.52))
@@ -2359,16 +2467,16 @@ enum Style {
     Danger,
 }
 
-fn control(id: impl Into<ElementId>, label: &'static str, enabled: bool) -> Button {
+fn control(id: &'static str, label: &'static str, enabled: bool) -> Button {
     button(id, label, enabled, Style::Control)
 }
 
-fn button(id: impl Into<ElementId>, label: &'static str, enabled: bool, style: Style) -> Button {
+fn button(id: &'static str, label: &'static str, enabled: bool, style: Style) -> Button {
     button_with_hover(id, label, enabled, style, true)
 }
 
 fn button_with_hover(
-    id: impl Into<ElementId>,
+    id: &'static str,
     label: &'static str,
     enabled: bool,
     style: Style,
@@ -2394,8 +2502,16 @@ fn button_with_hover(
             color("controls.dangerHover"),
         ),
     };
+    let label = super::preferences::translate(label);
     let element = div()
         .id(id)
+        .when(interactive, |button| {
+            button
+                .accessibility_id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .when(!enabled, disabled_control)
+        })
         .flex()
         .flex_none()
         .items_center()
@@ -2418,6 +2534,6 @@ fn button_with_hover(
         .when(enabled && interactive, |button| {
             button.hover(move |button| button.bg(hover))
         })
-        .child(super::preferences::translate(label));
+        .child(label);
     Button::new(element, enabled)
 }

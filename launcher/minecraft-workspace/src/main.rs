@@ -165,10 +165,26 @@ fn main() {
         Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size,
     };
 
+    let shortcut = match backend::Shortcut::from_args() {
+        Ok(Some(shortcut)) => match shortcut.forward() {
+            Ok(true) => return,
+            Ok(false) => Some(shortcut),
+            Err(error) => {
+                eprintln!("{error}");
+                return;
+            }
+        },
+        Ok(None) => None,
+        Err(error) => {
+            eprintln!("{error}");
+            return;
+        }
+    };
+
     gpui_platform::application()
         .with_assets(icons::LauncherIcons)
         .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx| {
+        .run(move |cx| {
             cx.set_reduce_motion(macos::reduce_motion());
             cx.on_action(|_: &Quit, cx| cx.quit());
             let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
@@ -184,7 +200,7 @@ fn main() {
                     app_owns_titlebar_drag: true,
                     ..Default::default()
                 },
-                |window, cx| cx.new(|cx| workspace::Workspace::new(window, cx)),
+                move |window, cx| cx.new(|cx| workspace::Workspace::new(window, shortcut, cx)),
             )
             .detach_and_log_err(cx);
             cx.activate(true);

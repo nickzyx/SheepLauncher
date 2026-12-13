@@ -290,29 +290,34 @@ QFileInfo overrideFile(MinecraftInstance* instance, const ComponentPtr& componen
 
 QFileInfo cachedVersionFile(const ComponentPtr& component)
 {
-    if (component->requestedVersion().isEmpty() || component->requestedVersion().contains('/') || component->requestedVersion().contains('\\'))
+    const auto& version = component->requestedVersion();
+    if (!safeUid(component->getID()) || version.isEmpty() || version.contains('/') || version.contains('\\') || version.contains(QChar::Null))
         return {};
     const QDir cache(QDir::current().filePath("meta"));
     const QFileInfo package(cache.filePath(component->getID()));
     if (QFileInfo(cache.absolutePath()).isSymLink() || package.isSymLink())
         return {};
-    const QFileInfo file(QDir(package.absoluteFilePath()).filePath(component->requestedVersion() + ".json"));
+    const QFileInfo file(QDir(package.absoluteFilePath()).filePath(version + ".json"));
     if (!file.isFile() || file.isSymLink() || file.size() > maxPatchBytes)
         return {};
     return file;
+}
+
+QJsonDocument readComponentDocument(const QFileInfo& source)
+{
+    QFile file(source.absoluteFilePath());
+    if (!source.isFile() || source.size() > maxPatchBytes || !file.open(QIODevice::ReadOnly))
+        return {};
+    const auto bytes = file.read(maxPatchBytes + 1);
+    return bytes.size() <= maxPatchBytes ? QJsonDocument::fromJson(bytes) : QJsonDocument();
 }
 
 bool loadCachedComponent(const ComponentPtr& component)
 {
     if (component->isCustomizable())
         return true;
-    const auto cached = cachedVersionFile(component);
-    QFile file(cached.absoluteFilePath());
-    if (!cached.isFile() || !file.open(QIODevice::ReadOnly))
-        return false;
-    const auto bytes = file.read(maxPatchBytes + 1);
-    const auto document = QJsonDocument::fromJson(bytes);
-    return bytes.size() <= maxPatchBytes && document.isObject() && component->loadLocalVersionData(document.object());
+    const auto document = readComponentDocument(cachedVersionFile(component));
+    return document.isObject() && component->loadLocalVersionData(document.object());
 }
 
 QJsonObject snapshot(MinecraftInstance* instance, PackProfile* profile)
@@ -446,6 +451,35 @@ bool setVersion(MinecraftInstance* instance, PackProfile* profile, const QString
     }
     return true;
 }
+}
+
+bool instanceHasTrait(MinecraftInstance* instance, const QString& trait)
+{
+    auto* profile = instance->getPackProfile();
+    // Read component rows after a cold start without resolving or downloading metadata.
+    profile->storedComponentVersion(minecraft);
+    for (int row = 0; row < profile->rowCount(); ++row) {
+        const auto component = profile->getComponent(row);
+        if (!component->isEnabled())
+            continue;
+        if (const auto loaded = component->getVersionFile()) {
+            if (loaded->traits.contains(trait))
+                return true;
+            continue;
+        }
+
+        const auto patch = overrideFile(instance, component);
+        if (patch.filePath().isEmpty())
+            continue;
+        const auto source = patch.isFile() ? patch : cachedVersionFile(component);
+        const auto document = readComponentDocument(source);
+        if (!document.isObject())
+            continue;
+        const auto version = OneSixVersionFormat::versionFileFromJson(document, source.fileName(), document.object().contains("order"));
+        if (version && (*version)->traits.contains(trait))
+            return true;
+    }
+    return false;
 }
 
 QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& params, QString& error)

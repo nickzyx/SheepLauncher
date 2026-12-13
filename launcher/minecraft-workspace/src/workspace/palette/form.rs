@@ -5,6 +5,7 @@ use gpui::{
 
 use super::super::{Dialog, GroupChoice, Workspace};
 use super::{color, create::CreateForm, palette_action, palette_field, palette_row};
+use crate::workspace::view::disabled_control;
 
 #[derive(Default)]
 pub(super) struct PaletteForm {
@@ -19,6 +20,7 @@ impl Workspace {
             Some(Dialog::RenameTab { .. }) => "Rename Tab",
             Some(Dialog::Rename { .. }) => "Rename Instance",
             Some(Dialog::Copy(_)) => "Copy Instance",
+            Some(Dialog::Shortcut(_)) => "Create Shortcut",
             Some(Dialog::Remove { .. }) => "Delete Instance",
             Some(Dialog::Edit { .. }) => "Java Memory",
             Some(Dialog::CreateGroup { .. }) => "Create Group",
@@ -45,6 +47,12 @@ impl Workspace {
                 Some(&copy.name),
                 Some(self.copy_body(copy, cx)),
                 "Copy Instance",
+                false,
+            ),
+            Some(Dialog::Shortcut(shortcut)) => (
+                shortcut.created.is_none().then_some(&shortcut.name),
+                Some(self.shortcut_body(shortcut, cx)),
+                if shortcut.created.is_some() { "Done" } else { "Create Shortcut" },
                 false,
             ),
             Some(Dialog::Edit { minimum, maximum, override_memory, .. }) => (
@@ -124,10 +132,23 @@ impl Workspace {
             }
             _ => return div().into_any_element(),
         };
+        let accessible_dialog = match &self.dialog {
+            Some(Dialog::Shortcut(_)) => Some(("shortcut-dialog", title.to_owned())),
+            Some(Dialog::Remove { name, .. }) => {
+                Some(("delete-instance-dialog", format!("{title}: {name}")))
+            }
+            _ => None,
+        };
         div()
             .id("palette-form")
             .accessibility_id("palette-form")
             .role(Role::Group)
+            .when_some(accessible_dialog, |form, (id, label)| {
+                form.accessibility_id(id)
+                    .role(Role::Dialog)
+                    .aria_label(label)
+                    .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
+            })
             .track_focus(&palette.editor_focus)
             .flex()
             .flex_col()
@@ -139,10 +160,14 @@ impl Workspace {
             ))
             .when_some(body, |form, body| {
                 let body = palette_form_body().child(body);
-                if matches!(self.dialog, Some(Dialog::Copy(_))) {
+                if matches!(self.dialog, Some(Dialog::Copy(_) | Dialog::Shortcut(_))) {
                     form.child(
                         div()
-                            .id("palette-copy-body")
+                            .id(if matches!(self.dialog, Some(Dialog::Copy(_))) {
+                                "palette-copy-body"
+                            } else {
+                                "palette-shortcut-body"
+                            })
                             .max_h((window.viewport_size().height - px(174.)).max(px(40.)))
                             .overflow_y_scroll()
                             .child(body),
@@ -153,7 +178,13 @@ impl Workspace {
             })
             .child(self.palette_form_footer(
                 action,
-                !matches!(&self.dialog, Some(Dialog::Copy(copy)) if !copy.ready(cx)),
+                match &self.dialog {
+                    Some(Dialog::Copy(copy)) => copy.ready(cx),
+                    Some(Dialog::Shortcut(shortcut)) => {
+                        shortcut.created.is_some() || shortcut.ready(cx)
+                    }
+                    _ => true,
+                },
                 danger,
                 cx,
             ))
@@ -227,8 +258,20 @@ impl Workspace {
             .as_ref()
             .and_then(|palette| palette.form.as_ref())
             .is_some_and(|form| form.create.has_selection());
-        let action = palette_row("palette-form-submit", enabled && !secondary_selected)
-            .accessibility_id("palette-form-submit")
+        let (action_id, error_id) = match &self.dialog {
+            Some(Dialog::Shortcut(shortcut)) => (
+                if shortcut.created.is_some() {
+                    "shortcut-close"
+                } else {
+                    "shortcut-submit"
+                },
+                "shortcut-error",
+            ),
+            Some(Dialog::Remove { .. }) => ("delete-instance-confirm", "palette-form-error"),
+            _ => ("palette-form-submit", "palette-form-error"),
+        };
+        let action = palette_row(action_id, enabled && !secondary_selected)
+            .accessibility_id(action_id)
             .role(Role::Button)
             .aria_label(label.clone())
             .font_weight(FontWeight::MEDIUM)
@@ -253,7 +296,7 @@ impl Workspace {
         let action = if enabled {
             palette_action(action, |this, _, cx| this.submit_dialog(cx), cx)
         } else {
-            action
+            disabled_control(action)
         };
         div()
             .flex()
@@ -265,10 +308,13 @@ impl Workspace {
             .when_some(self.dialog_error.as_ref(), |footer, error| {
                 footer.child(
                     div()
-                        .id("palette-form-error")
-                        .accessibility_id("palette-form-error")
+                        .id(error_id)
+                        .accessibility_id(error_id)
                         .role(Role::Alert)
                         .aria_label(error.clone())
+                        .a11y_synthetic_children(|tree| {
+                            tree.parent_node().set_live(accesskit::Live::Assertive)
+                        })
                         .px(px(10.))
                         .text_color(color("commandPalette.danger"))
                         .child(error.clone()),

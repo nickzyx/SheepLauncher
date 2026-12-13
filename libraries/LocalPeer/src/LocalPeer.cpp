@@ -46,6 +46,8 @@
 #include <QLocalSocket>
 #include <QRegularExpression>
 #include <QTime>
+#include <QTimer>
+#include <QtEndian>
 #include "LockedFile.h"
 
 #if defined(Q_OS_WIN)
@@ -197,29 +199,31 @@ void LocalPeer::receiveConnection()
         return;
     }
 
-    while (socket->bytesAvailable() < static_cast<int>(sizeof(quint32))) {
-        socket->waitForReadyRead();
-    }
-    QDataStream ds(socket);
-    QByteArray uMsg;
-    quint32 remaining;
-    ds >> remaining;
-    uMsg.resize(remaining);
-    int got = 0;
-    char* uMsgBuf = uMsg.data();
-    do {
-        got = ds.readRawData(uMsgBuf, remaining);
-        remaining -= got;
-        uMsgBuf += got;
-    } while (remaining && got >= 0 && socket->waitForReadyRead(2000));
-    if (got < 0) {
-        qWarning("QtLocalPeer: Message reception failed %s", socket->errorString().toLatin1().constData());
-        delete socket;
-        return;
-    }
-    socket->write(ack, qstrlen(ack));
-    socket->waitForBytesWritten(1000);
-    socket->waitForDisconnected(1000);  // make sure client reads ack
-    delete socket;
-    emit messageReceived(uMsg);  // ### (might take a long time to return)
+    // A peer may close early or send a partial frame. Never block the launcher's
+    // event loop waiting for it, or allocate based on an unchecked length.
+    constexpr quint32 maxPayload = 1024 * 1024;
+    socket->setReadBufferSize(sizeof(quint32) + maxPayload);
+    connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+    QTimer::singleShot(5000, socket, &QObject::deleteLater);
+    const auto readFrame = [this, socket] {
+        constexpr auto header = sizeof(quint32);
+        const auto prefix = socket->peek(header);
+        if (prefix.size() != header)
+            return;
+        const auto size = qFromBigEndian<quint32>(prefix.constData());
+        if (size > maxPayload) {
+            socket->abort();
+            return;
+        }
+        if (socket->bytesAvailable() < qint64(header + size))
+            return;
+        socket->disconnect(this);
+        socket->skip(header);
+        const auto message = socket->read(size);
+        socket->write(ack, qstrlen(ack));
+        socket->disconnectFromServer();
+        emit messageReceived(message);
+    };
+    connect(socket, &QLocalSocket::readyRead, this, readFrame);
+    readFrame();
 }

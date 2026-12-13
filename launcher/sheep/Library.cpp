@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QUuid>
 #include <QRegularExpression>
 #include <QPointer>
 #include <fcntl.h>
@@ -32,6 +33,9 @@
 #include "meta/VersionList.h"
 #include "minecraft/ModLoaderType.h"
 #include "minecraft/PackProfile.h"
+#include "minecraft/ShortcutUtils.h"
+#include "minecraft/auth/AccountList.h"
+#include "minecraft/launch/MinecraftTarget.h"
 #include "minecraft/VanillaInstanceCreationTask.h"
 #include "modplatform/modrinth/ModrinthInstanceCreationTask.h"
 #include "settings/INISettingsObject.h"
@@ -97,6 +101,9 @@ bool ownsShortcut(const MinecraftInstance& instance, const ShortcutData& shortcu
     if (script.canonicalFilePath() != path.canonicalFilePath() + "/Contents/MacOS/Run.command")
         return false;
     const auto arguments = FS::quoteShortcutArgs({"--launch", instance.uuid()});
+    // Both the original Prism script and the current writer put --launch first.
+    const QRegularExpression command(QStringLiteral(R"re(\A#!/bin/bash\n(?:exec )?"(?:[^"\\\r\n]|\\[^\r\n])*" %1(?: |\n))re")
+                                         .arg(QRegularExpression::escape(arguments)));
 #else
     if (path.suffix() != "desktop")
         return false;
@@ -104,8 +111,15 @@ bool ownsShortcut(const MinecraftInstance& instance, const ShortcutData& shortcu
     const auto arguments = QString("--launch %1").arg(instance.uuid());
 #endif
     QFile file(script.filePath());
-    return script.isFile() && script.size() <= 64 * 1024 && file.open(QIODevice::ReadOnly) &&
-           file.read(64 * 1024).contains(arguments.toUtf8());
+    if (!script.isFile() || script.size() > 64 * 1024 || !file.open(QIODevice::ReadOnly))
+        return false;
+#ifdef Q_OS_MACOS
+    const auto scriptText = QString::fromUtf8(file.read(64 * 1024));
+    const auto dataArgs = FS::quoteShortcutArgs({"--data", QDir::current().canonicalPath()});
+    return command.match(scriptText).hasMatch() && scriptText.endsWith(" " + dataArgs + "\n");
+#else
+    return file.read(64 * 1024).contains(arguments.toUtf8());
+#endif
 }
 
 constexpr qsizetype maxDetailEntries = 128;
@@ -240,7 +254,7 @@ QJsonArray Library::instances() const
                 loaders.append(loader.toString());
         }
         result.append(QJsonObject{
-            { "id", instance->id() }, { "name", instance->name() },
+            { "id", instance->id() }, { "uuid", instance->uuid() }, { "name", instance->name() },
             { "path", QDir(instance->instanceRoot()).absolutePath() }, { "gameRoot", ownedGamePath(*instance) },
             { "group", list->getInstanceGroup(instance->id()) },
             { "lastLaunch", qMax<qint64>(0, instance->lastLaunch()) },
@@ -264,6 +278,224 @@ QJsonArray Library::instances() const
         });
     }
     return result;
+}
+
+#ifdef Q_OS_MACOS
+namespace {
+
+bool shortcutText(const QJsonValue& value, qsizetype maxLength)
+{
+    const auto text = value.toString();
+    return value.isString() && !text.trimmed().isEmpty() && text.size() <= maxLength &&
+           std::none_of(text.begin(), text.end(), [](QChar character) { return character.category() == QChar::Other_Control; });
+}
+
+QString shortcutDirectory(QString path, bool mayCreate)
+{
+    if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null) || path.split('/').contains(".."))
+        return {};
+    path = QDir::cleanPath(path);
+    // These system aliases are also returned by native file pickers.
+    if (path == "/var" || path == "/tmp" || path.startsWith("/var/") || path.startsWith("/tmp/"))
+        path.prepend("/private");
+
+    for (QFileInfo entry(path); ; entry = QFileInfo(entry.absolutePath())) {
+        if (entry.isSymLink())
+            return {};
+        if (entry.exists()) {
+            if (entry.isDir() && entry.isWritable() && entry.canonicalFilePath() == entry.absoluteFilePath())
+                return path;
+            return {};
+        }
+        if (!mayCreate || entry.absoluteFilePath() == "/")
+            return {};
+    }
+}
+
+QString applicationsShortcutDirectory()
+{
+    const auto base = FS::getApplicationsDir();
+    if (base.isEmpty())
+        return {};
+    const auto directory = QStringLiteral("Sheep Launcher Instances");
+    const auto path = shortcutDirectory(FS::PathCombine(base, directory), true);
+    if (!path.isEmpty() || base == QDir::home().filePath("Applications"))
+        return path;
+    return shortcutDirectory(QDir::home().filePath("Applications/" + directory), true);
+}
+
+QJsonArray shortcutWorlds(MinecraftInstance* instance, QString& error)
+{
+    QJsonArray worlds;
+    if (!instanceHasTrait(instance, QStringLiteral("feature:is_quick_play_singleplayer")))
+        return worlds;
+
+    // Sheep's world editor reads Prism level metadata with bounded, no-follow file access.
+    const auto listing = instanceContent(instance, {{ "section", "worlds" }}, error);
+    for (const auto& value : listing.value("items").toArray()) {
+        const auto item = value.toObject();
+        if (shortcutText(item.value("id"), 255)) {
+            worlds.append(QJsonObject{ { "name", item.value("name") }, { "folder", item.value("id") } });
+        }
+    }
+    return worlds;
+}
+
+}  // namespace
+#endif
+
+QJsonObject Library::shortcutOptions(const QString& id, QString& error) const
+{
+#ifdef Q_OS_MACOS
+    const auto lock = lockInstance(id, error);
+    if (!lock)
+        return {};
+    auto* instance = APPLICATION->instances()->getInstanceById(id);
+    // An unreadable saves directory does not prevent creating plain or server shortcuts.
+    QString worldError;
+    const auto worlds = shortcutWorlds(instance, worldError);
+    return {{ "desktop", !shortcutDirectory(FS::getDesktopDir(), false).isEmpty() },
+            { "applications", !applicationsShortcutDirectory().isEmpty() }, { "worlds", worlds }};
+#else
+    Q_UNUSED(id);
+    error = tr("Instance shortcuts are supported on macOS.");
+    return {};
+#endif
+}
+
+QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QString& error)
+{
+#ifdef Q_OS_MACOS
+    const auto lock = lockInstance(id, error);
+    if (!lock)
+        return {};
+    auto* instance = APPLICATION->instances()->getInstanceById(id);
+    static const QRegularExpression uuidPattern(QStringLiteral("\\A[0-9a-fA-F]{32}\\z"));
+    if (!uuidPattern.match(instance->uuid()).hasMatch()) {
+        error = tr("The instance has an invalid shortcut ID.");
+        return {};
+    }
+    const auto list = APPLICATION->instances();
+    for (int i = 0; i < list->count(); ++i) {
+        auto other = list->at(i);
+        if (other->id() != id && other->uuid() == instance->uuid()) {
+            error = tr("More than one instance has this shortcut ID.");
+            return {};
+        }
+    }
+    const auto name = params.value("name").toString().trimmed();
+    if (!shortcutText(params.value("name"), 128) || name == "." || name == "..") {
+        error = tr("Enter a shortcut name of up to 128 characters.");
+        return {};
+    }
+    auto fileName = FS::RemoveInvalidFilenameChars(name);
+    if (fileName.endsWith(".app", Qt::CaseInsensitive))
+        fileName.chop(4);
+    if (fileName.isEmpty() || fileName == "." || fileName == ".." || QFile::encodeName(fileName).size() > 251) {
+        error = tr("The shortcut name cannot be used as a macOS application filename.");
+        return {};
+    }
+
+    const auto destination = params.value("destination").toString();
+    ShortcutTarget target;
+    QString directory;
+    if (destination == "desktop") {
+        target = ShortcutTarget::Desktop;
+        directory = shortcutDirectory(FS::getDesktopDir(), false);
+    } else if (destination == "applications") {
+        target = ShortcutTarget::Applications;
+        directory = applicationsShortcutDirectory();
+    } else if (destination == "other") {
+        target = ShortcutTarget::Other;
+        directory = shortcutDirectory(params.value("directory").toString(), false);
+    } else {
+        error = tr("Choose Desktop, Applications, or another folder for the shortcut.");
+        return {};
+    }
+    if (directory.isEmpty()) {
+        error = tr("The shortcut destination must be a writable folder without symbolic links.");
+        return {};
+    }
+
+    const QFileInfo frontend(qEnvironmentVariable("SHEEP_FRONTEND_EXECUTABLE"));
+    const auto executable = frontend.canonicalFilePath();
+    const auto data = QDir::current().canonicalPath();
+    if (!frontend.isAbsolute() || !frontend.isFile() || !frontend.isExecutable() || executable.isEmpty() ||
+        executable.contains('\r') || executable.contains('\n') || data.isEmpty()) {
+        error = tr("Could not locate the Sheep Launcher executable or its data directory.");
+        return {};
+    }
+
+    const auto iconKey = params.value("icon").toString(instance->iconKey());
+    const QDir bundled(":/sheep/instances");
+    const bool builtIn = !iconKey.contains('/') && !iconKey.contains('\\') && bundled.exists(iconKey + ".png");
+    if (params.contains("icon") && (!params.value("icon").isString() || !builtIn)) {
+        error = tr("Choose a built-in icon for the shortcut.");
+        return {};
+    }
+    QIcon artwork = builtIn ? QIcon(bundled.filePath(iconKey + ".png")) : APPLICATION->icons()->getIcon(iconKey);
+    if (artwork.isNull())
+        artwork = QIcon(bundled.filePath("grass.png"));
+
+    QStringList args;
+    if (params.contains("quickPlay")) {
+        const auto quickPlay = params.value("quickPlay").toObject();
+        const auto type = quickPlay.value("type").toString();
+        const auto value = quickPlay.value("value").toString();
+        if (type == "world" && shortcutText(quickPlay.value("value"), 255)) {
+            const auto worlds = shortcutWorlds(instance, error);
+            if (!error.isEmpty())
+                return {};
+            if (std::none_of(worlds.begin(), worlds.end(), [&value](const QJsonValue& world) {
+                    return world.toObject().value("folder").toString() == value;
+                })) {
+                error = tr("Choose a world supported by this instance's version of Minecraft.");
+                return {};
+            }
+            args << "--world" << value;
+        } else if (type == "server" && shortcutText(quickPlay.value("value"), 255) &&
+                   !value.contains('/') && !value.contains('\\') && !value.contains('@') &&
+                   std::none_of(value.begin(), value.end(), [](QChar character) { return character.isSpace(); }) &&
+                   !MinecraftTarget::parse(value, false).address.isEmpty()) {
+            args << "--server" << value;
+        } else {
+            error = tr("Choose an existing world or enter a server address for Quick Play.");
+            return {};
+        }
+    }
+    if (params.contains("profileId")) {
+        const auto profileId = params.value("profileId").toString();
+        static const QRegularExpression idPattern(QStringLiteral("\\A[0-9a-f]{32}\\z"));
+        const auto* accounts = APPLICATION->accounts();
+        const int index = accounts && idPattern.match(profileId).hasMatch()
+                              ? accounts->findAccountByProfileId(profileId, Qt::CaseInsensitive)
+                              : -1;
+        if (index < 0 || accounts->at(index)->accountType() != AccountType::MSA) {
+            error = tr("Choose a saved Microsoft account for the shortcut.");
+            return {};
+        }
+        args << "--profile" << profileId;
+    }
+    args << "--data" << data;
+
+    if (target == ShortcutTarget::Applications &&
+        (!QDir().mkpath(directory) || shortcutDirectory(directory, false) != directory)) {
+        error = tr("Could not create the Sheep Launcher Instances folder in Applications.");
+        return {};
+    }
+    const auto path = ShortcutUtils::createMacInstanceShortcut(
+        {.instance = instance, .name = name, .extraArgs = args, .iconKey = iconKey, .target = target},
+        FS::PathCombine(directory, fileName), executable, error,
+        "local.sheeplauncher.SheepLauncher.shortcut." + QUuid::createUuid().toString(QUuid::WithoutBraces), artwork);
+    if (path.isEmpty())
+        return {};
+    return {{ "path", path }};
+#else
+    Q_UNUSED(id);
+    Q_UNUSED(params);
+    error = tr("Instance shortcuts are supported on macOS.");
+    return {};
+#endif
 }
 
 static bool validLabel(const QJsonValue& value, bool allowEmpty = false)

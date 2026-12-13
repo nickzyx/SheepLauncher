@@ -20,6 +20,8 @@ class Library : public QObject {
     QJsonArray instances() const;
     QJsonArray groups() const;
     QJsonObject details(const QString& id, QString& error) const;
+    QJsonObject shortcutOptions(const QString& id, QString& error) const;
+    QJsonObject shortcut(const QString& id, const QJsonObject& params, QString& error);
     void editor(const QString& method, const QJsonObject& params, Reply reply);
     std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error) const;
     void packs(const QJsonObject& params, Reply reply);

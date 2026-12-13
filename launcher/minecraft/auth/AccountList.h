@@ -80,7 +80,7 @@ class AccountList : public QAbstractListModel {
     void addAccount(MinecraftAccountPtr account);
     void removeAccount(QModelIndex index);
     void moveAccount(QModelIndex index, int delta);
-    int findAccountByProfileId(const QString& profileId) const;
+    int findAccountByProfileId(const QString& profileId, Qt::CaseSensitivity sensitivity = Qt::CaseSensitive) const;
     MinecraftAccountPtr getAccountByProfileName(const QString& profileName) const;
 
     // requesting a refresh pushes it to the front of the queue
