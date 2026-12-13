@@ -819,7 +819,7 @@ QString Library::editGroup(const QJsonObject& params, const QString& method)
     if (method == "groups.icon") {
         const auto icon = params.value("icon");
         const auto key = icon.toString();
-        if (!icon.isString() || (!isBuiltInIcon(key) && !isCustomInstanceIcon(key)))
+        if (!icon.isString() || (!key.isEmpty() && !isBuiltInIcon(key) && !isCustomInstanceIcon(key)))
             return tr("Choose a built-in or installed custom group icon.");
         return list->setGroupIconKey(group, key) ? QString() : tr("Could not save the group icon.");
     }

@@ -344,11 +344,19 @@ impl Workspace {
         let rename = translate("Rename Group…");
         let remove = translate("Remove Group…");
         let change_icon = translate("Change Group Icon…");
+        let remove_icon = translate("Remove Group Icon");
         let mut items = vec![(add.as_ref(), true)];
         if !name.is_empty() {
             items.push((rename.as_ref(), true));
             items.push((remove.as_ref(), true));
             items.push((change_icon.as_ref(), true));
+            if self
+                .group_icons
+                .get(name)
+                .is_some_and(|key| !key.is_empty())
+            {
+                items.push((remove_icon.as_ref(), true));
+            }
         }
         let Some(reply) = macos::show_context_menu(window, at, &items) else {
             return;
@@ -369,6 +377,14 @@ impl Workspace {
                         1 if !name.is_empty() => this.open_rename_group(&name, cx),
                         2 if !name.is_empty() => this.open_remove_group(&name, cx),
                         3 if !name.is_empty() => this.open_group_icon(&name, cx),
+                        4 if !name.is_empty() && this.group_icons.contains_key(&name) => {
+                            this.mutate_sheep(
+                                "groups.icon",
+                                serde_json::json!({"name": name, "icon": ""}),
+                                false,
+                                cx,
+                            );
+                        }
                         _ => {}
                     }
                 });
