@@ -57,6 +57,10 @@ impl Section {
     pub(super) fn is_mod(self) -> bool {
         matches!(self, Mods | CoreMods | NilMods)
     }
+
+    fn is_resource(self) -> bool {
+        self.is_mod() || matches!(self, ResourcePacks | TexturePacks | ShaderPacks | DataPacks)
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -181,6 +185,35 @@ impl Content {
         }
         p
     }
+    fn resource_count(&self, visible_count: usize, cx: &Context<Editor>) -> String {
+        if self.listing.directory.as_os_str().is_empty() {
+            return "Resource counts unavailable".into();
+        }
+        let selected_count = self.selected.len();
+        if selected_count > 1 {
+            return format!("{selected_count} items selected");
+        }
+        if !self.query.read(cx).value().trim().is_empty() {
+            return if visible_count == 1 {
+                "1 search result".into()
+            } else {
+                format!("{visible_count} search results")
+            };
+        }
+        let installed_count = self.listing.items.len();
+        let enabled_count = self
+            .listing
+            .items
+            .iter()
+            .filter(|item| item.enabled)
+            .count();
+        if installed_count == enabled_count {
+            format!("{installed_count} installed and enabled")
+        } else {
+            format!("{installed_count} installed, {enabled_count} enabled")
+        }
+    }
+
     fn visible(&self, cx: &Context<Editor>) -> Vec<usize> {
         let q = self.query.read(cx).value().trim().to_lowercase();
         self.listing
@@ -200,6 +233,14 @@ impl Content {
             })
             .collect()
     }
+}
+
+fn resource_count_status(text: String) -> Stateful<Div> {
+    muted(text.clone())
+        .id("resource-count")
+        .accessibility_id("resource-count")
+        .role(Role::Status)
+        .aria_label(text)
 }
 
 impl Editor {
@@ -837,7 +878,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn content_actions(&self, section: Section, cx: &Context<Self>) -> Div {
+    fn content_actions(&self, section: Section, visible_count: usize, cx: &Context<Self>) -> Div {
         let c = &self.content;
         let can_change = self.editable() && !c.loading && !c.saving;
         let ids = c
@@ -845,7 +886,16 @@ impl Editor {
             .map(|item| item.id.clone())
             .collect::<Vec<_>>();
         let mut row = div().flex().flex_none().flex_wrap().gap_2().items_center();
+        let resource = section.is_resource();
+        if resource && !c.loading && !c.saving {
+            row = row.child(resource_count_status(c.resource_count(visible_count, cx)));
+        }
         if ids.is_empty() {
+            if resource {
+                return row.when(visible_count > 1 && !c.loading && !c.saving, |row| {
+                    row.child(muted("Use ⌘ or ⇧ to select multiple items"))
+                });
+            }
             return row.child(muted(if c.listing.items.is_empty() {
                 String::new()
             } else if c.listing.items.len() == 1 {
@@ -886,13 +936,22 @@ impl Editor {
                     }),
                 ));
                 let target = (item.id.clone(), item.name.clone());
+                let generation = c.generation;
+                let open_world_packs = move |e: &mut Self, cx: &mut Context<Self>| {
+                    if e.content.current_world(&target.0, generation) {
+                        e.content.world = Some(target.clone());
+                        e.select(Page::Files(DataPacks), cx);
+                    }
+                };
+                let press_world_packs = open_world_packs.clone();
+                let editor = cx.weak_entity();
                 row = row.child(
-                    button("world-packs", "Data Packs", true).on_click(cx.listener(
-                        move |e, _, _, cx| {
-                            e.content.world = Some(target.clone());
-                            e.select(Page::Files(DataPacks), cx);
-                        },
-                    )),
+                    button("world-packs", "Data Packs", true)
+                        .accessibility_id("world-data-packs")
+                        .on_click(cx.listener(move |e, _, _, cx| open_world_packs(e, cx)))
+                        .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                            let _ = editor.update(cx, |e, cx| press_world_packs(e, cx));
+                        }),
                 );
                 if item.icon_path.is_some() {
                     let id = item.id.clone();
@@ -1022,7 +1081,7 @@ impl Editor {
                         .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path))),
                 );
             }
-        } else {
+        } else if !resource {
             row = row.child(muted(format!("{} selected", ids.len())));
         }
         if section == Screenshots {
@@ -1218,33 +1277,23 @@ impl Editor {
                     })),
                 )
             })
-            .when(
-                !c.listing.items.is_empty()
-                    && !matches!(section, Screenshots | Servers | Worlds | Logs),
-                |r| {
-                    r.child(
-                        button("copy-items", "Copy List", true).on_click(cx.listener(
-                            |e, _, _, cx| {
-                                let names = e
-                                    .content
-                                    .listing
-                                    .items
-                                    .iter()
-                                    .map(|i| {
-                                        format!(
-                                            "{}{}",
-                                            i.name,
-                                            if i.enabled { "" } else { " (disabled)" }
-                                        )
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join("\n");
-                                cx.write_to_clipboard(ClipboardItem::new_string(names));
-                            },
-                        )),
-                    )
-                },
-            )
+            .when(!c.listing.items.is_empty() && section.is_resource(), |r| {
+                r.child(
+                    button("copy-items", "Copy List", true).on_click(cx.listener(|e, _, _, cx| {
+                        let names = e
+                            .content
+                            .listing
+                            .items
+                            .iter()
+                            .map(|i| {
+                                format!("{}{}", i.name, if i.enabled { "" } else { " (disabled)" })
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        cx.write_to_clipboard(ClipboardItem::new_string(names));
+                    })),
+                )
+            })
             .when(section == Logs && !c.listing.items.is_empty(), |r| {
                 r.child(
                     button("all-log-files", "Select All", true).on_click(cx.listener(
@@ -1261,6 +1310,7 @@ impl Editor {
                 ))
             });
         let visible = c.visible(cx);
+        let visible_count = visible.len();
         let body = div()
             .flex_1()
             .min_h_0()
@@ -1281,23 +1331,28 @@ impl Editor {
             } else {
                 format!("No {}", section.info().0.to_lowercase())
             };
-            body.items_center()
+            let body = body
+                .items_center()
                 .justify_center()
                 .gap_3()
-                .child(glyph(section.info().1, color("window.mutedText").into()).size(px(29.)))
-                .child(muted(text.clone()).id("instance-content-status").when(
-                    section == Worlds,
-                    |status| {
-                        status
-                            .accessibility_id("instance-worlds-status")
-                            .role(Role::Status)
-                            .aria_label(text)
-                    },
-                ))
+                .child(glyph(section.info().1, color("window.mutedText").into()).size(px(29.)));
+            if section.is_resource() && (c.loading || c.saving) {
+                body.child(resource_count_status(text))
+            } else if section == Worlds {
+                body.child(
+                    muted(text.clone())
+                        .id("instance-content-status")
+                        .accessibility_id("instance-worlds-status")
+                        .role(Role::Status)
+                        .aria_label(text),
+                )
+            } else {
+                body.child(muted(text))
+            }
         } else {
             let rows = uniform_list(
                 "instance-files",
-                visible.len(),
+                visible_count,
                 cx.processor(move |e, range: Range<usize>, _, cx| {
                     range
                         .filter_map(|i| visible.get(i))
@@ -1313,6 +1368,6 @@ impl Editor {
         panel
             .child(bar)
             .child(body)
-            .child(self.content_actions(section, cx))
+            .child(self.content_actions(section, visible_count, cx))
     }
 }
