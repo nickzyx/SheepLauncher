@@ -1546,23 +1546,27 @@ impl Workspace {
             return;
         }
         let path = path.to_owned();
-        let task = cx.background_executor().spawn(async move {
-            let output = Command::new("/usr/bin/open").arg(&path).output();
-            match output {
-                Ok(output) if output.status.success() => Ok(()),
-                Ok(output) => Err(format!(
-                    "Couldn’t open {}: {}",
-                    path.display(),
-                    String::from_utf8_lossy(&output.stderr).trim()
-                )),
-                Err(error) => Err(format!("Couldn’t open {}: {error}", path.display())),
-            }
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { open_folder_in_finder(&path) });
         cx.spawn(async move |workspace, cx| {
             if let Err(error) = task.await {
                 _ = workspace.update(cx, |this, cx| this.report_error(error, cx));
             }
         })
         .detach();
+    }
+}
+
+fn open_folder_in_finder(path: &Path) -> Result<(), String> {
+    let output = Command::new("/usr/bin/open").arg(path).output();
+    match output {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => Err(format!(
+            "Couldn’t open {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+        Err(error) => Err(format!("Couldn’t open {}: {error}", path.display())),
     }
 }

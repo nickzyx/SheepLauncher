@@ -252,7 +252,8 @@ class Server final : public QObject {
                    method == "instances.content" || method == "instances.content.update" ||
                    method == "instances.downloads" || method == "instances.downloads.update" ||
                    method == "instances.versions" || method == "instances.versions.update" ||
-                   method == "instances.versions.catalog" || method == "java.test") {
+                   method == "instances.versions.catalog" || method == "instances.versions.openFolder" ||
+                   method == "java.test") {
             if (method.endsWith(".update") && active.contains(params.value("instanceId").toString()))
                 return error(id, -32002, "Stop the instance before editing it");
             return library.editor(method, params, reply);

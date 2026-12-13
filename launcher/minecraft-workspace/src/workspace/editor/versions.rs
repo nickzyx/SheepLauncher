@@ -1,9 +1,9 @@
 use std::{ops::Range, path::PathBuf};
 
 use gpui::{
-    AccessibleAction, Context, Div, Entity, FontWeight, PathPromptOptions, PromptLevel, Role,
-    ScrollHandle, SharedString, UniformListScrollHandle, Window, div, point, prelude::*, px,
-    uniform_list,
+    AccessibleAction, Context, Div, Entity, FontWeight, KeyDownEvent, PathPromptOptions,
+    PromptLevel, Role, ScrollHandle, SharedString, UniformListScrollHandle, Window, div, point,
+    prelude::*, px, uniform_list,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -178,6 +178,8 @@ pub(super) struct Versions {
     catalog_scroll: UniformListScrollHandle,
     busy: bool,
     notice: Option<String>,
+    folder_opening: bool,
+    folder_error: Option<String>,
 }
 
 impl Versions {
@@ -237,6 +239,8 @@ impl Versions {
             catalog_scroll: UniformListScrollHandle::new(),
             busy: false,
             notice: None,
+            folder_opening: false,
+            folder_error: None,
         }
     }
 
@@ -259,6 +263,88 @@ impl Versions {
 }
 
 impl Editor {
+    fn open_version_folder(&mut self, folder: &'static str, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if !self.available || self.versions.folder_opening {
+            return;
+        }
+        let id = self.instance.id.clone();
+        self.versions.folder_opening = true;
+        self.versions.folder_error = None;
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request(
+                    "instances.versions.openFolder",
+                    json!({ "instanceId": id, "folder": folder }),
+                )
+                .await
+                .and_then(|reply| {
+                    reply["path"]
+                        .as_str()
+                        .map(PathBuf::from)
+                        .filter(|path| path.is_absolute())
+                        .ok_or_else(|| "The selected instance folder is unavailable.".to_owned())
+                });
+            let result = match result {
+                Ok(path) => {
+                    cx.background_executor()
+                        .spawn(async move {
+                            if !path.symlink_metadata().is_ok_and(|info| info.is_dir()) {
+                                return Err(
+                                    "The selected instance folder is unavailable.".to_owned()
+                                );
+                            }
+                            super::super::open_folder_in_finder(&path)
+                        })
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            let _ = editor.update(cx, |editor, cx| {
+                editor.versions.folder_opening = false;
+                editor.versions.folder_error = result.err();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn version_folder_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        folder: &'static str,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let enabled = self.available && self.backend.is_some() && !self.versions.folder_opening;
+        let control = button(id, label, enabled).accessibility_id(id);
+        if !enabled {
+            return super::super::view::disabled_control(control);
+        }
+        let editor = cx.weak_entity();
+        control
+            .on_click(cx.listener(move |editor, _, _, cx| editor.open_version_folder(folder, cx)))
+            .on_key_down(
+                cx.listener(move |editor, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                        && !event.keystroke.modifiers.modified()
+                    {
+                        if !event.is_held {
+                            editor.open_version_folder(folder, cx);
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                let _ = editor.update(cx, |editor, cx| editor.open_version_folder(folder, cx));
+            })
+    }
+
     pub(super) fn load_versions(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             self.versions.notice = Some("The Prism backend is unavailable.".into());
@@ -662,6 +748,55 @@ impl Editor {
             .flex()
             .flex_col()
             .gap_2()
+            .when(
+                self.versions.picker.is_none() && !self.versions.empty_form,
+                |panel| {
+                    panel.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_end()
+                            .items_center()
+                            .gap_2()
+                            .px_5()
+                            .when(self.versions.folder_opening, |bar| {
+                                bar.child(
+                                    div()
+                                        .id("instance-version-folder-opening")
+                                        .accessibility_id("instance-version-folder-opening")
+                                        .role(Role::Status)
+                                        .aria_label("Opening folder…")
+                                        .text_color(color("window.mutedText"))
+                                        .child("Opening folder…"),
+                                )
+                            })
+                            .child(self.version_folder_button(
+                                "instance-version-minecraft-folder",
+                                "Open Minecraft Folder",
+                                "minecraft",
+                                cx,
+                            ))
+                            .child(self.version_folder_button(
+                                "instance-version-libraries-folder",
+                                "Open Local Libraries",
+                                "libraries",
+                                cx,
+                            )),
+                    )
+                },
+            )
+            .when_some(self.versions.folder_error.as_ref(), |panel, error| {
+                panel.child(
+                    div()
+                        .id("instance-version-folder-error")
+                        .accessibility_id("instance-version-folder-error")
+                        .role(Role::Alert)
+                        .aria_label(error.clone())
+                        .px_5()
+                        .text_color(color("window.warning"))
+                        .child(error.clone()),
+                )
+            })
             .when_some(self.versions.notice.clone(), |panel, error| {
                 panel.child(
                     div()

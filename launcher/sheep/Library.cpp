@@ -592,8 +592,32 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
 {
     const auto id = params.value("instanceId").toString();
     auto* instance = APPLICATION->instances()->getInstanceById(id);
-    if (!instance || instance->id() != id || ownedGamePath(*instance).isEmpty())
+    const auto gamePath = instance && instance->id() == id ? ownedGamePath(*instance) : QString{};
+    if (gamePath.isEmpty())
         return reply({}, tr("Unknown instance or unsafe game directory."));
+
+    if (method == "instances.versions.openFolder") {
+        const auto folder = params.value("folder").toString();
+        QString path;
+        if (folder == "minecraft")
+            path = gamePath;
+        else if (folder == "libraries")
+            path = instance->getLocalLibraryPath();
+        else
+            return reply({}, tr("Choose Minecraft or local libraries."));
+
+        const auto root = ownedInstancePath(*instance);
+        QFileInfo directory(path);
+        if (root.isEmpty() || directory.absoluteDir().canonicalPath() != root || directory.isSymLink())
+            return reply({}, tr("The selected folder is a link or is outside this instance."));
+        if (!directory.exists()) {
+            QDir(root).mkdir(directory.fileName());
+            directory.refresh();
+        }
+        if (!directory.isDir() || directory.isSymLink() || directory.canonicalFilePath() != FS::PathCombine(root, directory.fileName()))
+            return reply({}, tr("Could not access the selected instance folder."));
+        return reply({{"path", directory.canonicalFilePath()}}, {});
+    }
 
     if (method == "java.test")
         return testInstanceJava(instance, params, this, std::move(reply));
