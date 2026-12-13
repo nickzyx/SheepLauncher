@@ -4,7 +4,10 @@ use gpui::{AnyElement, Context, Div, Entity, Window, div, prelude::*, px};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::macos;
+use crate::{
+    backend::{JavaInstallation, JavaInstallations},
+    macos,
+};
 
 use super::{
     Edits, Field, Group, PageSpec, Preferences, TextInput, color, editor, shell, translate,
@@ -188,25 +191,6 @@ pub(super) static JAVA_PAGE: PageSpec = PageSpec {
 };
 
 type StringMap = BTreeMap<String, String>;
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct JavaInstallation {
-    id: String,
-    #[serde(default)]
-    removable: bool,
-    path: String,
-    version: String,
-    major: u32,
-    architecture: String,
-    #[serde(rename = "is64Bit")]
-    is_64_bit: bool,
-}
-
-#[derive(Deserialize)]
-struct Installations {
-    installations: Vec<JavaInstallation>,
-}
 
 #[derive(Clone, Deserialize)]
 struct JavaDownload {
@@ -837,7 +821,7 @@ impl Preferences {
             json!({}),
             "Detecting Java installations…",
             move |this, data| {
-                let mut found: Installations = decode(data)?;
+                let mut found: JavaInstallations = decode(data)?;
                 if let PathTarget::Pinned(major) = target {
                     found
                         .installations
@@ -1058,7 +1042,7 @@ impl Preferences {
                 json!({}),
                 "Looking for managed Java installations…",
                 |this, data| {
-                    this.runtime.managed = Some(decode::<Installations>(data)?.installations);
+                    this.runtime.managed = Some(decode::<JavaInstallations>(data)?.installations);
                     Ok(None)
                 },
                 cx,
@@ -1095,7 +1079,7 @@ impl Preferences {
                         "Removing Java…",
                         |this, data| {
                             this.runtime.managed =
-                                Some(decode::<Installations>(data)?.installations);
+                                Some(decode::<JavaInstallations>(data)?.installations);
                             Ok(Some("Java installation removed.".into()))
                         },
                         cx,
@@ -1159,7 +1143,7 @@ impl Preferences {
             json!({"provider": provider, "major": major, "id": id}),
             "Downloading and installing Java…",
             |this, data| {
-                this.runtime.managed = Some(decode::<Installations>(data)?.installations);
+                this.runtime.managed = Some(decode::<JavaInstallations>(data)?.installations);
                 this.runtime.provider = None;
                 this.java_runtimes = None;
                 Ok(Some("Java installation completed.".into()))

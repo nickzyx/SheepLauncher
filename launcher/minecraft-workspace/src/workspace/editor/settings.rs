@@ -6,6 +6,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
+mod java_detection;
+use java_detection::JavaDetection;
+
 type Key = &'static str;
 type Object = Map<String, Value>;
 
@@ -15,6 +18,7 @@ fn setting_input_id(key: Key) -> Option<Key> {
         "MaxMemAlloc" => Some("instance-memory-maximum"),
         "MinecraftWinWidth" => Some("instance-window-width"),
         "MinecraftWinHeight" => Some("instance-window-height"),
+        "JavaPath" => Some("instance-java-executable"),
         _ => None,
     }
 }
@@ -360,8 +364,7 @@ pub(super) struct Settings {
     inputs: HashMap<Key, Entity<TextInput>>,
     env: Vec<(Entity<TextInput>, Entity<TextInput>)>,
     world: bool,
-    java: Vec<String>,
-    picking_java: bool,
+    java_detection: JavaDetection,
     destinations: Vec<(String, String)>,
     loading: bool,
     pub(super) saving: bool,
@@ -411,7 +414,7 @@ impl Settings {
             }
         }
         self.data = data;
-        self.picking_java = false;
+        self.java_detection = JavaDetection::default();
         if let Some((tab, query)) = self.pending_reveal.take() {
             self.reveal(tab, &query);
         }
@@ -789,34 +792,6 @@ impl Editor {
         .detach();
     }
 
-    fn detect_java(&mut self, cx: &mut Context<Self>) {
-        if self.settings.picking_java {
-            self.settings.picking_java = false;
-            cx.notify();
-            return;
-        }
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        cx.spawn(async move |e, cx| {
-            let result = backend.java().await;
-            let _ = e.update(cx, |e, cx| {
-                match result {
-                    Ok(info) if info.paths.is_empty() => {
-                        e.settings.message("No Java installations found.", true)
-                    }
-                    Ok(info) => {
-                        e.settings.java = info.paths;
-                        e.settings.picking_java = true;
-                    }
-                    Err(error) => e.settings.message(error, true),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn settings_locked(&self) -> bool {
         !self.editable() || self.settings.loading || self.settings.saving || self.settings.testing
     }
@@ -827,6 +802,10 @@ impl Editor {
             "OverrideMemory" => (Some("instance-memory-override"), label),
             "LowMemWarning" => (Some("instance-memory-low-warning"), label),
             "LaunchMaximized" => (Some("instance-window-maximized"), label),
+            "OverrideJavaLocation" => (
+                Some("instance-java-override"),
+                "Override launcher Java installation",
+            ),
             "OverrideWindow" => (
                 Some("instance-window-override"),
                 "Override launcher game window settings",
@@ -840,6 +819,9 @@ impl Editor {
             }
             let on = editor.settings.enabled(key);
             editor.settings.draft.insert(key.into(), json!(!on));
+            if key == "OverrideJavaLocation" {
+                editor.settings.java_detection = JavaDetection::default();
+            }
             editor.settings.notice = None;
             cx.notify();
         };
@@ -1064,12 +1046,7 @@ impl Editor {
                     .w(relative(0.60))
                     .min_w_0()
                     .child(div().min_w_0().flex_1().child(field))
-                    .when(runtime, |r| {
-                        r.child(
-                            button("java-detect", "Detect", true)
-                                .on_click(cx.listener(|e, _, _, cx| e.detect_java(cx))),
-                        )
-                    })
+                    .when(runtime, |r| r.child(self.detect_java_button(cx)))
                     .when(target, |r| {
                         r.child(
                             button("quick-play-choose", "Choose…", true)
@@ -1122,25 +1099,7 @@ impl Editor {
                                 )),
                         )
                     })
-                    .when(runtime && s.picking_java, |d| {
-                        d.children(s.java.iter().enumerate().map(|(i, path)| {
-                            let path = path.clone();
-                            div()
-                                .id(("java-choice", i))
-                                .cursor_pointer()
-                                .rounded_md()
-                                .p_2()
-                                .truncate()
-                                .hover(|r| r.bg(color("controls.rowHover")))
-                                .child(path.clone())
-                                .on_click(cx.listener(move |e, _, _, cx| {
-                                    e.settings.inputs["JavaPath"]
-                                        .update(cx, |input, cx| input.set_value(path.clone(), cx));
-                                    e.settings.picking_java = false;
-                                    cx.notify();
-                                }))
-                        }))
-                    })
+                    .when(runtime, |d| d.child(self.java_detection_panel(cx)))
             }
         }
     }

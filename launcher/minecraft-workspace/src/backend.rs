@@ -546,6 +546,25 @@ pub struct JavaRuntimes {
     pub selected: String,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct JavaInstallation {
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) removable: bool,
+    pub(crate) path: String,
+    pub(crate) version: String,
+    pub(crate) major: u32,
+    pub(crate) architecture: String,
+    #[serde(rename = "is64Bit")]
+    pub(crate) is_64_bit: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct JavaInstallations {
+    pub(crate) installations: Vec<JavaInstallation>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceRecord {
