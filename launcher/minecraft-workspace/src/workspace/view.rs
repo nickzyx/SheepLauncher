@@ -260,7 +260,10 @@ impl Render for Workspace {
                 }
                 match event.keystroke.key.as_str() {
                     "escape" => this.close_dialog(cx),
-                    "enter" if matches!(this.dialog, Some(Dialog::StopGame { .. })) => {}
+                    "enter" if matches!(
+                        this.dialog,
+                        Some(Dialog::StopGame { .. } | Dialog::Remove { permanent_token: Some(_), .. })
+                    ) => {}
                     "enter" if this.pack_search_enter(window, cx) => {}
                     "enter" => this.submit_dialog(cx),
                     _ => return,
@@ -1548,11 +1551,22 @@ impl Workspace {
             .child(general_icon_scroll("instance", scroll, cx))
     }
 
+    pub(in crate::workspace) fn deletion_failure_notice(name: &str) -> Stateful<Div> {
+        let message = format!(
+            "The system Trash could not accept “{name}”. Permanently deleting the instance and its worlds, mods, and settings cannot be undone."
+        );
+        div().id("delete-fallback-status").accessibility_id("delete-fallback-status")
+            .role(Role::Alert).aria_label(message.clone())
+            .a11y_synthetic_children(|tree| tree.parent_node().set_live(accesskit::Live::Assertive))
+            .child(message)
+    }
+
     pub(super) fn dialog(&self, dialog: &Dialog, cx: &Context<Self>) -> AnyElement {
         let ready = !self.busy;
         let creation_dialog = matches!(dialog, Dialog::Add { .. });
         let shortcut_dialog = matches!(dialog, Dialog::Shortcut(_));
         let destructive_dialog = matches!(dialog, Dialog::Remove { .. } | Dialog::StopGame { .. });
+        let fallback_dialog = matches!(dialog, Dialog::Remove { permanent_token: Some(_), .. });
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
@@ -1657,6 +1671,11 @@ impl Workspace {
                     .into_any_element(),
                 Some(("Force Stop", ready, true)),
             ),
+            Dialog::Remove { name, permanent_token: Some(_), .. } => (
+                "Permanently Delete Instance",
+                Self::deletion_failure_notice(name).into_any_element(),
+                Some(("Permanently Delete", ready, true)),
+            ),
             Dialog::Remove { name, .. } => (
                 "Remove Instance",
                 form()
@@ -1723,7 +1742,7 @@ impl Workspace {
         };
 
         let (body_error, footer_error) =
-            if creation_dialog || shortcut_dialog || account_dialog || icon_dialog || group_icon_dialog {
+            if creation_dialog || shortcut_dialog || account_dialog || icon_dialog || group_icon_dialog || fallback_dialog {
                 (
                     None,
                     self.dialog_error.as_deref().or_else(|| match dialog {
@@ -1740,6 +1759,7 @@ impl Workspace {
             Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
             Dialog::StopGame { .. } => ("stop-game-cancel", "stop-game-confirm"),
+            Dialog::Remove { permanent_token: Some(_), .. } => ("delete-fallback-cancel", "delete-fallback-confirm"),
             Dialog::Remove { .. } => ("delete-instance-cancel", "delete-instance-confirm"),
             _ => ("close-dialog", "confirm-dialog"),
         };
@@ -1758,8 +1778,8 @@ impl Workspace {
             Dialog::StopGame { name, .. } => {
                 Some(("stop-game-dialog", format!("Force Stop Minecraft? {name}. Unsaved progress and world data may be lost.")))
             }
-            Dialog::Remove { name, .. } => {
-                Some(("delete-instance-dialog", format!("Remove Instance: {name}")))
+            Dialog::Remove { name, permanent_token, .. } => {
+                Some((if permanent_token.is_some() { "delete-fallback-dialog" } else { "delete-instance-dialog" }, format!("{title}: {name}")))
             }
             _ => None,
         };
@@ -1849,7 +1869,9 @@ impl Workspace {
                     )
                     .child(body)
                     .when_some(footer_error, |card, error| {
-                        let id = if creation_dialog {
+                        let id = if fallback_dialog {
+                            "delete-fallback-error"
+                        } else if creation_dialog {
                             "creation-error"
                         } else if group_icon_dialog {
                             "group-icon-error"
@@ -1894,6 +1916,11 @@ impl Workspace {
                                                 .role(Role::Status)
                                                 .aria_label(super::preferences::translate("Working…"))
                                         })
+                                        .when(fallback_dialog, |status| {
+                                            status.accessibility_id("delete-fallback-working")
+                                                .role(Role::Status)
+                                                .aria_label(super::preferences::translate("Working…"))
+                                        })
                                         .child(super::preferences::translate("Working…")),
                                 )
                             })
@@ -1921,7 +1948,9 @@ impl Workspace {
                                         Style::Primary
                                     },
                                 );
-                                footer.child(if use_accessible_actions {
+                                footer.child(if fallback_dialog && enabled {
+                                    permanent_delete_action(submit.element, cx)
+                                } else if use_accessible_actions {
                                     submit.on_workspace_action(cx, |this, _, cx| {
                                         this.submit_dialog(cx)
                                     })
@@ -2238,6 +2267,34 @@ pub(super) fn workspace_action(
         .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)))
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
             let _ = workspace.update(cx, |this, cx| activate(this, window, cx));
+        })
+}
+
+pub(in crate::workspace) fn permanent_delete_action(
+    element: Stateful<Div>,
+    cx: &Context<Workspace>,
+) -> Stateful<Div> {
+    let workspace = cx.weak_entity();
+    element
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(|button| button.border_color(color("window.accent")))
+        .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+            if !event.is_keyboard() && event.click_count() == 1 {
+                this.submit_dialog(cx);
+            }
+        }))
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
+                if !event.is_held {
+                    this.submit_dialog(cx);
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        }))
+        .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+            let _ = workspace.update(cx, |this, cx| this.submit_dialog(cx));
         })
 }
 

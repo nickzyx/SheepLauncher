@@ -469,36 +469,40 @@ bool InstanceList::undoTrashInstance()
     return ok;
 }
 
-void InstanceList::deleteInstance(const InstanceId& id)
+bool InstanceList::deleteInstance(const InstanceId& id, bool* shortcutsRemoved)
 {
     auto* inst = getInstanceById(id);
     if (!inst) {
         qWarning() << "Cannot delete instance" << id << ". No such instance is present (deleted externally?).";
-        return;
-    }
-
-    QString cachedGroupId = m_instanceGroupIndex[id];
-
-    if (m_instanceGroupIndex.remove(id) != 0) {
-        decreaseGroupCount(cachedGroupId);
-        saveGroupList();
+        return false;
     }
 
     qDebug() << "Will delete instance" << id;
     if (!FS::deletePath(inst->instanceRoot())) {
         qWarning() << "Deletion of instance" << id << "has not been completely successful...";
-        return;
+        return false;
     }
 
+    const auto cachedGroupId = m_instanceGroupIndex.value(id);
+    if (m_instanceGroupIndex.remove(id) != 0) {
+        decreaseGroupCount(cachedGroupId);
+        saveGroupList();
+    }
+
+    bool allShortcutsRemoved = true;
     qDebug() << "Instance" << id << "has been deleted by the launcher.";
 
     for (const auto& [name, filePath, target] : inst->shortcuts()) {
         if (!FS::deletePath(filePath)) {
             qWarning() << "Deletion of shortcut" << name << "at path" << filePath << "for instance" << id << "has not been successful...";
+            allShortcutsRemoved = false;
             continue;
         }
         qDebug() << "Shortcut" << name << "at path" << filePath << "for instance" << id << "has been deleted by the launcher.";
     }
+    if (shortcutsRemoved)
+        *shortcutsRemoved = allShortcutsRemoved;
+    return true;
 }
 
 namespace {

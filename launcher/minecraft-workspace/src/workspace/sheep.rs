@@ -296,7 +296,18 @@ impl Workspace {
                 workspace.notice = None;
                 match result {
                     Ok(result) => {
+                        if method == "instances.remove"
+                            && let Some(token) = result["permanentToken"].as_str()
+                            && let Some(super::Dialog::Remove { permanent_token, .. }) = &mut workspace.dialog
+                        {
+                            *permanent_token = Some(token.to_owned());
+                            cx.notify();
+                            return;
+                        }
                         workspace.close_dialog(cx);
+                        if method == "instances.remove" {
+                            workspace.notice = result["warning"].as_str().map(str::to_owned);
+                        }
                         if let (Some(original_id), Some(new_id)) = (renamed, result["id"].as_str())
                             && original_id != new_id
                         {

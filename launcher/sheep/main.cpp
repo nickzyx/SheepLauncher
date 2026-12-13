@@ -317,6 +317,11 @@ class Server final : public QObject {
                 const auto renamed = library.rename(instanceId, params, failure);
                 return reply(renamed, failure);
             }
+            if (method == "instances.remove") {
+                QString failure;
+                const auto removed = library.remove(instanceId, params, failure);
+                return reply(removed, failure);
+            }
             return reply({}, library.edit(instanceId, params, method));
         } else if (method == "launch.start") {
             if (!accounts.loadError().isEmpty())

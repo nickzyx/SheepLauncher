@@ -153,6 +153,7 @@ enum Dialog {
     Remove {
         id: String,
         name: String,
+        permanent_token: Option<String>,
     },
     CreateGroup {
         name: Entity<TextInput>,
@@ -1273,6 +1274,7 @@ impl Workspace {
             Dialog::Remove {
                 id: instance.id,
                 name: instance.name,
+                permanent_token: None,
             },
             cx,
         );
@@ -1450,20 +1452,16 @@ impl Workspace {
                 }
                 self.close_dialog(cx);
             }
-            Some(Dialog::Remove { id, .. }) => {
+            Some(Dialog::Remove { id, permanent_token, .. }) => {
                 if self.session_for(id).is_some() {
-                    self.report_error(
-                        "Stop the instance before moving it to the Trash.".into(),
-                        cx,
-                    );
+                    self.report_error("Stop the instance before removing it.".into(), cx);
                     return;
                 }
-                self.mutate_sheep(
-                    "instances.remove",
-                    serde_json::json!({"instanceId": id}),
-                    false,
-                    cx,
-                );
+                let mut params = serde_json::json!({"instanceId": id});
+                if let Some(token) = permanent_token {
+                    params["permanentToken"] = serde_json::json!(token);
+                }
+                self.mutate_sheep("instances.remove", params, false, cx);
             }
             Some(Dialog::Icon(_)) => self.close_dialog(cx),
             Some(Dialog::GroupIcon(_)) => self.submit_group_icon(cx),

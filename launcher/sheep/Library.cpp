@@ -3,6 +3,7 @@
 #include "Library.h"
 
 #include <QCryptographicHash>
+#include <utility>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
@@ -63,6 +64,7 @@ class InstanceLock {
     }
 
     bool acquired() const { return descriptor != -1; }
+    bool identity(struct stat& info) const { return ::fstat(descriptor, &info) == 0; }
 
     bool matches(const QString& path) const
     {
@@ -148,7 +150,7 @@ constexpr qsizetype maxNoteWriteBytes = 1024 * 1024 - 4096;
 constexpr qsizetype maxLogBytes = 256 * 1024;
 constexpr int readDirectoryFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
 
-bool readNoteConfig(const QString& folder, INIFile& config, QByteArray& bytes)
+bool readInstanceConfig(const QString& folder, INIFile& config, QByteArray& bytes)
 {
     if (folder.isEmpty())
         return false;
@@ -627,7 +629,7 @@ QJsonObject Library::details(const QString& id, QString& error) const
 
     INIFile config;
     QByteArray bytes;
-    if (!readNoteConfig(ownedInstancePath(*instance), config, bytes)) {
+    if (!readInstanceConfig(ownedInstancePath(*instance), config, bytes)) {
         error = tr("Could not read the instance configuration.");
         return {};
     }
@@ -872,7 +874,7 @@ QJsonObject Library::saveNotes(const QString& id, const QJsonObject& params, QSt
     INIFile config;
     QByteArray bytes;
     auto* settings = qobject_cast<INISettingsObject*>(instance->settings());
-    if (!settings || !readNoteConfig(folder, config, bytes)) {
+    if (!settings || !readInstanceConfig(folder, config, bytes)) {
         error = tr("Could not read the instance configuration.");
         return {};
     }
@@ -888,7 +890,7 @@ QJsonObject Library::saveNotes(const QString& id, const QJsonObject& params, QSt
     }
     INIFile current;
     QByteArray latest;
-    if (!lock->matches(folder) || !readNoteConfig(folder, current, latest) || latest != bytes) {
+    if (!lock->matches(folder) || !readInstanceConfig(folder, current, latest) || latest != bytes) {
         error = tr("The instance configuration changed. Reopen the instance before saving.");
         return {};
     }
@@ -901,6 +903,91 @@ QJsonObject Library::saveNotes(const QString& id, const QJsonObject& params, QSt
     return {{"revision", noteRevision(noteBytes)}};
 }
 
+QJsonObject Library::remove(const QString& id, const QJsonObject& params, QString& error)
+{
+    const auto token = params.value("permanentToken");
+    const auto pending = std::exchange(trashFailure, {});
+    const auto lock = lockInstance(id, error);
+    if (!lock)
+        return {};
+    auto* list = APPLICATION->instances();
+    auto* instance = list->getInstanceById(id);
+    if (!list->getLinkedInstancesById(id).isEmpty()) {
+        error = tr("Other instances are linked to this instance. Remove those links first.");
+        return {};
+    }
+    for (const auto& shortcut : instance->shortcuts()) {
+        if (!ownsShortcut(*instance, shortcut)) {
+            error = tr("A registered shortcut could not be verified. Remove its association before deleting this instance.");
+            return {};
+        }
+    }
+
+    const auto path = ownedInstancePath(*instance);
+    struct stat info {};
+    if (!lock->matches(path) || !lock->identity(info)) {
+        error = tr("The instance directory is no longer available.");
+        return {};
+    }
+
+    const auto configHash = [&path] {
+        INIFile config;
+        QByteArray bytes;
+        if (!readInstanceConfig(path, config, bytes))
+            return QByteArray{};
+        return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+    };
+    if (!token.isUndefined()) {
+        if (pending.token.isEmpty() || token.toString() != pending.token || pending.instance != id ||
+            pending.uuid != instance->uuid() || pending.path != path ||
+            pending.device != info.st_dev || pending.inode != info.st_ino) {
+            error = tr("The instance changed or this confirmation expired. Try moving it to the Trash again.");
+            return {};
+        }
+        if (!QFileInfo(QFileInfo(path).absolutePath()).isWritable()) {
+            trashFailure = pending;
+            error = tr("The instance folder cannot be removed because its parent folder is not writable.");
+            return {};
+        }
+        bool shortcutsRemoved = false;
+        if (pending.configHash != configHash() || !lock->matches(path)) {
+            error = tr("The instance changed or this confirmation expired. Try moving it to the Trash again.");
+            return {};
+        }
+        if (!list->deleteInstance(id, &shortcutsRemoved)) {
+            list->loadList();
+            error = tr("The instance could not be fully deleted. Check the instance folder before trying again.");
+            return {};
+        }
+        list->loadList();
+        if (!shortcutsRemoved)
+            return {{ "warning", tr("The instance was deleted, but some registered shortcuts could not be removed.") }};
+        return {};
+    }
+
+    instance->saveNow();
+    if (!lock->matches(path)) {
+        error = tr("The instance directory is no longer available.");
+        return {};
+    }
+    if (list->trashInstance(id)) {
+        list->loadList();
+        return {};
+    }
+    if (ownedInstancePath(*instance) != path || !lock->matches(path)) {
+        error = tr("The instance could not be moved to the system Trash.");
+        return {};
+    }
+    const auto approval = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto hash = configHash();
+    if (hash.isEmpty()) {
+        error = tr("The instance configuration could not be verified.");
+        return {};
+    }
+    trashFailure = { id, instance->uuid(), path, approval, info.st_dev, info.st_ino, hash };
+    return {{ "permanentToken", approval }};
+}
+
 QString Library::edit(const QString& id, const QJsonObject& params, const QString& method)
 {
     QString error;
@@ -910,21 +997,6 @@ QString Library::edit(const QString& id, const QJsonObject& params, const QStrin
     }
     auto* list = APPLICATION->instances();
     auto* instance = list->getInstanceById(id);
-    if (method == "instances.remove") {
-        if (!list->getLinkedInstancesById(id).isEmpty()) {
-            return tr("Other instances are linked to this instance. Remove those links first.");
-        }
-        for (const auto& shortcut : instance->shortcuts()) {
-            if (!ownsShortcut(*instance, shortcut))
-                return tr("A registered shortcut could not be verified. Remove its association before deleting this instance.");
-        }
-        instance->saveNow();
-        if (ownedInstancePath(*instance).isEmpty() || !list->trashInstance(id)) {
-            return tr("The instance could not be moved to the system Trash.");
-        }
-        list->loadList();
-        return {};
-    }
 
     if (method == "instances.memory") {
         const auto max = params.value("maxMiB");

@@ -5,7 +5,7 @@ use gpui::{
 
 use super::super::{Dialog, GroupChoice, Workspace};
 use super::{color, create::CreateForm, palette_action, palette_field, palette_row};
-use crate::workspace::view::disabled_control;
+use crate::workspace::view::{disabled_control, permanent_delete_action};
 
 #[derive(Default)]
 pub(super) struct PaletteForm {
@@ -21,6 +21,7 @@ impl Workspace {
             Some(Dialog::Rename { .. }) => "Rename Instance",
             Some(Dialog::Copy(_)) => "Copy Instance",
             Some(Dialog::Shortcut(_)) => "Create Shortcut",
+            Some(Dialog::Remove { permanent_token: Some(_), .. }) => "Permanently Delete Instance",
             Some(Dialog::Remove { .. }) => "Delete Instance",
             Some(Dialog::Edit { .. }) => "Java Memory",
             Some(Dialog::CreateGroup { .. }) => "Create Group",
@@ -88,6 +89,12 @@ impl Workspace {
                 | Dialog::CreateGroup { name }
                 | Dialog::RenameGroup { name, .. },
             ) => (Some(name), None, title, false),
+            Some(Dialog::Remove { name, permanent_token: Some(_), .. }) => (
+                None,
+                Some(div().child(Self::deletion_failure_notice(name))),
+                "Permanently Delete",
+                true,
+            ),
             Some(Dialog::Remove { name, .. }) => (
                 None,
                 Some(div().child(format!(
@@ -134,8 +141,8 @@ impl Workspace {
         };
         let accessible_dialog = match &self.dialog {
             Some(Dialog::Shortcut(_)) => Some(("shortcut-dialog", title.to_owned())),
-            Some(Dialog::Remove { name, .. }) => {
-                Some(("delete-instance-dialog", format!("{title}: {name}")))
+            Some(Dialog::Remove { name, permanent_token, .. }) => {
+                Some((if permanent_token.is_some() { "delete-fallback-dialog" } else { "delete-instance-dialog" }, format!("{title}: {name}")))
             }
             _ => None,
         };
@@ -212,6 +219,7 @@ impl Workspace {
         if !handled_by_create {
             match key {
                 "escape" => self.palette_back(window, cx),
+                "enter" if matches!(self.dialog, Some(Dialog::Remove { permanent_token: Some(_), .. })) => {}
                 "enter" if !stroke.modifiers.modified() => self.submit_dialog(cx),
                 _ => return,
             }
@@ -267,11 +275,13 @@ impl Workspace {
                 },
                 "shortcut-error",
             ),
+            Some(Dialog::Remove { permanent_token: Some(_), .. }) => ("delete-fallback-confirm", "delete-fallback-error"),
             Some(Dialog::Remove { .. }) => ("delete-instance-confirm", "palette-form-error"),
             Some(Dialog::Add { .. }) => ("palette-form-submit", "creation-error"),
             _ => ("palette-form-submit", "palette-form-error"),
         };
-        let action = palette_row(action_id, enabled && !secondary_selected)
+        let fallback = action_id == "delete-fallback-confirm";
+        let action = palette_row(action_id, enabled && !secondary_selected && !fallback)
             .accessibility_id(action_id)
             .role(Role::Button)
             .aria_label(label.clone())
@@ -289,12 +299,12 @@ impl Workspace {
             } else {
                 label
             }))
-            .child(div().flex_none().opacity(0.8).child(if secondary_selected {
-                "⌘↩"
-            } else {
-                "↩"
-            }));
-        let action = if enabled {
+            .when(!fallback, |row| {
+                row.child(div().flex_none().opacity(0.8).child(if secondary_selected { "⌘↩" } else { "↩" }))
+            });
+        let action = if enabled && fallback {
+            permanent_delete_action(action, cx)
+        } else if enabled {
             palette_action(action, |this, _, cx| this.submit_dialog(cx), cx)
         } else {
             disabled_control(action)

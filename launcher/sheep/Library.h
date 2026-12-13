@@ -2,6 +2,8 @@
 #pragma once
 
 #include <memory>
+#include <sys/types.h>
+
 #include <QHash>
 
 #include "RuntimeCatalog.h"
@@ -34,6 +36,7 @@ class Library : public QObject {
     void managedPack(const QString& method, const QJsonObject& params, Reply reply);
     void copy(const QString& id, const QJsonObject& params, Reply reply);
     QJsonObject rename(const QString& id, const QJsonObject& params, QString& error);
+    QJsonObject remove(const QString& id, const QJsonObject& params, QString& error);
     QString edit(const QString& id, const QJsonObject& params, const QString& method);
     QString editGroup(const QJsonObject& params, const QString& method);
 
@@ -47,6 +50,16 @@ class Library : public QObject {
                     const QString& icon, const QString& templateId, const QString& root, Reply reply);
     void stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon = "default",
                const QString& creationRoot = {});
+    struct TrashFailure {
+        QString instance;
+        QString uuid;
+        QString path;
+        QString token;
+        dev_t device = 0;
+        ino_t inode = 0;
+        QByteArray configHash;
+    };
+    TrashFailure trashFailure;
     bool creating = false;
     int pendingEdits = 0;
 };
