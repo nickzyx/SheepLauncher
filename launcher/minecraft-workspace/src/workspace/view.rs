@@ -4,6 +4,7 @@ mod backdrop;
 mod copy;
 mod groups;
 mod instance_sidebar;
+mod launch_account;
 mod shortcut;
 mod tab_motion;
 mod tab_preview;
@@ -1512,6 +1513,8 @@ impl Workspace {
         let ready = !self.busy;
         let shortcut_dialog = matches!(dialog, Dialog::Shortcut(_));
         let deletion_dialog = matches!(dialog, Dialog::Remove { .. });
+        let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
+        let use_accessible_actions = shortcut_dialog || deletion_dialog || account_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { creation, version, .. } => (
@@ -1568,6 +1571,11 @@ impl Workspace {
                     .child(self.shortcut_body(shortcut, cx))
                     .into_any_element(),
                 shortcut.created.is_none().then(|| ("Create Shortcut", ready && shortcut.ready(cx), false)),
+            ),
+            Dialog::LaunchAccount(account) => (
+                "Choose Minecraft Account",
+                self.launch_account_body(account, cx).into_any_element(),
+                Some(("Launch", ready && account.ready(self), false)),
             ),
             Dialog::Rename { value, rename_folder, .. } => (
                 "Rename Instance",
@@ -1654,18 +1662,29 @@ impl Workspace {
             ),
         };
 
-        let (body_error, footer_error) = if shortcut_dialog {
-            (None, self.dialog_error.as_ref())
+        let (body_error, footer_error) = if shortcut_dialog || account_dialog {
+            (
+                None,
+                self.dialog_error.as_deref().or_else(|| match dialog {
+                    Dialog::LaunchAccount(account) => account.issue(self),
+                    _ => None,
+                }),
+            )
         } else {
-            (self.dialog_error.as_ref(), None)
+            (self.dialog_error.as_deref(), None)
         };
         let (close_id, submit_id) = match dialog {
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
+            Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
             Dialog::Remove { .. } => ("delete-instance-cancel", "delete-instance-confirm"),
             _ => ("close-dialog", "confirm-dialog"),
         };
         let accessible_dialog = match dialog {
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
+            Dialog::LaunchAccount(account) => Some((
+                "launch-account-dialog",
+                format!("{title}: {}", account.instance_name),
+            )),
             Dialog::Remove { name, .. } => {
                 Some(("delete-instance-dialog", format!("Remove Instance: {name}")))
             }
@@ -1711,6 +1730,13 @@ impl Workspace {
                             .aria_label(label)
                             .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
                     })
+                    .when_some(
+                        match dialog {
+                            Dialog::LaunchAccount(account) => Some(&account.focus),
+                            _ => None,
+                        },
+                        |card, focus| card.track_focus(focus),
+                    )
                     .flex()
                     .flex_col()
                     .min_h_0()
@@ -1748,12 +1774,17 @@ impl Workspace {
                     )
                     .child(body)
                     .when_some(footer_error, |card, error| {
+                        let id = if account_dialog {
+                            "launch-account-error"
+                        } else {
+                            "shortcut-error"
+                        };
                         card.child(
                             error_box(error)
-                                .id("shortcut-error")
-                                .accessibility_id("shortcut-error")
+                                .id(id)
+                                .accessibility_id(id)
                                 .role(Role::Alert)
-                                .aria_label(error.clone())
+                                .aria_label(error.to_owned())
                                 .a11y_synthetic_children(|tree| {
                                     tree.parent_node().set_live(accesskit::Live::Assertive);
                                 }),
@@ -1781,7 +1812,7 @@ impl Workspace {
                             .child({
                                 let label = if confirm.is_some() { "Cancel" } else { "Done" };
                                 let close = control(close_id, label, ready);
-                                if shortcut_dialog || deletion_dialog {
+                                if use_accessible_actions {
                                     close.on_workspace_action(cx, |this, _, cx| {
                                         this.close_dialog(cx)
                                     })
@@ -1802,7 +1833,7 @@ impl Workspace {
                                         Style::Primary
                                     },
                                 );
-                                footer.child(if shortcut_dialog || deletion_dialog {
+                                footer.child(if use_accessible_actions {
                                     submit.on_workspace_action(cx, |this, _, cx| {
                                         this.submit_dialog(cx)
                                     })

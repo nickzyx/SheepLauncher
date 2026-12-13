@@ -44,24 +44,32 @@ impl Workspace {
             .iter()
             .filter(|a| a.owns_minecraft)
             .collect::<Vec<_>>();
-        let selected = self
-            .active_account()
-            .map(|account| account.id.as_str())
-            .unwrap_or("");
-        let mut ids = profiles.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
-        let mut items = profiles
-            .iter()
-            .map(|p| (p.name.as_str(), true))
-            .collect::<Vec<_>>();
+        let ids = profiles.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        let ask = translate("Ask Each Time");
         let demo = translate("Minecraft Demo");
         let manage = translate("Manage Accounts");
         let backend = self.sheep_backend().cloned();
-        ids.push(String::new());
-        items.push((demo.as_ref(), backend.is_some()));
+        let can_select = backend.is_some() && self.sheep.account_error.is_none();
+        let mut items = profiles
+            .iter()
+            .map(|p| (p.name.as_str(), can_select))
+            .collect::<Vec<_>>();
+        let ask_index = items.len();
+        items.push((ask.as_ref(), can_select));
+        let demo_index = items.len();
+        items.push((demo.as_ref(), can_select));
         items.push(("", false));
         let manage_index = items.len();
         items.push((manage.as_ref(), true));
-        let checked = ids.iter().position(|id| id == selected);
+        let checked = if !can_select {
+            None
+        } else if let Some(account) = self.active_account() {
+            ids.iter().position(|id| id == &account.id)
+        } else if self.sheep.demo_selected {
+            Some(demo_index)
+        } else {
+            Some(ask_index)
+        };
         let Some(selection) = macos::show_checked_context_menu(window, at, &items, checked) else {
             return;
         };
@@ -73,11 +81,21 @@ impl Workspace {
                 let _ = workspace.update(cx, |this, cx| this.open_accounts(cx));
                 return;
             }
-            let (Some(id), Some(backend)) = (ids.get(index), backend) else {
+            let Some(backend) = backend.filter(|_| can_select) else {
+                return;
+            };
+            let (id, demo) = if index == ask_index || index == demo_index {
+                ("", index == demo_index)
+            } else if let Some(id) = ids.get(index) {
+                (id.as_str(), false)
+            } else {
                 return;
             };
             let result = backend
-                .accounts("accounts.select", serde_json::json!({"accountId": id}))
+                .accounts(
+                    "accounts.select",
+                    serde_json::json!({"accountId": id, "demo": demo}),
+                )
                 .await;
             let _ = workspace.update(cx, |this, cx| {
                 if !this

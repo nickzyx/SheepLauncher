@@ -7,7 +7,7 @@ use std::{
 };
 
 /// Only public identifiers and a Quick Play destination travel between processes.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShortcutLaunch {
     pub uuid: String,

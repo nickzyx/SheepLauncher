@@ -26,10 +26,12 @@ class Accounts final : public QObject {
     ~Accounts() override;
 
     QJsonObject snapshot() const;
+    bool demoSelected() const;
+    bool canChooseForLaunch(const MinecraftAccountPtr& account) const;
     QString loadError() const { return storageError; }
     QString login(const QString& id);
     QString cancel(const QString& id);
-    QString select(const QString& id);
+    QString select(const QString& id, bool demo = false);
     QString remove(const QString& id);
     void refresh(const QString& id, Reply reply);
     void cape(const QString& accountId, const QString& capeId, Reply reply);
@@ -47,6 +49,7 @@ class Accounts final : public QObject {
     AccountList* const list;
     const QString path;
     const bool configured;
+    bool demo = false;
     QString storageError;
     QHash<AuthFlow*, QList<Reply>> refreshReplies;
     QSet<QString> unsavedRefreshes;

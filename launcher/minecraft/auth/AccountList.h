@@ -39,6 +39,7 @@
 #include "minecraft/auth/AuthFlow.h"
 
 #include <QAbstractListModel>
+#include <QJsonObject>
 #include <QObject>
 #include <QSet>
 #include <QSharedPointer>
@@ -99,7 +100,7 @@ class AccountList : public QAbstractListModel {
 
     bool loadList(const std::function<bool(const QJsonObject&)>& validate = {});
     bool loadV3(QJsonObject& root);
-    bool saveList(bool replaceDirectory = true);
+    bool saveList(bool replaceDirectory = true, QJsonObject root = {});
 
     MinecraftAccountPtr defaultAccount() const;
     void setDefaultAccount(MinecraftAccountPtr profileId);

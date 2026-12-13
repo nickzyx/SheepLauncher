@@ -169,9 +169,14 @@ Accounts::Accounts(const QString& accountPath)
     // Leave the existing store in place until the user can recover it.
     constexpr auto invalid = "SheepLauncher's accounts.json is invalid. Restore a valid copy or move it aside and relaunch to sign in again.";
     qsizetype expected = 0;
-    if (!list->loadList([&expected](const QJsonObject& root) {
+    bool savedDemo = false;
+    if (!list->loadList([&expected, &savedDemo](const QJsonObject& root) {
             if (root.value("formatVersion") != 3 || !root.value("accounts").isArray())
                 return false;
+            const auto marker = root.value("sheepDemoSelected");
+            if (!marker.isUndefined() && !marker.isBool())
+                return false;
+            savedDemo = marker.toBool();
             const auto rows = root.value("accounts").toArray();
             expected = rows.size();
             int defaults = 0;
@@ -199,6 +204,7 @@ Accounts::Accounts(const QString& accountPath)
         storageError = invalid;
         return;
     }
+    demo = savedDemo && !list->defaultAccount();
     for (int i = 0; i < list->count(); ++i)
         watch(list->at(i));
 }
@@ -227,6 +233,23 @@ const Cape* Accounts::findCape(const QString& accountId, const QString& capeId) 
     return cape == capes.cend() ? nullptr : &cape.value();
 }
 
+bool Accounts::demoSelected() const
+{
+    return demo && !list->defaultAccount();
+}
+
+bool Accounts::canChooseForLaunch(const MinecraftAccountPtr& account) const
+{
+    if (!account || !configured || !validProfile(account) || !account->ownsMinecraft())
+        return false;
+    const auto clientId = APPLICATION->getMSAClientID();
+    const auto* data = account->accountData();
+    if (data->msaClientID != clientId || data->msaToken.refresh_token.isEmpty())
+        return false;
+    const auto state = data->accountState;
+    return state != AccountState::Disabled && state != AccountState::Expired && state != AccountState::Gone;
+}
+
 QJsonObject Accounts::snapshot() const
 {
     QJsonArray accounts;
@@ -239,6 +262,7 @@ QJsonObject Accounts::snapshot() const
         visibleAccounts.append(account);
         accounts.append(QJsonObject{ { "id", accountId(account) }, { "name", account->profileName() },
                                      { "ownsMinecraft", account->ownsMinecraft() }, { "status", accountStatus(account, clientId) },
+                                     { "launchEligible", canChooseForLaunch(account) },
                                      { "capes", QJsonArray() } });
     }
     // Keep appearance data within the frontend's 16 MiB packet limit. Leave
@@ -274,6 +298,7 @@ QJsonObject Accounts::snapshot() const
         state.insert("expiresIn", static_cast<int>(qMax<qint64>(remaining, 0)));
     }
     QJsonObject result{ { "configured", configured }, { "accounts", accounts }, { "activeId", accountId(list->defaultAccount()) },
+                        { "demoSelected", demoSelected() },
                         { "login", state.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(state) } };
 #ifdef SHEEP_MSA_APP_NAME
     if (configured && APPLICATION->getMSAClientID() == BuildConfig.MSA_CLIENT_ID)
@@ -393,17 +418,20 @@ void Accounts::saveLogin()
     }
 
     const auto previousDefault = list->defaultAccount();
+    const bool previousDemo = demo;
     // AccountList replaces an existing account by exact profile ID. Canonicalize after matching our stable ID.
     if (previous)
         candidate->accountData()->minecraftProfile.id = previous->profileId();
     list->addAccount(candidate);
     list->setDefaultAccount(candidate);
+    demo = false;
     if (!save()) {
         if (previous)
             list->addAccount(previous);
         else
             list->removeAccount(list->index(list->count() - 1));
         list->setDefaultAccount(previousDefault);
+        demo = previousDemo;
         finishLogin(false, saveError);
         return;
     }
@@ -414,7 +442,7 @@ void Accounts::saveLogin()
                                                  : "Microsoft account signed in. Minecraft Java Edition ownership was not found.");
 }
 
-QString Accounts::select(const QString& id)
+QString Accounts::select(const QString& id, bool selectDemo)
 {
     MinecraftAccountPtr account;
     if (!id.isEmpty()) {
@@ -424,11 +452,15 @@ QString Accounts::select(const QString& id)
         account = list->at(index);
     }
     const auto previous = list->defaultAccount();
-    if (account == previous)
+    const bool previousDemo = demo;
+    const bool nextDemo = !account && selectDemo;
+    if (account == previous && nextDemo == previousDemo)
         return {};
     list->setDefaultAccount(account);
+    demo = nextDemo;
     if (!save()) {
         list->setDefaultAccount(previous);
+        demo = previousDemo;
         return saveError;
     }
     return {};
@@ -560,7 +592,10 @@ void Accounts::cape(const QString& accountId, const QString& capeId, Reply reply
 
 bool Accounts::save()
 {
-    if (storeState(path) == StoreState::Unsafe || !list->saveList(false))
+    QJsonObject fields;
+    if (demoSelected())
+        fields.insert("sheepDemoSelected", true);
+    if (storeState(path) == StoreState::Unsafe || !list->saveList(false, std::move(fields)))
         return false;
     unsavedRefreshes.clear();
     return true;

@@ -141,6 +141,10 @@ impl AccountsWindow {
     }
 
     pub(super) fn select_account(&mut self, id: &str, cx: &mut Context<Self>) {
+        if id.is_empty() {
+            self.select_no_default(true, cx);
+            return;
+        }
         if self.session.sign_in.as_ref().is_some_and(SignIn::pending) {
             return;
         }
@@ -150,6 +154,22 @@ impl AccountsWindow {
             return;
         }
         self.request_accounts("accounts.select", json!({ "accountId": id }), None, cx);
+    }
+
+    pub(super) fn select_no_default(&mut self, demo: bool, cx: &mut Context<Self>) {
+        if self.session.sign_in.is_some() {
+            return;
+        }
+        self.request_accounts(
+            "accounts.select",
+            json!({ "accountId": "", "demo": demo }),
+            Some(if demo {
+                "Demo Mode selected."
+            } else {
+                "The launcher will ask for an account at launch."
+            }),
+            cx,
+        );
     }
 
     pub(super) fn remove_account(&mut self, id: &str, cx: &mut Context<Self>) {

@@ -15,11 +15,13 @@ class Task;
 
 namespace Sheep {
 
+class Accounts;
+
 class LaunchSession : public QObject {
     Q_OBJECT
 
    public:
-    explicit LaunchSession(MinecraftInstance* instance, const QJsonObject& options, QObject* parent = nullptr);
+    explicit LaunchSession(MinecraftInstance* instance, Accounts& accounts, const QJsonObject& options, QObject* parent = nullptr);
 
     QString start();
     bool cancel();
@@ -37,6 +39,7 @@ class LaunchSession : public QObject {
     void finish(QString error = {});
 
     QPointer<MinecraftInstance> m_instance;
+    Accounts& m_accounts;
     QJsonObject m_options;
     LaunchController* m_controller = nullptr;
     QPointer<LaunchTask> m_launch;

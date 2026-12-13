@@ -170,7 +170,10 @@ class Server final : public QObject {
                 const auto key = value.toString();
                 if (method == "accounts.refresh")
                     return accounts.refresh(key, reply);
-                const auto failure = method == "accounts.select" ? accounts.select(key) : accounts.remove(key);
+                const auto demo = params.value("demo");
+                if (method == "accounts.select" && !demo.isUndefined() && (!demo.isBool() || (demo.toBool() && !key.isEmpty())))
+                    return error(id, -32602, "Demo mode requires an empty account ID");
+                const auto failure = method == "accounts.select" ? accounts.select(key, demo.toBool()) : accounts.remove(key);
                 if (!failure.isEmpty())
                     return error(id, -32005, failure);
             }
@@ -289,7 +292,7 @@ class Server final : public QObject {
                 return error(id, -32002, lockError);
             launchLocks.insert(instanceId, std::move(lock));
 
-            auto* session = new Sheep::LaunchSession(instance, params, this);
+            auto* session = new Sheep::LaunchSession(instance, accounts, params, this);
             sessions.insert(key, session);
             active.insert(instanceId);
             connect(session, &Sheep::LaunchSession::launchEvent, this, [this, key](QJsonObject event) {
@@ -311,6 +314,8 @@ class Server final : public QObject {
                 return error(id, -32003, failure);
             }
             result.insert("launchId", key);
+            if (params.value("rememberAccount").toBool())
+                result.insert("accountDefaultChanged", true);
         } else if (method == "launch.cancel" || method == "launch.respond") {
             auto* session = sessions.value(params.value("launchId").toString());
             if (!session)

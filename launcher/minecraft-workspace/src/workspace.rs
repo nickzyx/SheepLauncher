@@ -4,6 +4,7 @@ mod creation;
 mod editor;
 mod input;
 mod instance_actions;
+mod launch_account;
 mod palette;
 mod panes;
 mod preferences;
@@ -17,6 +18,7 @@ mod theme;
 pub(crate) use theme::light_mode;
 mod version_list;
 
+#[derive(Clone)]
 enum QuickPlay {
     World(String),
     Server(String),
@@ -144,6 +146,7 @@ enum Dialog {
     },
     Copy(Box<copy::CopyDialog>),
     Shortcut(Box<shortcut::ShortcutDialog>),
+    LaunchAccount(Box<launch_account::LaunchAccountDialog>),
     Remove {
         id: String,
         name: String,
@@ -186,6 +189,9 @@ impl Dialog {
     }
 
     fn input_focus(&self, cx: &Context<Workspace>) -> Option<FocusHandle> {
+        if let Self::LaunchAccount(dialog) = self {
+            return Some(dialog.focus.clone());
+        }
         self.input().map(|input| input.read(cx).focus_handle())
     }
 }
@@ -811,7 +817,7 @@ impl Workspace {
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.launch_with_options(id, target, source_pane, viewport, None, cx);
+        self.launch_with_options(id, target, source_pane, viewport, None, None, cx);
     }
 
     fn launch_with_options(
@@ -821,6 +827,7 @@ impl Workspace {
         source_pane: Option<u64>,
         viewport: Size<Pixels>,
         shortcut: Option<&crate::backend::ShortcutLaunch>,
+        account_choice: Option<&launch_account::LaunchAccountChoice>,
         cx: &mut Context<Self>,
     ) {
         if self.busy {
@@ -836,6 +843,18 @@ impl Workspace {
         let Some(instance) = self.instances.iter().find(|instance| instance.id == id) else {
             return;
         };
+        if let Some(choice) = account_choice
+            && (instance.uuid != choice.instance_uuid
+                || instance.locked
+                || self.session_for(id).is_some()
+                || source_pane.is_some_and(|pane| self.tabs.tab_id(&Tab::Library(pane)).is_none()))
+        {
+            self.report_error(
+                "The requested instance changed. Launch the instance again.".into(),
+                cx,
+            );
+            return;
+        }
         let key = instance.path.clone();
         let game_tab = Tab::Game(key.clone());
         if let Some(session) = self.sessions.iter_mut().find(|session| session.key == key) {
@@ -845,6 +864,54 @@ impl Workspace {
                 session.replaced_tab = Some(library);
             }
             self.tab_selected(cx);
+            return;
+        }
+        if let Some(error) = self.sheep.account_error.clone() {
+            self.report_error(error, cx);
+            return;
+        }
+        let pinned = shortcut
+            .and_then(|shortcut| shortcut.profile.as_deref())
+            .or(instance.instance_account_id.as_deref());
+        if pinned.is_none()
+            && account_choice.is_none()
+            && self.active_account().is_none()
+            && !self.sheep.demo_selected
+        {
+            if self.dialog.is_none() && self.palette.is_none() {
+                let dialog = launch_account::LaunchAccountDialog::new(
+                    instance,
+                    target,
+                    source_pane,
+                    shortcut.cloned(),
+                    cx,
+                );
+                self.show_dialog(Dialog::LaunchAccount(Box::new(dialog)), cx);
+            } else if shortcut.is_some() {
+                let message =
+                    "Close the open dialog or command palette, then open the shortcut again.";
+                if self.dialog.is_some() {
+                    self.report_error(message.into(), cx);
+                } else {
+                    let home = self.home;
+                    cx.defer(move |cx| {
+                        if let Ok(reply) = home.update(cx, |_, window, cx| {
+                            window.prompt(
+                                PromptLevel::Warning,
+                                "Shortcut needs an account",
+                                Some(message),
+                                &["OK"],
+                                cx,
+                            )
+                        }) {
+                            cx.spawn(async move |_| {
+                                let _ = reply.await;
+                            })
+                            .detach();
+                        }
+                    });
+                }
+            }
             return;
         }
         let window_id = macos::overview_window_id();
@@ -883,9 +950,7 @@ impl Workspace {
         let id = id.to_owned();
         let name = instance.name.clone();
         let console = ConsoleBehavior::load(&launcher, instance);
-        let pinned = shortcut
-            .and_then(|shortcut| shortcut.profile.as_deref())
-            .or(instance.instance_account_id.as_deref());
+        let pinned = pinned.or(account_choice.map(|choice| choice.profile_id.as_str()));
         let player_face = match pinned {
             Some(profile) => self
                 .profiles()
@@ -923,7 +988,16 @@ impl Workspace {
             .detach();
         }
 
-        self.start_sheep_game(&backend_id, &id, &key, &tab, target, shortcut, cx);
+        self.start_sheep_game(
+            &backend_id,
+            &id,
+            &key,
+            &tab,
+            target,
+            shortcut,
+            account_choice,
+            cx,
+        );
     }
 
     fn finish_start(
@@ -1264,6 +1338,7 @@ impl Workspace {
             }
             Some(Dialog::Copy(_)) => self.submit_copy(cx),
             Some(Dialog::Shortcut(_)) => self.submit_shortcut(cx),
+            Some(Dialog::LaunchAccount(_)) => self.submit_launch_account(cx),
             Some(Dialog::Rename {
                 id,
                 value,

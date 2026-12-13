@@ -27,12 +27,13 @@ pub(super) struct Connection {
     backend: Option<Arc<Backend>>,
     profiles: Vec<backend::Account>,
     active_id: String,
-    account_error: Option<String>,
+    pub(super) account_error: Option<String>,
     connecting: bool,
     agent: Option<tempfile::TempDir>,
     next_launch: u64,
     discovery: u64,
     demo_started: bool,
+    pub(super) demo_selected: bool,
     select_instance: Option<String>,
     prompts: VecDeque<Prompt>,
     pub(super) prompt_open: bool,
@@ -167,6 +168,7 @@ impl Workspace {
         }
         self.sheep.account_error = None;
         self.sheep.active_id = accounts.active_id;
+        self.sheep.demo_selected = accounts.demo_selected;
         self.sheep.profiles = accounts.accounts;
         cx.notify();
     }
@@ -186,8 +188,10 @@ impl Workspace {
             "Accounts unavailable · Open Accounts for details".into()
         } else if let Some(account) = self.active_account() {
             format!("Prism backend · {}", account.name)
-        } else {
+        } else if self.sheep.demo_selected {
             "Prism backend · Minecraft demo mode".into()
+        } else {
+            "Prism backend · Ask for an account at launch".into()
         }
     }
 
@@ -512,6 +516,7 @@ impl Workspace {
                         None,
                         window.viewport_size(),
                         Some(&request),
+                        None,
                         cx,
                     );
                 });
@@ -562,6 +567,7 @@ impl Workspace {
         tab: &TabTarget,
         target: Option<super::QuickPlay>,
         shortcut: Option<&backend::ShortcutLaunch>,
+        account_choice: Option<&super::launch_account::LaunchAccountChoice>,
         cx: &mut Context<Self>,
     ) {
         let state = &mut self.sheep;
@@ -593,6 +599,11 @@ impl Workspace {
                 parameters["profileId"] = json!(profile);
             }
         }
+        if let Some(choice) = account_choice {
+            parameters["instanceUuid"] = json!(choice.instance_uuid);
+            parameters["chosenProfileId"] = json!(choice.profile_id);
+            parameters["rememberAccount"] = json!(choice.remember);
+        }
         if let Some(target) = target {
             let (kind, value) = match target {
                 super::QuickPlay::World(name) => ("world", name),
@@ -603,16 +614,40 @@ impl Workspace {
         let launch_id = launch_id.to_owned();
         let key = key.to_owned();
         cx.spawn(async move |workspace, cx| {
-            if let Err(error) = backend.request("launch.start", parameters).await {
-                let _ = workspace.update(cx, |workspace, cx| {
-                    if workspace
-                        .sessions
-                        .iter()
-                        .any(|session| session.backend_id == launch_id)
-                    {
-                        workspace.finish_start(&key, Err(error), cx);
-                    }
-                });
+            match backend.request("launch.start", parameters).await {
+                Ok(result) if result["accountDefaultChanged"] == true => {
+                    let refreshed = backend.accounts("accounts.list", json!({})).await;
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        if !workspace
+                            .sheep_backend()
+                            .is_some_and(|current| Arc::ptr_eq(current, &backend))
+                        {
+                            return;
+                        }
+                        match refreshed {
+                            Ok(accounts) => {
+                                workspace.set_accounts(accounts, cx);
+                                if let Some(handle) = workspace.accounts_window {
+                                    let _ =
+                                        handle.update(cx, |view, _, cx| view.reload_accounts(cx));
+                                }
+                            }
+                            Err(error) => workspace.report_error(error, cx),
+                        }
+                    });
+                }
+                Err(error) => {
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        if workspace
+                            .sessions
+                            .iter()
+                            .any(|session| session.backend_id == launch_id)
+                        {
+                            workspace.finish_start(&key, Err(error), cx);
+                        }
+                    });
+                }
+                Ok(_) => {}
             }
         })
         .detach();

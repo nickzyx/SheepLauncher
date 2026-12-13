@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "Application.h"
+#include "Accounts.h"
 #include "InstanceSettings.h"
 #include "LaunchController.h"
 #include "launch/LaunchTask.h"
@@ -22,8 +23,8 @@
 
 namespace Sheep {
 
-LaunchSession::LaunchSession(MinecraftInstance* instance, const QJsonObject& options, QObject* parent)
-    : QObject(parent), m_instance(instance), m_options(options)
+LaunchSession::LaunchSession(MinecraftInstance* instance, Accounts& accounts, const QJsonObject& options, QObject* parent)
+    : QObject(parent), m_instance(instance), m_accounts(accounts), m_options(options)
 {}
 
 QString LaunchSession::start()
@@ -43,13 +44,26 @@ QString LaunchSession::start()
         return tr("accountId must be a string.");
     }
     const bool shortcutAccount = m_options.contains("profileId");
-    const auto pinnedAccount = shortcutAccount
+    auto pinnedAccount = shortcutAccount
         ? std::optional(m_options.value("profileId").toString().toLower())
         : instanceAccountId(*m_instance);
+    const auto chosen = m_options.value("chosenProfileId");
+    const auto remember = m_options.value("rememberAccount");
+    if ((!remember.isUndefined() && !remember.isBool()) || (remember.toBool() && chosen.isUndefined()))
+        return tr("Choose an account before setting the launcher default.");
+    if (!chosen.isUndefined()) {
+        if (!chosen.isString() || chosen.toString().isEmpty())
+            return tr("Choose a signed-in Minecraft account.");
+        if (pinnedAccount || account || m_accounts.demoSelected())
+            return tr("The launch account preferences have changed. Launch the instance again.");
+        pinnedAccount = chosen.toString().toLower();
+    }
     if (pinnedAccount) {
         const auto& profileId = *pinnedAccount;
         const int index = accounts && !profileId.isEmpty() ? accounts->findAccountByProfileId(profileId, Qt::CaseInsensitive) : -1;
         account = index >= 0 ? accounts->at(index) : nullptr;
+        if (!chosen.isUndefined() && !m_accounts.canChooseForLaunch(account))
+            return tr("The chosen Minecraft account is unavailable. Choose a signed-in account and retry.");
         if (!account || account->accountType() != AccountType::MSA) {
             return shortcutAccount ? tr("The shortcut account is unavailable. Sign in to that account and retry.")
                                    : tr("The account selected for this instance is unavailable. Choose a saved account in instance settings or use the launcher account.");
@@ -69,6 +83,8 @@ QString LaunchSession::start()
             return tr("The active Microsoft account supplies the Minecraft username.");
         }
     } else {
+        if (!m_accounts.demoSelected())
+            return tr("Choose a signed-in Minecraft account before launching, or select Demo Mode in Accounts.");
         demoUsername = m_options.value("username").toString("SheepDemo");
         static const QRegularExpression usernamePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
         if ((m_options.contains("username") && !m_options.value("username").isString()) || !usernamePattern.match(demoUsername).hasMatch()) {
@@ -155,6 +171,11 @@ QString LaunchSession::start()
             }
         }
         quickPlay = std::make_shared<MinecraftTarget>(MinecraftTarget::parse(value, type == "world"));
+    }
+
+    if (remember.toBool()) {
+        if (const auto error = m_accounts.select(*pinnedAccount); !error.isEmpty())
+            return error;
     }
 
     m_controller = new LaunchController;

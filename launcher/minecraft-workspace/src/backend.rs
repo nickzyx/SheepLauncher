@@ -394,6 +394,8 @@ pub struct Accounts {
     pub provider: Option<String>,
     pub accounts: Vec<Account>,
     pub active_id: String,
+    #[serde(default)]
+    pub demo_selected: bool,
     pub login: Option<Login>,
 }
 
@@ -411,6 +413,8 @@ pub struct Account {
     pub id: String,
     pub name: String,
     pub owns_minecraft: bool,
+    #[serde(default)]
+    pub launch_eligible: bool,
     pub status: Option<String>,
     pub skin: Option<String>,
     pub skin_variant: Option<String>,

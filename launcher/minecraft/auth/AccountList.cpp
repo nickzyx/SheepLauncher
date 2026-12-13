@@ -503,7 +503,7 @@ bool AccountList::loadV3(QJsonObject& root)
     return true;
 }
 
-bool AccountList::saveList(bool replaceDirectory)
+bool AccountList::saveList(bool replaceDirectory, QJsonObject root)
 {
     if (m_listFilePath.isEmpty()) {
         qCritical() << "Can't save Mojang account list. No file path given and no default set.";
@@ -527,8 +527,6 @@ bool AccountList::saveList(bool replaceDirectory)
 
     qDebug() << "Building JSON data structure.";
     // Build the JSON document to write to the list file.
-    QJsonObject root;
-
     root.insert("formatVersion", AccountListVersion::MojangMSA);
 
     // Build a list of accounts.
