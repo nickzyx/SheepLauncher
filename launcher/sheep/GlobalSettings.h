@@ -4,6 +4,6 @@
 #include <QJsonObject>
 
 namespace Sheep {
-QJsonObject globalSettings();
+QJsonObject globalSettings(bool checkPinnedJava = false);
 QString updateGlobalSettings(const QJsonObject& changes, bool busy);
 }

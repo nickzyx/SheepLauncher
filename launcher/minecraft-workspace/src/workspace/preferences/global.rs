@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub(super) struct GlobalState {
     loading: u64,
     saving: bool,
+    pub(super) pin_save_failed: bool,
     close_after_save: Option<AnyWindowHandle>,
 }
 
@@ -17,6 +18,7 @@ pub(super) struct GlobalState {
 struct Snapshot {
     values: BTreeMap<String, String>,
     java_downloader: bool,
+    pinned_java_resolved: Option<BTreeMap<String, bool>>,
     #[serde(rename = "systemMemoryMiB")]
     system_memory_mib: u64,
 }
@@ -120,6 +122,20 @@ impl Preferences {
     ) -> Result<(), String> {
         let snapshot: Snapshot = serde_json::from_value(result?)
             .map_err(|_| "Invalid launcher settings reply.".to_string())?;
+        if let Some(pins) = sent.get("PinnedJavaPaths") {
+            if snapshot.values.get("PinnedJavaPaths") != Some(pins) {
+                return Err("The pinned Java settings were not saved.".into());
+            }
+            let resolved = snapshot
+                .pinned_java_resolved
+                .ok_or("Could not check the saved Java pins.")?;
+            if self.values["PinnedJavaPaths"] == *pins {
+                self.runtime.pin_results = resolved;
+                self.runtime.pending_pin = None;
+            }
+        } else if snapshot.values.get("PinnedJavaPaths") != self.initial.get("PinnedJavaPaths") {
+            self.runtime.pin_results.clear();
+        }
         self.java_downloader = snapshot.java_downloader;
         self.system_memory_mib = snapshot.system_memory_mib;
         if sent.contains_key("JavaDir") {
@@ -197,6 +213,21 @@ impl Preferences {
         changes: Edits,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let result = self.queue_global_settings(changes, cx);
+        self.global.pin_save_failed = self.runtime.pending_pin.is_some() && result.is_err();
+        result
+    }
+
+    fn queue_global_settings(
+        &mut self,
+        mut changes: Edits,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.runtime.pending_pin.is_some()
+            && self.values["PinnedJavaPaths"] == self.initial["PinnedJavaPaths"]
+        {
+            changes.insert("PinnedJavaPaths", self.values["PinnedJavaPaths"].clone());
+        }
         if changes.is_empty() || self.global.saving {
             return Ok(());
         }
@@ -232,6 +263,7 @@ impl Preferences {
                     Err("The backend changed. Retry saving the settings.".into())
                 };
                 if let Err(error) = result {
+                    this.global.pin_save_failed = this.runtime.pending_pin.is_some();
                     this.save_error = Some(error);
                     if let Some(handle) = this.global.close_after_save.take() {
                         let prefs = cx.weak_entity();

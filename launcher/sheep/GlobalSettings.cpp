@@ -8,6 +8,7 @@
 
 #include "Application.h"
 #include "BuildConfig.h"
+#include "FileSystem.h"
 #include "HardwareInfo.h"
 #include "InstanceList.h"
 #include "InstanceRoots.h"
@@ -53,7 +54,7 @@ const QHash<QString, QStringList> choices{
 };
 }
 
-QJsonObject globalSettings()
+QJsonObject globalSettings(bool checkPinnedJava)
 {
     auto* settings = APPLICATION->settings();
     QJsonObject values;
@@ -70,8 +71,20 @@ QJsonObject globalSettings()
             values.insert(key, value.toString());
     }
     values.insert("JavaPath", settings->get("JavaPath").toString());
-    return {{"values", values}, {"javaDownloader", BuildConfig.JAVA_DOWNLOADER_ENABLED},
-            {"systemMemoryMiB", double(HardwareInfo::totalRamMiB())}};
+    QJsonObject snapshot{{"values", values}, {"javaDownloader", BuildConfig.JAVA_DOWNLOADER_ENABLED},
+                         {"systemMemoryMiB", double(HardwareInfo::totalRamMiB())}};
+    if (checkPinnedJava) {
+        // Resolve the saved text exactly as AutoInstallJava does, without rewriting the pins.
+        const auto pins = QJsonDocument::fromJson(values.value("PinnedJavaPaths").toString().toUtf8()).object();
+        QJsonObject resolved;
+        for (auto it = pins.begin(); it != pins.end(); ++it) {
+            const auto path = it.value().toString();
+            if (!path.isEmpty())
+                resolved.insert(it.key(), !FS::ResolveExecutable(path).isNull());
+        }
+        snapshot.insert("pinnedJavaResolved", resolved);
+    }
+    return snapshot;
 }
 
 QString updateGlobalSettings(const QJsonObject& changes, bool busy)
