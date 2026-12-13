@@ -1169,7 +1169,7 @@ impl Workspace {
             self.report_error("The Prism backend is unavailable.".into(), cx);
             return;
         };
-        let Some(Dialog::Add { name, loading, .. }) = self.dialog.as_mut() else {
+        let Some(Dialog::Add { name, loading, creation, .. }) = self.dialog.as_mut() else {
             return;
         };
         if *loading || self.busy {
@@ -1177,6 +1177,7 @@ impl Workspace {
         }
         let name = name.clone();
         *loading = true;
+        creation.catalog_refresh = None;
         self.dialog_error = None;
         cx.notify();
         cx.spawn(async move |workspace, cx| {
@@ -1202,8 +1203,12 @@ impl Workspace {
                         creation.correct_version(&available.versions, version);
                         creation.loaders = available.loaders;
                         *versions = available.versions;
+                        if refresh {
+                            creation.catalog_refresh = Some(Ok(()));
+                        }
                     }
-                    Err(error) => this.dialog_error = Some(error.to_string()),
+                    Err(error) if refresh => creation.catalog_refresh = Some(Err(error)),
+                    Err(error) => this.dialog_error = Some(error),
                 }
                 this.update_creation_name(cx);
                 cx.notify();

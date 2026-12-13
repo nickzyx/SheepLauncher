@@ -2005,6 +2005,7 @@ impl Workspace {
                     }),
                 ))
             })
+            .children(self.creation_catalog_feedback("creation-version-catalog-feedback"))
     }
 
     fn add_group_control(

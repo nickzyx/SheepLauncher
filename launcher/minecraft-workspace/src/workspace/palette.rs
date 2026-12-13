@@ -240,6 +240,7 @@ impl PaletteSearch {
     }
 
     fn new(page: Page, cx: &mut Context<Workspace>) -> Self {
+        let version_page = matches!(page, Page::CreateChoice(ChoiceKind::Version));
         let label = match &page {
             Page::Commands => "Search commands",
             Page::Shortcuts => "Search actions",
@@ -249,7 +250,11 @@ impl PaletteSearch {
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", format!("{label}…"), cx);
             input.present_in_palette(label);
-            input
+            if version_page {
+                input.accessible_id("palette-creation-version-search")
+            } else {
+                input
+            }
         });
         let observe_query = cx.observe(&input, move |workspace, input, cx| {
             let Some(palette) = &mut workspace.palette else {
@@ -271,8 +276,7 @@ impl PaletteSearch {
             }
         });
         Self {
-            versions_scroll: matches!(page, Page::CreateChoice(ChoiceKind::Version))
-                .then(UniformListScrollHandle::new),
+            versions_scroll: version_page.then(UniformListScrollHandle::new),
             page,
             input,
             query: String::new(),

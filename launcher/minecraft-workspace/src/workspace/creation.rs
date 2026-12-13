@@ -1,6 +1,9 @@
 use super::{Dialog, TextInput, Workspace};
 use crate::backend::{Loader, Release};
-use gpui::{AppContext, Context, Entity, ScrollHandle, UniformListScrollHandle};
+use gpui::{
+    AppContext, Context, Div, Entity, Role, ScrollHandle, Stateful, UniformListScrollHandle, div,
+    prelude::*, px,
+};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -91,6 +94,7 @@ pub(super) struct Creation {
     pub new_group: Entity<TextInput>,
     pub editing_group: bool,
     pub filters: [bool; 6],
+    pub catalog_refresh: Option<Result<(), String>>,
     pub body_scroll: ScrollHandle,
     pub vanilla_scroll: UniformListScrollHandle,
 }
@@ -123,6 +127,7 @@ impl Creation {
             new_group: cx.new(|cx| TextInput::new("", "New group name", cx)),
             editing_group: false,
             filters: [true, false, false, false, false, false],
+            catalog_refresh: None,
             body_scroll: ScrollHandle::new(),
             vanilla_scroll: UniformListScrollHandle::new(),
         }
@@ -212,6 +217,30 @@ impl Creation {
 }
 
 impl Workspace {
+    pub(super) fn creation_catalog_feedback(&self, id: &'static str) -> Option<Stateful<Div>> {
+        let Some(Dialog::Add { creation, .. }) = self.dialog.as_ref() else {
+            return None;
+        };
+        let (role, message, color) = match creation.catalog_refresh.as_ref()? {
+            Ok(()) => (
+                Role::Status,
+                super::preferences::translate("Minecraft versions refreshed."),
+                "window.mutedText",
+            ),
+            Err(error) => (Role::Alert, error.clone().into(), "window.danger"),
+        };
+        Some(
+            div()
+                .id(id)
+                .accessibility_id(id)
+                .role(role)
+                .aria_label(message.clone())
+                .px(px(2.))
+                .text_color(super::theme::color(color))
+                .child(message),
+        )
+    }
+
     pub(super) fn update_creation_name(&mut self, cx: &mut Context<Self>) {
         if let Some(Dialog::Add {
             name,

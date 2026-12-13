@@ -169,9 +169,14 @@ impl Workspace {
                     .collect()
             }),
         );
-        let refresh = palette_row("refresh-minecraft-versions", false)
+        let refresh = palette_row("palette-refresh-minecraft-versions", false)
+            .accessibility_id("palette-refresh-minecraft-versions")
             .role(Role::Button)
-            .aria_label("Refresh versions")
+            .aria_label(if loading {
+                "Refreshing versions…"
+            } else {
+                "Refresh versions"
+            })
             .child(if loading { "Refreshing…" } else { "Refresh" });
         div()
             .flex()
@@ -199,15 +204,28 @@ impl Workspace {
             .when_some(self.dialog_error.as_ref(), |list, error| {
                 list.child(div().p_2().child(error.clone()))
             })
-            .child(if loading {
-                refresh.opacity(0.65)
+            .child(if loading || self.busy {
+                super::super::view::disabled_control(refresh.opacity(0.65))
             } else {
                 palette_action(
-                    refresh,
+                    refresh.focusable().tab_stop(true).on_key_down(cx.listener(
+                        |this, event: &KeyDownEvent, window, cx| {
+                            if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                                && !event.keystroke.modifiers.modified()
+                            {
+                                if !event.is_held {
+                                    this.load_instance_versions(true, cx);
+                                }
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        },
+                    )),
                     |this, _, cx| this.load_instance_versions(true, cx),
                     cx,
                 )
             })
+            .children(self.creation_catalog_feedback("palette-version-catalog-feedback"))
             .into_any_element()
     }
 

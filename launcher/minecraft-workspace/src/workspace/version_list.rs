@@ -83,8 +83,10 @@ pub(super) fn row<T: 'static>(
     } else {
         format!("{label}, {date}, {kind}")
     };
+    let id: SharedString = format!("minecraft-version/{}", release.version).into();
     let row = columns(version_column(label, release.recommended), date, kind)
-        .id(format!("minecraft-version/{}", release.version))
+        .id(id.clone())
+        .accessibility_id(id)
         .role(Role::RadioButton)
         .aria_label(aria_label)
         .aria_toggled(if selected {
