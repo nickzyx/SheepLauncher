@@ -58,6 +58,6 @@ By default, SheepLauncher stores data under `~/Library/Application Support/Minec
 
 ## License and credits
 
-The launcher code is licensed under [GPL-3.0-only](LICENSE). See [COPYING.md](COPYING.md) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0. The GPUI client includes additional [asset notices](launcher/minecraft-workspace/resources/NOTICE.md).
+The launcher code is licensed under [GPL-3.0-only](LICENSE). See [COPYING.md](COPYING.md) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0.
 
 SheepLauncher ships with empty Microsoft, CurseForge, and Imgur credentials. If you distribute a fork, use your own registrations or leave those integrations disabled. See [CMakeLists.txt](CMakeLists.txt) for the build settings.

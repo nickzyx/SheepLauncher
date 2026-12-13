@@ -3,7 +3,7 @@
   "id": "java",
   "name": "Java",
   "author": "pexner (MultiMC Simple)",
-  "license": "See resources/NOTICE.md",
+  "license": "See COPYING.md#multimc-assets at the repository root",
   "matches": {},
   "light": {
     "card": "#AB5418",
