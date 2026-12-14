@@ -3,7 +3,7 @@
 #include "Library.h"
 
 #include <fcntl.h>
-#include <sys/file.h>
+#include <sys/file.h>  // IWYU pragma: keep
 #include <sys/stat.h>
 #include <unistd.h>
 #include <QCryptographicHash>
@@ -285,13 +285,13 @@ QJsonArray Library::instances(bool withoutDays) const
     const auto destination = FS::statFS(FS::PathCombine(list->primaryDir(), ".tmp"));
     QList<MinecraftInstance*> ordered;
     ordered.reserve(list->count());
-    for (int i = 0; i < list->count(); ++i)
+    for (int i = 0; i < list->count(); ++i) {
         ordered.append(list->at(i));
+    }
 
     const auto mode = APPLICATION->settings()->get("InstSortMode").toString();
     const InstanceSort sort;
-    std::stable_sort(ordered.begin(), ordered.end(),
-                     [&](const auto* left, const auto* right) { return sort.lessThan(*left, *right, mode); });
+    std::ranges::stable_sort(ordered, [&](const auto* left, const auto* right) { return sort.lessThan(*left, *right, mode); });
 
     for (auto* instance : std::as_const(ordered)) {
         auto profile = instance->getPackProfile();
@@ -725,8 +725,10 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
         return pingInstanceServers(instance, this, std::move(reply));
     if (method == "instances.content.uploadOptions" || method == "instances.content.upload")
         return instanceUpload(instance, params, method == "instances.content.upload", this, std::move(reply));
-    if (method == "instances.java.catalog")
-        return catalog.javaCatalog(params, instance, std::move(reply));
+    if (method == "instances.java.catalog") {
+        catalog.javaCatalog(params, instance, std::move(reply));
+        return;
+    }
 
     const bool write = method.endsWith(".update");
     const bool settings = method.startsWith("instances.settings");

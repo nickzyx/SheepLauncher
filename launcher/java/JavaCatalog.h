@@ -4,10 +4,8 @@
 #include <QStringList>
 #include <QVariantMap>
 
-class VersionFile;
-namespace Meta {
-class VersionList;
-}
+#include "meta/VersionList.h"
+#include "minecraft/VersionFile.h"
 
 namespace Java {
 struct Provider {
@@ -17,7 +15,10 @@ struct Provider {
     const char* name;
 };
 
-inline const QString mojangUid = QStringLiteral("net.minecraft.java");
+inline QString mojangUid()
+{
+    return QStringLiteral("net.minecraft.java");
+}
 const QList<Provider>& providers();
 QStringList recommendedMajors(const Meta::VersionList& versions);
 QStringList recommendedMajors(const VersionFile& minecraft);

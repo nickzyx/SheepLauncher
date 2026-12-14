@@ -237,11 +237,12 @@ InstallDialog::InstallDialog(const QString& uid, MinecraftInstance* instance, QW
         auto mc = instance->getPackProfile()->getComponent("net.minecraft");
         if (mc) {
             auto file = mc->getVersionFile();  // no need for load as it should already be loaded
-            if (file)
+            if (file) {
                 recommendedJavas = recommendedMajors(*file);
+            }
         }
     } else {
-        const auto versions = APPLICATION->metadataIndex()->get(mojangUid);
+        const auto versions = APPLICATION->metadataIndex()->get(mojangUid());
         if (versions) {
             if (versions->isLoaded()) {
                 recommendedJavas = recommendedMajors(*versions);
@@ -249,7 +250,7 @@ InstallDialog::InstallDialog(const QString& uid, MinecraftInstance* instance, QW
                 auto newTask = versions->getLoadTask();
                 if (newTask) {
                     connect(newTask.get(), &Task::succeeded, this, [this, versions] {
-                        auto recommendedJavas = recommendedMajors(*versions);
+                        const auto recommendedJavas = recommendedMajors(*versions);
                         for (BasePage* page : m_container->getPages()) {
                             pageCast(page)->setRecommendedMajors(recommendedJavas);
                         }
@@ -284,8 +285,9 @@ InstallDialog::InstallDialog(const QString& uid, MinecraftInstance* instance, QW
 QList<BasePage*> InstallDialog::getPages()
 {
     QList<BasePage*> pages;
-    for (const auto& provider : providers())
+    for (const auto& provider : providers()) {
         pages.append(new InstallJavaPage(provider.uid, provider.icon, tr(provider.name)));
+    }
     return pages;
 }
 

@@ -116,18 +116,21 @@ void appendSkin(QJsonObject& entry, const MinecraftAccountPtr& account, qsizetyp
     const auto& data = account->accountData()->minecraftProfile.skin.data;
     constexpr qsizetype skinKeyBytes = sizeof(R"(,"skin":"")") - 1;
     const auto size = boundedPngSize(data, 1024);
-    if (size.isEmpty() || (data.size() + 2) / 3 * 4 + skinKeyBytes > budget)
+    if (size.isEmpty() || ((data.size() + 2) / 3 * 4) + skinKeyBytes > budget) {
         return;
+    }
     const auto skin = QString::fromLatin1(data.toBase64());
     entry.insert("skin", skin);
     budget -= skin.size() + skinKeyBytes;
 
-    if (size != QSize(64, 32) && size != QSize(64, 64))
+    if (size != QSize(64, 32) && size != QSize(64, 64)) {
         return;
+    }
     const auto face = account->getFace(8, 8).toImage().convertToFormat(QImage::Format_RGBA8888).rgbSwapped();
-    if (face.isNull())
+    if (face.isNull()) {
         return;
-    const auto pixels = QByteArray::fromRawData(reinterpret_cast<const char*>(face.constBits()), face.sizeInBytes()).toBase64();
+    }
+    const auto pixels = QByteArrayView(face.constBits(), face.sizeInBytes()).toByteArray().toBase64();
     constexpr qsizetype faceKeyBytes = sizeof(R"(,"faceBgra":"")") - 1;
     if (pixels.size() + faceKeyBytes <= budget) {
         entry.insert("faceBgra", QString::fromLatin1(pixels));

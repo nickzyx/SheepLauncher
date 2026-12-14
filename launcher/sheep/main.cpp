@@ -203,29 +203,39 @@ class Server final : public QObject {
             const auto changes = params.value("changes").toObject();
             const auto failure =
                 Sheep::updateGlobalSettings(changes, !active.isEmpty() || library.staging() || library.catalog.managingJava());
-            return reply(failure.isEmpty() ? Sheep::globalSettings(changes.contains("PinnedJavaPaths")) : QJsonObject{}, failure);
+            reply(failure.isEmpty() ? Sheep::globalSettings(changes.contains("PinnedJavaPaths")) : QJsonObject{}, failure);
+            return;
         } else if (method == "settings.profiler.check") {
             const auto key = params.value("profiler").toString();
             const auto path = params.value("path");
             const auto browse = params.value("browse");
-            if ((key != "jprofiler" && key != "jvisualvm") || !path.isString() || !browse.isBool() || path.toString().contains(QChar::Null))
-                return error(id, -32602, "Invalid profiler check");
+            if ((key != "jprofiler" && key != "jvisualvm") || !path.isString() || !browse.isBool() ||
+                path.toString().contains(QChar::Null)) {
+                error(id, -32602, "Invalid profiler check");
+                return;
+            }
             const auto factory = APPLICATION->profilers().value(key);
-            if (!factory)
-                return error(id, -32005, "This profiler is unavailable.");
+            if (!factory) {
+                error(id, -32005, "This profiler is unavailable.");
+                return;
+            }
             const auto candidate = browse.toBool() ? FS::NormalizePath(path.toString()) : path.toString();
             QString failure;
-            if (!factory->check(candidate, &failure))
-                return error(id, -32005, failure);
+            if (!factory->check(candidate, &failure)) {
+                error(id, -32005, failure);
+                return;
+            }
             result.insert("path", candidate);
         } else if (method == "settings.java.test") {
             return library.catalog.testJava(params, reply);
         } else if (method == "settings.java.detect" || method == "settings.java.installed") {
             return library.catalog.detectJava(method.endsWith("installed"), reply);
         } else if (method == "settings.java.pinnable") {
-            return library.catalog.pinnableJava(reply);
+            library.catalog.pinnableJava(reply);
+            return;
         } else if (method == "settings.java.catalog") {
-            return library.catalog.javaCatalog(params, nullptr, reply);
+            library.catalog.javaCatalog(params, nullptr, reply);
+            return;
         } else if (method == "settings.java.downloads") {
             return library.catalog.javaDownloads(params, reply);
         } else if (method == "settings.java.download.cancel") {
@@ -237,7 +247,7 @@ class Server final : public QObject {
                 return library.catalog.removeJava(params.value("id").toString(), reply);
             return library.catalog.downloadJava(params, reply);
         } else if (method == "instances.list") {
-            const auto settings = APPLICATION->settings();
+            auto* const settings = APPLICATION->settings();
             const bool withoutDays = settings->get("ShowGameTimeWithoutDays").toBool();
             result.insert("instances", library.instances(withoutDays));
             result.insert("groups", library.groups());
@@ -245,8 +255,9 @@ class Server final : public QObject {
             result.insert("canUndoTrash", APPLICATION->instances()->trashedSomething());
             if (settings->get("ShowGlobalGameTime").toBool()) {
                 const auto seconds = APPLICATION->instances()->getTotalPlayTime();
-                if (seconds > 0)
+                if (seconds > 0) {
                     result.insert("globalPlaytime", Time::prettifyDuration(seconds, withoutDays));
+                }
             }
             result.insert("modsDirectory", QDir(settings->get("CentralModsDir").toString()).absolutePath());
             result.insert("skinsDirectory", QDir(settings->get("SkinsDir").toString()).absolutePath());

@@ -30,10 +30,12 @@ class InstanceSort {
 
     bool lessThan(const BaseInstance& left, const BaseInstance& right, const QString& mode) const
     {
-        if (mode == "LastLaunch")
+        if (mode == "LastLaunch") {
             return left.lastLaunch() > right.lastLaunch();
-        if (mode == "Playtime" && left.totalTimePlayed() != right.totalTimePlayed())
+        }
+        if (mode == "Playtime" && left.totalTimePlayed() != right.totalTimePlayed()) {
             return left.totalTimePlayed() > right.totalTimePlayed();
+        }
         return m_names.compare(left.name(), right.name()) < 0;
     }
 

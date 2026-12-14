@@ -148,7 +148,7 @@ void JavaSettingsWidget::setupPinnedJavaRows(const QVariantMap& javas)
 
     int row = 0;
 
-    const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid);
+    const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid());
     const auto pinnableMajors = Java::pinnableMajors(javas, *versions);
     m_pinnedJavaEdits.clear();
     for (int major : pinnableMajors) {
@@ -224,8 +224,8 @@ void JavaSettingsWidget::loadSettings()
         m_ui->autoupdateJavaCheckBox->setEnabled(m_ui->autodownloadJavaCheckBox->isChecked());
         m_ui->autoupdateJavaCheckBox->setChecked(settings->get("AutomaticJavaUpdate").toBool());
 
-        auto versionList = APPLICATION->metadataIndex()->get(Java::mojangUid);
-        auto updateRowsFromMetadata = [this] {
+        const auto versionList = APPLICATION->metadataIndex()->get(Java::mojangUid());
+        const auto updateRowsFromMetadata = [this] {
             auto pinned = Json::toMap(APPLICATION->settings()->get("PinnedJavaPaths").toString());
             for (auto [major, edit] : m_pinnedJavaEdits.asKeyValueRange()) {
                 pinned.insert(QString::number(major), edit->text());

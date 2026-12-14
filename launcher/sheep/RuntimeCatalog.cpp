@@ -151,8 +151,9 @@ bool knownProvider(const QString& provider)
 QJsonArray majorNumbers(const QList<int>& majors)
 {
     QJsonArray result;
-    for (int major : majors)
+    for (const int major : majors) {
         result.append(major);
+    }
     return result;
 }
 
@@ -240,17 +241,20 @@ void RuntimeCatalog::javaList(Reply reply)
         paths.removeIf([&](const auto& path) { return QFileInfo(path) == QFileInfo(selected); });
         paths.prepend(selected);
     }
-    const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid);
-    reply({ { "paths", QJsonArray::fromStringList(paths) },
+    const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid());
+    reply(
+        {
+            { "paths", QJsonArray::fromStringList(paths) },
             { "selected", selected },
             { "pinnable", pinRows(*versions) },
-            { "metadataLoaded", versions->isLoaded() } },
-          {});
+            { "metadataLoaded", versions->isLoaded() },
+        },
+        {});
 }
 
 void RuntimeCatalog::pinnableJava(Reply reply)
 {
-    const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid);
+    const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid());
     const auto task = versions->isLoaded() ? Task::Ptr{} : versions->getLoadTask();
     afterLoad(task, this,
               [versions, reply = std::move(reply)](const QString& error) { reply({ { "pinnable", pinRows(*versions) } }, error); });
@@ -376,44 +380,54 @@ void RuntimeCatalog::removeJava(const QString& id, Reply reply)
 
 void RuntimeCatalog::javaCatalog(const QJsonObject& params, MinecraftInstance* instance, Reply reply)
 {
-    const auto provider = params.value("provider").toString(Java::mojangUid);
-    if (!BuildConfig.JAVA_DOWNLOADER_ENABLED || !knownProvider(provider))
-        return reply({}, tr("Select a supported Java download provider."));
+    const auto provider = params.value("provider").toString(Java::mojangUid());
+    if (!BuildConfig.JAVA_DOWNLOADER_ENABLED || !knownProvider(provider)) {
+        reply({}, tr("Select a supported Java download provider."));
+        return;
+    }
     const auto package = APPLICATION->metadataIndex()->get(provider);
     const bool refresh = params.value("refresh").toBool();
-    const bool global = !instance;
-    auto load = [this, package, refresh, global, reply = std::move(reply)](std::optional<QStringList> recommendations) {
+    const bool global = instance == nullptr;
+    const auto load = [this, package, refresh, global, reply = std::move(reply)](const std::optional<QStringList>& recommendations) {
         const auto task = package->isLoaded() && !refresh ? Task::Ptr{} : package->getLoadTask(refresh);
         afterLoad(task, this, [package, global, recommendations, reply](const QString& error) {
             QJsonArray providers;
-            for (const auto& entry : Java::providers())
+            for (const auto& entry : Java::providers()) {
                 providers.append(QJsonObject{ { "id", entry.uid }, { "key", entry.key }, { "name", entry.name } });
+            }
             QJsonObject result{ { "providers", providers }, { "provider", package->uid() } };
             // Keep the other providers selectable even if this one couldn't load.
             if (!error.isEmpty()) {
                 result.insert("error", error);
-                return reply(result, {});
+                reply(result, {});
+                return;
             }
             result.insert("majors", majorNumbers(Java::availableMajors(*package)));
             if (recommendations) {
-                const auto labels = global && package->uid() == Java::mojangUid ? Java::recommendedMajors(*package) : *recommendations;
+                const auto labels = global && package->uid() == Java::mojangUid() ? Java::recommendedMajors(*package) : *recommendations;
                 result.insert("recommended", majorNumbers(Java::availableMajors(*package, labels)));
             }
-            if (global)
-                result.insert("pinnable", pinRows(*APPLICATION->metadataIndex()->get(Java::mojangUid)));
+            if (global) {
+                result.insert("pinnable", pinRows(*APPLICATION->metadataIndex()->get(Java::mojangUid())));
+            }
             reply(result, {});
         });
     };
     if (global) {
-        if (provider == Java::mojangUid)
-            return load(QStringList{});
-        const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid);
+        if (provider == Java::mojangUid()) {
+            load(QStringList{});
+            return;
+        }
+        const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid());
         const auto task = versions->isLoaded() ? Task::Ptr{} : versions->getLoadTask();
-        return afterLoad(task, this, [versions, load](const QString& error) {
-            if (!error.isEmpty())
-                return load(std::nullopt);
+        afterLoad(task, this, [versions, load](const QString& error) {
+            if (!error.isEmpty()) {
+                load(std::nullopt);
+                return;
+            }
             load(Java::recommendedMajors(*versions));
         });
+        return;
     }
 
     // The headless instance editor can open before its pack profile has loaded.
@@ -421,22 +435,30 @@ void RuntimeCatalog::javaCatalog(const QJsonObject& params, MinecraftInstance* i
     const QString uid = "net.minecraft";
     const auto version = profile->storedComponentVersion(uid);
     if (const auto component = profile->getComponent(uid)) {
-        if (const auto data = component->getVersionFile())
-            return load(Java::recommendedMajors(*data));
+        if (const auto data = component->getVersionFile()) {
+            load(Java::recommendedMajors(*data));
+            return;
+        }
     }
-    if (version.isEmpty())
-        return load(QStringList{});
+    if (version.isEmpty()) {
+        load(QStringList{});
+        return;
+    }
 
     const auto list = APPLICATION->metadataIndex()->get(uid);
     const auto task = list->isLoaded() ? Task::Ptr{} : list->getLoadTask();
     afterLoad(task, this, [this, list, version, load](const QString& error) {
-        if (!error.isEmpty() || !list->hasVersion(version))
-            return load(std::nullopt);
+        if (!error.isEmpty() || !list->hasVersion(version)) {
+            load(std::nullopt);
+            return;
+        }
         const auto meta = list->getVersion(version);
         const auto task = meta->isLoaded() ? Task::Ptr{} : meta->loadTask();
         afterLoad(task, this, [meta, load](const QString& error) {
-            if (!error.isEmpty() || !meta->data())
-                return load(std::nullopt);
+            if (!error.isEmpty() || !meta->data()) {
+                load(std::nullopt);
+                return;
+            }
             load(Java::recommendedMajors(*meta->data()));
         });
     });
@@ -445,12 +467,16 @@ void RuntimeCatalog::javaCatalog(const QJsonObject& params, MinecraftInstance* i
 void RuntimeCatalog::javaDownloads(const QJsonObject& params, Reply reply)
 {
     const auto provider = params.value("provider").toString();
-    if (!BuildConfig.JAVA_DOWNLOADER_ENABLED || !knownProvider(provider))
-        return reply({}, tr("Select a supported Java download provider."));
+    if (!BuildConfig.JAVA_DOWNLOADER_ENABLED || !knownProvider(provider)) {
+        reply({}, tr("Select a supported Java download provider."));
+        return;
+    }
     const auto package = APPLICATION->metadataIndex()->get(provider);
     const auto id = QStringLiteral("java%1").arg(params.value("major").toInt());
-    if (!package->hasVersion(id))
-        return reply({}, tr("Refresh the Java versions before choosing a download."));
+    if (!package->hasVersion(id)) {
+        reply({}, tr("Refresh the Java versions before choosing a download."));
+        return;
+    }
     const auto selected = package->getVersion(id);
     const auto versions = std::make_shared<Java::VersionList>(selected);
     const bool refresh = params.value("refresh").toBool();
