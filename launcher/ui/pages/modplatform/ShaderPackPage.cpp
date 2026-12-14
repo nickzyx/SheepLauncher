@@ -17,7 +17,6 @@ namespace {
 ResourceDownload::ResourceDescriptor prepareShaderPackDescriptor()
 {
     return {
-        .helpPage = {},
         //: The singular version of 'shader packs'
         .resourceString = QObject::tr("shader pack"),
         //: The plural version of 'shader pack'

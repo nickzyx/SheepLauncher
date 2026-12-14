@@ -67,10 +67,6 @@ variables, besides other common Qt variables:
 *1*
 	Failure (syntax or usage error; configuration error; unexpected error).
 
-# BUGS
-
-@Launcher_BUG_TRACKER_URL@
-
 # RESOURCES
 
 GitHub: @Launcher_Git@

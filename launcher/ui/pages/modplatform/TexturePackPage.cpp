@@ -17,7 +17,6 @@ namespace {
 ResourceDownload::ResourceDescriptor prepareResourcePackDescriptor()
 {
     return {
-        .helpPage = {},
         //: The singular version of 'texture packs'
         .resourceString = QObject::tr("texture pack"),
         //: The plural version of 'texture pack'

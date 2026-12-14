@@ -56,7 +56,7 @@ class ModFolderPage : public ExternalResourcesPage {
     virtual QString displayName() const override { return tr("Mods"); }
     virtual QIcon icon() const override { return QIcon::fromTheme("loadermods"); }
     virtual QString id() const override { return "mods"; }
-    virtual QString helpPage() const override { return "Loader-mods"; }
+    QString fileDialogKey() const override { return "Loader-mods"; }
 
     virtual bool shouldDisplay() const override;
 
@@ -87,7 +87,7 @@ class CoreModFolderPage : public ModFolderPage {
     virtual QString displayName() const override { return tr("Core Mods"); }
     virtual QIcon icon() const override { return QIcon::fromTheme("coremods"); }
     virtual QString id() const override { return "coremods"; }
-    virtual QString helpPage() const override { return "Core-mods"; }
+    QString fileDialogKey() const override { return "Core-mods"; }
 
     virtual bool shouldDisplay() const override;
 };
@@ -101,7 +101,7 @@ class NilModFolderPage : public ModFolderPage {
     virtual QString displayName() const override { return tr("Nilmods"); }
     virtual QIcon icon() const override { return QIcon::fromTheme("coremods"); }
     virtual QString id() const override { return "nilmods"; }
-    virtual QString helpPage() const override { return "Nilmods"; }
+    QString fileDialogKey() const override { return "Nilmods"; }
 
     virtual bool shouldDisplay() const override;
 };

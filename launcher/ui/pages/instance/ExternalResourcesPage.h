@@ -25,7 +25,7 @@ class ExternalResourcesPage : public QMainWindow, public BasePage {
     QString displayName() const override = 0;
     QIcon icon() const override = 0;
     QString id() const override = 0;
-    QString helpPage() const override = 0;
+    virtual QString fileDialogKey() const = 0;
 
     bool apply() override;
 

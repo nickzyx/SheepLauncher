@@ -52,7 +52,6 @@ namespace {
 ResourceDownload::ResourceDescriptor prepareModDescriptor()
 {
     return {
-        .helpPage = "Mod-platform",
         //: The singular version of 'mods'
         .resourceString = QObject::tr("mod"),
         //: The plural version of 'mod'
