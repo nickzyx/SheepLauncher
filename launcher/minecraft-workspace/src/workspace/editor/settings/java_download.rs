@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::java_catalog::{self, Catalog, CatalogAction, InstallOperation, MOJANG};
+use crate::workspace::java_catalog::{self, Catalog, CatalogAction, InstallOperation};
 
 #[derive(Default)]
 pub(super) struct InstanceJavaDownload {
@@ -53,17 +53,17 @@ impl Editor {
         let download = &mut self.settings.java_download;
         if matches!(action, CatalogAction::Open) && !download.active() {
             download.catalog = Some(Catalog::default());
-            self.load_instance_catalog(MOJANG, None, false, cx);
+            self.load_instance_catalog(None, None, false, cx);
             return;
         }
         let Some(catalog) = download.catalog.as_mut().filter(|catalog| !catalog.loading) else {
             return;
         };
-        let (provider, major) = (catalog.provider, catalog.major);
+        let (provider, major) = (catalog.provider(), catalog.major);
         match action {
             CatalogAction::Open | CatalogAction::Abort => {}
             CatalogAction::Provider(provider) => {
-                self.load_instance_catalog(provider, None, false, cx)
+                self.load_instance_catalog(Some(provider), None, false, cx)
             }
             CatalogAction::Major(major) => {
                 self.load_instance_catalog(provider, Some(major), false, cx)
@@ -74,7 +74,7 @@ impl Editor {
                 cx.notify();
             }
             CatalogAction::Install(id) => {
-                if let Some(major) = major {
+                if let (Some(provider), Some(major)) = (provider, major) {
                     self.install_instance_java(provider, major, id, cx);
                 }
             }
@@ -87,7 +87,7 @@ impl Editor {
 
     fn load_instance_catalog(
         &mut self,
-        provider: &'static str,
+        provider: Option<String>,
         major: Option<u32>,
         refresh: bool,
         cx: &mut Context<Self>,
@@ -121,7 +121,7 @@ impl Editor {
 
     fn install_instance_java(
         &mut self,
-        provider: &'static str,
+        provider: String,
         major: u32,
         id: String,
         cx: &mut Context<Self>,

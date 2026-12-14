@@ -12,14 +12,12 @@ use super::{
     view::disabled_control,
 };
 
-pub(super) const MOJANG: &str = "net.minecraft.java";
-
-const PROVIDERS: &[(&str, &str, &str)] = &[
-    (MOJANG, "Mojang", "mojang"),
-    ("net.adoptium.java", "Adoptium", "adoptium"),
-    ("com.azul.java", "Azul Zulu", "azul"),
-    ("com.ibm.java", "IBM Semeru Open", "ibm"),
-];
+#[derive(Deserialize)]
+struct Provider {
+    id: String,
+    name: String,
+    key: String,
+}
 
 #[derive(Clone, Deserialize)]
 struct Download {
@@ -31,11 +29,6 @@ struct Download {
 }
 
 #[derive(Deserialize)]
-struct Majors {
-    majors: Vec<u32>,
-}
-
-#[derive(Deserialize)]
 struct Downloads {
     downloads: Vec<Download>,
 }
@@ -43,7 +36,7 @@ struct Downloads {
 #[derive(Clone)]
 pub(super) enum CatalogAction {
     Open,
-    Provider(&'static str),
+    Provider(String),
     Major(u32),
     Refresh,
     Recommended,
@@ -53,58 +46,66 @@ pub(super) enum CatalogAction {
 }
 
 pub(super) struct CatalogQuery {
-    provider: &'static str,
+    provider: Option<String>,
     major: Option<u32>,
     refresh: bool,
 }
 
 pub(super) struct Catalog {
-    pub(super) provider: &'static str,
     pub(super) major: Option<u32>,
     pub(super) loading: bool,
     recommended_only: bool,
     data: CatalogData,
-    error: Option<String>,
     install_notice: Option<&'static str>,
 }
 
-#[derive(Default)]
+#[derive(Default, Deserialize)]
 pub(super) struct CatalogData {
+    providers: Vec<Provider>,
+    provider: Option<String>,
+    #[serde(default)]
     majors: Vec<u32>,
     recommended: Option<Vec<u32>>,
+    pub(super) pinnable: Option<Vec<u32>>,
+    error: Option<String>,
+    #[serde(skip)]
     downloads: Vec<Download>,
 }
 
 impl Default for Catalog {
     fn default() -> Self {
         Self {
-            provider: MOJANG,
             major: None,
             loading: false,
             recommended_only: true,
             data: CatalogData::default(),
-            error: None,
             install_notice: None,
         }
     }
 }
 
 impl Catalog {
+    pub(super) fn provider(&self) -> Option<String> {
+        self.data.provider.clone()
+    }
+
     pub(super) fn query(
         &mut self,
-        provider: &'static str,
+        provider: Option<String>,
         major: Option<u32>,
         refresh: bool,
     ) -> CatalogQuery {
-        if provider != self.provider {
-            self.data = CatalogData::default();
+        if provider != self.data.provider {
+            self.data.provider = provider.clone();
+            self.data.majors.clear();
+            self.data.recommended = None;
+            self.data.downloads.clear();
         } else if major != self.major {
             self.data.downloads.clear();
         }
-        self.provider = provider;
         self.major = major;
         self.loading = true;
-        self.error = None;
+        self.data.error = None;
         self.install_notice = None;
         CatalogQuery {
             provider,
@@ -120,7 +121,7 @@ impl Catalog {
                 self.data = data;
                 self.clear_hidden_major();
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.data.error = Some(error),
         }
     }
 
@@ -136,20 +137,19 @@ impl Catalog {
     fn clear_hidden_major(&mut self) {
         if self
             .major
-            .is_some_and(|major| !self.data.majors.contains(&major) || !self.matches_filter(major))
+            .is_some_and(|major| !self.visible_majors().contains(&major))
         {
             self.major = None;
             self.data.downloads.clear();
         }
     }
 
-    fn matches_filter(&self, major: u32) -> bool {
-        !self.recommended_only
-            || self
-                .data
-                .recommended
-                .as_ref()
-                .is_some_and(|majors| majors.contains(&major))
+    fn visible_majors(&self) -> &[u32] {
+        if self.recommended_only {
+            self.data.recommended.as_deref().unwrap_or_default()
+        } else {
+            &self.data.majors
+        }
     }
 
     pub(super) fn render<T: 'static>(
@@ -159,14 +159,9 @@ impl Catalog {
         cx: &Context<T>,
     ) -> Stateful<Div> {
         let ready = available && !self.loading;
-        let usable = ready && self.error.is_none();
-        let majors = self
-            .data
-            .majors
-            .iter()
-            .copied()
-            .filter(|major| self.matches_filter(*major));
-        let no_majors = usable && majors.clone().next().is_none();
+        let usable = ready && self.data.error.is_none();
+        let majors = self.visible_majors();
+        let no_majors = usable && majors.is_empty();
         let filter = shell::toggle(
             "java-catalog-recommended",
             translate("Recommended"),
@@ -182,10 +177,10 @@ impl Catalog {
             .flex_col()
             .gap_2()
             .child(div().flex().flex_wrap().gap_2().children(
-                PROVIDERS.iter().map(|&(provider, name, key)| {
-                    let current = provider == self.provider;
+                self.data.providers.iter().map(|Provider { id, name, key }| {
+                    let current = Some(id) == self.data.provider.as_ref();
                     action_button(format!("java-catalog-provider/{key}"), name, ready && !current,
-                                  CatalogAction::Provider(provider), activate, cx)
+                                  CatalogAction::Provider(id.clone()), activate, cx)
                         .when(current, |button| button.aria_label(format!("{name}, {}", translate("selected"))))
                         .aria_selected(current)
                 })
@@ -198,7 +193,7 @@ impl Catalog {
             .when(self.loading, |d| d.child(catalog_notice(
                 "java-catalog-loading", translate("Loading Java releases…"), false
             )))
-            .when_some(self.error.as_ref(), |d, error| d.child(catalog_notice(
+            .when_some(self.data.error.as_ref(), |d, error| d.child(catalog_notice(
                 "java-catalog-error", error.clone().into(), true
             )))
             .when(no_majors, |d| d.child(catalog_notice(
@@ -212,7 +207,7 @@ impl Catalog {
                 }),
                 false,
             )))
-            .child(div().flex().flex_wrap().gap_2().children(majors.map(|major| {
+            .child(div().flex().flex_wrap().gap_2().children(majors.iter().copied().map(|major| {
                 let current = self.major == Some(major);
                 action_button(format!("java-catalog-major/{major}"), &format!("Java {major}"),
                               usable && !current, CatalogAction::Major(major), activate, cx)
@@ -310,45 +305,23 @@ pub(super) async fn load_catalog(
         major,
         refresh,
     } = query;
-    let mut available = load_majors(backend, provider, refresh).await?;
-    available.sort_unstable();
-    available.dedup();
-    let recommended = match instance_id {
-        Some(id) => backend
-            .request("instances.java.recommended", json!({"instanceId": id}))
-            .await
-            .and_then(decode::<Majors>)
-            .ok()
-            .map(|data| data.majors),
-        None if provider == MOJANG => Some(available.clone()),
-        None => load_majors(backend, MOJANG, false).await.ok(),
+    let method = if instance_id.is_some() {
+        "instances.java.catalog"
+    } else {
+        "settings.java.catalog"
     };
-    let downloads = if let Some(major) = major.filter(|major| available.contains(major)) {
+    let params = json!({"provider": provider, "refresh": refresh, "instanceId": instance_id});
+    let mut catalog = decode::<CatalogData>(backend.request(method, params).await?)?;
+    if let Some(major) = major.filter(|major| catalog.majors.contains(major)) {
         let data = backend
             .request(
                 "settings.java.downloads",
-                json!({"provider": provider, "major": major, "refresh": refresh}),
+                json!({"provider": catalog.provider, "major": major, "refresh": refresh}),
             )
             .await?;
-        decode::<Downloads>(data)?.downloads
-    } else {
-        Vec::new()
-    };
-    Ok(CatalogData {
-        majors: available,
-        recommended,
-        downloads,
-    })
-}
-
-async fn load_majors(backend: &Backend, provider: &str, refresh: bool) -> Result<Vec<u32>, String> {
-    let data = backend
-        .request(
-            "settings.java.downloads",
-            json!({"provider": provider, "refresh": refresh}),
-        )
-        .await?;
-    Ok(decode::<Majors>(data)?.majors)
+        catalog.downloads = decode::<Downloads>(data)?.downloads;
+    }
+    Ok(catalog)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, String> {

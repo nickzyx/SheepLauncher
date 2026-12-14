@@ -30,6 +30,7 @@
 #include "BaseVersionList.h"
 #include "FileSystem.h"
 #include "Filter.h"
+#include "java/JavaCatalog.h"
 #include "java/download/ArchiveDownloadTask.h"
 #include "java/download/ManifestDownloadTask.h"
 #include "meta/Index.h"
@@ -180,19 +181,6 @@ InstallJavaPage* pageCast(BasePage* page)
     Q_ASSERT(result != nullptr);
     return result;
 }
-
-QStringList getRecommendedJavaVersionsFromVersionList(const Meta::VersionList::Ptr& list)
-{
-    QStringList recommendedJavas;
-    for (const auto& ver : list->versions()) {
-        auto major = ver->version();
-        if (major.startsWith("java")) {
-            major = "Java " + major.mid(4);
-        }
-        recommendedJavas.append(major);
-    }
-    return recommendedJavas;
-}
 }  // namespace
 namespace Java {
 
@@ -249,22 +237,19 @@ InstallDialog::InstallDialog(const QString& uid, MinecraftInstance* instance, QW
         auto mc = instance->getPackProfile()->getComponent("net.minecraft");
         if (mc) {
             auto file = mc->getVersionFile();  // no need for load as it should already be loaded
-            if (file) {
-                for (auto major : file->compatibleJavaMajors) {
-                    recommendedJavas.append(QString("Java %1").arg(major));
-                }
-            }
+            if (file)
+                recommendedJavas = recommendedMajors(*file);
         }
     } else {
-        const auto versions = APPLICATION->metadataIndex()->get("net.minecraft.java");
+        const auto versions = APPLICATION->metadataIndex()->get(mojangUid);
         if (versions) {
             if (versions->isLoaded()) {
-                recommendedJavas = getRecommendedJavaVersionsFromVersionList(versions);
+                recommendedJavas = recommendedMajors(*versions);
             } else {
                 auto newTask = versions->getLoadTask();
                 if (newTask) {
                     connect(newTask.get(), &Task::succeeded, this, [this, versions] {
-                        auto recommendedJavas = getRecommendedJavaVersionsFromVersionList(versions);
+                        auto recommendedJavas = recommendedMajors(*versions);
                         for (BasePage* page : m_container->getPages()) {
                             pageCast(page)->setRecommendedMajors(recommendedJavas);
                         }
@@ -273,7 +258,7 @@ InstallDialog::InstallDialog(const QString& uid, MinecraftInstance* instance, QW
                         newTask->start();
                     }
                 } else {
-                    recommendedJavas = getRecommendedJavaVersionsFromVersionList(versions);
+                    recommendedJavas = recommendedMajors(*versions);
                 }
             }
         }
@@ -298,19 +283,10 @@ InstallDialog::InstallDialog(const QString& uid, MinecraftInstance* instance, QW
 
 QList<BasePage*> InstallDialog::getPages()
 {
-    return {
-        // Mojang
-        new InstallJavaPage("net.minecraft.java", "mojang", tr("Mojang")),
-        // Adoptium
-        new InstallJavaPage("net.adoptium.java", "adoptium", tr("Adoptium")),
-        // Azul
-        new InstallJavaPage("com.azul.java", "azul", tr("Azul Zulu")),
-        // IBM
-        /* Must watch out in case the AdoptOpenJDK infrastructure is deprecated.
-        In case of happening, IBM does not seem to provide as of today (03/2026) an API like Adoptium does and rather uses GitHub directly
-        in its website: `developer.ibm.com`. GitHub is known for rate limiting requests that do not use an API key from an account. */
-        new InstallJavaPage("com.ibm.java", "openj9_hex_custom", tr("IBM Semeru Open")),
-    };
+    QList<BasePage*> pages;
+    for (const auto& provider : providers())
+        pages.append(new InstallJavaPage(provider.uid, provider.icon, tr(provider.name)));
+    return pages;
 }
 
 QString InstallDialog::dialogTitle()

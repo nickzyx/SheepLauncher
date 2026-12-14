@@ -42,8 +42,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <algorithm>
-#include <vector>
 
 #include "Application.h"
 #include "BaseVersionList.h"
@@ -52,6 +50,7 @@
 #include "HardwareInfo.h"
 #include "JavaCommon.h"
 #include "Json.h"
+#include "java/JavaCatalog.h"
 #include "java/JavaInstallList.h"
 #include "java/JavaUtils.h"
 #include "meta/Index.h"
@@ -149,15 +148,8 @@ void JavaSettingsWidget::setupPinnedJavaRows(const QVariantMap& javas)
 
     int row = 0;
 
-    std::vector<int> pinnableMajors = { 8, 17, 21, 25 };
-    for (const auto& key : javas.keys()) {
-        auto major = key.toInt();
-        if (major != 0 && !std::ranges::contains(pinnableMajors, major)) {
-            pinnableMajors.push_back(major);
-        }
-    }
-    std::ranges::sort(pinnableMajors);
-
+    const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid);
+    const auto pinnableMajors = Java::pinnableMajors(javas, *versions);
     m_pinnedJavaEdits.clear();
     for (int major : pinnableMajors) {
         auto* label = new QLabel(tr("Java %1:").arg(major), m_ui->pinnedJavaGroupBox);
@@ -232,21 +224,11 @@ void JavaSettingsWidget::loadSettings()
         m_ui->autoupdateJavaCheckBox->setEnabled(m_ui->autodownloadJavaCheckBox->isChecked());
         m_ui->autoupdateJavaCheckBox->setChecked(settings->get("AutomaticJavaUpdate").toBool());
 
-        auto versionList = APPLICATION->metadataIndex()->get("net.minecraft.java");
-        auto updateRowsFromMetadata = [this, versionList] {
+        auto versionList = APPLICATION->metadataIndex()->get(Java::mojangUid);
+        auto updateRowsFromMetadata = [this] {
             auto pinned = Json::toMap(APPLICATION->settings()->get("PinnedJavaPaths").toString());
             for (auto [major, edit] : m_pinnedJavaEdits.asKeyValueRange()) {
                 pinned.insert(QString::number(major), edit->text());
-            }
-            for (const auto& version : versionList->versions()) {
-                const auto id = version->version();
-                if (id.startsWith("java")) {
-                    auto key = id.mid(4);
-                    auto major = key.toInt();
-                    if (major != 0 && !pinned.contains(key)) {
-                        pinned.insert(key, "");
-                    }
-                }
             }
             setupPinnedJavaRows(pinned);
         };
