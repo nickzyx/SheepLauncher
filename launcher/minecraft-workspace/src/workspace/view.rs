@@ -1335,6 +1335,7 @@ impl Workspace {
             &[
                 Launch,
                 Stop,
+                Restart,
                 Edit,
                 Content,
                 Notes,
@@ -1708,6 +1709,13 @@ impl Workspace {
                     .into_any_element(),
                 Some(("Rename", ready, false)),
             ),
+            Dialog::StopGame { name, restart: Some(_), .. } => (
+                "Force Restart Minecraft?",
+                form()
+                    .child(format!("Force stopping “{name}” can corrupt world data and lose unsaved progress. Sheep will launch the instance again after it stops."))
+                    .into_any_element(),
+                Some(("Force Restart", ready, true)),
+            ),
             Dialog::StopGame { name, .. } => (
                 "Force Stop Minecraft?",
                 form()
@@ -1808,6 +1816,9 @@ impl Workspace {
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
             Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
+            Dialog::StopGame {
+                restart: Some(_), ..
+            } => ("restart-game-cancel", "restart-game-confirm"),
             Dialog::StopGame { .. } => ("stop-game-cancel", "stop-game-confirm"),
             Dialog::Remove {
                 permanent_token: Some(_),
@@ -1827,11 +1838,13 @@ impl Workspace {
                 "launch-account-dialog",
                 format!("{title}: {}", account.instance_name),
             )),
-            Dialog::StopGame { name, .. } => Some((
-                "stop-game-dialog",
-                format!(
-                    "Force Stop Minecraft? {name}. Unsaved progress and world data may be lost."
-                ),
+            Dialog::StopGame { name, restart, .. } => Some((
+                if restart.is_some() {
+                    "restart-game-dialog"
+                } else {
+                    "stop-game-dialog"
+                },
+                format!("{title} {name}. Unsaved progress and world data may be lost."),
             )),
             Dialog::Remove {
                 name,

@@ -1,6 +1,8 @@
 mod content;
 mod details;
 mod downloads;
+mod live_console;
+use live_console::LogView;
 mod navigation;
 pub(super) mod settings;
 mod versions;
@@ -326,18 +328,6 @@ pub(super) struct Editor {
     _refresh: Task<()>,
 }
 
-struct LogView {
-    text: String,
-    lines: Vec<Range<usize>>,
-    revision: Option<u64>,
-    live: bool,
-    follow: bool,
-    hit: Option<usize>,
-    status: Option<String>,
-    search: Entity<TextInput>,
-    scroll: UniformListScrollHandle,
-}
-
 impl Workspace {
     pub(super) fn open_instance_editor(
         &mut self,
@@ -496,17 +486,7 @@ impl Workspace {
                             .accessible_id("instance-notes-field")
                     });
                     cx.observe(&notes, |_, _, cx| cx.notify()).detach();
-                    let search = cx.new(|cx| {
-                        TextInput::new("", "Find in console", cx)
-                            .inline()
-                            .accessible_label("Find in console")
-                    });
-                    cx.observe(&search, |editor: &mut Editor, _, cx| {
-                        editor.log.hit = None;
-                        editor.log.status = None;
-                        cx.notify();
-                    })
-                    .detach();
+                    let log = LogView::new(&directory, cx);
                     let refresh = cx.spawn(async move |editor, cx| {
                         loop {
                             cx.background_executor()
@@ -545,17 +525,7 @@ impl Workspace {
                         directory,
                         page,
                         running,
-                        log: LogView {
-                            text: String::new(),
-                            lines: Vec::new(),
-                            revision: None,
-                            live: false,
-                            follow: true,
-                            search,
-                            hit: None,
-                            status: None,
-                            scroll: Default::default(),
-                        },
+                        log,
                         background: None,
                         _refresh: refresh,
                     };
@@ -670,7 +640,7 @@ impl Editor {
             Page::Files(section) => self.load_content(section, changed, cx),
             Page::Logs => {
                 self.refresh_log(cx);
-                if !self.log.live {
+                if self.log.follows_saved_log() {
                     self.show_latest_log(cx);
                     self.refresh_details(cx);
                 }
@@ -678,235 +648,6 @@ impl Editor {
             Page::Overview | Page::Downloads => {}
         }
         cx.notify();
-    }
-
-    fn refresh_log(&mut self, cx: &mut Context<Self>) {
-        if let Some((revision, text)) =
-            console::snapshot_changed(&self.directory, self.log.revision)
-        {
-            self.log.revision = Some(revision);
-            if text.is_empty() {
-                self.show_latest_log(cx);
-                if self.details.data.is_none() && !self.details.loading {
-                    self.refresh_details(cx);
-                }
-            } else {
-                self.set_log_text(text, true, cx);
-            }
-        }
-    }
-
-    fn show_latest_log(&mut self, cx: &mut Context<Self>) {
-        let text = self
-            .details
-            .data
-            .as_ref()
-            .map(|data| data.latest_log.clone())
-            .unwrap_or_default();
-        self.set_log_text(text, false, cx);
-    }
-
-    fn set_log_text(&mut self, text: String, live: bool, cx: &mut Context<Self>) {
-        if self.log.text == text && self.log.live == live {
-            return;
-        }
-        let mut start = 0;
-        self.log.lines = text
-            .split_inclusive('\n')
-            .map(|line| {
-                let end = start + line.len();
-                let range = start..start + line.trim_end_matches(['\n', '\r']).len();
-                start = end;
-                range
-            })
-            .collect();
-        if self.log.live != live || !text.starts_with(&self.log.text) {
-            self.log.hit = None;
-        }
-        self.log.text = text;
-        self.log.live = live;
-        if self.log.follow {
-            self.scroll_to_latest();
-        }
-        cx.notify();
-    }
-
-    fn scroll_to_latest(&self) {
-        if let Some(index) = self.log.lines.len().checked_sub(1) {
-            self.log
-                .scroll
-                .scroll_to_item(index, gpui::ScrollStrategy::Bottom);
-        }
-    }
-
-    fn find_log(&mut self, cx: &mut Context<Self>) {
-        let query = self.log.search.read(cx).value().trim().to_lowercase();
-        if query.is_empty() {
-            return;
-        }
-        let count = self.log.lines.len();
-        let from = self.log.hit.map_or(0, |line| line + 1).min(count);
-        let hit = (from..count).chain(0..from).find(|&line| {
-            self.log.text[self.log.lines[line].clone()]
-                .to_lowercase()
-                .contains(&query)
-        });
-        self.log.hit = hit;
-        self.log.status = hit.is_none().then(|| "No matching log lines.".into());
-        if let Some(index) = hit {
-            self.log.follow = false;
-            self.log
-                .scroll
-                .scroll_to_item(index, gpui::ScrollStrategy::Center);
-        }
-        cx.notify();
-    }
-
-    fn clear_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let confirm = window.prompt(
-            PromptLevel::Warning,
-            "Clear the live log?",
-            Some("The current console output will be lost."),
-            &["Cancel", "Clear"],
-            cx,
-        );
-        cx.spawn(async move |editor, cx| {
-            if confirm.await == Ok(1) {
-                let _ = editor.update(cx, |editor, cx| {
-                    console::clear(&editor.directory);
-                    editor.refresh_log(cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn log_panel(&self, cx: &Context<Self>) -> Div {
-        let ready = !self.log.text.is_empty();
-        let (font, points) = theme::console_font();
-        let rows = uniform_list(
-            "console-lines",
-            self.log.lines.len(),
-            cx.processor(move |editor, indices: Range<usize>, _, _| {
-                indices
-                    .filter_map(|index| {
-                        let text = editor
-                            .log
-                            .lines
-                            .get(index)
-                            .map(|range| &editor.log.text[range.clone()])?;
-                        let (foreground, background) = theme::log_colors(text);
-                        Some(
-                            div()
-                                .h(px(points + 8.))
-                                .w_full()
-                                .truncate()
-                                .px_2()
-                                .when_some(foreground, |row, color| row.text_color(color))
-                                .when_some(background, |row, color| row.bg(color))
-                                .when(editor.log.hit == Some(index), |row| {
-                                    row.bg(color("window.selection"))
-                                })
-                                .child(text.to_owned()),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .size_full()
-        .track_scroll(&self.log.scroll)
-        .text_size(px(points))
-        .font_family(font);
-        div()
-            .px_5()
-            .py_3()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(125.))
-                            .child(self.log.search.clone()),
-                    )
-                    .child(
-                        button("find-console", "Find Next", ready)
-                            .on_click(cx.listener(|editor, _, _, cx| editor.find_log(cx))),
-                    )
-                    .child(
-                        button(
-                            "follow-console",
-                            if self.log.follow { "Pause" } else { "Follow" },
-                            ready,
-                        )
-                        .on_click(cx.listener(|editor, _, _, cx| {
-                            editor.log.follow = !editor.log.follow;
-                            if editor.log.follow {
-                                editor.scroll_to_latest();
-                            }
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        button("copy-console", "Copy Log", ready).on_click(cx.listener(
-                            |editor, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    editor.log.text.clone(),
-                                ))
-                            },
-                        )),
-                    )
-                    .child(
-                        button("clear-console", "Clear…", ready && self.log.live).on_click(
-                            cx.listener(|editor, _, window, cx| editor.clear_log(window, cx)),
-                        ),
-                    ),
-            )
-            .when(ready && !self.log.live, |panel| {
-                panel.child(
-                    div()
-                        .text_color(color("window.mutedText"))
-                        .child("Latest saved game log"),
-                )
-            })
-            .when_some(self.log.status.clone(), |panel, status| panel.child(status))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .rounded(px(6.))
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .bg(color("controls.logBackground"))
-                    .when_else(
-                        ready,
-                        |body| {
-                            body.child(with_scrollbar(
-                                "instance-log-scrollbar",
-                                &self.log.scroll.0.borrow().base_handle,
-                                rows,
-                            ))
-                        },
-                        |body| {
-                            body.child(div().p_3().text_color(color("window.mutedText")).child(
-                                if self.details.loading {
-                                    "Loading the latest game log…"
-                                } else {
-                                    "No console output available."
-                                },
-                            ))
-                        },
-                    ),
-            )
     }
 }
 
@@ -916,8 +657,22 @@ impl Render for Editor {
         shell::shortcuts(
             shell::root(&self.focus),
             cx,
-            self.search.clone(),
+            if self.page == Page::Logs {
+                self.log.search.clone()
+            } else {
+                self.search.clone()
+            },
             Self::navigate_history,
+        )
+        .on_key_down(
+            cx.listener(|editor, event: &gpui::KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if editor.page == Page::Logs && key.modifiers.platform && key.key == "g" {
+                    editor.find_log(key.modifiers.shift, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
         )
         .on_action(cx.listener(|editor, _: &super::CloseTab, window, cx| {
             if editor.try_close(window, cx) {
@@ -950,7 +705,7 @@ impl Render for Editor {
                         f32::from(window.viewport_size().width) - 276.,
                         cx,
                     ),
-                    Page::Logs => self.log_panel(cx),
+                    Page::Logs => self.log_panel(window, cx),
                 }),
         )
     }

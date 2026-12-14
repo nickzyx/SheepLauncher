@@ -298,14 +298,26 @@ impl Workspace {
                                 )
                             })
                             .when_some(self.session_for(id), |column, session| {
+                                let label = translate(
+                                    if !matches!(session.restart, crate::workspace::Restart::None) {
+                                        "Restarting…"
+                                    } else if session.game.is_some() {
+                                        "Running"
+                                    } else {
+                                        "Starting…"
+                                    },
+                                );
                                 column.child(
-                                    div().text_xs().text_color(color("window.accent")).child(
-                                        translate(if session.game.is_some() {
-                                            "Running"
-                                        } else {
-                                            "Starting…"
-                                        }),
-                                    ),
+                                    div()
+                                        .id("sidebar-session-status")
+                                        .when(cx.is_some(), |row| {
+                                            row.accessibility_id("sidebar-session-status")
+                                                .role(Role::Status)
+                                                .aria_label(label.clone())
+                                        })
+                                        .text_xs()
+                                        .text_color(color("window.accent"))
+                                        .child(label),
                                 )
                             })
                             .when_some(self.play_time_label(instance), |column, play_time| {
@@ -328,6 +340,7 @@ impl Workspace {
         for (action, key) in [
             (Launch, "sidebar-launch"),
             (Stop, "sidebar-stop"),
+            (Restart, "sidebar-restart"),
             (Edit, "sidebar-overview"),
             (Content, "sidebar-content"),
             (Notes, "sidebar-notes"),
@@ -375,7 +388,7 @@ impl Workspace {
                     .text_color(color("sidebar.launchText"))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(glyph("play", color("sidebar.launchText").into()).size(pane_units(14.))),
-                Stop => row.justify_center().bg(color("window.control")),
+                Stop | Restart => row.justify_center().bg(color("window.control")),
                 Delete => row.text_color(color("window.danger")),
                 _ => row.when_some(sidebar_icon(action), |row, icon| row.child(icon)),
             };
