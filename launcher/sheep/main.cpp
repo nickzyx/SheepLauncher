@@ -20,6 +20,7 @@
 
 #include "Application.h"
 #include "Accounts.h"
+#include "FileSystem.h"
 #include "GlobalSettings.h"
 #include "InstanceIcons.h"
 #include "InstanceList.h"
@@ -28,6 +29,7 @@
 #include "Library.h"
 #include "SkinLibrary.h"
 #include "settings/SettingsObject.h"
+#include "tools/BaseProfiler.h"
 
 namespace {
 constexpr int protocolVersion = 1;
@@ -199,6 +201,20 @@ class Server final : public QObject {
             const auto failure = Sheep::updateGlobalSettings(params.value("changes").toObject(),
                 !active.isEmpty() || library.staging() || library.catalog.managingJava());
             return reply(failure.isEmpty() ? Sheep::globalSettings() : QJsonObject{}, failure);
+        } else if (method == "settings.profiler.check") {
+            const auto key = params.value("profiler").toString();
+            const auto path = params.value("path");
+            const auto browse = params.value("browse");
+            if (key != "jprofiler" || !path.isString() || !browse.isBool() || path.toString().contains(QChar::Null))
+                return error(id, -32602, "Invalid profiler check");
+            const auto factory = APPLICATION->profilers().value(key);
+            if (!factory)
+                return error(id, -32005, "This profiler is unavailable.");
+            const auto candidate = browse.toBool() ? FS::NormalizePath(path.toString()) : path.toString();
+            QString failure;
+            if (!factory->check(candidate, &failure))
+                return error(id, -32005, failure);
+            result.insert("path", candidate);
         } else if (method == "settings.java.test") {
             return library.catalog.testJava(params, reply);
         } else if (method == "settings.java.detect" || method == "settings.java.installed") {

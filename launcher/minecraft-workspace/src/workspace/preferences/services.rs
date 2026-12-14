@@ -5,7 +5,7 @@ use url::Url;
 
 use super::{Edits, Field, Group, PageSpec, Preferences, color, editor, shell, translate};
 
-pub(super) use tools::{TOOLS_PAGE, WorldTools};
+pub(super) use tools::{ProfilerCheck, TOOLS_PAGE, WorldTools};
 
 const PASTE_SERVICES: &[(&str, &str)] = &[
     ("3", "mclo.gs"),
