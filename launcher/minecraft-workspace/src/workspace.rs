@@ -31,6 +31,7 @@ enum QuickPlay {
 #[derive(Default)]
 struct LaunchOptions<'a> {
     target: Option<QuickPlay>,
+    restart_uuid: Option<&'a str>,
     shortcut: Option<&'a crate::backend::ShortcutLaunch>,
     account_choice: Option<&'a launch_account::LaunchAccountChoice>,
 }
@@ -68,7 +69,16 @@ use tabs::{Tab, Tabs};
 const TAB_BAR_HEIGHT: f32 = 44.0;
 const LAUNCHER_TITLE: &str = "Sheep Launcher";
 
+#[derive(Clone, Copy)]
+enum Restart {
+    None,
+    Requesting,
+    Accepted(Size<Pixels>),
+}
+
 struct Session {
+    restart: Restart,
+    uuid: String,
     id: String,
     key: PathBuf,
     name: String,
@@ -158,6 +168,7 @@ enum Dialog {
     ResourceTarget(Box<resource_target::ResourceTarget>),
     LaunchAccount(Box<launch_account::LaunchAccountDialog>),
     StopGame {
+        restart: Option<Size<Pixels>>,
         launch_id: String,
         name: String,
     },
@@ -521,12 +532,16 @@ impl Workspace {
             cx.notify();
         }
         let mut exited = Vec::new();
+        let mut restarts = Vec::new();
         let mut consoles = Vec::new();
         let mut quit_after_game_stop = false;
         self.sessions.retain_mut(|session| {
             let Some(game) = &mut session.game else {
                 return true;
             };
+            if matches!(session.restart, Restart::Requesting) {
+                return true;
+            }
             let (message, failed) = match game.result.take() {
                 None => return true,
                 Some(Ok(0)) => (format!("{} closed.", session.name), false),
@@ -546,15 +561,26 @@ impl Workspace {
             };
             launch::console::report(&session.key, &message);
             self.notice = Some(message);
-            consoles.push((session.id.clone(), session.console, failed));
-            quit_after_game_stop = session.quit_after_game_stop && !failed;
+            if let Restart::Accepted(viewport) = session.restart {
+                restarts.push((
+                    session.id.clone(),
+                    session.uuid.clone(),
+                    session.key.clone(),
+                    viewport,
+                ));
+            } else {
+                consoles.push((session.id.clone(), session.console, failed));
+                quit_after_game_stop = session.quit_after_game_stop && !failed;
+            }
             if let Ok(selection) = &self.selection {
                 selection.forget_game(game.id());
             }
-            exited.push(Tab::Game(session.key.clone()));
+            if matches!(session.restart, Restart::None) {
+                exited.push(Tab::Game(session.key.clone()));
+            }
             false
         });
-        if exited.is_empty() {
+        if exited.is_empty() && restarts.is_empty() {
             self.refresh_game_only(cx);
             return;
         }
@@ -582,7 +608,41 @@ impl Workspace {
                 self.close_instance_console(&id, cx);
             }
         }
-        if quit_after_game_stop
+        let restarting = !restarts.is_empty();
+        for (id, uuid, key, viewport) in restarts {
+            let tab = Tab::Game(key.clone());
+            if !self.busy
+                && self.dialog.is_none()
+                && self.palette.is_none()
+                && self
+                    .instances
+                    .iter()
+                    .any(|i| i.id == id && i.uuid == uuid && i.path == key)
+            {
+                self.tabs.select(tab.clone());
+                self.launch_with_options(
+                    &id,
+                    None,
+                    viewport,
+                    LaunchOptions {
+                        restart_uuid: Some(&uuid),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            } else if self.sheep_backend().is_some() {
+                self.report_error(
+                    "Could not restart the instance. Launch it again when ready.".into(),
+                    cx,
+                );
+            }
+            if self.session_for(&id).is_none() {
+                self.tabs.remove(&tab);
+                self.publish_selection();
+            }
+        }
+        if !restarting
+            && quit_after_game_stop
             && self.sessions.is_empty()
             && !self.busy
             && self.dialog.is_none()
@@ -1058,6 +1118,8 @@ impl Workspace {
         self.launcher_error = None;
         let replaced_tab = self.tabs.open_game(game_tab, source_pane);
         self.sessions.push(Session {
+            restart: Restart::None,
+            uuid: instance.uuid.clone(),
             id: id.clone(),
             key: key.clone(),
             name,
@@ -1071,7 +1133,12 @@ impl Workspace {
             quit_after_game_stop: false,
         });
         self.tab_selected(cx);
-        launch::console::begin(&key);
+        let editor_open = self
+            .editors
+            .get(&id)
+            .and_then(Option::as_ref)
+            .is_some_and(|editor| editor.read(cx).is_ok());
+        launch::console::begin(&key, editor_open);
         if console.show_on_launch {
             let id = id.clone();
             cx.spawn(async move |workspace, cx| {
@@ -1506,15 +1573,20 @@ impl Workspace {
                     cx,
                 );
             }
-            Some(Dialog::StopGame { launch_id, .. }) => {
-                if self
-                    .sessions
-                    .iter()
-                    .any(|session| session.backend_id == *launch_id && session.game.is_some())
-                {
-                    self.cancel_sheep_launch(launch_id);
-                }
+            Some(Dialog::StopGame {
+                launch_id, restart, ..
+            }) => {
+                let (launch_id, restart) = (launch_id.clone(), *restart);
                 self.close_dialog(cx);
+                if let Some(viewport) = restart {
+                    self.restart_game(launch_id, viewport, cx);
+                } else if self.sessions.iter().any(|session| {
+                    session.backend_id == launch_id
+                        && session.game.is_some()
+                        && matches!(session.restart, Restart::None)
+                }) {
+                    self.cancel_sheep_launch(&launch_id);
+                }
             }
             Some(Dialog::Remove {
                 id,

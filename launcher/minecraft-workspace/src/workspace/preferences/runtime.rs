@@ -200,6 +200,7 @@ pub(super) struct RuntimePreferences {
     variable_name: Entity<TextInput>,
     variable_value: Entity<TextInput>,
     variable_editing: Option<String>,
+    confirm_clear: bool,
     pinned_path: Entity<TextInput>,
     pinned_editing: Option<u32>,
     pinnable: Vec<u32>,
@@ -216,9 +217,21 @@ pub(super) struct RuntimePreferences {
 impl RuntimePreferences {
     pub(super) fn new(cx: &mut Context<Preferences>) -> Self {
         Self {
-            variable_name: super::input("", "Variable name", cx),
-            variable_value: super::input("", "Variable value", cx),
+            variable_name: cx.new(|cx| {
+                TextInput::new("", "", cx)
+                    .inset()
+                    .accessible_label("Variable name")
+                    .accessible_id("launcher-env-name")
+            }),
+            variable_value: cx.new(|cx| {
+                TextInput::new("", "", cx)
+                    .inset()
+                    .hide_accessible_value()
+                    .accessible_label("Variable value")
+                    .accessible_id("launcher-env-value")
+            }),
             variable_editing: None,
+            confirm_clear: false,
             pinned_path: cx.new(|cx| {
                 TextInput::new("", "", cx)
                     .inset()
@@ -244,6 +257,7 @@ impl RuntimePreferences {
 
     pub(super) fn reset_backend(&mut self) {
         self.catalog_generation = self.catalog_generation.wrapping_add(1);
+        self.confirm_clear = false;
         self.busy = false;
         self.detected = None;
         self.managed = None;
@@ -459,7 +473,7 @@ impl Preferences {
         shell::setting_row()
             .child(translate(label))
             .child(if key == "AutomaticJavaSwitch" {
-                pin_action(control, "java-pin-auto-detect", enabled, toggle, cx)
+                runtime_action(control, "java-pin-auto-detect", enabled, toggle, cx)
             } else if enabled {
                 control.on_click(cx.listener(move |this, _, window, cx| toggle(this, window, cx)))
             } else {
@@ -484,20 +498,84 @@ impl Preferences {
     }
 
     fn environment_control(&self, cx: &Context<Self>) -> Div {
-        let empty = self.get("Env", cx);
-        let variables = match parse_map(&empty) {
+        let text = self.get("Env", cx);
+        let variables = match parse_map(&text) {
             Ok(variables) => variables,
-            Err(error) => return runtime_notice(error),
+            Err(error) => return div().child(runtime_status("launcher-env-status", error, true)),
         };
         let editing = self.runtime.variable_editing.is_some();
+        let changed = text != self.initial["Env"];
+        let saving = changed && (self.global.saving || self.pending_save.is_some());
+        let failed = changed && !saving && self.save_error.is_some();
+        let ready = self.sheep.is_some() && !saving;
+        let confirming = self.runtime.confirm_clear && !variables.is_empty();
+        let status = if self.sheep.is_none() {
+            "Environment variables unavailable.".to_owned()
+        } else if failed {
+            "Could not save environment variables.".to_owned()
+        } else if saving {
+            "Saving environment variables…".to_owned()
+        } else if confirming {
+            "Clear all custom environment variables?".to_owned()
+        } else {
+            match variables.len() {
+                0 => "No custom environment variables".to_owned(),
+                1 => "1 custom environment variable".to_owned(),
+                n => format!("{n} custom environment variables"),
+            }
+        };
+        let status = runtime_status(
+            "launcher-env-status",
+            status,
+            failed || self.sheep.is_none(),
+        );
+        if confirming {
+            return div().flex().flex_col().gap_2().py_2().child(status).child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(runtime_button(
+                        "launcher-env-clear-cancel",
+                        "Cancel",
+                        true,
+                        |this, _, cx| {
+                            this.runtime.confirm_clear = false;
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(runtime_button(
+                        "launcher-env-clear-confirm",
+                        "Clear All",
+                        ready,
+                        move |this, _, cx| {
+                            if this.runtime.confirm_clear
+                                && this.get("Env", cx) == text
+                                && this.sheep.is_some()
+                            {
+                                this.clear_variable_editor(cx);
+                                this.set("Env", "{}", cx);
+                            }
+                        },
+                        cx,
+                    )),
+            );
+        }
         div()
             .flex()
             .flex_col()
             .gap_2()
             .py_2()
-            .when(variables.is_empty(), |panel| {
-                panel.child(runtime_notice("No custom environment variables"))
-            })
+            .child(shell::setting_row().child(status).child(runtime_button(
+                "launcher-env-clear",
+                "Clear All",
+                ready && !variables.is_empty(),
+                |this, _, cx| {
+                    this.runtime.confirm_clear = true;
+                    cx.notify();
+                },
+                cx,
+            )))
             .children(
                 variables
                     .into_iter()
@@ -514,37 +592,41 @@ impl Preferences {
                                     .child(name.clone())
                                     .child(runtime_notice(value.clone())),
                             )
-                            .child(
-                                editor::button(("edit-environment", index), "Edit", true).on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.runtime.variable_editing = Some(edit_name.clone());
-                                        this.runtime.variable_name.update(cx, |input, cx| {
-                                            input.set_value(edit_name.clone(), cx)
-                                        });
-                                        this.runtime.variable_value.update(cx, |input, cx| {
-                                            input.set_value(value.clone(), cx)
-                                        });
-                                        window.focus(
-                                            &this.runtime.variable_name.read(cx).focus_handle(),
-                                            cx,
-                                        );
-                                        cx.notify();
-                                    }),
-                                ),
-                            )
-                            .child(
-                                editor::button(("remove-environment", index), "Remove", true)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Ok(mut values) = parse_map(&this.get("Env", cx)) {
-                                            values.remove(&name);
-                                            if this.runtime.variable_editing.as_ref() == Some(&name)
-                                            {
-                                                this.clear_variable_editor(cx);
-                                            }
-                                            this.set("Env", &map_text(&values), cx);
+                            .child(runtime_button(
+                                format!("launcher-env-edit-{index}"),
+                                "Edit",
+                                ready,
+                                move |this, window, cx| {
+                                    this.runtime.variable_editing = Some(edit_name.clone());
+                                    this.runtime.variable_name.update(cx, |input, cx| {
+                                        input.set_value(edit_name.clone(), cx)
+                                    });
+                                    this.runtime
+                                        .variable_value
+                                        .update(cx, |input, cx| input.set_value(value.clone(), cx));
+                                    window.focus(
+                                        &this.runtime.variable_name.read(cx).focus_handle(),
+                                        cx,
+                                    );
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
+                            .child(runtime_button(
+                                format!("launcher-env-remove-{index}"),
+                                "Remove",
+                                ready,
+                                move |this, _, cx| {
+                                    if let Ok(mut values) = parse_map(&this.get("Env", cx)) {
+                                        values.remove(&name);
+                                        if this.runtime.variable_editing.as_ref() == Some(&name) {
+                                            this.clear_variable_editor(cx);
                                         }
-                                    })),
-                            )
+                                        this.set("Env", &map_text(&values), cx);
+                                    }
+                                },
+                                cx,
+                            ))
                     }),
             )
             .child(
@@ -571,29 +653,31 @@ impl Preferences {
                 div()
                     .flex()
                     .gap_2()
-                    .child(
-                        editor::button(
-                            "save-environment-variable",
-                            if editing {
-                                "Save Changes"
-                            } else {
-                                "Add Variable"
-                            },
-                            true,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.save_variable(cx))),
-                    )
+                    .child(runtime_button(
+                        "launcher-env-add",
+                        if editing {
+                            "Save Changes"
+                        } else {
+                            "Add Variable"
+                        },
+                        ready,
+                        |this, _, cx| this.save_variable(cx),
+                        cx,
+                    ))
                     .when(editing, |row| {
-                        row.child(
-                            editor::button("cancel-environment-edit", "Cancel", true).on_click(
-                                cx.listener(|this, _, _, cx| this.clear_variable_editor(cx)),
-                            ),
-                        )
+                        row.child(runtime_button(
+                            "launcher-env-edit-cancel",
+                            "Cancel",
+                            true,
+                            |this, _, cx| this.clear_variable_editor(cx),
+                            cx,
+                        ))
                     }),
             )
     }
 
     fn clear_variable_editor(&mut self, cx: &mut Context<Self>) {
+        self.runtime.confirm_clear = false;
         self.runtime.variable_editing = None;
         self.runtime
             .variable_name
@@ -644,7 +728,7 @@ impl Preferences {
 
     fn pinned_java_control(&self, cx: &Context<Self>) -> Div {
         if !self.runtime_flag("AutomaticJavaSwitch", cx) {
-            return div().child(pin_notice(
+            return div().child(runtime_status(
                 "java-pin-disabled",
                 "Enable Java auto-detection to pin installations by major version.",
                 false,
@@ -652,13 +736,13 @@ impl Preferences {
         }
         let paths = match parse_map(&self.get("PinnedJavaPaths", cx)) {
             Ok(paths) => paths,
-            Err(error) => return div().child(pin_notice("java-pin-error", error, true)),
+            Err(error) => return div().child(runtime_status("java-pin-error", error, true)),
         };
         if self.runtime.pinnable.is_empty() || self.sheep.is_none() {
             return div().child(if self.java_busy {
-                pin_notice("java-pin-loading", "Loading Java versions…", false)
+                runtime_status("java-pin-loading", "Loading Java versions…", false)
             } else {
-                pin_notice("java-pin-error", "Could not load Java versions.", true)
+                runtime_status("java-pin-error", "Could not load Java versions.", true)
             });
         }
         let editing = self
@@ -690,7 +774,7 @@ impl Preferences {
                                     .child(self.pin_status(major, &path)),
                             )
                             .child(
-                                pin_button(
+                                runtime_button(
                                     format!("java-pin-edit/{major}"),
                                     "Edit",
                                     true,
@@ -718,28 +802,28 @@ impl Preferences {
                                 div()
                                     .flex()
                                     .gap_2()
-                                    .child(pin_button(
+                                    .child(runtime_button(
                                         "java-pin-browse",
                                         "Browse…",
                                         !self.runtime.busy,
                                         move |this, _, cx| this.browse_java(target, cx),
                                         cx,
                                     ))
-                                    .child(pin_button(
+                                    .child(runtime_button(
                                         "java-pin-detect",
                                         "Detect",
                                         self.runtime_ready(),
                                         move |this, _, cx| this.detect_java(target, cx),
                                         cx,
                                     ))
-                                    .child(pin_button(
+                                    .child(runtime_button(
                                         "java-pin-save",
                                         "Save",
                                         true,
                                         move |this, _, cx| this.save_pinned_java(major, cx),
                                         cx,
                                     ))
-                                    .child(pin_button(
+                                    .child(runtime_button(
                                         "java-pin-cancel",
                                         "Cancel",
                                         true,
@@ -759,28 +843,30 @@ impl Preferences {
     fn pin_status(&self, major: u32, path: &str) -> Stateful<Div> {
         if self.runtime.pending_pin == Some(major) {
             if self.global.pin_save_failed {
-                return pin_notice(
+                return runtime_status(
                     "java-pin-error",
                     format!("Could not confirm the Java {major} pin was saved. Retry saving."),
                     true,
                 );
             }
-            return pin_notice(format!("java-pin-saving/{major}"), "Saving…", false);
+            return runtime_status(format!("java-pin-saving/{major}"), "Saving…", false);
         }
         if path.is_empty() {
-            return pin_notice(format!("java-pin-automatic/{major}"), "Automatic", false);
+            return runtime_status(format!("java-pin-automatic/{major}"), "Automatic", false);
         }
         match self.runtime.pin_results.get(&major.to_string()) {
-            Some(false) => pin_notice(
+            Some(false) => runtime_status(
                 format!("java-pin-missing/{major}"),
                 format!(
                     "Java {major} could not be found at {path}. The pin was saved. Instances can use automatic detection."
                 ),
                 true,
             ),
-            Some(true) => pin_notice(format!("java-pin-resolved/{major}"), path.to_owned(), false)
-                .aria_label(format!("Java {major} executable found at {path}")),
-            None => pin_notice(format!("java-pin-value/{major}"), path.to_owned(), false),
+            Some(true) => {
+                runtime_status(format!("java-pin-resolved/{major}"), path.to_owned(), false)
+                    .aria_label(format!("Java {major} executable found at {path}"))
+            }
+            None => runtime_status(format!("java-pin-value/{major}"), path.to_owned(), false),
         }
     }
 
@@ -1487,7 +1573,7 @@ impl Preferences {
     }
 }
 
-fn pin_action(
+fn runtime_action(
     control: Stateful<Div>,
     id: impl Into<SharedString>,
     enabled: bool,
@@ -1507,7 +1593,7 @@ fn pin_action(
         })
 }
 
-fn pin_button(
+fn runtime_button(
     id: impl Into<SharedString>,
     label: &'static str,
     enabled: bool,
@@ -1515,7 +1601,7 @@ fn pin_button(
     cx: &Context<Preferences>,
 ) -> Stateful<Div> {
     let id = id.into();
-    pin_action(
+    runtime_action(
         editor::button(id.clone(), label, enabled),
         id,
         enabled,
@@ -1524,7 +1610,7 @@ fn pin_button(
     )
 }
 
-fn pin_notice(
+fn runtime_status(
     id: impl Into<SharedString>,
     text: impl Into<SharedString>,
     warning: bool,

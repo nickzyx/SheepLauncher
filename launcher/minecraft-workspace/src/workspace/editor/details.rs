@@ -116,7 +116,8 @@ impl Editor {
                                 .update(cx, |draft, cx| draft.set_value(data.notes.clone(), cx));
                             editor.details.data = Some(data);
                         }
-                        if editor.page == Page::Logs && !editor.log.live {
+                        if editor.page == Page::Logs {
+                            editor.refresh_log(cx);
                             editor.show_latest_log(cx);
                         }
                     }

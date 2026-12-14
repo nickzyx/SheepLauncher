@@ -1,4 +1,3 @@
-
 use std::ops::Range;
 
 use crate::workspace::theme::color;
@@ -33,6 +32,7 @@ pub(super) struct TextInput {
     presentation: Presentation,
     selecting: bool,
     secret: bool,
+    hide_accessible_value: bool,
 }
 
 impl TextInput {
@@ -59,6 +59,7 @@ impl TextInput {
             presentation: Presentation::Boxed,
             selecting: false,
             secret: false,
+            hide_accessible_value: false,
         }
     }
 
@@ -70,6 +71,11 @@ impl TextInput {
 
     pub(super) fn secret(mut self) -> Self {
         self.secret = true;
+        self
+    }
+
+    pub(super) fn hide_accessible_value(mut self) -> Self {
+        self.hide_accessible_value = true;
         self
     }
 
@@ -415,7 +421,9 @@ impl Render for TextInput {
                     })
                     .aria_label(label)
                     .aria_placeholder(self.placeholder_text())
-                    .when(!self.secret, |field| field.aria_value(self.value.clone()))
+                    .when(!self.secret && !self.hide_accessible_value, |field| {
+                        field.aria_value(self.value.clone())
+                    })
             })
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(

@@ -1,4 +1,4 @@
-use super::{Workspace, editor::Page};
+use super::{Restart as RestartState, Workspace, editor::Page};
 use crate::client::Instance;
 use gpui::{Context, Window};
 
@@ -6,6 +6,7 @@ use gpui::{Context, Window};
 pub(super) enum InstanceAction {
     Launch,
     Stop,
+    Restart,
     Edit,
     Memory,
     Content,
@@ -26,6 +27,84 @@ pub(super) enum InstanceAction {
 }
 
 impl Workspace {
+    pub(super) fn request_game_stop(
+        &mut self,
+        id: &str,
+        action: InstanceAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(instance) = self.instances.iter().find(|i| i.id == id) else {
+            return;
+        };
+        if !matches!(action, InstanceAction::Stop | InstanceAction::Restart)
+            || !self.instance_action_enabled(instance, action)
+        {
+            return;
+        }
+        let Some(session) = self.session_for(id) else {
+            return;
+        };
+        if session.game.is_none() {
+            self.cancel_sheep_launch(&session.backend_id);
+            return;
+        }
+        window.activate_window();
+        self.show_dialog(
+            super::Dialog::StopGame {
+                launch_id: session.backend_id.clone(),
+                restart: (action == InstanceAction::Restart).then(|| window.viewport_size()),
+                name: session.name.clone(),
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn restart_game(
+        &mut self,
+        launch_id: String,
+        viewport: gpui::Size<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(backend) = self.sheep_backend().cloned() else {
+            return;
+        };
+        let Some(session) = self.sessions.iter_mut().find(|session| {
+            session.backend_id == launch_id
+                && session.game.is_some()
+                && matches!(session.restart, RestartState::None)
+        }) else {
+            return;
+        };
+        session.restart = RestartState::Requesting;
+        cx.notify();
+        cx.spawn(async move |workspace, cx| {
+            let response = backend
+                .request("launch.cancel", serde_json::json!({"launchId":launch_id}))
+                .await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                let Some(session) = workspace
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.backend_id == launch_id)
+                else {
+                    return;
+                };
+                match response {
+                    Ok(_) => session.restart = RestartState::Accepted(viewport),
+                    Err(error) => {
+                        session.restart = RestartState::None;
+                        workspace
+                            .report_error(format!("Could not restart the instance. {error}"), cx);
+                    }
+                }
+                workspace.refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn instance_action_label(&self, id: &str, action: InstanceAction) -> &'static str {
         use InstanceAction::*;
         match action {
@@ -38,6 +117,7 @@ impl Workspace {
                 "Cancel Launch"
             }
             Stop => "Stop Game",
+            Restart => "Restart Game",
             Edit => "Edit Instance",
             Memory => "Java Memory",
             Content => "Manage Mods",
@@ -69,7 +149,13 @@ impl Workspace {
         use InstanceAction::*;
         let session = self.session_for(&instance.id).is_some();
         match action {
-            Stop => session && self.sheep_backend().is_some(),
+            Stop | Restart => {
+                self.sheep_backend().is_some()
+                    && self.session_for(&instance.id).is_some_and(|s| {
+                        matches!(s.restart, RestartState::None)
+                            && (action == Stop || s.game.is_some())
+                    })
+            }
             Launch => self.sheep_backend().is_some() && (session || !instance.locked),
             ChangeIcon | Edit | Content | Notes | Logs | MinecraftFolder | ModsFolder
             | ConfigFolder | InstanceFolder | Worlds | Screenshots => true,
@@ -93,21 +179,7 @@ impl Workspace {
         use InstanceAction::*;
         match action {
             Launch => self.launch(id, window.viewport_size(), cx),
-            Stop => {
-                if let Some(session) = self.session_for(id) {
-                    if session.game.is_some() {
-                        self.show_dialog(
-                            super::Dialog::StopGame {
-                                launch_id: session.backend_id.clone(),
-                                name: session.name.clone(),
-                            },
-                            cx,
-                        );
-                    } else {
-                        self.cancel_sheep_launch(&session.backend_id);
-                    }
-                }
-            }
+            Stop | Restart => self.request_game_stop(id, action, window, cx),
             Edit => self.open_instance_editor(id, window, cx),
             Content => self.open_editor(id, Some(Page::MODS), cx),
             Notes => self.open_editor(id, Some(Page::Notes), cx),
