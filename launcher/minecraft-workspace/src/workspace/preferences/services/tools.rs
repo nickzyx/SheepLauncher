@@ -4,7 +4,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui::{AnyElement, Context, Div, Entity, PathPromptOptions, div, prelude::*};
+use gpui::{
+    AccessibleAction, AnyElement, Context, Div, Entity, PathPromptOptions, Role, Stateful, div,
+    prelude::*,
+};
 
 use super::{
     Field, Group, PageSpec, Preferences, color, detail, editor, shell, translate, website,
@@ -69,22 +72,18 @@ impl ToolPath {
         }
     }
 
-    fn check(self, path: &Path) -> Result<(), &'static str> {
+    fn profiler(self) -> Option<&'static str> {
+        match self {
+            Self::JProfiler => Some("jprofiler"),
+            _ => None,
+        }
+    }
+
+    fn check_local(self, path: &Path) -> Result<(), &'static str> {
         if path.as_os_str().is_empty() {
             return Err("Enter a path first.");
         }
         match self {
-            Self::JProfiler => {
-                if path.is_dir()
-                    && (path.join("bin/jprofiler").is_file()
-                        || path.join("bin/jprofiler.exe").is_file())
-                    && path.join("bin/agent.jar").is_file()
-                {
-                    Ok(())
-                } else {
-                    Err("The folder must contain a JProfiler installation.")
-                }
-            }
             Self::VisualVM => {
                 if executable(path)
                     && path
@@ -97,6 +96,7 @@ impl ToolPath {
                     Err("Choose the VisualVM executable.")
                 }
             }
+            Self::JProfiler => unreachable!(),
             Self::Editor | Self::WorldTool(_) => {
                 if executable(path) {
                     Ok(())
@@ -227,6 +227,12 @@ fn world_tool_input(
     })
 }
 
+pub(in crate::workspace::preferences) enum ProfilerCheck {
+    Checking { _task: gpui::Task<()> },
+    Valid,
+    Error(String),
+}
+
 impl Preferences {
     pub(super) fn tools_control(
         &self,
@@ -281,28 +287,134 @@ impl Preferences {
                         .items_center()
                         .gap_2()
                         .child(div().flex_1().min_w_0().child(self.inputs[key].clone()))
-                        .child(editor::button((key, 0u32), "Browse", true).on_click(
-                            cx.listener(move |this, _, _, cx| this.browse_tool(tool, cx)),
-                        ))
-                        .when(link.is_some(), |row| {
-                            row.child(editor::button((key, 1u32), "Check", true).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.notice =
-                                        Some(match tool.check(Path::new(&this.get(key, cx))) {
-                                            Ok(()) => {
-                                                format!("{} setup is valid.", translate(label))
-                                            }
-                                            Err(error) => translate(error).to_string(),
-                                        });
-                                    cx.notify();
-                                }),
+                        .when_some(tool.profiler(), |row, id| {
+                            let enabled = self.sheep.is_some()
+                                && !matches!(
+                                    self.profiler_checks.get(key),
+                                    Some(ProfilerCheck::Checking { .. })
+                                );
+                            row.child(profiler_button(
+                                format!("{id}-browse"),
+                                "Browse",
+                                enabled,
+                                move |this, cx| this.browse_tool(tool, cx),
+                                cx,
                             ))
+                            .child(profiler_button(
+                                format!("{id}-check"),
+                                "Check",
+                                enabled,
+                                move |this, cx| this.check_profiler(tool, id, None, cx),
+                                cx,
+                            ))
+                        })
+                        .when(tool.profiler().is_none(), |row| {
+                            row.child(editor::button((key, 0u32), "Browse", true).on_click(
+                                cx.listener(move |this, _, _, cx| this.browse_tool(tool, cx)),
+                            ))
+                            .when(link.is_some(), |row| {
+                                row.child(editor::button((key, 1u32), "Check", true).on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.notice = Some(
+                                            match tool.check_local(Path::new(&this.get(key, cx))) {
+                                                Ok(()) => {
+                                                    format!("{} setup is valid.", translate(label))
+                                                }
+                                                Err(error) => translate(error).to_string(),
+                                            },
+                                        );
+                                        cx.notify();
+                                    }),
+                                ))
+                            })
                         }),
                 ),
             )
+            .when_some(tool.profiler(), |row, id| {
+                row.when_some(self.profiler_checks.get(key), |row, check| {
+                    let (suffix, message, role) = match check {
+                        ProfilerCheck::Checking { .. } => {
+                            ("checking", format!("Checking {label}…"), Role::Status)
+                        }
+                        ProfilerCheck::Valid => (
+                            "valid",
+                            format!("{} setup is valid.", translate(label)),
+                            Role::Status,
+                        ),
+                        ProfilerCheck::Error(message) => ("error", message.clone(), Role::Alert),
+                    };
+                    let status = gpui::SharedString::from(format!("{id}-{suffix}"));
+                    row.child(
+                        div()
+                            .id(status.clone())
+                            .accessibility_id(status)
+                            .role(role)
+                            .aria_label(message.clone())
+                            .a11y_synthetic_children(|tree| {
+                                tree.parent_node().set_live(accesskit::Live::Polite)
+                            })
+                            .text_size(gpui::px(12.))
+                            .text_color(color(if role == Role::Alert {
+                                "window.danger"
+                            } else {
+                                "controls.secondary"
+                            }))
+                            .child(message),
+                    )
+                })
+            })
             .when_some(link, |row, (label, url)| {
                 row.child(div().flex().justify_end().child(website(label, url, cx)))
             })
+    }
+
+    fn check_profiler(
+        &mut self,
+        tool: ToolPath,
+        id: &'static str,
+        selected: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(backend) = self.sheep.clone() else {
+            return;
+        };
+        let key = tool.setting().unwrap();
+        let original = self.get(key, cx);
+        let params = serde_json::json!({
+            "profiler": id,
+            "path": selected.as_ref().unwrap_or(&original),
+            "browse": selected.is_some(),
+        });
+        let task = cx.spawn(async move |view, cx| {
+            let result = backend
+                .request("settings.profiler.check", params)
+                .await
+                .and_then(|value| {
+                    value["path"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or("Invalid profiler check reply.".into())
+                });
+            let _ = view.update(cx, |this, cx| {
+                this.profiler_checks.remove(key);
+                if this.get(key, cx) == original {
+                    let check = match result {
+                        Ok(path) => {
+                            if selected.is_some() {
+                                this.set(key, &path, cx);
+                            }
+                            ProfilerCheck::Valid
+                        }
+                        Err(error) => ProfilerCheck::Error(error),
+                    };
+                    this.profiler_checks.insert(key, check);
+                }
+                cx.notify();
+            });
+        });
+        self.profiler_checks
+            .insert(key, ProfilerCheck::Checking { _task: task });
+        cx.notify();
     }
 
     fn world_tools_control(&self, cx: &Context<Self>) -> Div {
@@ -382,7 +494,11 @@ impl Preferences {
             cx.notify();
             return;
         };
-        if let Err(error) = tool.check(&path) {
+        if let Some(id) = tool.profiler() {
+            self.check_profiler(tool, id, Some(value.to_owned()), cx);
+            return;
+        }
+        if let Err(error) = tool.check_local(&path) {
             self.notice = Some(translate(error).to_string());
             cx.notify();
             return;
@@ -437,4 +553,25 @@ impl Preferences {
         }
         cx.notify();
     }
+}
+
+fn profiler_button(
+    id: String,
+    label: &'static str,
+    enabled: bool,
+    action: impl Fn(&mut Preferences, &mut Context<Preferences>) + Clone + 'static,
+    cx: &Context<Preferences>,
+) -> Stateful<Div> {
+    let id = gpui::SharedString::from(id);
+    let control = editor::button(id.clone(), label, enabled).accessibility_id(id);
+    if !enabled {
+        return crate::workspace::view::disabled_control(control);
+    }
+    let click = action.clone();
+    let view = cx.weak_entity();
+    control
+        .on_click(cx.listener(move |this, _, _, cx| click(this, cx)))
+        .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+            let _ = view.update(cx, |this, cx| action(this, cx));
+        })
 }

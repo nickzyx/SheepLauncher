@@ -109,6 +109,7 @@ pub(super) struct Preferences {
     system_memory_mib: u64,
     runtime: runtime::RuntimePreferences,
     world_tools: services::WorldTools,
+    profiler_checks: BTreeMap<&'static str, services::ProfilerCheck>,
     global: global::GlobalState,
     owner: WeakEntity<Workspace>,
     launcher: WorkspaceStore,
@@ -197,6 +198,7 @@ impl Workspace {
                             }
                             prefs.sheep = next.cloned();
                             prefs.runtime.reset_backend();
+                            prefs.profiler_checks.clear();
                             prefs.java_runtimes = None;
                             prefs.load_global_settings(cx);
                             if prefs.java_busy {
@@ -234,6 +236,15 @@ impl Workspace {
                                         .accessible_label(label)
                                 }),
                             )),
+                            Field::Text(key @ "JProfilerPath", label, ..) => Some((
+                                key,
+                                cx.new(|cx| {
+                                    TextInput::new(values[key].as_str(), "", cx)
+                                        .inset()
+                                        .accessible_label(label)
+                                        .accessible_id("jprofiler-path")
+                                }),
+                            )),
                             Field::Folder(key, label, ..)
                             | Field::Text(key, label, ..)
                             | Field::Number(key, label, ..) => {
@@ -261,6 +272,7 @@ impl Workspace {
                             if field.is_composing() || prefs.values[key] == field.value() {
                                 return;
                             }
+                            prefs.profiler_checks.remove(key);
                             prefs.values.insert(key, field.value().to_owned());
                             prefs.pending_save = Some(cx.spawn(async move |view, cx| {
                                 cx.background_executor()
@@ -299,6 +311,7 @@ impl Workspace {
                     window.activate_window();
                     let mut prefs = Preferences {
                         global: Default::default(),
+                        profiler_checks: BTreeMap::new(),
                         world_tools: services::WorldTools::new(&values["WorldTools"], cx),
                         runtime: runtime::RuntimePreferences::new(cx),
                         java_downloader: false,
