@@ -1086,11 +1086,7 @@ impl Workspace {
                 session.game = Some(game);
                 session.progress = None;
                 session.replaced_tab = None;
-                if let Some(launcher) = self.workspace_store()
-                    && let Ok(defaults) = launcher.read_preferences()
-                    && crate::client::setting(&defaults, "InstSortMode").as_deref()
-                        == Some("LastLaunch")
-                {
+                if self.sheep.refresh_after_launch {
                     self.discover_sheep(cx);
                 }
             }

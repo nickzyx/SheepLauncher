@@ -2,6 +2,7 @@
 
 #include "Library.h"
 
+#include <algorithm>
 #include <QCryptographicHash>
 #include <utility>
 #include <QDirIterator>
@@ -28,6 +29,7 @@
 #include "PackCatalog.h"
 #include "InstanceImportTask.h"
 #include "InstanceList.h"
+#include "InstanceSort.h"
 #include "Json.h"
 #include "NullInstance.h"
 #include "archive/ArchiveReader.h"
@@ -280,8 +282,18 @@ QJsonArray Library::instances() const
     QJsonArray result;
     auto list = APPLICATION->instances();
     const auto destination = FS::statFS(FS::PathCombine(list->primaryDir(), ".tmp"));
-    for (int i = 0; i < list->count(); ++i) {
-        auto instance = list->at(i);
+    QList<MinecraftInstance*> ordered;
+    ordered.reserve(list->count());
+    for (int i = 0; i < list->count(); ++i)
+        ordered.append(list->at(i));
+
+    const auto mode = APPLICATION->settings()->get("InstSortMode").toString();
+    const InstanceSort sort;
+    std::stable_sort(ordered.begin(), ordered.end(), [&](const auto* left, const auto* right) {
+        return sort.lessThan(*left, *right, mode);
+    });
+
+    for (auto* instance : std::as_const(ordered)) {
         auto profile = instance->getPackProfile();
         auto* settings = instance->settings();
         const auto memoryOverride = settings->get("OverrideMemory").toBool();

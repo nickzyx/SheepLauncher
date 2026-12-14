@@ -15,8 +15,8 @@
 
 #pragma once
 
-#include <QCollator>
 #include <QSortFilterProxyModel>
+#include "InstanceSort.h"
 #include "modplatform/ModIndex.h"
 
 class InstanceProxyModel : public QSortFilterProxyModel {
@@ -35,7 +35,7 @@ class InstanceProxyModel : public QSortFilterProxyModel {
     bool filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const override;
 
    private:
-    QCollator m_naturalSort;
+    InstanceSort m_instanceSort;
 
     QString m_searchTerm;
     QStringList m_mcVersions;

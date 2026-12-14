@@ -21,6 +21,15 @@ Choose **Add Instance** to create a vanilla instance, or **Import Modrinth Pack*
 
 You can group and copy instances, set memory limits, edit notes, open saved worlds, and watch the live console. The instance editor also lists installed mods and screenshots. The mod list is read-only, and online modpack browsing is still in development.
 
+## Custom themes
+
+Open **Settings → Appearance** to create a color theme, preview an icon pack, or import a Sheep theme ZIP. Put one theme folder in each ZIP.
+
+- For a color theme, save a copy in the editor and use **More → Export Theme** as a starting point. Sheep writes `theme.json` with `"format": "sheep-theme-v1"`. Earlier Sheep themes with `"launcher": {"version": 1}` also load. If you created an older Sheep palette without either marker, add the `format` field to the top-level JSON object.
+- For an icon pack, put `sheep-icons.json` beside your artwork folders. For example, `{"name":"Meadow","directories":["scalable","instances"],"inherits":["workspace"]}` searches the listed folders in order for SVG or PNG files, then falls back to the built-in workspace icons. Use `scalable/settings.svg` for the settings icon and `instances/grass.png` for the grass instance icon.
+
+Sheep skips Prism widget themes and `index.theme` icon definitions. Existing files stay on disk.
+
 ## Build and run on macOS
 
 Install a current Rust toolchain with Cargo, Xcode with the Metal toolchain, and Homebrew. Run these commands from the repository root.

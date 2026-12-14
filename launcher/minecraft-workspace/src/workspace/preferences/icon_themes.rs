@@ -8,7 +8,9 @@ use crate::{
     workspace::{
         editor,
         input::TextInput,
-        palette, scrollbar,
+        palette,
+        preferences::shell,
+        scrollbar,
         theme::{self, color},
     },
 };
@@ -36,6 +38,7 @@ impl IconGallery {
             TextInput::new("", "Search themes…", cx)
                 .inline()
                 .accessible_label("Search icon themes")
+                .accessible_id("icon-theme-search")
         });
         cx.observe(&search, |this, _, cx| {
             this.icon_gallery.list.set_offset(Default::default());
@@ -170,28 +173,29 @@ impl Preferences {
             .justify_between()
             .gap_2()
             .items_center()
-            .child(
-                editor::primary("apply-icon-theme", "Apply Theme", !applied).when(!applied, |d| {
-                    d.on_click(cx.listener(move |this, _, _, cx| this.set("IconTheme", &id, cx)))
-                }),
-            )
+            .child(shell::action(
+                editor::primary("apply-icon-theme", "Apply Theme", !applied),
+                "apply-icon-theme",
+                !applied,
+                cx,
+                move |this, _, cx| this.set("IconTheme", &id, cx),
+            ))
             .child(
                 div()
                     .flex()
                     .gap_2()
                     .flex_wrap()
                     .when(!compact, |d| d.child(self.icon_actions(custom, cx)))
-                    .child(
-                        editor::button("cancel-icon-theme", "Cancel", !applied).when(
-                            !applied,
-                            |d| {
-                                d.on_click(cx.listener(|this, _, _, cx| {
-                                    this.icon_gallery.reset_selection();
-                                    cx.notify()
-                                }))
-                            },
-                        ),
-                    ),
+                    .child(shell::action(
+                        editor::button("cancel-icon-theme", "Cancel", !applied),
+                        "cancel-icon-theme",
+                        !applied,
+                        cx,
+                        |this, _, cx| {
+                            this.icon_gallery.reset_selection();
+                            cx.notify()
+                        },
+                    )),
             );
         div()
             .flex_none()
@@ -290,9 +294,11 @@ impl Preferences {
                 "MultiMC",
             )
         };
-        div()
+        let card = div()
             .id(("icon-theme", index))
             .role(Role::Button)
+            .aria_selected(picked)
+            .when(applied, |card| card.aria_description(translate("Applied")))
             .aria_label(p.name.clone())
             .focusable()
             .tab_stop(true)
@@ -352,11 +358,17 @@ impl Preferences {
                 ["folder", "worlds", "screenshots", "settings"].map(|key| {
                     icons::preview_icon(&p.layers, key, theme::light_mode()).size(px(24.))
                 }),
-            ))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            ));
+        shell::action(
+            card,
+            format!("icon-theme/{id}"),
+            true,
+            cx,
+            move |this, _, cx| {
                 this.icon_gallery.selected = Some(id.clone());
                 cx.notify();
-            }))
+            },
+        )
     }
 
     fn icon_background_toggle(light: bool, cx: &Context<Self>) -> Div {

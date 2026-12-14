@@ -55,7 +55,6 @@ fn mirror(key: &str) -> bool {
             | "ConsoleOverflowStop"
             | "ShowGlobalGameTime"
             | "ShowGameTimeWithoutDays"
-            | "InstSortMode"
             | "EditInstanceOnDoubleClick"
             | "InstRenamingMode"
             | "IconsDir"
