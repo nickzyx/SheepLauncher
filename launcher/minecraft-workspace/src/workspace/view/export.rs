@@ -1,25 +1,8 @@
 use super::*;
-use crate::workspace::{export::ExportDialog, preferences::translate};
-
-const CONTENTS: [(&str, &str, &str); 5] = [
-    ("export-instance-mods", "Mods", "mods, coremods, nilmods"),
-    (
-        "export-instance-config",
-        "Mod configuration and scripts",
-        "config, defaultconfigs, scripts, kubejs",
-    ),
-    (
-        "export-instance-resource-packs",
-        "Resource packs",
-        "resourcepacks, texturepacks",
-    ),
-    (
-        "export-instance-shader-packs",
-        "Shader packs",
-        "shaderpacks",
-    ),
-    ("export-instance-saves", "World saves", "saves"),
-];
+use crate::workspace::{
+    export::{CATEGORIES, ExportCategory, ExportDialog},
+    preferences::translate,
+};
 
 impl Workspace {
     pub(in crate::workspace) fn export_body(
@@ -27,10 +10,13 @@ impl Workspace {
         export: &ExportDialog,
         cx: &Context<Self>,
     ) -> Div {
-        let rows = CONTENTS
-            .iter()
-            .enumerate()
-            .map(|(index, &(id, label, folders))| {
+        let rows = CATEGORIES.iter().enumerate().map(
+            |(
+                index,
+                &ExportCategory {
+                    id, label, paths, ..
+                },
+            )| {
                 let checked = export.contents[index];
                 let checkbox = toggle(id, label, checked, !self.busy);
                 let row = checkbox
@@ -38,14 +24,14 @@ impl Workspace {
                     .accessibility_id(id)
                     .role(Role::CheckBox)
                     .aria_label(translate(label))
-                    .aria_description(folders)
+                    .aria_description(paths)
                     .aria_toggled(if checked {
                         gpui::Toggled::True
                     } else {
                         gpui::Toggled::False
                     })
                     .flex_wrap()
-                    .min_h(px(30.))
+                    .min_h(px(26.))
                     .px_2()
                     .rounded(px(5.))
                     .border_1()
@@ -53,9 +39,10 @@ impl Workspace {
                     .child(
                         div()
                             .ml_auto()
+                            .min_w_0()
                             .text_xs()
                             .text_color(color("window.mutedText"))
-                            .child(folders),
+                            .child(paths),
                     );
                 if self.busy {
                     disabled_control(row.opacity(0.52))
@@ -74,7 +61,8 @@ impl Workspace {
                         },
                     )
                 }
-            });
+            },
+        );
         form()
             .child(section_title(export.name.clone()))
             .child(
@@ -104,7 +92,7 @@ impl Workspace {
                     .text_xs()
                     .text_color(color("window.mutedText"))
                     .child(translate(
-                        "Custom icons are excluded. Links inside selected folders can prevent export. Check configuration files for private information before sharing.",
+                        "Managed update links and custom icons are excluded. Links inside selected folders can prevent export. Check selected files for private information before sharing.",
                     )),
             )
     }

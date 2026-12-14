@@ -33,9 +33,11 @@ struct InstanceExportOptions {
     bool resourcePacks = true;
     bool shaderPacks = true;
     bool saves = false;
+    bool packData = true;
+    bool gameOptions = false;
 
     static Result<InstanceExportOptions> parse(const QJsonValue& value);
-    bool includes(const QString& folder) const;
+    bool includesFolder(const QString& folder) const;
 };
 
 Result<> exportInstanceArchive(int instanceDescriptor,

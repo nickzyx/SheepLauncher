@@ -25,9 +25,12 @@ You can group and copy instances, set memory limits, edit notes, open saved worl
 
 Choose **Import Instance…** and select a local Prism or MultiMC instance ZIP or a Modrinth `.mrpack`. Sheep creates a new instance using the archive’s filename. Only import files from sources you trust. Mods can run code when you launch the game.
 
-Instance ZIPs transfer standard Minecraft and loader versions, mods, mod configuration and scripts, resource packs, shader packs, and world saves. Sheep skips other folders and local settings, including server lists, screenshots, custom icons, and launcher commands. Instances with custom launcher components are unsupported. Keep the original if you need a complete backup.
+Instance ZIPs transfer standard Minecraft and loader versions and the selected game files. Imported instances have a new identity and are independent of the original provider’s update service. Sheep skips server lists, screenshots, custom icons, launcher commands, and folders outside the supported categories. Instances with custom launcher components are unsupported. Keep the original if you need a complete backup.
 
-To share an instance, stop the game, select the instance and choose **Export Instance…**. Select the categories to include and save to a new ZIP file. Sheep includes mods, mod configuration and scripts, resource packs, and shader packs by default. Select **World saves** to include your worlds. Review your configuration files for private information before sharing.
+To share an instance, stop the game, select the instance and choose **Export Instance…**. Select the categories to include and save to a new ZIP file. Review configuration files for private information before sharing.
+
+- Sheep includes mods, mod configuration and scripts, resource packs, shader packs, and modpack data by default. **Modpack data** includes recipes and other data packs in `datapacks`, menu assets in `fancymenu_data`, and files in `resources` and `asm`. **Mods** also includes `bin/modpack.jar` and `bin/version.json` when present.
+- Select **Game options** to include `options.txt` or **World saves** to include your worlds. Both are off by default.
 
 ## Custom themes
 

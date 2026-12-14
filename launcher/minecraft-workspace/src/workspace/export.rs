@@ -3,11 +3,71 @@ use serde_json::json;
 
 use super::{Dialog, Workspace};
 
+pub(super) struct ExportCategory {
+    pub(super) id: &'static str,
+    pub(super) label: &'static str,
+    pub(super) paths: &'static str,
+    key: &'static str,
+    included_by_default: bool,
+}
+
+pub(super) const CATEGORIES: [ExportCategory; 7] = [
+    ExportCategory {
+        id: "export-instance-mods",
+        label: "Mods",
+        paths: "mods, coremods, nilmods, bin/modpack.jar, bin/version.json",
+        key: "mods",
+        included_by_default: true,
+    },
+    ExportCategory {
+        id: "export-instance-config",
+        label: "Mod configuration and scripts",
+        paths: "config, defaultconfigs, scripts, kubejs",
+        key: "config",
+        included_by_default: true,
+    },
+    ExportCategory {
+        id: "export-instance-resource-packs",
+        label: "Resource packs",
+        paths: "resourcepacks, texturepacks",
+        key: "resourcePacks",
+        included_by_default: true,
+    },
+    ExportCategory {
+        id: "export-instance-shader-packs",
+        label: "Shader packs",
+        paths: "shaderpacks",
+        key: "shaderPacks",
+        included_by_default: true,
+    },
+    ExportCategory {
+        id: "export-instance-pack-data",
+        label: "Modpack data",
+        paths: "datapacks, fancymenu_data, resources, asm",
+        key: "packData",
+        included_by_default: true,
+    },
+    ExportCategory {
+        id: "export-instance-saves",
+        label: "World saves",
+        paths: "saves",
+        key: "saves",
+        included_by_default: false,
+    },
+    ExportCategory {
+        id: "export-instance-game-options",
+        label: "Game options",
+        paths: "options.txt",
+        key: "gameOptions",
+        included_by_default: false,
+    },
+];
+
 pub(super) struct ExportDialog {
     id: String,
     pub(super) name: String,
     pub(super) focus: FocusHandle,
-    pub(super) contents: [bool; 5],
+    pub(super) contents: [bool; CATEGORIES.len()],
     writing: bool,
 }
 
@@ -33,7 +93,7 @@ impl Workspace {
                 id,
                 name,
                 focus: cx.focus_handle(),
-                contents: [true, true, true, true, false],
+                contents: CATEGORIES.map(|category| category.included_by_default),
                 writing: false,
             }),
             cx,
@@ -65,7 +125,11 @@ impl Workspace {
         };
         let prompt = cx.prompt_for_new_path(&directory, Some(&filename));
         let id = export.id.clone();
-        let [mods, config, resource_packs, shader_packs, saves] = export.contents;
+        let options: serde_json::Map<_, _> = CATEGORIES
+            .iter()
+            .zip(export.contents)
+            .map(|(category, included)| (category.key.to_owned(), json!(included)))
+            .collect();
         self.busy = true;
         self.dialog_error = None;
         self.launcher_error = None;
@@ -104,13 +168,7 @@ impl Workspace {
                                 json!({
                                     "instanceId": id,
                                     "path": path,
-                                    "options": {
-                                        "mods": mods,
-                                        "config": config,
-                                        "resourcePacks": resource_packs,
-                                        "shaderPacks": shader_packs,
-                                        "saves": saves,
-                                    },
+                                    "options": options,
                                 }),
                             )
                             .await

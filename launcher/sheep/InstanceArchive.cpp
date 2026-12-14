@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdint>
 #include <memory>
 #include <utility>
 
@@ -39,6 +40,10 @@ constexpr qsizetype g_maxDepth = 64;
 constexpr qsizetype g_maxMetadata = 1024LL * 1024;
 constexpr qsizetype g_maxModrinthIndex = 16LL * 1024 * 1024;
 constexpr qint64 g_maxExpanded = 32LL * 1024 * 1024 * 1024;
+constexpr std::array g_legacyPackFiles{ "modpack.jar", "version.json" };
+constexpr auto g_gameOptionsFile = "options.txt";
+
+enum class EntryType : std::uint8_t { Any, Directory, File };
 
 QString tr(const char* message)
 {
@@ -313,7 +318,7 @@ Result<> unpackInstance(int descriptor, const QDir& staging, const QString& name
     const auto prefix = root.isEmpty() ? QString() : root + '/';
     QString sourceGame;
     qint64 expanded = 0;
-    const InstanceExportOptions supported{ .saves = true };
+    const InstanceExportOptions supported{ .saves = true, .gameOptions = true };
     TRY(scanZip(descriptor, [&](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
         const auto path = parts.join('/');
         if (!path.startsWith(prefix) || path.size() == prefix.size()) {
@@ -334,8 +339,21 @@ Result<> unpackInstance(int descriptor, const QDir& staging, const QString& name
         } else if (sourceGame != relative.first()) {
             return std::unexpected(tr("The ZIP contains multiple Minecraft directories."));
         }
-        if (relative.size() < 2 || !supported.includes(relative.at(1)) || std::ranges::any_of(relative, privateDirectory) ||
-            (entry->isFile() && excludedFile(relative.last()))) {
+        if (relative.size() == 1 || std::ranges::any_of(relative, privateDirectory) || (entry->isFile() && excludedFile(relative.last()))) {
+            return entry->skip();
+        }
+        const auto& folder = relative.at(1);
+        if (supported.includesFolder(folder)) {
+            if (relative.size() == 2 && !entry->isDirectory()) {
+                return std::unexpected(tr("A selected Minecraft content folder is not a directory."));
+            }
+        } else if ((supported.gameOptions && relative.size() == 2 && folder == g_gameOptionsFile) ||
+                   (supported.mods && relative.size() == 3 && folder == "bin" &&
+                    std::ranges::any_of(g_legacyPackFiles, [&](const char* file) { return relative.last() == file; }))) {
+            if (!entry->isFile()) {
+                return std::unexpected(tr("A selected Minecraft content file is not a regular file."));
+            }
+        } else {
             return entry->skip();
         }
         relative.first() = "minecraft";
@@ -417,7 +435,16 @@ class ArchiveContents {
    public:
     explicit ArchiveContents(MMCZip::ArchiveWriter& writer) : m_writer(&writer) {}
 
-    Result<> add(int folder, const QString& name, const QString& path, qsizetype depth = 2)
+    Result<> addOptionalFile(int folder, const char* name, const QString& path)
+    {
+        struct stat info = {};
+        if (::fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT) {
+            return {};
+        }
+        return add(folder, QString::fromLatin1(name), path, EntryType::File, 3);
+    }
+
+    Result<> add(int folder, const QString& name, const QString& path, EntryType type, qsizetype depth = 2)
     {
         if (!validComponent(name) || ++m_count > g_maxEntries || depth > g_maxDepth || path.size() > 4096) {
             return std::unexpected(tr("A selected instance file has an invalid path or exceeds the archive limits."));
@@ -435,12 +462,18 @@ class ArchiveContents {
         if (privateDirectory(name) || (!S_ISDIR(info.st_mode) && excludedFile(name))) {
             return {};
         }
+        if (type == EntryType::Directory && !S_ISDIR(info.st_mode)) {
+            return std::unexpected(tr("A selected Minecraft content folder is linked or is not a directory."));
+        }
+        if (type == EntryType::File && !S_ISREG(info.st_mode)) {
+            return std::unexpected(tr("A selected Minecraft content file is linked or is not a regular file."));
+        }
         if (S_ISDIR(info.st_mode)) {
             const Descriptor child(openFileAt(folder, encoded.constData(), g_folderOpenFlags));
             TRY_INTO(const auto names, namesInDirectory(child.get()));
             TRY(m_writer->addDirectory(path));
             for (const auto& file : names) {
-                TRY(add(child.get(), file, path + '/' + file, depth + 1));
+                TRY(add(child.get(), file, path + '/' + file, EntryType::Any, depth + 1));
             }
             return {};
         }
@@ -498,8 +531,18 @@ Result<> writeArchive(int descriptor,
         TRY_INTO(const auto names, namesInDirectory(gameFolder.get()));
         ArchiveContents contents(writer);
         for (const auto& entry : names) {
-            if (options.includes(entry)) {
-                TRY(contents.add(gameFolder.get(), entry, "minecraft/" + entry));
+            if (options.includesFolder(entry)) {
+                TRY(contents.add(gameFolder.get(), entry, "minecraft/" + entry, EntryType::Directory));
+            } else if (options.gameOptions && entry == g_gameOptionsFile) {
+                TRY(contents.add(gameFolder.get(), entry, "minecraft/" + entry, EntryType::File));
+            } else if (options.mods && entry == "bin") {
+                const Descriptor bin(openFileAt(gameFolder.get(), "bin", g_folderOpenFlags));
+                if (bin.get() < 0) {
+                    return std::unexpected(tr("Could not open the Minecraft bin folder."));
+                }
+                for (const auto* file : g_legacyPackFiles) {
+                    TRY(contents.addOptionalFile(bin.get(), file, QString("minecraft/bin/") + QString::fromLatin1(file)));
+                }
             }
         }
     } else if (errno != ENOENT) {
@@ -565,6 +608,8 @@ Result<InstanceExportOptions> InstanceExportOptions::parse(const QJsonValue& val
         { "resourcePacks", &InstanceExportOptions::resourcePacks },
         { "shaderPacks", &InstanceExportOptions::shaderPacks },
         { "saves", &InstanceExportOptions::saves },
+        { "packData", &InstanceExportOptions::packData },
+        { "gameOptions", &InstanceExportOptions::gameOptions },
     };
     const auto fields = value.toObject();
     for (auto it = fields.constBegin(); it != fields.constEnd(); ++it) {
@@ -577,12 +622,13 @@ Result<InstanceExportOptions> InstanceExportOptions::parse(const QJsonValue& val
     return options;
 }
 
-bool InstanceExportOptions::includes(const QString& folder) const
+bool InstanceExportOptions::includesFolder(const QString& folder) const
 {
     return (mods && (folder == "mods" || folder == "coremods" || folder == "nilmods")) ||
            (config && (folder == "config" || folder == "defaultconfigs" || folder == "kubejs" || folder == "scripts")) ||
            (resourcePacks && (folder == "resourcepacks" || folder == "texturepacks")) || (shaderPacks && folder == "shaderpacks") ||
-           (saves && folder == "saves");
+           (saves && folder == "saves") ||
+           (packData && (folder == "datapacks" || folder == "fancymenu_data" || folder == "resources" || folder == "asm"));
 }
 
 Result<> exportInstanceArchive(int instanceDescriptor,
