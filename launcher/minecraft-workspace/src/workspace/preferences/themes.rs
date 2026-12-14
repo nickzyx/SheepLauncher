@@ -303,6 +303,13 @@ impl Preferences {
             ));
         let cards = div()
             .id(("theme-strip", light as usize))
+            .accessibility_id(if light {
+                "light-theme-options"
+            } else {
+                "dark-theme-options"
+            })
+            .role(Role::ListBox)
+            .aria_label(translate(mode))
             .w_full()
             .min_w_0()
             .overflow_x_scroll()
@@ -379,7 +386,7 @@ impl Preferences {
         let card_id = SharedString::from(format!("theme-card/{id}"));
         let card = div()
             .id(card_id.clone())
-            .role(Role::Button)
+            .role(Role::ListBoxOption)
             .aria_label(name.clone())
             .aria_selected(selected)
             .focusable()

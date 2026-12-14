@@ -233,6 +233,9 @@ impl Preferences {
             .collect::<Vec<_>>();
         let list = div()
             .id("icon-themes")
+            .accessibility_id("icon-theme-options")
+            .role(Role::ListBox)
+            .aria_label(translate("Icon Themes"))
             .flex()
             .flex_col()
             .gap_2()
@@ -296,7 +299,7 @@ impl Preferences {
         };
         let card = div()
             .id(("icon-theme", index))
-            .role(Role::Button)
+            .role(Role::ListBoxOption)
             .aria_selected(picked)
             .when(applied, |card| card.aria_description(translate("Applied")))
             .aria_label(p.name.clone())
