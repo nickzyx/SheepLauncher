@@ -113,7 +113,8 @@ bool validNewComponent(const MinecraftInstance* instance, PackProfile* profile, 
 QFileInfo localInput(const QJsonObject& params, const QString& extension, qint64 maximum)
 {
     const auto path = params.value("path").toString();
-    QFileInfo info(path);
+    QFileInfo info;
+    info.setFile(path);
     if (path.contains(QChar::Null) || !info.isAbsolute() || !info.isFile() || info.isSymLink() || !info.isReadable() || info.size() <= 0 ||
         info.size() > maximum || info.suffix().compare(extension, Qt::CaseInsensitive) != 0) {
         return {};
@@ -305,7 +306,8 @@ QFileInfo overrideFile(const MinecraftInstance* instance, const ComponentPtr& co
     if (!safeUid(component->getID())) {
         return {};
     }
-    QFileInfo file(component->getFilename());
+    QFileInfo file;
+    file.setFile(component->getFilename());
     const QFileInfo patchRoot(QDir(instance->instanceRoot()).filePath("patches"));
     if (patchRoot.isSymLink() || file.isSymLink() || (patchRoot.exists() && !patchRoot.isDir()) || (file.exists() && !file.isFile())) {
         return {};
@@ -325,7 +327,8 @@ QFileInfo cachedVersionFile(const ComponentPtr& component)
     if (QFileInfo(cache.absolutePath()).isSymLink() || package.isSymLink()) {
         return {};
     }
-    QFileInfo file(QDir(package.absoluteFilePath()).filePath(version + ".json"));
+    QFileInfo file;
+    file.setFile(QDir(package.absoluteFilePath()).filePath(version + ".json"));
     if (!file.isFile() || file.isSymLink() || file.size() > g_maxPatchBytes) {
         return {};
     }

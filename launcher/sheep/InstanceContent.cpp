@@ -292,7 +292,8 @@ bool moveNew(int source, const QString& from, int destination, const QString& to
     return ::renameatx_np(source, fromName.constData(), destination, toName.constData(), RENAME_EXCL) == 0;
 #else
     // The instance lock serializes launcher edits. An existing destination is never overwritten.
-    return !fileInfo(destination, to) && ::renameat(source, fromName.constData(), destination, toName.constData()) == 0;
+    return source >= 0 && destination >= 0 && !fileInfo(destination, to) &&
+           ::renameat(source, fromName.constData(), destination, toName.constData()) == 0;
 #endif
 }
 
