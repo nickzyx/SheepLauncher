@@ -62,7 +62,6 @@ class TechnicPage : public QWidget, public ModpackProviderBasePage {
     QString displayName() const override { return "Technic"; }
     QIcon icon() const override { return QIcon::fromTheme("technic"); }
     QString id() const override { return "technic"; }
-    QString helpPage() const override { return "Technic-platform"; }
     bool shouldDisplay() const override;
     void retranslate() override;
 

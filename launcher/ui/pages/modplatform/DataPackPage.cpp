@@ -18,7 +18,6 @@ namespace {
 ResourceDownload::ResourceDescriptor prepareDataPackDescriptor()
 {
     return {
-        .helpPage = {},
         //: The singular version of 'data packs'
         .resourceString = QObject::tr("data pack"),
         //: The plural version of 'data pack'

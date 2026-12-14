@@ -36,7 +36,6 @@
  */
 
 #include "PageContainer.h"
-#include "BuildConfig.h"
 #include "PageContainer_p.h"
 
 #include <QDialogButtonBox>
@@ -48,7 +47,6 @@
 #include <QSortFilterProxyModel>
 #include <QStackedLayout>
 #include <QStyledItemDelegate>
-#include <QUrl>
 #include <utility>
 
 #include "settings/SettingsObject.h"
@@ -56,7 +54,6 @@
 #include "ui/widgets/IconLabel.h"
 
 #include "Application.h"
-#include "DesktopServices.h"
 
 class PageEntryFilterModel : public QSortFilterProxyModel {
    public:
@@ -230,17 +227,6 @@ void PageContainer::showPage(int row)
     } else {
         m_pageStack->setCurrentIndex(0);
         m_header->setText(QString());
-    }
-}
-
-void PageContainer::help()
-{
-    if (m_currentPage) {
-        QString pageId = m_currentPage->helpPage();
-        if (pageId.isEmpty()) {
-            return;
-        }
-        DesktopServices::openUrl(QUrl(BuildConfig.HELP_URL.arg(pageId)));
     }
 }
 

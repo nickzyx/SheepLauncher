@@ -241,7 +241,7 @@ bool ExternalResourcesPage::eventFilter(QObject* obj, QEvent* ev)
 void ExternalResourcesPage::addItem()
 {
     auto list = GuiUtil::browseForFiles(
-        helpPage(), tr("Select %1", "Select whatever type of files the page contains. Example: 'Loader Mods'").arg(displayName()),
+        fileDialogKey(), tr("Select %1", "Select whatever type of files the page contains. Example: 'Loader Mods'").arg(displayName()),
         m_fileSelectionFilter.arg(displayName()), APPLICATION->settings()->get("CentralModsDir").toString(), this->parentWidget());
 
     if (!list.isEmpty()) {

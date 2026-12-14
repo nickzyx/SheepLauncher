@@ -56,7 +56,6 @@ class CustomPage : public QWidget, public BasePage {
     QString displayName() const override { return tr("Custom"); }
     QIcon icon() const override { return QIcon::fromTheme("minecraft"); }
     QString id() const override { return "vanilla"; }
-    QString helpPage() const override { return "Vanilla-platform"; }
     bool shouldDisplay() const override;
     void retranslate() override;
 

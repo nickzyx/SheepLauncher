@@ -57,7 +57,6 @@ class WorldListPage : public QMainWindow, public BasePage {
     QString displayName() const override { return tr("Worlds"); }
     QIcon icon() const override { return QIcon::fromTheme("worlds"); }
     QString id() const override { return "worlds"; }
-    QString helpPage() const override { return "Worlds"; }
     bool shouldDisplay() const override;
     void retranslate() override;
 
