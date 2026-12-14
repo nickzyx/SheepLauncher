@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
+
 use gpui::{
     AccessibleAction, Context, Div, Entity, KeyDownEvent, PromptLevel, Role, ScrollHandle,
-    SharedString, Stateful, Window, div, prelude::*, px,
+    SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,6 +36,7 @@ struct Version {
     filename: String,
     release_type: String,
     required_dependencies: usize,
+    optional_dependencies: usize,
 }
 
 #[derive(Clone, Deserialize)]
@@ -76,10 +79,20 @@ struct Installed {
 struct InstallPlan {
     #[serde(default)]
     queued: Vec<PlannedFile>,
+    #[serde(default)]
+    optional_choices: Vec<OptionalChoice>,
     dependencies: Vec<PlannedFile>,
     satisfied_dependencies: Vec<PlannedFile>,
     manual_dependencies: Vec<Dependency>,
     manual_count: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OptionalChoice {
+    project_id: String,
+    name: String,
+    filename: String,
 }
 
 #[derive(Deserialize)]
@@ -166,6 +179,8 @@ struct QueueReview {
     params: Value,
     reply: Value,
     plan: InstallPlan,
+    selected_optional: BTreeSet<String>,
+    reviewed_optional: BTreeSet<String>,
 }
 
 pub(super) struct Downloads {
@@ -549,24 +564,34 @@ impl Editor {
     }
 
     fn review_download_queue(&mut self, cx: &mut Context<Self>) {
-        if !self.editable() || self.downloads.busy || self.downloads.queue.is_empty() {
-            return;
-        }
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
         let queue: Vec<_> = self
             .downloads
             .queue
             .iter()
             .map(|entry| json!({"projectId": entry.project.id, "versionId": entry.version.id}))
             .collect();
-        let params = download_params(
+        if !queue.is_empty() {
+            self.request_download_review(self.download_queue_params(queue), cx);
+        }
+    }
+
+    fn download_queue_params(&self, queue: Vec<Value>) -> Value {
+        download_params(
             json!({"instanceId": self.instance.id, "section": self.downloads.section, "queue": queue}),
             &self.downloads.world,
-        );
+        )
+    }
+
+    fn request_download_review(&mut self, params: Value, cx: &mut Context<Self>) {
+        if !self.editable() || self.downloads.busy {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
         let generation = self.downloads.generation;
         self.downloads.busy = true;
+        self.downloads.queue_review = None;
         self.downloads.notice = None;
         cx.notify();
         cx.spawn(async move |editor, cx| {
@@ -577,11 +602,17 @@ impl Editor {
                 }
                 editor.downloads.busy = false;
                 match result.and_then(|reply| {
+                    let reviewed_optional: BTreeSet<String> = params
+                        .get("optionalProjects")
+                        .and_then(|value| serde_json::from_value(value.clone()).ok())
+                        .unwrap_or_default();
                     serde_json::from_value::<InstallPlan>(reply.clone())
                         .map(|plan| QueueReview {
                             params,
                             reply,
                             plan,
+                            selected_optional: reviewed_optional.clone(),
+                            reviewed_optional,
                         })
                         .map_err(|error| error.to_string())
                 }) {
@@ -594,6 +625,14 @@ impl Editor {
         .detach();
     }
 
+    fn apply_optional_choices(&mut self, cx: &mut Context<Self>) {
+        if let Some(review) = &self.downloads.queue_review {
+            let mut params = review.params.clone();
+            params["optionalProjects"] = json!(review.selected_optional);
+            self.request_download_review(params, cx);
+        }
+    }
+
     fn submit_download_queue(&mut self, cx: &mut Context<Self>) {
         if !self.editable() || self.downloads.busy {
             return;
@@ -601,6 +640,10 @@ impl Editor {
         let Some(review) = self.downloads.queue_review.take() else {
             return;
         };
+        if review.selected_optional != review.reviewed_optional {
+            self.downloads.queue_review = Some(review);
+            return;
+        }
         self.install_download(review.params, Some(review.reply), cx);
     }
 
@@ -612,6 +655,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if !self.editable() || self.downloads.busy {
+            return;
+        }
+        if self.downloads.identified.is_none() && version.optional_dependencies > 0 {
+            let queue = vec![json!({"projectId": project, "versionId": version.id})];
+            self.request_download_review(self.download_queue_params(queue), cx);
             return;
         }
         let Some(backend) = self.backend.clone() else {
@@ -715,8 +763,8 @@ impl Editor {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        let queued = params.get("queue").is_some();
-        params["action"] = json!(if queued {
+        let queued = params.get("queue").and_then(Value::as_array).cloned();
+        params["action"] = json!(if queued.is_some() {
             "installQueue"
         } else if params.get("source").is_some() {
             "replace"
@@ -748,8 +796,13 @@ impl Editor {
                             editor.downloads.selected = None;
                             editor.downloads.versions.clear();
                             format!("Replaced {}. Backup: {backup}", installed.filename)
-                        } else if queued {
-                            editor.downloads.queue.clear();
+                        } else if let Some(queued) = queued {
+                            editor.downloads.queue.retain(|entry| {
+                                !queued.iter().any(|item| {
+                                    item["projectId"].as_str() == Some(entry.project.id.as_str())
+                                        && item["versionId"].as_str() == Some(entry.version.id.as_str())
+                                })
+                            });
                             if installed.installed_projects == 1 {
                                 "Installed 1 queued project.".into()
                             } else {
@@ -813,6 +866,8 @@ impl Editor {
         if let Some(review) = &state.queue_review {
             let heading = "Review Downloads";
             let references = dependency_references(&review.plan.manual_dependencies);
+            let changed = review.selected_optional != review.reviewed_optional;
+            let can_install = self.editable() && !changed;
             return body.child(
                 div()
                     .id("download-queue-review-panel")
@@ -853,6 +908,81 @@ impl Editor {
                                 list.child(queue_label("download-plan-manual", warning))
                             }),
                     )
+                    .when(!review.plan.optional_choices.is_empty(), |panel| {
+                        panel.child(
+                            div()
+                                .id("download-optional-projects")
+                                .accessibility_id("download-optional-projects")
+                                .role(Role::Group)
+                                .aria_label("Optional dependencies")
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(download_hint("Optional Dependencies"))
+                                .child(
+                                    div()
+                                        .id("download-optional-dependency-list")
+                                        .overflow_y_scroll()
+                                        .max_h(px(136.))
+                                        .children(review.plan.optional_choices.iter().map(
+                                            |choice| {
+                                                let project = choice.project_id.clone();
+                                                let checked =
+                                                    review.selected_optional.contains(&project);
+                                                let label = format!(
+                                                    "{} · {}",
+                                                    choice.name, choice.filename
+                                                );
+                                                let id = format!("download-optional/{project}");
+                                                download_control(
+                                                    button(id.clone(), label, self.editable())
+                                                        .role(Role::CheckBox)
+                                                        .aria_toggled(if checked {
+                                                            Toggled::True
+                                                        } else {
+                                                            Toggled::False
+                                                        })
+                                                        .when(checked, |item| {
+                                                            item.border_color(color(
+                                                                "window.accent",
+                                                            ))
+                                                            .bg(color("window.selection"))
+                                                        }),
+                                                    id,
+                                                    self.editable(),
+                                                    cx,
+                                                    move |editor, _, cx| {
+                                                        if let Some(review) =
+                                                            &mut editor.downloads.queue_review
+                                                        {
+                                                            if !review
+                                                                .selected_optional
+                                                                .remove(&project)
+                                                            {
+                                                                review
+                                                                    .selected_optional
+                                                                    .insert(project.clone());
+                                                            }
+                                                            cx.notify();
+                                                        }
+                                                    },
+                                                )
+                                            },
+                                        )),
+                                )
+                                .child(download_control(
+                                    button(
+                                        "download-optional-apply",
+                                        "Update Review",
+                                        changed && self.editable(),
+                                    ),
+                                    "download-optional-apply",
+                                    changed && self.editable(),
+                                    cx,
+                                    |editor, _, cx| editor.apply_optional_choices(cx),
+                                )),
+                        )
+                    })
                     .child(
                         div()
                             .flex()
@@ -868,9 +998,9 @@ impl Editor {
                                 },
                             ))
                             .child(download_control(
-                                primary("download-queue-install", "Install Queue", self.editable()),
+                                primary("download-queue-install", "Install Queue", can_install),
                                 "download-queue-install",
-                                self.editable(),
+                                can_install,
                                 cx,
                                 |editor, _, cx| editor.submit_download_queue(cx),
                             )),

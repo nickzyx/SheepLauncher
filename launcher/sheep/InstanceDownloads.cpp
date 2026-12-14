@@ -467,7 +467,7 @@ void resolveDependencies(const Catalog& catalog,
         }
         return Resolver::VerifiedSelection{*selection->version, selection->installed};
     };
-    const bool includeParents = selected.size() <= 12;
+    const bool includeParents = selected.size() <= 24;
     auto task = makeShared<Resolver>(Version(catalog.gameVersion), catalog.loaders,
                                      std::move(selected), std::move(verify));
     QObject::connect(task.get(), &Task::finished, context, [task, includeParents, filenames, complete = std::move(complete)]() mutable {
@@ -1002,84 +1002,200 @@ void fetchQueueEntries(const Catalog& catalog, QueueEntries pending, QList<Plann
         });
 }
 
-void reviewQueue(const Catalog& catalog, QueueEntries queue, bool preview, QJsonObject confirmedPlan, QObject* context, Reply reply)
+void finishQueueReview(const Catalog& catalog, QList<PlannedResource> selected, QJsonArray optionalChoices,
+                       bool preview, QJsonObject confirmedPlan, const QPointer<QObject>& guard, Reply reply)
+{
+    auto finish = [catalog, selected, optionalChoices = std::move(optionalChoices), preview, confirmedPlan = std::move(confirmedPlan), guard, reply = std::move(reply)]
+        (InstallPlan plan, QString failure) mutable {
+        if (!failure.isEmpty()) {
+            reply({}, failure);
+            return;
+        }
+        QSet<QString> filenames;
+        for (const auto& resource : selected + plan.dependencies) {
+            const auto key = resource.version.fileName.toCaseFolded().normalized(QString::NormalizationForm_C);
+            if (filenames.contains(key)) {
+                reply({}, tr("Queued files contain conflicting filenames."));
+                return;
+            }
+            filenames.insert(key);
+        }
+        QJsonArray resources;
+        for (const auto& item : selected) {
+            const auto& version = item.version;
+            resources.append(QJsonObject{{"projectId", item.pack->addonId.toString()}, {"versionId", version.fileId.toString()},
+                {"requiredBy", QJsonArray::fromStringList(plan.requiredBy.value(item.pack->addonId.toString()))},
+                {"name", planName(item.pack->name)}, {"filename", version.fileName}, {"hash", version.hash}, {"hashType", version.hashType}});
+        }
+        auto current = plan.toJson();
+        const auto destination = QJsonDocument(QJsonArray{static_cast<int>(catalog.type), catalog.instanceRoot,
+            catalog.destination, catalog.worldIdentity}).toJson(QJsonDocument::Compact);
+        current.insert("destination", QString::fromLatin1(QCryptographicHash::hash(destination, QCryptographicHash::Sha256).toHex()));
+        current.insert("queued", resources);
+        QSet<QString> required;
+        for (const auto& dependency : plan.dependencies)
+            required.insert(dependency.pack->addonId.toString());
+        for (const auto& dependency : plan.satisfiedDependencies)
+            required.insert(dependency.toObject().value("projectId").toString());
+        QJsonArray choices;
+        for (const auto& choice : optionalChoices) {
+            if (!required.contains(choice.toObject().value("projectId").toString()))
+                choices.append(choice);
+        }
+        current.insert("optionalChoices", choices);
+        if (preview) {
+            reply(current, {});
+        } else if (confirmedPlan != current) {
+            reply({}, tr("Review the installation plan again. The files or dependency settings have changed."));
+        } else if (guard) {
+            downloadInstallPlan(catalog, selected, std::move(plan), guard.data(), std::move(reply), {});
+        }
+    };
+
+    bool hasRequired = false;
+    InstallPlan plan;
+    for (const auto& item : selected) {
+        const auto required = requiredDependencies(item.version);
+        hasRequired |= !required.isEmpty();
+        if (!catalog.automaticDependencies) {
+            plan.manualCount += required.size();
+            for (const auto& dependency : required) {
+                if (plan.manualDependencies.size() >= 20)
+                    break;
+                plan.manualDependencies.append(dependency);
+            }
+        }
+    }
+    if (!hasRequired || !catalog.automaticDependencies) {
+        finish(std::move(plan), {});
+        return;
+    }
+    if (!guard)
+        return;
+    auto hashes = installedHashes(catalog);
+    if (!hashes) {
+        finish({}, hashes.error());
+        return;
+    }
+    QList<std::shared_ptr<PlannedResource>> dependencyRoots;
+    dependencyRoots.reserve(selected.size());
+    for (const auto& item : selected)
+        dependencyRoots.append(std::make_shared<PlannedResource>(item));
+    resolveDependencies(catalog, std::move(dependencyRoots), std::move(*hashes), guard.data(), std::move(finish));
+}
+
+struct OptionalLookup {
+    QueueEntries pending;
+    QSet<QString> chosen;
+    QList<PlannedResource> selected;
+    QJsonArray options;
+    InstalledHashes installed;
+};
+
+void resolveOptional(const Catalog& catalog, OptionalLookup state, const QPointer<QObject>& guard,
+                     std::function<void(QList<PlannedResource>, QJsonArray, QString)> complete)
+{
+    if (state.pending.isEmpty()) {
+        if (!state.chosen.isEmpty()) {
+            complete({}, {}, tr("An optional dependency is no longer available. Review the queue again."));
+        } else {
+            complete(std::move(state.selected), std::move(state.options), {});
+        }
+        return;
+    }
+    if (!guard)
+        return;
+    const auto [project, pin] = state.pending.takeFirst();
+    fetchVersions(catalog, project, guard.data(),
+        [catalog, state = std::move(state), project, pin, guard, complete = std::move(complete)]
+        (IndexedPack::Ptr pack, QList<IndexedVersion> versions, QString error) mutable {
+            if (!error.isEmpty()) {
+                if (state.chosen.contains(project)) {
+                    complete({}, {}, error);
+                    return;
+                }
+            } else {
+                const auto match = std::ranges::find_if(versions, [&](const IndexedVersion& version) {
+                    return (pin.isEmpty() || version.fileId.toString() == pin) &&
+                           InstanceDownloadPolicy::allowedRelease(catalog.releaseTypes, version);
+                });
+                const bool present = std::ranges::any_of(versions, [&](const IndexedVersion& version) {
+                    const auto hash = version.hash.toLower();
+                    return state.installed.enabled.contains(hash) || state.installed.disabled.contains(hash);
+                });
+                if (!present && match != versions.cend() && pack->addonId.toString() == project) {
+                    state.options.append(QJsonObject{
+                        {"projectId", project}, {"name", planName(pack->name)}, {"filename", match->fileName},
+                    });
+                    if (state.chosen.remove(project))
+                        state.selected.append(PlannedResource(std::move(pack), *match));
+                }
+            }
+            resolveOptional(catalog, std::move(state), guard, std::move(complete));
+        });
+}
+
+void reviewQueue(const Catalog& catalog, QueueEntries queue, QSet<QString> optional, bool preview, QJsonObject confirmedPlan,
+                 QObject* context, Reply reply)
 {
     const QPointer guard(context);
     fetchQueueEntries(catalog, std::move(queue), {}, context,
-        [catalog, preview, confirmedPlan = std::move(confirmedPlan), guard, reply = std::move(reply)]
+        [catalog, optional = std::move(optional), preview, confirmedPlan = std::move(confirmedPlan), guard, reply = std::move(reply)]
         (QList<PlannedResource> selected, QString error) mutable {
             if (!error.isEmpty()) {
                 reply({}, error);
                 return;
             }
-            auto finish = [catalog, selected, preview, confirmedPlan = std::move(confirmedPlan), guard, reply = std::move(reply)]
-                (InstallPlan plan, QString failure) mutable {
-                if (!failure.isEmpty()) {
-                    reply({}, failure);
+            QSet<QString> roots;
+            for (const auto& resource : selected)
+                roots.insert(resource.pack->addonId.toString());
+            QMap<QString, QString> candidates;
+            QSet<QString> conflicts;
+            if (catalog.type == ResourceType::Mod) {
+                for (const auto& resource : selected) {
+                    for (const auto& dependency : resource.version.dependencies) {
+                        const auto id = dependency.addonId.toString();
+                        const auto pin = dependency.version;
+                        if (dependency.type == ModPlatform::DependencyType::REQUIRED)
+                            conflicts.insert(id);
+                        if (dependency.type != ModPlatform::DependencyType::OPTIONAL || !validId(id) || roots.contains(id) ||
+                            (!pin.isEmpty() && !validId(pin))) {
+                            continue;
+                        }
+                        if (!pin.isEmpty() && !candidates.value(id).isEmpty() && candidates.value(id) != pin) {
+                            conflicts.insert(id);
+                        } else if (!candidates.contains(id) || !pin.isEmpty()) {
+                            candidates.insert(id, pin);
+                        }
+                    }
+                }
+            }
+            QueueEntries pending;
+            for (auto it = candidates.cbegin(); it != candidates.cend() && pending.size() < 12; ++it) {
+                if (!conflicts.contains(it.key()))
+                    pending.append({it.key(), it.value()});
+            }
+            InstalledHashes installed;
+            if (!pending.isEmpty()) {
+                auto hashes = installedHashes(catalog);
+                if (!hashes) {
+                    reply({}, hashes.error());
                     return;
                 }
-                QSet<QString> filenames;
-                for (const auto& resource : selected + plan.dependencies) {
-                    const auto key = resource.version.fileName.toCaseFolded().normalized(QString::NormalizationForm_C);
-                    if (filenames.contains(key)) {
-                        reply({}, tr("Queued files contain conflicting filenames."));
+                installed = std::move(*hashes);
+            }
+            resolveOptional(catalog, OptionalLookup{std::move(pending), std::move(optional), std::move(selected), {}, std::move(installed)}, guard,
+                [catalog, preview, confirmedPlan = std::move(confirmedPlan), guard, reply = std::move(reply)]
+                (QList<PlannedResource> resolved, QJsonArray choices, QString failure) mutable {
+                    if (!failure.isEmpty()) {
+                        reply({}, failure);
                         return;
                     }
-                    filenames.insert(key);
-                }
-                QJsonArray resources;
-                for (const auto& item : selected) {
-                    const auto& version = item.version;
-                    resources.append(QJsonObject{{"projectId", item.pack->addonId.toString()}, {"versionId", version.fileId.toString()},
-                        {"requiredBy", QJsonArray::fromStringList(plan.requiredBy.value(item.pack->addonId.toString()))},
-                        {"name", planName(item.pack->name)}, {"filename", version.fileName}, {"hash", version.hash}, {"hashType", version.hashType}});
-                }
-                auto current = plan.toJson();
-                const auto destination = QJsonDocument(QJsonArray{static_cast<int>(catalog.type), catalog.instanceRoot,
-                    catalog.destination, catalog.worldIdentity}).toJson(QJsonDocument::Compact);
-                current.insert("destination", QString::fromLatin1(QCryptographicHash::hash(destination, QCryptographicHash::Sha256).toHex()));
-                current.insert("queued", resources);
-                if (preview) {
-                    reply(current, {});
-                } else if (confirmedPlan != current) {
-                    reply({}, tr("Review the installation plan again. The files or dependency settings have changed."));
-                } else if (guard) {
-                    downloadInstallPlan(catalog, selected, std::move(plan), guard.data(), std::move(reply), {});
-                }
-            };
-
-            bool hasRequired = false;
-            InstallPlan plan;
-            for (const auto& item : selected) {
-                const auto required = requiredDependencies(item.version);
-                hasRequired |= !required.isEmpty();
-                if (!catalog.automaticDependencies) {
-                    plan.manualCount += required.size();
-                    for (const auto& dependency : required) {
-                        if (plan.manualDependencies.size() >= 20)
-                            break;
-                        plan.manualDependencies.append(dependency);
-                    }
-                }
-            }
-            if (!hasRequired || !catalog.automaticDependencies) {
-                finish(std::move(plan), {});
-                return;
-            }
-            if (!guard)
-                return;
-            auto hashes = installedHashes(catalog);
-            if (!hashes) {
-                finish({}, hashes.error());
-                return;
-            }
-            QList<std::shared_ptr<PlannedResource>> dependencyRoots;
-            dependencyRoots.reserve(selected.size());
-            for (const auto& item : selected)
-                dependencyRoots.append(std::make_shared<PlannedResource>(item));
-            resolveDependencies(catalog, std::move(dependencyRoots), std::move(*hashes), guard.data(), std::move(finish));
+                    finishQueueReview(catalog, std::move(resolved), std::move(choices), preview, std::move(confirmedPlan), guard, std::move(reply));
+                });
         });
 }
+
 
 }
 
@@ -1114,7 +1230,7 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
     if ((verify && (!verification.isArray() || verification.toArray().size() > 1024 || type != ResourceType::Mod ||
                     !action.isUndefined() || bulk || identify || !project.isUndefined() || !version.isUndefined() ||
                     !source.isUndefined() || params.contains("query") || params.contains("offset"))) ||
-        params.contains("acknowledgeDependencies") || (!action.isUndefined() && !install) ||
+        (!bulk && params.contains("optionalProjects")) || params.contains("acknowledgeDependencies") || (!action.isUndefined() && !install) ||
         (!project.isUndefined() && !validId(project.toString())) ||
         (!confirmedPlan.isUndefined() && (!install || !confirmedPlan.isObject())) ||
         (bulk && (!project.isUndefined() || !version.isUndefined() || identify || !source.isUndefined() ||
@@ -1210,7 +1326,20 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             seen.insert(id.toCaseFolded());
             entries.append({id, file});
         }
-        reviewQueue(catalog, std::move(entries), preview, confirmedPlan.toObject(), context, std::move(reply));
+        QSet<QString> chosen;
+        const auto optional = params.value("optionalProjects");
+        if ((!optional.isUndefined() && !optional.isArray()) || optional.toArray().size() > 12) {
+            reply({}, tr("Choose up to 12 optional dependencies."));
+            return;
+        }
+        for (const auto& id : optional.toArray()) {
+            if (!validId(id.toString())) {
+                reply({}, tr("An optional dependency has an invalid project ID."));
+                return;
+            }
+            chosen.insert(id.toString());
+        }
+        reviewQueue(catalog, std::move(entries), std::move(chosen), preview, confirmedPlan.toObject(), context, std::move(reply));
         return;
     }
 
@@ -1344,8 +1473,11 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             QJsonArray listed;
             for (qsizetype i = 0; i < qMin<qsizetype>(dependencies.size(), 20); ++i)
                 listed.append(dependencies.at(i));
+            const auto optional = catalog.type == ResourceType::Mod
+                ? std::ranges::count(item.dependencies, ModPlatform::DependencyType::OPTIONAL, &ModPlatform::Dependency::type) : 0;
             result.append(QJsonObject{{"id", item.fileId.toString()}, {"name", item.version.left(128)}, {"filename", item.fileName},
                                       {"releaseType", item.versionType.toModrinth()}, {"requiredDependencies", dependencies.size()},
+                                      {"optionalDependencies", static_cast<qsizetype>(optional)},
                                       {"dependencies", listed}});
             if (result.size() == maxVersions)
                 break;
