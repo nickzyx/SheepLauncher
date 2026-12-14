@@ -10,6 +10,7 @@
 #include "modplatform/ResourceType.h"
 #include "modplatform/modrinth/ModrinthPackIndex.h"
 #include "net/ApiRequest.h"
+#include "net/ByteArraySink.h"
 #include "net/NetJob.h"
 
 QString ModrinthAPI::getModpackIdFromUrl(const QUrl& url)
@@ -155,19 +156,23 @@ std::pair<Task::Ptr, QByteArray*> ModrinthAPI::currentVersion(const QString& has
     return { netJob, response };
 }
 
-std::pair<Task::Ptr, QByteArray*> ModrinthAPI::currentVersions(const QStringList& hashes, const QString& hashFormat)
+std::pair<Task::Ptr, QByteArray*> ModrinthAPI::currentVersions(const QStringList& hashes, const QString& hashFormat,
+                                                             Net::Request::Options options, qsizetype maxBytes)
 {
     auto netJob = makeShared<NetJob>(QString("Modrinth::GetCurrentVersions"), APPLICATION->network());
 
-    QJsonObject bodyObj;
-
-    Json::writeStringList(bodyObj, "hashes", hashes);
-    Json::writeString(bodyObj, "algorithm", hashFormat);
-
-    QJsonDocument body(bodyObj);
-    auto bodyRaw = body.toJson();
-
-    auto [action, response] = Net::ApiRequest::makeByteArray(QString(BuildConfig.MODRINTH_PROD_URL + "/version_files"), bodyRaw);
+    const QJsonObject body{{"hashes", QJsonArray::fromStringList(hashes)}, {"algorithm", hashFormat}};
+    auto action = Net::Request::makeCustomRequest({
+        .method = Net::HttpMethod::Post,
+        .url = QUrl(BuildConfig.MODRINTH_PROD_URL + "/version_files"),
+        .data = QJsonDocument(body).toJson(QJsonDocument::Compact),
+        .options = options,
+    });
+    if (options == Net::Request::Option::NoOptions)
+        action->restrictUpload();
+    auto sink = std::make_unique<Net::ByteArraySink>(maxBytes);
+    auto* response = sink->output();
+    action->setSink(std::move(sink));
     netJob->addNetAction(action);
     netJob->setAskRetry(false);
     return { netJob, response };

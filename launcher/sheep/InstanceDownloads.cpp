@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMap>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -342,7 +343,7 @@ struct InstallPlan {
     }
 };
 
-Result<InstalledHashes> installedHashes(const Catalog& catalog)
+Result<InstalledHashes> installedHashes(const Catalog& catalog, QMap<QString, QString>* enabledFiles = nullptr)
 {
     Directory folder;
     if (!openDestination(catalog, folder, false)) {
@@ -380,9 +381,12 @@ Result<InstalledHashes> installedHashes(const Catalog& catalog)
             return std::unexpected(tr("The mods folder is too large to check for installed dependencies."));
         bytes += info.st_size;
         const auto file = fingerprint(folder.descriptor, filename, true);
+        const bool enabled = filename == enabledName(filename);
+        if (enabledFiles)
+            enabledFiles->insert(filename, file && enabled && file->info.st_nlink == 1 ? file->sha512 : QString{});
         if (!file)
             continue;
-        if (filename == enabledName(filename)) {
+        if (enabled) {
             ++hashes.enabled[file->sha512];
             ++hashes.enabled[file->sha1];
         } else {
@@ -394,7 +398,7 @@ Result<InstalledHashes> installedHashes(const Catalog& catalog)
 }
 
 void resolveDependencies(const Catalog& catalog,
-                         const PlannedResource& selected,
+                         QList<std::shared_ptr<PlannedResource>> selected,
                          InstalledHashes hashes,
                          QObject* context,
                          std::function<void(InstallPlan, QString)> complete)
@@ -428,7 +432,7 @@ void resolveDependencies(const Catalog& catalog,
         return Resolver::VerifiedSelection{*selection->version, selection->installed};
     };
     auto task = makeShared<Resolver>(Version(catalog.gameVersion), catalog.loaders,
-                                     QList{std::make_shared<PlannedResource>(selected)}, std::move(verify));
+                                     std::move(selected), std::move(verify));
     QObject::connect(task.get(), &Task::finished, context, [task, complete = std::move(complete)]() mutable {
         if (!task->wasSuccessful()) {
             const auto reason = task->failReason();
@@ -444,6 +448,119 @@ void resolveDependencies(const Catalog& catalog,
         complete(std::move(plan), {});
     }, Qt::SingleShotConnection);
     task->start();
+}
+
+void verifyInstalledDependencies(const Catalog& catalog, const QJsonArray& selection, QObject* context, Reply reply)
+{
+    QMap<QString, QString> files;
+    auto hashes = installedHashes(catalog, &files);
+    if (!hashes) {
+        reply({}, hashes.error());
+        return;
+    }
+
+    QSet<QString> ids;
+    for (const auto& value : selection) {
+        const auto name = value.toString();
+        if (!artifactName(enabledName(name), ResourceType::Mod) || !files.contains(name) || ids.contains(name)) {
+            reply({}, tr("Some selected mods are missing or unreadable. Reopen the mod list and select them again."));
+            return;
+        }
+        ids.insert(name);
+    }
+
+    QSet<QString> requestedHashes;
+    for (auto file = files.begin(); file != files.end();) {
+        if (!ids.isEmpty() && !ids.contains(file.key())) {
+            file = files.erase(file);
+        } else {
+            if (!file.value().isEmpty())
+                requestedHashes.insert(file.value());
+            ++file;
+        }
+    }
+
+    if (files.isEmpty()) {
+        reply({}, tr("There are no installed mods to check."));
+        return;
+    }
+    if (requestedHashes.isEmpty()) {
+        reply({{"checked", 0}, {"unchecked", QJsonArray::fromStringList(files.keys())}, {"missing", QJsonArray{}}}, {});
+        return;
+    }
+
+    constexpr qsizetype maxLookupBytes = 16 * 1024 * 1024;
+    auto [lookup, response] = ModrinthAPI::currentVersions(requestedHashes.values(), "sha512",
+                                                          Net::Request::Option::NoOptions, maxLookupBytes);
+    QObject::connect(lookup.get(), &Task::finished, context,
+        [catalog, context, lookup, response, files, hashes = std::move(*hashes), reply = std::move(reply)]() mutable {
+            if (!lookup->wasSuccessful()) {
+                reply({}, tr("Could not check installed mods on Modrinth. Try again."));
+                return;
+            }
+            const auto index = QJsonDocument::fromJson(*response);
+            if (!index.isObject()) {
+                reply({}, tr("Modrinth returned an invalid version lookup."));
+                return;
+            }
+
+            const auto versions = index.object();
+            QList<std::shared_ptr<PlannedResource>> roots;
+            QSet<QString> projectIds;
+            QJsonArray unchecked;
+            for (auto file = files.cbegin(); file != files.cend(); ++file) {
+                auto entry = versions.value(file.value()).toObject();
+                const auto artifacts = entry.value("files").toArray();
+                if (file.value().isEmpty() || !std::ranges::any_of(artifacts, [&](const QJsonValue& artifact) {
+                        return artifact["hashes"]["sha512"].toString().compare(file.value(), Qt::CaseInsensitive) == 0;
+                    })) {
+                    unchecked.append(file.key());
+                    continue;
+                }
+                const auto version = provider().loadIndexedPackVersion(entry, ResourceType::Mod);
+                if (!version || !validId(version->addonId.toString()) ||
+                    !installableVersion(*version, catalog, version->addonId.toString())) {
+                    unchecked.append(file.key());
+                    continue;
+                }
+
+                const auto project = version->addonId.toString();
+                if (projectIds.contains(project) || hashes.enabled.value(file.value()) > 1 ||
+                    hashes.disabled.contains(file.value())) {
+                    reply({}, tr("A selected Modrinth project has duplicate or disabled copies."));
+                    return;
+                }
+                projectIds.insert(project);
+                auto pack = std::make_shared<IndexedPack>();
+                pack->addonId = project;
+                pack->name = file.key();
+                pack->provider = ModPlatform::ResourceProvider::MODRINTH;
+                pack->resourceType = ResourceType::Mod;
+                roots.append(std::make_shared<PlannedResource>(std::move(pack), *version));
+            }
+
+            const auto checked = roots.size();
+            if (roots.isEmpty()) {
+                reply({{"checked", checked}, {"unchecked", unchecked}, {"missing", QJsonArray{}}}, {});
+                return;
+            }
+            resolveDependencies(catalog, std::move(roots), std::move(hashes), context,
+                [checked, unchecked, reply = std::move(reply)](InstallPlan plan, QString error) mutable {
+                    if (!error.isEmpty()) {
+                        reply({}, error);
+                        return;
+                    }
+                    QJsonArray missing;
+                    for (const auto& required : plan.dependencies) {
+                        missing.append(QJsonObject{{"name", required.pack->name.left(128)},
+                                                   {"filename", required.version.fileName},
+                                                   {"version", required.version.version.left(128)}});
+                    }
+                    reply({{"checked", checked}, {"unchecked", unchecked}, {"missing", missing}}, {});
+                });
+        },
+        Qt::SingleShotConnection);
+    lookup->start();
 }
 
 QString homepage(ResourceType type, const QString& project)
@@ -793,7 +910,8 @@ void fetchInstallPlan(const Catalog& catalog, const QString& project, const QStr
                 complete({}, hashes.error());
                 return;
             }
-            resolveDependencies(catalog, selectedResource, std::move(*hashes), guardedContext.data(), std::move(complete));
+            resolveDependencies(catalog, QList{std::make_shared<PlannedResource>(selectedResource)}, std::move(*hashes),
+                                guardedContext.data(), std::move(complete));
         });
 }
 
@@ -816,6 +934,8 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
     const bool install = action == "install" || action == "replace";
     const auto fileId = params.value("fileId");
     const auto source = params.value("source");
+    const auto verification = params.value("verifyDependencies");
+    const bool verify = !verification.isUndefined();
     const bool identify = !fileId.isUndefined();
     const auto project = params.value("projectId");
     const auto version = params.value("versionId");
@@ -823,7 +943,10 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
     const bool replace = action == "replace" || (preview && source.isObject());
     const auto confirmedPlan = params.value("confirmedPlan");
     const bool selecting = install || preview;
-    if (params.contains("acknowledgeDependencies") || (!action.isUndefined() && !install) ||
+    if ((verify && (!verification.isArray() || verification.toArray().size() > 1024 || type != ResourceType::Mod ||
+                    !action.isUndefined() || identify || !project.isUndefined() || !version.isUndefined() ||
+                    !source.isUndefined() || params.contains("query") || params.contains("offset"))) ||
+        params.contains("acknowledgeDependencies") || (!action.isUndefined() && !install) ||
         (!project.isUndefined() && !validId(project.toString())) ||
         (!confirmedPlan.isUndefined() && (!install || !confirmedPlan.isObject())) ||
         (selecting && (!validId(project.toString()) || !validId(version.toString()))) ||
@@ -863,6 +986,19 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
     }
     if (selecting && destinationParts(catalog).isEmpty()) {
         reply({}, tr("Select an instance-owned content folder before installing."));
+        return;
+    }
+
+    if (verify) {
+        if (!catalog.automaticDependencies || settings->get("ModMetadataDisabled").toBool()) {
+            reply({}, tr("Enable mod metadata and dependency checks before verifying mods."));
+            return;
+        }
+        if (destinationParts(catalog).isEmpty()) {
+            reply({}, tr("Select an instance-owned mods folder before checking dependencies."));
+            return;
+        }
+        verifyInstalledDependencies(catalog, verification.toArray(), context, std::move(reply));
         return;
     }
 

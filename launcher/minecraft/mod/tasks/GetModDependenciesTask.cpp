@@ -273,7 +273,7 @@ void GetModDependenciesTask::acceptVerifiedVersion(const std::shared_ptr<PackDep
         }
         return;
     }
-    if (level == 0 || m_verifiedVersions.size() >= 32) {
+    if (level == 0 || m_verifiedVersions.size() - m_selected.size() >= 31) {
         emitFailed(tr("This version has too many required dependencies to install together."));
         return;
     }

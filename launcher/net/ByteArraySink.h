@@ -45,6 +45,7 @@ namespace Net {
  */
 class ByteArraySink : public Sink {
    public:
+    explicit ByteArraySink(qsizetype maxBytes = -1) : m_maxBytes(maxBytes) {}
     ~ByteArraySink() override = default;
 
    public:
@@ -57,6 +58,8 @@ class ByteArraySink : public Sink {
 
     Result<> write(const QByteArray& data) override
     {
+        if (m_maxBytes >= 0 && data.size() > m_maxBytes - m_output.size())
+            return std::unexpected(QStringLiteral("The response exceeded the download size limit."));
         m_output.append(data);
         writeAllValidators(data);
         return {};
@@ -72,5 +75,8 @@ class ByteArraySink : public Sink {
 
    protected:
     QByteArray m_output;
+
+   private:
+    qsizetype m_maxBytes;
 };
 }  // namespace Net

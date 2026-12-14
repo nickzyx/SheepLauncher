@@ -28,7 +28,9 @@ class ModrinthAPI final : public ResourceAPI {
 
     static std::pair<Task::Ptr, QByteArray*> currentVersion(const QString& hash, const QString& hashFormat);
 
-    static std::pair<Task::Ptr, QByteArray*> currentVersions(const QStringList& hashes, const QString& hashFormat);
+    static std::pair<Task::Ptr, QByteArray*> currentVersions(
+        const QStringList& hashes, const QString& hashFormat,
+        Net::Request::Options options = Net::Request::Option::AddAPIHeaders, qsizetype maxBytes = -1);
 
     std::pair<Task::Ptr, QByteArray*> latestVersion(
         const QString& hash,

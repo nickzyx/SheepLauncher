@@ -188,10 +188,12 @@ mod export_metadata;
 mod logs;
 mod servers;
 mod upload;
+mod verify_dependencies;
 use export_metadata::ModExport;
 use logs::LogFile;
 use servers::ServerView;
 use upload::Upload;
+use verify_dependencies::DependencyVerification;
 
 pub(super) struct Content {
     section: Section,
@@ -211,6 +213,8 @@ pub(super) struct Content {
     resource_columns_open: bool,
     mod_export: Option<ModExport>,
     export_generation: u64,
+    dependency_verification: Option<DependencyVerification>,
+    verification_generation: u64,
     pub(super) saving: bool,
     generation: u64,
     scroll: UniformListScrollHandle,
@@ -259,6 +263,8 @@ impl Content {
             resource_columns_open: false,
             mod_export: None,
             export_generation: 0,
+            dependency_verification: None,
+            verification_generation: 0,
             saving: false,
             generation: 0,
             scroll: Default::default(),
@@ -415,6 +421,7 @@ impl Editor {
         }
         c.section = section;
         c.mod_export = None;
+        c.dependency_verification = None;
         c.notice = None;
         c.metadata_removed = None;
         c.selected.clear();
@@ -1631,6 +1638,16 @@ impl Editor {
                 |editor, _, cx| editor.begin_mod_export(cx),
             ));
         }
+        if section == Mods {
+            let enabled = self.available && !c.loading && !c.saving && !c.listing.items.is_empty();
+            row = row.child(self.resource_button(
+                "mod-verify-dependencies-open".into(),
+                "Verify Dependencies…".into(),
+                enabled,
+                cx,
+                |editor, _, cx| editor.begin_dependency_verification(cx),
+            ));
+        }
         if ids.is_empty() {
             if resource {
                 return row.when(visible_count > 1 && !c.loading && !c.saving, |row| {
@@ -1949,6 +1966,11 @@ impl Editor {
             && let Some(export) = &c.mod_export
         {
             return panel.child(self.mod_export_panel(export, cx));
+        }
+        if section == Mods
+            && let Some(verification) = &c.dependency_verification
+        {
+            return panel.child(self.dependency_verification_panel(verification, cx));
         }
         if let Some(d) = &c.draft
             && d.section == section
