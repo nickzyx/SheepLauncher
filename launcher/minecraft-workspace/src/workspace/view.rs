@@ -46,46 +46,6 @@ use super::{
     TAB_BAR_HEIGHT, Tab, Workspace, scrollbar::with_scrollbar, version_list,
 };
 
-pub(super) struct LibraryBackground {
-    asset: &'static str,
-    opacity: f32,
-    scaling: String,
-}
-
-impl LibraryBackground {
-    pub(super) fn load(config: &str) -> Self {
-        let value = |key| crate::client::setting(config, key);
-        Self {
-            asset: match value("BackgroundCat").as_deref() {
-                Some("teawie") => "backgrounds/teawie",
-                Some("rory-flat") => "backgrounds/rory-flat",
-                Some("rory") => "backgrounds/rory",
-                _ => "backgrounds/kitteh",
-            },
-            opacity: value("CatOpacity")
-                .and_then(|s| s.parse::<u8>().ok())
-                .unwrap_or(100)
-                .min(100) as f32
-                / 100.,
-            scaling: value("CatFit").unwrap_or_default(),
-        }
-    }
-
-    fn draw(&self) -> impl IntoElement {
-        let fit = match self.scaling.as_str() {
-            "fill" => gpui::ObjectFit::Cover,
-            "strech" => gpui::ObjectFit::Fill,
-            _ => gpui::ObjectFit::Contain,
-        };
-        img(self.asset)
-            .absolute()
-            .inset_0()
-            .size_full()
-            .object_fit(fit)
-            .opacity(self.opacity)
-    }
-}
-
 const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
 const TAB_WIDTH: f32 = 184.;
 const TAB_PADDING: Pixels = px(8.);
@@ -903,19 +863,6 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn with_library_background(&self, content: Div) -> Div {
-        if let Some(background) = &self.library_background {
-            div()
-                .relative()
-                .size_full()
-                .overflow_hidden()
-                .child(background.draw())
-                .child(content)
-        } else {
-            content
-        }
-    }
-
     pub(super) fn library(&self, pane: u64, cx: &Context<Self>) -> Div {
         let scroll = self
             .library_scrolls
@@ -923,16 +870,14 @@ impl Workspace {
             .entry(pane)
             .or_default()
             .clone();
-        self.with_library_background(
-            super::scrollbar::with_scrollbar(
-                "library-scrollbar",
-                &scroll,
-                self.library_contents(pane, Some(cx))
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll),
-            )
-            .size_full(),
+        super::scrollbar::with_scrollbar(
+            "library-scrollbar",
+            &scroll,
+            self.library_contents(pane, Some(cx))
+                .overflow_y_scroll()
+                .track_scroll(&scroll),
         )
+        .size_full()
     }
 
     pub(super) fn library_preview(&self, pane: u64, scale: f32) -> Div {
@@ -940,16 +885,14 @@ impl Workspace {
         if let Some(source) = self.library_scrolls.borrow().get(&pane) {
             scroll.set_offset(source.offset() * scale);
         }
-        self.with_library_background(
-            super::scrollbar::with_preview_scrollbar(
-                &scroll,
-                scale,
-                self.library_contents(pane, None)
-                    .overflow_hidden()
-                    .track_scroll(&scroll),
-            )
-            .size_full(),
+        super::scrollbar::with_preview_scrollbar(
+            &scroll,
+            scale,
+            self.library_contents(pane, None)
+                .overflow_hidden()
+                .track_scroll(&scroll),
         )
+        .size_full()
     }
 
     fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {

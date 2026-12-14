@@ -93,30 +93,6 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
                 ],
             },
             Group {
-                label: "Library Background",
-                fields: &[
-                    Field::Toggle("TheCat", "Show a cat in the instance library", false),
-                    Field::Choice(
-                        "BackgroundCat",
-                        "Cat pack",
-                        "kitteh",
-                        &[
-                            ("kitteh", "Kitteh"),
-                            ("rory", "Rory"),
-                            ("rory-flat", "Rory Flat"),
-                            ("teawie", "Teawie · SympathyTea, CC BY-SA 4.0"),
-                        ],
-                    ),
-                    Field::Number("CatOpacity", "Opacity (%)", "100"),
-                    Field::Choice(
-                        "CatFit",
-                        "Image scaling",
-                        "fit",
-                        &[("fit", "Fit"), ("fill", "Fill"), ("strech", "Stretch")],
-                    ),
-                ],
-            },
-            Group {
                 label: "Icon Themes",
                 fields: &[Field::IconThemes],
             },
@@ -148,7 +124,6 @@ pub(super) fn validate(values: &BTreeMap<&'static str, String>) -> Result<(), St
     for (key, minimum, maximum, label) in [
         ("ConsoleMaxLines", 10_000, 1_000_000, "Console line limit"),
         ("ConsoleFontSize", 5, 16, "Console font size"),
-        ("CatOpacity", 0, 100, "Cat opacity"),
     ] {
         if let Some(value) = values.get(key)
             && !value
