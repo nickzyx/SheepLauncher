@@ -84,6 +84,7 @@ struct Identified {
 pub(super) struct Downloads {
     curseforge: bool,
     section: &'static str,
+    world: Option<(String, String, String)>,
     search: Entity<TextInput>,
     scroll: ScrollHandle,
     projects: Vec<Project>,
@@ -111,6 +112,7 @@ impl Downloads {
         Self {
             section: "mods",
             curseforge: false,
+            world: None,
             search,
             scroll: ScrollHandle::new(),
             projects: Vec::new(),
@@ -150,12 +152,18 @@ impl Downloads {
 }
 
 impl Editor {
-    pub(super) fn browse_downloads(&mut self, section: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn browse_downloads(
+        &mut self,
+        section: &'static str,
+        world: Option<(String, String, String)>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.editable() || self.downloads.installing {
             return;
         }
         self.downloads.curseforge = false;
         self.downloads.section = section;
+        self.downloads.world = world;
         self.downloads
             .search
             .update(cx, |input, cx| input.set_value(String::new(), cx));
@@ -180,6 +188,7 @@ impl Editor {
         let id = self.instance.id.clone();
         self.downloads.curseforge = false;
         self.downloads.section = section;
+        self.downloads.world = None;
         self.downloads.generation = self.downloads.generation.wrapping_add(1);
         let generation = self.downloads.generation;
         self.downloads.selected = None;
@@ -241,6 +250,7 @@ impl Editor {
         };
         let id = self.instance.id.clone();
         let section = self.downloads.section;
+        let world = self.downloads.world.clone();
         self.downloads.generation = self.downloads.generation.wrapping_add(1);
         let generation = self.downloads.generation;
         self.downloads.busy = true;
@@ -253,7 +263,7 @@ impl Editor {
             let result = backend
                 .request(
                     "instances.downloads",
-                    json!({"instanceId": id, "section": section, "query": query, "offset": offset}),
+                    download_params(json!({"instanceId": id, "section": section, "query": query, "offset": offset}), &world),
                 )
                 .await
                 .and_then(|value| {
@@ -290,6 +300,7 @@ impl Editor {
         };
         let id = self.instance.id.clone();
         let section = self.downloads.section;
+        let world = self.downloads.world.clone();
         let project_id = project.id.clone();
         let generation = self.downloads.generation;
         self.downloads.selected = Some(project);
@@ -303,7 +314,10 @@ impl Editor {
             let result = backend
                 .request(
                     "instances.downloads",
-                    json!({"instanceId": id, "section": section, "projectId": project_id}),
+                    download_params(
+                        json!({"instanceId": id, "section": section, "projectId": project_id}),
+                        &world,
+                    ),
                 )
                 .await
                 .and_then(|value| {
@@ -338,12 +352,15 @@ impl Editor {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        let mut params = json!({
-            "instanceId": self.instance.id,
-            "section": self.downloads.section,
-            "projectId": project,
-            "versionId": version.id,
-        });
+        let mut params = download_params(
+            json!({
+                "instanceId": self.instance.id,
+                "section": self.downloads.section,
+                "projectId": project,
+                "versionId": version.id,
+            }),
+            &self.downloads.world,
+        );
         let replacement = self.downloads.identified.is_some();
         if let Some(source) = &self.downloads.identified {
             params["source"] = json!({"filename": source.filename, "sha512": source.sha512});
@@ -741,37 +758,50 @@ impl Editor {
             },
         );
 
-        body.child(toolbar)
-            .when(state.busy, |view| {
-                let label = if state.installing {
-                    "Downloading…"
-                } else {
-                    "Loading Modrinth…"
-                };
-                view.child(
-                    download_hint(label)
-                        .id("download-progress")
-                        .accessibility_id("download-progress")
-                        .aria_label(label)
-                        .role(Role::Status),
-                )
-            })
-            .when_some(state.notice.clone(), |view, notice| {
-                view.child(
-                    download_hint(notice.clone())
-                        .id("download-status")
-                        .accessibility_id("download-status")
-                        .aria_label(notice)
-                        .role(Role::Status),
-                )
-            })
-            .child(with_scrollbar(
-                "downloads-scrollbar",
-                &state.scroll,
-                entries,
-            ))
-            .child(footer)
+        body.when_some(state.world.as_ref(), |body, (_, name, _)| {
+            let label = format!("World · {name}");
+            body.child(download_hint(label.clone()).id("download-world-target")
+                .accessibility_id("download-world-target").role(Role::Status).aria_label(label))
+        })
+        .child(toolbar)
+        .when(state.busy, |view| {
+            let label = if state.installing {
+                "Downloading…"
+            } else {
+                "Loading Modrinth…"
+            };
+            view.child(
+                download_hint(label)
+                    .id("download-progress")
+                    .accessibility_id("download-progress")
+                    .aria_label(label)
+                    .role(Role::Status),
+            )
+        })
+        .when_some(state.notice.clone(), |view, notice| {
+            view.child(
+                download_hint(notice.clone())
+                    .id("download-status")
+                    .accessibility_id("download-status")
+                    .aria_label(notice)
+                    .role(Role::Status),
+            )
+        })
+        .child(with_scrollbar(
+            "downloads-scrollbar",
+            &state.scroll,
+            entries,
+        ))
+        .child(footer)
     }
+}
+
+fn download_params(mut params: Value, world: &Option<(String, String, String)>) -> Value {
+    if let Some((id, _, identity)) = world {
+        params["world"] = json!(id);
+        params["worldIdentity"] = json!(identity);
+    }
+    params
 }
 
 pub(super) fn download_control(

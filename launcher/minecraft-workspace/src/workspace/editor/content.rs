@@ -96,6 +96,7 @@ struct Item {
     #[serde(default, deserialize_with = "servers::server_icon")]
     server_icon: Option<std::sync::Arc<gpui::Image>>,
     seed: Option<String>,
+    world_identity: Option<String>,
     size: Option<u64>,
     last_played: Option<u64>,
     resource_details: Option<ResourceDetails>,
@@ -201,7 +202,7 @@ pub(super) struct Content {
     query: Entity<TextInput>,
     selected: BTreeSet<usize>,
     anchor: Option<usize>,
-    world: Option<(String, String)>,
+    world: Option<(String, String, String)>,
     draft: Option<Draft>,
     log: Option<LogFile>,
     servers: ServerView,
@@ -290,7 +291,7 @@ impl Content {
     fn params(&self, id: &str) -> Value {
         let mut p = json!({"instanceId":id,"section":self.section.key()});
         if self.section == DataPacks
-            && let Some((id, _)) = &self.world
+            && let Some((id, _, _)) = &self.world
         {
             p["world"] = json!(id);
         }
@@ -1693,7 +1694,7 @@ impl Editor {
                         e.change_files(json!({"action":"export","id":id}), cx);
                     }),
                 ));
-                let target = (item.id.clone(), item.name.clone());
+                let target = (item.id.clone(), item.name.clone(), item.world_identity.clone().unwrap_or_default());
                 let generation = c.generation;
                 let open_world_packs = move |e: &mut Self, cx: &mut Context<Self>| {
                     if e.content.current_world(&target.0, generation) {
@@ -2009,7 +2010,7 @@ impl Editor {
             ));
         }
         if section == DataPacks {
-            panel=panel.child(if let Some((_,name))=&c.world {
+            panel=panel.child(if let Some((_,name,_))=&c.world {
                 div().flex().gap_2().items_center().child(muted(format!("World · {name}")))
                     .child(button("all-data-packs","Global Packs",true).on_click(cx.listener(|e,_,_,cx|{
                         e.content.world=None;e.load_content(DataPacks,true,cx);
@@ -2017,7 +2018,7 @@ impl Editor {
             }else{muted("Global packs · To edit one world’s packs, select it in Worlds and choose Data Packs.")});
         }
         let can_download =
-            matches!(section, Mods | ResourcePacks | TexturePacks | ShaderPacks | DataPacks) && c.world.is_none();
+            matches!(section, Mods | ResourcePacks | TexturePacks | ShaderPacks | DataPacks);
         let bar = div()
             .flex()
             .flex_none()
@@ -2180,12 +2181,13 @@ impl Editor {
                 )
             })
             .when(can_download, |r| {
+                let world = c.world.clone();
                 r.child(super::downloads::download_control(
                     primary("browse-downloads", "Download…", change),
                     "instance-content-browse-downloads",
                     change,
                     cx,
-                    move |editor, _, cx| editor.browse_downloads(section.key(), cx),
+                    move |editor, _, cx| editor.browse_downloads(section.key(), world.clone(), cx),
                 ))
             });
         let visible = c.visible(cx);

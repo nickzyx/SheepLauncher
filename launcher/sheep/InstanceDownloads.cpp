@@ -58,6 +58,8 @@ struct Catalog {
     QSet<ModLoaderType> loaders;
     QString instanceRoot;
     QString destination;
+    bool worldDestination = false;
+    QString worldIdentity;
     std::vector<ModPlatform::IndexedVersionType> releaseTypes;
     bool automaticDependencies = false;
 };
@@ -237,12 +239,22 @@ bool openDestination(const Catalog& catalog, Directory& directory, bool create =
     if (parts.isEmpty())
         return false;
     directory.descriptor = ::open(QFile::encodeName(catalog.instanceRoot).constData(), directoryFlags);
-    for (const auto& part : parts) {
+    for (qsizetype index = 0; index < parts.size(); ++index) {
         if (directory.descriptor == -1)
             return false;
-        const auto name = QFile::encodeName(part);
+        const bool finalPart = index == parts.size() - 1;
+        if (finalPart && catalog.worldDestination) {
+            struct stat identity {};
+            if (::fstat(directory.descriptor, &identity) != 0 ||
+                catalog.worldIdentity != QString("%1:%2").arg(identity.st_dev).arg(identity.st_ino))
+                return false;
+            struct stat level {};
+            if (::fstatat(directory.descriptor, "level.dat", &level, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(level.st_mode))
+                return false;
+        }
+        const auto name = QFile::encodeName(parts[index]);
         int next = ::openat(directory.descriptor, name.constData(), directoryFlags);
-        if (next == -1 && errno == ENOENT && create) {
+        if (next == -1 && errno == ENOENT && create && (!catalog.worldDestination || finalPart)) {
             if (::mkdirat(directory.descriptor, name.constData(), 0700) == 0 || errno == EEXIST)
                 next = ::openat(directory.descriptor, name.constData(), directoryFlags);
         }
@@ -993,6 +1005,18 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
     }
     catalog.instanceRoot = QFileInfo(instance->instanceRoot()).canonicalFilePath();
     catalog.destination = destinationFor(instance, type);
+    const auto world = params.value("world");
+    if (!world.isUndefined()) {
+        const auto name = world.toString();
+        if (type != ResourceType::DataPack || name.isEmpty() || name.startsWith(u'.') ||
+            name.toUtf8().size() > 255 || name.contains(u'/') || name.contains(u'\\') || name.contains(QChar::Null)) {
+            reply({}, tr("Choose a valid world for these data packs."));
+            return;
+        }
+        catalog.destination = QDir(instance->gameRoot()).filePath("saves/" + name + "/datapacks");
+        catalog.worldDestination = true;
+        catalog.worldIdentity = params.value("worldIdentity").toString();
+    }
     if (type == ResourceType::DataPack && catalog.destination.isEmpty()) {
         reply({}, tr("Enable the instance-wide data pack folder before browsing Modrinth data packs."));
         return;

@@ -697,6 +697,10 @@ QJsonObject listing(const Folder& folder, const Section& section, QString& error
             const auto root = worldData(world);
             if (!root)
                 continue;
+            struct stat identity {};
+            if (::fstat(world.fd(), &identity) != 0)
+                continue;
+            item.insert("worldIdentity", QString("%1:%2").arg(identity.st_dev).arg(identity.st_ino));
             const auto metadata = describeWorld(world, *root);
             for (auto it = metadata.begin(); it != metadata.end(); ++it)
                 item.insert(it.key(), it.value());
