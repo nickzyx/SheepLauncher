@@ -153,6 +153,9 @@ pub(super) struct Creation {
     base: Option<String>,
     pub new_group: Entity<TextInput>,
     pub editing_group: bool,
+    pub choosing_group: bool,
+    pub group_scroll: ScrollHandle,
+    pub version_search: Entity<TextInput>,
     pub filters: [bool; 6],
     pub catalog_refresh: Option<Result<(), String>>,
     pub body_scroll: ScrollHandle,
@@ -161,6 +164,34 @@ pub(super) struct Creation {
 
 impl Creation {
     pub fn new(cx: &mut Context<Workspace>) -> Self {
+        let new_group = cx.new(|cx| {
+            TextInput::new("", "New group name", cx)
+                .accessible_id("creation-new-group-name")
+                .accessible_label("New group name")
+        });
+        cx.observe(&new_group, |_, _, cx| cx.notify()).detach();
+        let version_search = cx.new(|cx| {
+            TextInput::new("", "Search versions", cx)
+                .accessible_id("creation-version-search")
+                .accessible_label("Search Minecraft versions")
+        });
+        let mut previous = String::new();
+        cx.observe(&version_search, move |workspace, input, cx| {
+            let value = input.read(cx).value();
+            if previous != value
+                && let Some(Dialog::Add { creation, .. }) = &mut workspace.dialog
+            {
+                previous = value.to_owned();
+                creation
+                    .vanilla_scroll
+                    .0
+                    .borrow()
+                    .base_handle
+                    .set_offset(Default::default());
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             source: "custom",
             template: Template::Loading,
@@ -205,7 +236,10 @@ impl Creation {
             offset: 0,
             generation: 0,
             base: None,
-            new_group: cx.new(|cx| TextInput::new("", "New group name", cx)),
+            new_group,
+            choosing_group: false,
+            group_scroll: ScrollHandle::new(),
+            version_search,
             editing_group: false,
             filters: [true, false, false, false, false, false],
             catalog_refresh: None,
@@ -253,6 +287,7 @@ impl Creation {
             || self.fetching
             || self.source == "curseforge"
             || self.icon_picker.is_some()
+            || self.choosing_group
         {
             return false;
         }
@@ -546,6 +581,8 @@ impl Workspace {
         }
         creation.clear_choices();
         creation.source = source;
+        creation.choosing_group = false;
+        creation.body_scroll.set_offset(Default::default());
         creation.loader = None;
         creation.base = version.clone();
         creation.project = None;
@@ -639,6 +676,7 @@ impl Workspace {
         creation.clear_choices();
         let load = project.is_some();
         creation.project = project;
+        creation.body_scroll.set_offset(Default::default());
         creation.description_scroll = ScrollHandle::new();
         self.dialog_error = None;
         self.update_creation_name(cx);

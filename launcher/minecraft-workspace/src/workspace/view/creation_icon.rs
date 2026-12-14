@@ -2,7 +2,7 @@ use super::*;
 use crate::workspace::creation::{Creation, CreationIconPicker};
 
 impl Workspace {
-    fn creation_artwork(&self, key: &str, source_default: bool) -> Div {
+    pub(super) fn creation_artwork(&self, key: &str, source_default: bool) -> Div {
         if source_default {
             match key {
                 "modrinth" => return crate::icons::icon("providers/modrinth"),
@@ -45,7 +45,8 @@ impl Workspace {
                     .gap_2()
                     .child(
                         self.creation_artwork(key, creation.icon.is_none())
-                            .size(px(25.)),
+                            .size(px(if self.has_palette_form() { 25. } else { 30. }))
+                            .flex_none(),
                     )
                     .child(
                         control(
@@ -58,6 +59,7 @@ impl Workspace {
                                 && creation.icon_picker.is_none()
                                 && !this.busy
                             {
+                                creation.choosing_group = false;
                                 creation.icon_picker = Some(CreationIconPicker {
                                     selected: creation.icon.clone(),
                                     scroll: ScrollHandle::new(),
@@ -66,9 +68,15 @@ impl Workspace {
                                 cx.notify();
                             }
                         })
+                        .aria_expanded(creation.icon_picker.is_some())
                         .aria_label(format!("Instance icon: {label}")),
                     )
-                    .child(div().min_w_0().truncate().child(label.to_owned())),
+                    .when(
+                        self.has_palette_form()
+                            || self.pane_size[0] < 650.
+                            || creation.icon_picker.is_some(),
+                        |row| row.child(div().min_w_0().truncate().child(label.to_owned())),
+                    ),
             )
             .when_some(creation.icon_picker.as_ref(), |body, picker| {
                 let choices = div()
@@ -111,11 +119,9 @@ impl Workspace {
                             cx,
                         )
                     }));
-                body.child(with_scrollbar(
-                    "creation-icon-scrollbar",
-                    &picker.scroll,
-                    choices,
-                ))
+                body.child(
+                    with_scrollbar("creation-icon-scrollbar", &picker.scroll, choices).flex_none(),
+                )
                 .child(
                     div()
                         .flex()

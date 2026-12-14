@@ -1,3 +1,6 @@
+mod custom;
+mod identity;
+mod layout;
 use super::*;
 use crate::workspace::creation::{
     CURSEFORGE_NOTICE, Creation, FILTERS, Project, SOURCES, Template, pack_sorts,
@@ -19,11 +22,10 @@ impl Workspace {
             .accessibility_id(id)
             .role(Role::CheckBox)
             .aria_label(super::super::preferences::translate(label))
-            .aria_toggled(if checked {
-                gpui::Toggled::True
-            } else {
-                gpui::Toggled::False
-            });
+            .aria_toggled(toggled(checked))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(gpui::transparent_black());
         if !enabled {
             let reason = match state.template {
                 Template::Loading => "Checking the configured template…",
@@ -57,7 +59,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_1()
-            .child(title);
+            .when(self.has_palette_form(), |d| d.child(title));
         let Some(roots) = state.roots.as_ref().filter(|roots| !roots.is_empty()) else {
             let message = super::super::preferences::translate(if state.roots.is_some() {
                 "No configured instance folder is available."
@@ -85,14 +87,7 @@ impl Workspace {
             } else {
                 root.path.clone()
             };
-            let row = pick(id.clone(), label, selected)
-                .accessibility_id(id)
-                .role(Role::RadioButton)
-                .aria_toggled(if selected {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                });
+            let row = radio(id, label, selected);
             if self.busy {
                 return disabled_control(row);
             }
@@ -104,100 +99,35 @@ impl Workspace {
             })
         }))
     }
+}
 
-    pub(in crate::workspace) fn creation_body(&self, cx: &Context<Self>) -> Div {
-        let Some(Dialog::Add {
-            name,
-            creation: state,
-            group,
-            versions,
-            loading,
-            ..
-        }) = &self.dialog
-        else {
-            return div();
-        };
-        let ready = !self.busy;
-        let top = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(field("Name", name.clone()))
-            .child(
-                control("reset-instance-name", "Reset", ready).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        if let Some(Dialog::Add { name, .. }) = &this.dialog {
-                            name.update(cx, |n, cx| n.set_value(String::new(), cx));
-                        }
-                    },
-                )),
-            )
-            .child(field(
-                "Group",
-                self.add_group_control(
-                    if state.editing_group {
-                        Some("New Group…")
-                    } else {
-                        group.as_deref()
-                    },
-                    ready,
-                    cx,
-                ),
-            ));
-        let visible = versions
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| state.includes(r).then_some(i))
-            .collect();
-        let panel = form()
-            .child(self.add_version_control(visible, *loading, &state.vanilla_scroll, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(FILTERS.iter().enumerate().map(|(i, (id, label))| {
-                        toggle(id, label, state.filters[i], ready).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                if let Some(Dialog::Add {
-                                    creation,
-                                    versions,
-                                    version,
-                                    ..
-                                }) = &mut this.dialog
-                                {
-                                    creation.filters[i] = !creation.filters[i];
-                                    creation
-                                        .vanilla_scroll
-                                        .0
-                                        .borrow()
-                                        .base_handle
-                                        .set_offset(Default::default());
-                                    creation.correct_version(versions, version);
-                                    this.update_creation_name(cx);
-                                    cx.notify();
-                                }
-                            },
-                        ))
-                    })),
-            );
-        form()
-            .relative()
-            .child(top)
-            .child(self.creation_icon_control(state, cx))
-            .child(self.creation_template_control(state, cx))
-            .child(self.creation_root_control(state, cx))
-            .when(state.editing_group, |form| {
-                form.child(field("New group", state.new_group.clone()))
-            })
-            .child(separator())
-            .child(self.creation_sources(state, cx))
-            .when(state.source == "custom", |v| v.child(panel))
-            .child(self.creation_picker(state, false, cx))
-            .when(!ready, |body| {
-                body.child(div().absolute().inset_0().occlude())
-            })
+fn card() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(color("controls.divider"))
+        .bg(color("controls.card"))
+}
+
+fn toggled(checked: bool) -> gpui::Toggled {
+    if checked {
+        gpui::Toggled::True
+    } else {
+        gpui::Toggled::False
     }
+}
+
+fn radio(id: String, label: impl Into<SharedString>, checked: bool) -> Stateful<Div> {
+    pick(id.clone(), label, checked)
+        .accessibility_id(id)
+        .role(Role::RadioButton)
+        .aria_toggled(toggled(checked))
 }
 
 fn pick(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool) -> Stateful<Div> {
@@ -220,11 +150,15 @@ fn pick(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool) 
             "window.border"
         }))
         .bg(color(if active {
-            "window.hover"
+            "window.selection"
         } else {
-            "window.surface"
+            "window.control"
         }))
-        .hover(|s| s.bg(color("window.hover")))
+        .when(active, |s| {
+            s.text_color(color("window.accentText"))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!active, |s| s.hover(|s| s.bg(color("window.hover"))))
         .child(div().min_w_0().truncate().child(label))
 }
 
@@ -260,19 +194,8 @@ impl Workspace {
             .gap_1()
             .text_size(px(12.))
             .children(SOURCES.into_iter().map(|(id, label)| {
-                let button = pick(id, label, state.source == id)
-                    .accessibility_id(format!("creation-source/{id}"))
-                    .aria_selected(state.source == id)
-                    .when(state.source == id, |button| {
-                        button.aria_label(format!(
-                            "{label}, {}",
-                            super::super::preferences::translate("selected")
-                        ))
-                    });
-                if self.busy {
-                    return disabled_control(button);
-                }
-                workspace_button_action(button, cx, move |this, _, cx| this.set_source(id, cx))
+                let active = state.source == id;
+                self.creation_source_button(pick(id, label, active), id, label, active, cx)
             }))
     }
 
@@ -294,14 +217,7 @@ impl Workspace {
                 .children(choices.iter().map(|&(key, label)| {
                     let id = format!("pack-sort/{key}");
                     let checked = key == state.pack_sort;
-                    let chip = pick(id.clone(), label, checked)
-                        .accessibility_id(id)
-                        .role(Role::RadioButton)
-                        .aria_toggled(if checked {
-                            gpui::Toggled::True
-                        } else {
-                            gpui::Toggled::False
-                        });
+                    let chip = radio(id, label, checked);
                     if !enabled {
                         return disabled_control(chip.opacity(0.52));
                     }
@@ -325,11 +241,12 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_1()
+                    .flex_wrap()
                     .children(
                         state
                             .pack_filters
                             .iter()
-                            .map(|field| div().min_w_0().flex_1().child(field.clone())),
+                            .map(|field| div().min_w(px(126.)).flex_1().child(field.clone())),
                     )
                     .child(
                         control("pack-reset-filters", "Reset filters", enabled)
@@ -403,11 +320,9 @@ impl Workspace {
                 .overflow_y_scroll()
                 .track_scroll(&state.description_scroll)
                 .child(project.description.clone());
-            details = details.child(with_scrollbar(
-                "pack-details-scroll",
-                &state.description_scroll,
-                text,
-            ));
+            details = details.child(
+                with_scrollbar("pack-details-scroll", &state.description_scroll, text).flex_none(),
+            );
         }
         details
     }
@@ -434,33 +349,7 @@ impl Workspace {
         let custom = state.source == "custom";
         let can_search = !self.busy && !state.fetching;
         if custom {
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_1()
-                    .child(
-                        div()
-                            .mr_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Mod loader"),
-                    )
-                    .child(
-                        pick("loader-none", "None", state.loader.is_none())
-                            .on_click(cx.listener(|this, _, _, cx| this.set_loader(None, cx))),
-                    )
-                    .children(state.loaders.iter().enumerate().map(|(i, loader)| {
-                        let selected = state
-                            .loader
-                            .as_ref()
-                            .is_some_and(|current| current.uid == loader.uid);
-                        let loader = loader.clone();
-                        pick(("loader", i), loader.name.clone(), selected).on_click(cx.listener(
-                            move |this, _, _, cx| this.set_loader(Some(loader.clone()), cx),
-                        ))
-                    })),
-            );
+            body = body.child(self.loader_choices(state, cx));
             if state.loader.is_none() {
                 return body;
             }
@@ -534,27 +423,40 @@ impl Workspace {
                             .aria_label(project.name.clone())
                             .flex()
                             .flex_none()
-                            .flex_col()
-                            .gap_1()
-                            .cursor_pointer()
+                            .items_center()
+                            .gap_2()
                             .px_2()
-                            .py_1()
+                            .py_2()
                             .rounded(px(6.))
+                            .border_1()
+                            .border_color(color("controls.divider"))
+                            .bg(color("window.surface"))
                             .hover(|s| s.bg(color("window.hover")))
                             .child(
                                 div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(project.name.clone()),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .truncate()
+                                            .child(project.name.clone()),
+                                    )
+                                    .when(!project.description.is_empty(), |row| {
+                                        row.child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(color("window.mutedText"))
+                                                .truncate()
+                                                .child(project.description.clone()),
+                                        )
+                                    }),
                             )
-                            .when(!project.description.is_empty(), |row| {
-                                row.child(
-                                    div()
-                                        .text_color(color("window.mutedText"))
-                                        .truncate()
-                                        .child(project.description.clone()),
-                                )
-                            });
+                            .child(
+                                glyph("chevron-right", color("window.mutedText").into())
+                                    .size(px(14.))
+                                    .flex_none(),
+                            );
                         if self.busy {
                             return disabled_control(row);
                         }
@@ -562,7 +464,8 @@ impl Workspace {
                             this.choose_project(Some(project.clone()), cx)
                         })
                     }));
-                body = body.child(with_scrollbar("pack-scroll", &state.results_scroll, rows));
+                body = body
+                    .child(with_scrollbar("pack-scroll", &state.results_scroll, rows).flex_none());
             }
         }
         if custom || state.project.is_some() {
@@ -581,17 +484,22 @@ impl Workspace {
                         Some(v) => format!("{label} · {}", v.label()),
                         None => label.to_owned(),
                     }))
-                    .child({
-                        let refresh = control("refresh-choices", "Refresh", can_search);
-                        if custom {
-                            refresh.on_click(
-                                cx.listener(|this, _, _, cx| this.fetch_choices(true, cx)),
-                            )
-                        } else {
-                            refresh
-                                .on_workspace_action(cx, |this, _, cx| this.fetch_choices(true, cx))
-                        }
-                    }),
+                    .child(
+                        control(
+                            "refresh-choices",
+                            "Refresh",
+                            can_search
+                                && (!custom
+                                    || matches!(
+                                        &self.dialog,
+                                        Some(Dialog::Add {
+                                            version: Some(_),
+                                            ..
+                                        })
+                                    )),
+                        )
+                        .on_workspace_action(cx, |this, _, cx| this.fetch_choices(true, cx)),
+                    ),
             );
             if !state.choices.is_empty() {
                 let count = state.choices.len();
@@ -611,7 +519,12 @@ impl Workspace {
                                     choice.label().to_owned()
                                 };
                                 let selected = creation.selected == Some(i);
-                                let row = pick(("creation-version", i), label, selected)
+                                let prefix = if creation.source == "custom" {
+                                    "creation-loader-version"
+                                } else {
+                                    "pack-version"
+                                };
+                                let row = radio(format!("{prefix}/{i}"), label, selected)
                                     .w_full()
                                     .h(px(29.));
                                 let choose =
@@ -626,19 +539,6 @@ impl Workspace {
                                             cx.notify();
                                         }
                                     };
-                                if creation.source == "custom" {
-                                    return Some(row.on_click(
-                                        cx.listener(move |this, _, _, cx| choose(this, cx)),
-                                    ));
-                                }
-                                let row = row
-                                    .accessibility_id(format!("pack-version/{i}"))
-                                    .role(Role::RadioButton)
-                                    .aria_toggled(if selected {
-                                        gpui::Toggled::True
-                                    } else {
-                                        gpui::Toggled::False
-                                    });
                                 if this.busy {
                                     return Some(disabled_control(row));
                                 }
@@ -670,17 +570,15 @@ impl Workspace {
             state.message.as_deref()
         };
         body.when_some(status, |b, msg| {
-            if custom {
-                return b.child(
-                    div()
-                        .text_color(color("window.mutedText"))
-                        .child(msg.to_owned()),
-                );
-            }
+            let id = if custom {
+                "creation-loader-status"
+            } else {
+                "pack-status"
+            };
             b.child(
                 div()
-                    .id("pack-status")
-                    .accessibility_id("pack-status")
+                    .id(id)
+                    .accessibility_id(id)
                     .role(Role::Status)
                     .aria_label(msg.to_owned())
                     .text_color(color("window.mutedText"))
