@@ -1105,9 +1105,34 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
         }
         const int start = offset.toInt(0);
         const auto encoded = QString::fromUtf8(QUrl::toPercentEncoding(query.toString().trimmed()));
+        const auto filters = params.value("filters").toObject();
+        const auto gameVersion = filters.value("gameVersion").toString().trimmed();
+        const auto loaderName = filters.value("loader").toString().trimmed().toLower();
+        const auto category = filters.value("category").toString().trimmed().toLower();
+        static const QRegularExpression categoryPattern(QStringLiteral("\\A[a-z0-9][a-z0-9_ -]{0,63}\\z"));
+        auto chosenLoaders = catalog.loaders;
+        if (!loaderName.isEmpty()) {
+            const auto loader = ModLoaderType::fromString(loaderName);
+            if (type != ResourceType::Mod || loader == ModLoaderType::DataPack || !provider().supportsModLoader(loader)) {
+                reply({}, tr("Choose a Modrinth loader for mod searches."));
+                return;
+            }
+            chosenLoaders = {loader};
+        }
+        if ((!gameVersion.isEmpty() && !versionPattern.match(gameVersion).hasMatch()) ||
+            (!category.isEmpty() && !categoryPattern.match(category).hasMatch())) {
+            reply({}, tr("Enter a valid Minecraft version or Modrinth category."));
+            return;
+        }
+        if (type == ResourceType::TexturePack && !gameVersion.isEmpty() && Version(gameVersion) > Version("1.6")) {
+            reply({}, tr("Use Resource Packs for this Minecraft version."));
+            return;
+        }
         const auto spec = provider().searchProjects({
             .type = providerType(type), .offset = start, .search = encoded,
-            .sorting = *sort, .loaders = catalog.loaders, .versions = std::vector<Version>{Version(catalog.gameVersion)},
+            .sorting = *sort, .loaders = chosenLoaders,
+            .versions = std::vector<Version>{Version(gameVersion.isEmpty() ? catalog.gameVersion : gameVersion)},
+            .categoryIds = category.isEmpty() ? QStringList{} : QStringList{category},
         });
         publicModrinthRequest<QList<IndexedPack>>(spec, context, [type, start, reply = std::move(reply)](QList<IndexedPack> projects, QString error) {
             if (!error.isEmpty()) {

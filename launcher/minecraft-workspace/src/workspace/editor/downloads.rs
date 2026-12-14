@@ -89,6 +89,41 @@ const SEARCH_SORTS: [(&str, &str); 5] = [
     ("updated", "Last Updated"),
 ];
 
+struct SearchFilters {
+    visible: bool,
+    game: Entity<TextInput>,
+    loader: Entity<TextInput>,
+    category: Entity<TextInput>,
+    applied: Value,
+}
+
+impl SearchFilters {
+    fn new(cx: &mut Context<Editor>) -> Self {
+        let field = |cx: &mut Context<Editor>, name: &'static str, id| {
+            cx.new(|cx| {
+                TextInput::new("", name, cx)
+                    .inline()
+                    .accessible_label(name)
+                    .accessible_id(id)
+            })
+        };
+        Self {
+            visible: false,
+            game: field(cx, "Minecraft version", "download-filter-game"),
+            loader: field(cx, "Mod loader", "download-filter-loader"),
+            category: field(cx, "Modrinth category", "download-filter-category"),
+            applied: json!({}),
+        }
+    }
+
+    fn reset(&mut self, cx: &mut Context<Editor>) {
+        for field in [&self.game, &self.loader, &self.category] {
+            field.update(cx, |input, cx| input.set_value(String::new(), cx));
+        }
+        self.applied = json!({});
+    }
+}
+
 pub(super) struct Downloads {
     curseforge: bool,
     section: &'static str,
@@ -98,6 +133,7 @@ pub(super) struct Downloads {
     projects: Vec<Project>,
     query: String,
     sort: &'static str,
+    filters: SearchFilters,
     offset: i32,
     next_offset: Option<i32>,
     selected: Option<Project>,
@@ -127,6 +163,7 @@ impl Downloads {
             projects: Vec::new(),
             query: String::new(),
             sort: "relevance",
+            filters: SearchFilters::new(cx),
             offset: 0,
             next_offset: None,
             selected: None,
@@ -175,6 +212,8 @@ impl Editor {
         self.downloads.section = section;
         self.downloads.world = world;
         self.downloads.sort = "relevance";
+        self.downloads.filters.visible = false;
+        self.downloads.filters.reset(cx);
         self.downloads
             .search
             .update(cx, |input, cx| input.set_value(String::new(), cx));
@@ -250,8 +289,52 @@ impl Editor {
         .detach();
     }
 
+    fn apply_search_filters(&mut self, reset: bool, cx: &mut Context<Self>) {
+        let input = self.downloads.search.read(cx);
+        if self.downloads.busy || input.is_composing() {
+            return;
+        }
+        let query = input.value().trim().to_owned();
+        let filters = &mut self.downloads.filters;
+        if [&filters.game, &filters.loader, &filters.category]
+            .iter()
+            .any(|field| field.read(cx).is_composing())
+        {
+            return;
+        }
+        if reset {
+            filters.reset(cx);
+        } else {
+            let proposed = json!({
+                "gameVersion": filters.game.read(cx).value().trim(),
+                "loader": if self.downloads.section == "mods" { filters.loader.read(cx).value().trim() } else { "" },
+                "category": filters.category.read(cx).value().trim(),
+            });
+            if ["gameVersion", "loader", "category"].iter().any(|key| {
+                proposed[*key].as_str().is_some_and(|value| value.len() > 64)
+            }) {
+                self.reject_search("Use at most 64 bytes per search filter.", cx);
+                return;
+            }
+            filters.applied = proposed;
+        }
+        self.search_downloads(query, 0, cx);
+    }
+
+    fn reject_search(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.downloads.projects.clear();
+        self.downloads.offset = 0;
+        self.downloads.next_offset = None;
+        self.downloads.notice = Some(message.into());
+        cx.notify();
+    }
+
     fn search_downloads(&mut self, query: String, offset: i32, cx: &mut Context<Self>) {
         if self.downloads.busy || !self.available {
+            return;
+        }
+        if query.len() > 256 {
+            self.reject_search("Invalid Modrinth search query or page.", cx);
             return;
         }
         let Some(backend) = self.backend.clone() else {
@@ -263,6 +346,7 @@ impl Editor {
         let section = self.downloads.section;
         let world = self.downloads.world.clone();
         let sort = self.downloads.sort;
+        let filters = self.downloads.filters.applied.clone();
         self.downloads.generation = self.downloads.generation.wrapping_add(1);
         let generation = self.downloads.generation;
         self.downloads.busy = true;
@@ -275,7 +359,7 @@ impl Editor {
             let result = backend
                 .request(
                     "instances.downloads",
-                    download_params(json!({"instanceId": id, "section": section, "query": query, "offset": offset, "sort": sort}), &world),
+                    download_params(json!({"instanceId": id, "section": section, "query": query, "offset": offset, "sort": sort, "filters": filters}), &world),
                 )
                 .await
                 .and_then(|value| {
@@ -609,6 +693,18 @@ impl Editor {
                         }
                     },
                 ))
+                .child(download_control(
+                    button("download-filters", "Filters", can_search)
+                        .when(state.filters.visible, |button| button.aria_label("Filters, expanded"))
+                        .aria_expanded(state.filters.visible),
+                    "download-filters",
+                    can_search,
+                    cx,
+                    |editor, _, cx| {
+                        editor.downloads.filters.visible = !editor.downloads.filters.visible;
+                        cx.notify();
+                    },
+                ))
         };
 
         let mut entries = div()
@@ -768,6 +864,28 @@ impl Editor {
                 .accessibility_id("download-world-target").role(Role::Status).aria_label(label))
         })
         .child(toolbar)
+        .when(state.selected.is_none() && state.filters.visible, |body| {
+            body.child(
+                div()
+                    .id("download-filter-panel")
+                    .accessibility_id("download-filter-panel")
+                    .role(Role::Group)
+                    .aria_label("Search filters")
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(download_hint("Blank fields use instance compatibility. Downloads still match the instance’s game version and loader."))
+                    .child(div().flex().gap_2()
+                        .child(div().flex_1().child(state.filters.game.clone()))
+                        .when(state.section == "mods", |row| row.child(div().flex_1().child(state.filters.loader.clone())))
+                        .child(div().flex_1().child(state.filters.category.clone())))
+                    .child(div().flex().gap_2()
+                        .child(download_control(button("download-filter-apply", "Apply Filters", can_search), "download-filter-apply", can_search, cx,
+                            |editor, _, cx| editor.apply_search_filters(false, cx)))
+                        .child(download_control(button("download-filter-reset", "Reset Filters", can_search), "download-filter-reset", can_search, cx,
+                            |editor, _, cx| editor.apply_search_filters(true, cx)))),
+            )
+        })
         .when(state.selected.is_none(), |body| {
             body.child(
                 div()
