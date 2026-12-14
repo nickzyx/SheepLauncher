@@ -2,6 +2,7 @@ name: macOS
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -22,6 +23,8 @@ jobs:
     name: Privacy, whitespace, comments and formatting
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      high_risk: ${{ steps.risk.outputs.high_risk }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -34,9 +37,23 @@ jobs:
       - name: Check the source diff
         run: python3 -B .github/scripts/quality.py source
 
+      - name: Test build selection
+        run: python3 -B .github/scripts/test_build_risk.py
+      - name: Check build inputs against the merge commit's first parent
+        id: risk
+        if: github.event_name == 'pull_request'
+        run: |
+          high_risk=$(python3 -B .github/scripts/build_risk.py)
+          echo "high_risk=$high_risk" >> "$GITHUB_OUTPUT"
+
   build:
     name: macOS build
     needs: source
+    # Skip only a known low-risk PR. Missing output defaults to a full build.
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'full-build') ||
+      needs.source.outputs.high_risk != 'false'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
