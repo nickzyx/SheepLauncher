@@ -1,14 +1,8 @@
-#!/usr/bin/env python3
-"""Check privacy, formatting and the workspace comment policy on staged content."""
+"""Identify comments in GPUI workspace files without printing their contents."""
 import io
-import os
-from pathlib import Path
 import re
-import subprocess
-import sys
 import tokenize
 
-ROOT = "launcher/minecraft-workspace"
 C_FAMILY = {".rs", ".m", ".mm", ".h", ".c", ".cc", ".cpp", ".hpp", ".swift",
             ".java", ".js", ".jsx", ".ts", ".tsx", ".css", ".json", ".jsonc"}
 RUST = re.compile(r'\b(?:b|c)?r(?P<hash>#{0,255})".*?"(?P=hash)|'
@@ -42,31 +36,3 @@ def comment_line(path, data):
     for token in lexer.finditer(source):
         if token.group("comment"):
             return source.count("\n", 0, token.start()) + 1
-
-
-def main():
-    sys.dont_write_bytecode = True
-    from quality import check_index
-    check_index()
-    names = subprocess.check_output([
-        "git", "diff", "--cached", "--no-renames", "--name-only", "--diff-filter=ACMT",
-        "-z", "--", ROOT,
-    ])
-    blocked = False
-    for name in names.split(b"\0"):
-        if not name:
-            continue
-        path = Path(os.fsdecode(name))
-        data = subprocess.check_output(["git", "cat-file", "blob", ":" + str(path)])
-        line = comment_line(path, data)
-        if line:
-            print(f"Commit blocked by code comment in {str(path)!r} at line {line}", file=sys.stderr)
-            blocked = True
-    return int(blocked)
-
-
-if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (OSError, subprocess.CalledProcessError, UnicodeError, SyntaxError, tokenize.TokenError):
-        sys.exit("Commit blocked. Could not inspect the staged workspace for comments.")
