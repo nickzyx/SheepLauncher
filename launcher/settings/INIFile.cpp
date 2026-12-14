@@ -153,10 +153,9 @@ bool parseOldFileFormat(QIODevice& device, QSettings::SettingsMap& map)
 
 QVariant migrateQByteArrayToBase64(const QString& key, QVariant value)
 {
-    static const QStringList s_otherByteArrays = { "MainWindowState",       "MainWindowGeometry", "ConsoleWindowState",
-                                                   "ConsoleWindowGeometry", "PagedGeometry",      "NewInstanceGeometry",
-                                                   "ModDownloadGeometry",   "RPDownloadGeometry", "TPDownloadGeometry",
-                                                   "ShaderDownloadGeometry" };
+    static const QStringList s_otherByteArrays = { "MainWindowGeometry", "ConsoleWindowState",  "ConsoleWindowGeometry",
+                                                   "PagedGeometry",      "NewInstanceGeometry", "ModDownloadGeometry",
+                                                   "RPDownloadGeometry", "TPDownloadGeometry",  "ShaderDownloadGeometry" };
     if (key.startsWith("UI/") && key.endsWith("_Page/Columns")) {
         return QString::fromUtf8(value.toByteArray().toBase64());
     }

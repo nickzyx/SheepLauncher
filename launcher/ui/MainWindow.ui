@@ -34,11 +34,11 @@
    <property name="windowTitle">
     <string>Main Toolbar</string>
    </property>
-   <property name="allowedAreas">
-    <set>Qt::ToolBarArea::BottomToolBarArea|Qt::ToolBarArea::TopToolBarArea</set>
-   </property>
    <property name="toolButtonStyle">
     <enum>Qt::ToolButtonStyle::ToolButtonTextBesideIcon</enum>
+   </property>
+   <property name="movable">
+    <bool>false</bool>
    </property>
    <property name="floatable">
     <bool>false</bool>
@@ -70,6 +70,9 @@
    </property>
    <property name="toolButtonStyle">
     <enum>Qt::ToolButtonStyle::ToolButtonTextBesideIcon</enum>
+   </property>
+   <property name="movable">
+    <bool>false</bool>
    </property>
    <property name="floatable">
     <bool>false</bool>
@@ -146,8 +149,6 @@
     <addaction name="separator"/>
     <addaction name="actionCAT"/>
     <addaction name="actionToggleStatusBar"/>
-    <addaction name="actionLockToolbars"/>
-    <addaction name="separator"/>
    </widget>
    <widget class="QMenu" name="foldersMenu">
     <property name="title">
@@ -222,14 +223,6 @@
    </property>
    <property name="text">
     <string>Status Bar</string>
-   </property>
-  </action>
-  <action name="actionLockToolbars">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>Lock Toolbars</string>
    </property>
   </action>
   <action name="actionUndoTrashInstance">
