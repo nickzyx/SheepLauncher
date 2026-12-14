@@ -10,7 +10,13 @@ impl Workspace {
             || accounts.clone(),
             |profile| format!("{accounts} · {}", profile.name).into(),
         );
-        let avatar = active.and_then(|profile| profile.face()).map_or_else(
+        let face = active.and_then(|profile| profile.face());
+        let description = if face.is_some() {
+            translate("Profile avatar")
+        } else {
+            translate("Default account icon")
+        };
+        let avatar = face.map_or_else(
             || icon("noaccount"),
             |face| div().overflow_hidden().child(img(face).size_full()),
         );
@@ -21,7 +27,8 @@ impl Workspace {
             avatar.size(px(16.)).rounded(px(3.)).flex_none(),
             IconLocation::TabBar,
             cx,
-        );
+        )
+        .aria_description(description);
         div()
             .flex_none()
             .on_children_prepainted({

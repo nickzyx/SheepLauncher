@@ -1036,3 +1036,93 @@ fn prism_creates_modded_instances_and_rejects_invalid_choices() {
     backend.disconnect();
     companion.verify_stopped();
 }
+
+#[test]
+fn account_avatars_use_prism_faces() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use image::{Rgba, RgbaImage};
+
+    let Some(executable) = env::var_os("SHEEP_TEST_BACKEND") else {
+        return;
+    };
+    let fixture = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    for dir in ["home", "data"] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.join(dir))
+            .unwrap();
+    }
+    let skin = |height| {
+        let mut image = RgbaImage::new(64, height);
+        let red = Rgba([255, 0, 0, 255]);
+        image.put_pixel(0, 0, red);
+        image.put_pixel(8, 8, red);
+        image.put_pixel(9, 8, red);
+        image.put_pixel(41, 8, Rgba([0, 0, 255, 128]));
+        image.put_pixel(42, 8, Rgba([0, 255, 0, 255]));
+        let mut png = io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        STANDARD.encode(png.into_inner())
+    };
+    let profiles: Vec<_> = [
+        skin(64),
+        skin(32),
+        skin(16),
+        STANDARD.encode(b"invalid"),
+        String::new(),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, data)| {
+        json!({
+            "type": "MSA",
+            "profile": {
+                "id": format!("{:032x}", index + 1),
+                "name": format!("Fixture{index}"),
+                "skin": {"id": "", "url": "", "variant": "classic", "data": data},
+                "capes": []
+            },
+            "entitlement": {"ownsMinecraft": true, "canPlayMinecraft": true}
+        })
+    })
+    .collect();
+    let store = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(root.join("data/accounts.json"))
+        .unwrap();
+    serde_json::to_writer(store, &json!({"formatVersion": 3, "accounts": profiles})).unwrap();
+
+    let (mut companion, backend, _events) = fixture_backend(Path::new(&executable), &root);
+    let listed = complete(backend.accounts("accounts.list", json!({}))).unwrap();
+    assert_eq!(listed.accounts.len(), 5);
+    for profile in &listed.accounts[..2] {
+        assert!(profile.skin_png().is_some());
+        let face = profile.face().unwrap();
+        let pixels = face.as_bytes(0).unwrap();
+        assert_eq!(pixels.len(), 32 * 32 * 4);
+        assert_eq!(&pixels[..4], &[0, 0, 255, 255]);
+        assert_eq!(&pixels[16..20], &[128, 0, 127, 255]);
+        assert_eq!(&pixels[32..36], &[0, 255, 0, 255]);
+        assert_eq!(&pixels[48..52], &[0, 0, 0, 0]);
+    }
+    for profile in &listed.accounts[2..] {
+        assert!(profile.face().is_none());
+    }
+    let mut refreshed = complete(backend.accounts("accounts.list", json!({}))).unwrap();
+    let previous = &listed.accounts[0];
+    refreshed.accounts[0].reuse_face(previous);
+    assert!(Arc::ptr_eq(
+        &previous.face().unwrap(),
+        &refreshed.accounts[0].face().unwrap()
+    ));
+    refreshed.accounts[2].reuse_face(previous);
+    assert!(refreshed.accounts[2].face().is_none());
+    backend.disconnect();
+    companion.verify_stopped();
+}

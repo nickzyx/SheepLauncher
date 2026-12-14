@@ -411,6 +411,7 @@ pub struct Account {
     pub launch_eligible: bool,
     pub status: Option<String>,
     pub skin: Option<String>,
+    face_bgra: Option<String>,
     pub skin_variant: Option<String>,
     #[serde(default)]
     pub capes: Vec<Cape>,
@@ -427,7 +428,7 @@ pub struct Cape {
 
 impl Account {
     pub fn reuse_face(&mut self, previous: &Self) {
-        if self.skin == previous.skin {
+        if self.face_bgra == previous.face_bgra {
             self.face_cache = previous.face_cache.clone();
         }
     }
@@ -447,22 +448,17 @@ impl Account {
     pub fn face(&self) -> Option<Arc<gpui::RenderImage>> {
         self.face_cache
             .get_or_init(|| {
-                use image::{Frame, Pixel, Rgba, RgbaImage, imageops};
-                let skin =
-                    image::load_from_memory_with_format(&self.skin_png()?, image::ImageFormat::Png)
-                        .ok()?
-                        .into_rgba8();
-                let &corner = skin.get_pixel(0, 0);
-                let face = RgbaImage::from_fn(8, 8, |x, y| {
-                    let mut pixel = Rgba([0, 0, 0, 255]);
-                    for &layer in [skin.get_pixel(8 + x, 8 + y), skin.get_pixel(40 + x, 8 + y)] {
-                        if corner[3] != 255 || layer != corner {
-                            pixel.blend(&layer);
-                        }
-                    }
-                    pixel.0.swap(0, 2);
-                    pixel
-                });
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                use image::{Frame, RgbaImage, imageops};
+                let mut pixels = vec![0; 8 * 8 * 4];
+                if STANDARD
+                    .decode_slice(self.face_bgra.as_ref()?, &mut pixels)
+                    .ok()?
+                    != pixels.len()
+                {
+                    return None;
+                }
+                let face = RgbaImage::from_raw(8, 8, pixels)?;
                 let face = imageops::resize(&face, 32, 32, imageops::FilterType::Nearest);
                 Some(Arc::new(gpui::RenderImage::new([Frame::new(face)])))
             })
