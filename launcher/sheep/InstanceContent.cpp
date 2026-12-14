@@ -365,7 +365,7 @@ QJsonObject describeWorld(const Folder& world, const World::LevelMetadata& data)
         result.insert("iconPath", QDir(world.path).filePath("icon.png"));
     }
     if (data.lastPlayed) {
-        result.insert("lastPlayed", *data.lastPlayed);
+        result.insert("lastPlayed", static_cast<qint64>(*data.lastPlayed));
     }
     if (data.gameType.original) {
         result.insert("detail", data.gameType.toLogString());
@@ -1752,8 +1752,9 @@ bool publishContent(const Folder& staged, const Folder& destination, const QStri
     return moveNew(staged.fd(), name, destination.fd(), name);
 #else
     // Use exclusive publication for files even on platforms without RENAME_EXCL.
-    if (!regular)
+    if (!regular) {
         return moveNew(staged.fd(), name, destination.fd(), name);
+    }
     const auto encoded = QFile::encodeName(name);
     return ::linkat(staged.fd(), encoded.constData(), destination.fd(), encoded.constData(), 0) == 0;
 #endif

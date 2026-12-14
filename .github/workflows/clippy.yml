@@ -46,8 +46,9 @@ jobs:
           rustup component add clippy
           cargo clippy --locked --manifest-path launcher/minecraft-workspace/Cargo.toml --features linux-lint -- -D warnings
           # A normal Linux build only compiles the unsupported-platform message.
+          shopt -s globstar
           for module in backend client icons keybindings launch macos workspace; do
-            grep -Fq "src/$module.rs" build/linux-clippy/debug/deps/minecraft_workspace-*.d
+            grep -Fq "src/$module.rs" "$CARGO_TARGET_DIR"/**/minecraft_workspace-*.d
           done
 
       - name: Prepare Clippy and Metal
