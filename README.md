@@ -52,8 +52,8 @@ JDK 17 builds the launcher’s Java helpers. Minecraft may need a different Java
 
 Two workflows run on pull requests and pushes to `main`. Both can also be started manually.
 
-- **Sheep CI** checks the diff for local identifiers, whitespace errors, conflict markers and workspace comments. It runs rustfmt on changed Rust files and clang-format on changed C++ lines. The macOS job builds the backend, Java helpers and GPUI client, verifies the app bundle and runs Clippy and Clang-Tidy on relevant changes. Lint warnings on changed lines block the job.
-- **Sheep CodeQL** scans C/C++, Rust, Java, Python and GitHub Actions. It also runs weekly.
+- **macOS** checks the diff for local identifiers, whitespace errors, conflict markers and workspace comments. It runs rustfmt on changed Rust files and clang-format on changed C++ lines. The macOS job builds the backend, Java helpers and GPUI client, verifies the app bundle and runs Clippy and Clang-Tidy on relevant changes. Lint warnings on changed lines block the job.
+- **CodeQL** scans C/C++, Rust, Java, Python and GitHub Actions. It also runs weekly.
 
 No local Git hook setup is required. Review sensitive material before pushing because Actions runs after the commits reach GitHub. Tests stay local. The inherited workflows are archived in `.github/disabled-workflows`. Signing, publishing and releases are disabled.
 
