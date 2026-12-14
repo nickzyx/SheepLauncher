@@ -23,6 +23,8 @@
 
 #include "Application.h"
 #include "BuildConfig.h"
+#include "InstanceContent.h"
+#include <QDateTime>
 #include "InstanceDownloadPolicy.h"
 #include "Json.h"
 #include "ModrinthRequest.h"
@@ -60,6 +62,11 @@ struct Catalog {
     QString destination;
     bool worldDestination = false;
     QString worldIdentity;
+    QString updateProject;
+    QString indexFile;
+    bool rootIndex = false;
+    bool updating = false;
+    std::function<bool()> updateStillValid;
     std::vector<ModPlatform::IndexedVersionType> releaseTypes;
     bool automaticDependencies = false;
 };
@@ -161,10 +168,10 @@ bool installableVersion(const IndexedVersion& version, const Catalog& catalog, c
 }
 
 void fetchVersions(const Catalog& catalog, const QString& requestedProject, QObject* context,
-                   std::function<void(IndexedPack::Ptr, QList<IndexedVersion>, QString)> reply)
+                   std::function<void(IndexedPack::Ptr, QList<IndexedVersion>, QString)> reply, bool includeChangelog = false)
 {
     const QPointer guardedContext(context);
-    publicModrinthRequest<IndexedPack>(provider().getProject(requestedProject), context, [catalog, reply = std::move(reply), guardedContext](IndexedPack project, QString error) mutable {
+    publicModrinthRequest<IndexedPack>(provider().getProject(requestedProject), context, [catalog, reply = std::move(reply), guardedContext, includeChangelog](IndexedPack project, QString error) mutable {
         if (!error.isEmpty()) {
             reply({}, {}, error);
             return;
@@ -180,7 +187,7 @@ void fetchVersions(const Catalog& catalog, const QString& requestedProject, QObj
         auto pack = std::make_shared<IndexedPack>(std::move(project));
         const auto url = provider().getVersionsURL({
             .pack = pack, .mcVersions = std::vector<Version>{Version(catalog.gameVersion)},
-            .loaders = catalog.loaders, .resourceType = catalog.type,
+            .loaders = catalog.loaders, .resourceType = catalog.type, .includeChangelog = includeChangelog,
         });
         if (!url) {
             reply({}, {}, tr("Modrinth did not provide a version catalog."));
@@ -330,11 +337,16 @@ void identifyVersion(const QString& sha512, QObject* context, std::function<void
     // Only a content hash is sent. The local file and filename remain on disk.
     Net::RPC::Spec<IndexedVersion> spec{
         {.url = QUrl(BuildConfig.MODRINTH_PROD_URL + "/version_file/" + sha512 + "?algorithm=sha512")},
-        [](const QByteArray& bytes) -> Result<IndexedVersion> {
+        [sha512](const QByteArray& bytes) -> Result<IndexedVersion> {
             const auto doc = QJsonDocument::fromJson(bytes);
             if (!doc.isObject())
                 return std::unexpected(tr("Modrinth returned an invalid identification response."));
             auto object = doc.object();
+            const auto files = object.value("files").toArray();
+            if (!std::ranges::any_of(files, [&](const QJsonValue& file) {
+                    return file["hashes"]["sha512"].toString().compare(sha512, Qt::CaseInsensitive) == 0;
+                }))
+                return std::unexpected(tr("The identified version does not contain the selected file."));
             auto version = provider().loadIndexedPackVersion(object, ResourceType::Mod);
             if (!version || !validId(version->addonId.toString()) || !validId(version->fileId.toString()))
                 return std::unexpected(tr("Modrinth did not identify this file."));
@@ -754,15 +766,18 @@ bool saveModIndex(const Catalog& catalog, const QDir& staging, const PlannedReso
 {
     Directory folder;
     if (!openDestination(catalog, folder, false) ||
-        (::mkdirat(folder.descriptor, ".index", 0700) != 0 && errno != EEXIST))
+        (!catalog.rootIndex && ::mkdirat(folder.descriptor, ".index", 0700) != 0 && errno != EEXIST))
         return false;
     Directory index;
-    index.descriptor = ::openat(folder.descriptor, ".index", directoryFlags);
+    index.descriptor = ::openat(folder.descriptor, catalog.rootIndex ? "." : ".index", directoryFlags);
     if (index.descriptor < 0)
         return false;
     auto version = resource.version;
     version.fileName = enabledName(filename);
     auto pack = *resource.pack;
+    const bool existingIndex = catalog.updating && !catalog.indexFile.isEmpty() && catalog.updateProject == pack.addonId.toString();
+    if (existingIndex)
+        pack.slug = catalog.indexFile.chopped(8);
     // Keep existing indexes addressable, but use Prism's project slug for new installs.
     const auto legacy = "sheep-" + QString::fromLatin1(QCryptographicHash::hash(version.fileName.toUtf8(), QCryptographicHash::Sha256).toHex());
     if (!validId(pack.slug))
@@ -772,7 +787,7 @@ bool saveModIndex(const Catalog& catalog, const QDir& staging, const PlannedReso
         const auto path = QFile::encodeName(key + ".pw.toml");
         const auto existing = ::openat(index.descriptor, path.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         if (existing < 0) {
-            if (errno == ENOENT)
+            if (errno == ENOENT && !existingIndex)
                 continue;
             return false;
         }
@@ -786,7 +801,7 @@ bool saveModIndex(const Catalog& catalog, const QDir& staging, const PlannedReso
             return false;
         const auto metadata = Packwiz::V1::parseModIndex(file.read(info.st_size), key);
         if (!metadata.isValid() || metadata.provider != pack.provider || metadata.projectId != pack.addonId ||
-            metadata.filename != version.fileName)
+            (metadata.filename != version.fileName && metadata.filename != filename))
             return false;
         pack.slug = key;
         locked = metadata.lockUpdate;
@@ -858,6 +873,10 @@ void downloadInstallPlan(const Catalog& catalog, const QList<PlannedResource>& s
             reply({}, reason.isEmpty() ? tr("The Modrinth download did not complete.") : reason);
             return;
         }
+        if (catalog.updateStillValid && !catalog.updateStillValid()) {
+            reply({}, tr("The update metadata changed during download. Check for updates again."));
+            return;
+        }
         QString backup;
         qsizetype installed = 0;
         for (; installed < artifacts.size(); ++installed) {
@@ -885,7 +904,7 @@ void downloadInstallPlan(const Catalog& catalog, const QList<PlannedResource>& s
             return;
         }
         QJsonObject result{{"filename", filename}, {"installedProjects", count}, {"installedDependencies", artifacts.size() - count}};
-        if (catalog.type == ResourceType::Mod && !APPLICATION->settings()->get("ModMetadataDisabled").toBool()) {
+        if ((catalog.updating || catalog.type == ResourceType::Mod) && !APPLICATION->settings()->get("ModMetadataDisabled").toBool()) {
             for (const auto& artifact : std::as_const(artifacts)) {
                 if (!saveModIndex(catalog, QDir(temporary->path()), artifact.resource, artifact.filename))
                     result.insert("metadataWarning", true);
@@ -938,6 +957,9 @@ void fetchInstallPlan(const Catalog& catalog, const QString& project, const QStr
                     names.insert(key);
                 }
                 auto currentPlan = plan.toJson();
+                const auto destination = QJsonDocument(QJsonArray{static_cast<int>(catalog.type), catalog.instanceRoot,
+                    catalog.destination, catalog.worldIdentity}).toJson(QJsonDocument::Compact);
+                currentPlan.insert("destination", QString::fromLatin1(QCryptographicHash::hash(destination, QCryptographicHash::Sha256).toHex()));
                 currentPlan.insert("selectedHash", version.hash);
                 currentPlan.insert("selectedFilename", replacement ? replacement->filename : version.fileName);
                 currentPlan.insert("selectedVersionId", version.fileId.toString());
@@ -1196,6 +1218,38 @@ void reviewQueue(const Catalog& catalog, QueueEntries queue, QSet<QString> optio
         });
 }
 
+void findResourceUpdate(const Catalog& catalog, const QString& filename, const QString& sha512, const IndexedVersion& current,
+                        QObject* context, Reply reply)
+{
+    const auto project = current.addonId.toString();
+    const auto currentId = current.fileId.toString();
+    fetchVersions(catalog, project, context,
+        [catalog, filename, sha512, currentId, currentDate = current.date, currentName = current.version, reply = std::move(reply)]
+        (IndexedPack::Ptr pack, QList<IndexedVersion> versions, QString error) mutable {
+            if (!error.isEmpty())
+                return reply({}, std::move(error));
+
+            const auto match = std::ranges::find_if(versions, [&](const IndexedVersion& item) {
+                return item.isPreferred && InstanceDownloadPolicy::allowedRelease(catalog.releaseTypes, item) &&
+                    QFileInfo(enabledName(filename)).suffix().compare(QFileInfo(item.fileName).suffix(), Qt::CaseInsensitive) == 0;
+            });
+            if (match == versions.cend())
+                return reply({}, tr("No compatible version matches the selected update channels."));
+            const auto installedAt = QDateTime::fromString(currentDate, Qt::ISODateWithMs);
+            const auto publishedAt = QDateTime::fromString(match->date, Qt::ISODateWithMs);
+            if (!installedAt.isValid() || !publishedAt.isValid())
+                return reply({}, tr("Could not compare Modrinth release dates."));
+            if (publishedAt <= installedAt || match->fileId.toString() == currentId || (match->hashType == "sha512" && match->hash == sha512))
+                return reply({{"status", "current"}}, {});
+            auto changelog = match->changelog.left(4096);
+            if (!changelog.isEmpty() && changelog.at(changelog.size() - 1).isHighSurrogate())
+                changelog.chop(1);
+            reply({{"status", "available"}, {"projectId", pack->addonId.toString()}, {"versionId", match->fileId.toString()},
+                   {"name", planName(pack->name)}, {"currentVersion", planName(currentName)}, {"newVersion", planName(match->version)},
+                   {"releaseType", match->versionType.toModrinth()}, {"changelog", changelog},
+                   {"source", QJsonObject{{"filename", filename}, {"sha512", sha512}}}}, {});
+        }, true);
+}
 
 }
 
@@ -1227,6 +1281,15 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
     const bool replace = action == "replace" || (preview && source.isObject());
     const auto confirmedPlan = params.value("confirmedPlan");
     const bool selecting = install || preview;
+    const auto updateCheck = params.value("updateCheck");
+    const auto channel = params.value("updateChannel");
+    const bool checkingUpdates = updateCheck.toBool();
+    const bool updating = checkingUpdates || !channel.isUndefined();
+    if ((!updateCheck.isUndefined() && (!updateCheck.isBool() || !identify)) ||
+        (updating && (verify || bulk || !channel.isString() || (!checkingUpdates && !replace)))) {
+        reply({}, tr("Invalid resource update request."));
+        return;
+    }
     if ((verify && (!verification.isArray() || verification.toArray().size() > 1024 || type != ResourceType::Mod ||
                     !action.isUndefined() || bulk || identify || !project.isUndefined() || !version.isUndefined() ||
                     !source.isUndefined() || params.contains("query") || params.contains("offset"))) ||
@@ -1246,6 +1309,24 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
     catalog.type = type;
     auto* settings = APPLICATION->settings();
     catalog.releaseTypes = ModPlatform::IndexedVersionType::fromStringList(Json::toStringList(settings->get("ModUpdateReleaseTypes").toString()));
+    if (updating) {
+        if (settings->get("ModMetadataDisabled").toBool()) {
+            reply({}, tr("Resource updates are unavailable when metadata is disabled."));
+            return;
+        }
+        const auto preset = channel.toString();
+        if (preset == "release") {
+            catalog.releaseTypes = {ModPlatform::IndexedVersionType::Release};
+        } else if (preset == "beta") {
+            catalog.releaseTypes = {ModPlatform::IndexedVersionType::Release, ModPlatform::IndexedVersionType::Beta};
+        } else if (preset == "alpha") {
+            catalog.releaseTypes = {ModPlatform::IndexedVersionType::Release, ModPlatform::IndexedVersionType::Beta,
+                                    ModPlatform::IndexedVersionType::Alpha};
+        } else if (preset != "configured") {
+            reply({}, tr("Choose a supported update channel."));
+            return;
+        }
+    }
     catalog.automaticDependencies = type == ResourceType::Mod && !settings->get("ModDependenciesDisabled").toBool();
     auto* profile = instance->getPackProfile();
     catalog.gameVersion = profile->storedComponentVersion("net.minecraft");
@@ -1263,6 +1344,10 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             if (provider().supportsModLoader(loader) && loader != ModLoaderType::DataPack)
                 catalog.loaders.insert(loader);
         }
+        if (catalog.loaders.isEmpty() && checkingUpdates) {
+            reply({}, tr("Select a supported mod loader before checking for mod updates."));
+            return;
+        }
         if (!identify && !verify && !selecting && project.isUndefined() && profile->getModLoaders().isEmpty()) {
             reply({{"projects", QJsonArray{}}, {"missingLoader", true}}, {});
             return;
@@ -1272,6 +1357,8 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             return;
         }
     }
+    if (updating && type == ResourceType::DataPack)
+        catalog.loaders = {ModLoaderType::DataPack};
     catalog.instanceRoot = QFileInfo(instance->instanceRoot()).canonicalFilePath();
     catalog.destination = destinationFor(instance, type);
     const auto world = params.value("world");
@@ -1347,6 +1434,30 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
         const auto sourceObject = source.toObject();
         const auto filename = identify ? fileId.toString() : sourceObject.value("filename").toString();
         const auto expected = sourceObject.value("sha512").toString();
+        if (updating) {
+            QString failure;
+            QJsonObject listParams{{"section", params.value("section")}, {"updateTarget", filename}};
+            if (!world.isUndefined())
+                listParams.insert("world", world);
+            const auto resource = instanceContent(instance, listParams, failure);
+            if (!failure.isEmpty() || resource.isEmpty())
+                return reply({}, failure.isEmpty() ? tr("The installed resource is unavailable.") : failure);
+            if (resource.value("updateLocked").toBool()) {
+                if (checkingUpdates)
+                    return reply({{"status", "locked"}}, {});
+                return reply({}, tr("Updates are locked for this resource."));
+            }
+            if (resource.value("curseforge").toBool())
+                return reply({}, tr("This file uses CurseForge metadata. CurseForge updates are unavailable."));
+            catalog.updateProject = resource.value("projectId").toString();
+            catalog.updating = true;
+            catalog.updateStillValid = [target = QPointer<MinecraftInstance>(instance), listParams, resource] {
+                QString error;
+                return target && instanceContent(target.data(), listParams, error) == resource && error.isEmpty();
+            };
+            catalog.indexFile = resource.value("indexFile").toString();
+            catalog.rootIndex = resource.value("rootIndex").toBool();
+        }
         if (!artifactName(enabledName(filename), type) || (replace && !validHash(expected))) {
             reply({}, tr("Select one supported local content file."));
             return;
@@ -1362,7 +1473,7 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             return;
         }
         const QPointer guardedContext(context);
-        identifyVersion(current->sha512, context, [catalog, identify, filename, sha512 = current->sha512, requestedProject = project.toString(),
+        identifyVersion(current->sha512, context, [catalog, identify, checkingUpdates, filename, sha512 = current->sha512, requestedProject = project.toString(),
                                                   requestedVersion = version.toString(), preview, confirmedPlan = confirmedPlan.toObject(), guardedContext,
                                                   reply = std::move(reply)](IndexedVersion found, QString error) mutable {
             if (!error.isEmpty()) {
@@ -1370,6 +1481,13 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
                 return;
             }
             const auto projectId = found.addonId.toString();
+            if (!catalog.updateProject.isEmpty() && catalog.updateProject != projectId)
+                return reply({}, tr("The saved project metadata does not match this file. Check its update metadata."));
+            if (checkingUpdates) {
+                if (guardedContext)
+                    findResourceUpdate(catalog, filename, sha512, found, guardedContext.data(), std::move(reply));
+                return;
+            }
             if (identify) {
                 reply({{"filename", filename}, {"sha512", sha512}, {"projectId", projectId},
                        {"currentVersionId", found.fileId.toString()}, {"currentVersion", found.version.left(128)},

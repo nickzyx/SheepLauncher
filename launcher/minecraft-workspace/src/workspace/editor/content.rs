@@ -188,6 +188,7 @@ struct Draft {
 mod export_metadata;
 mod logs;
 mod servers;
+mod updates;
 mod upload;
 mod verify_dependencies;
 use export_metadata::ModExport;
@@ -209,6 +210,8 @@ pub(super) struct Content {
     upload: Upload,
     notice: Option<String>,
     metadata_removed: Option<u64>,
+    updates: updates::Updates,
+    applying_updates: bool,
     loading: bool,
     resource_view_saving: bool,
     resource_columns_open: bool,
@@ -259,6 +262,8 @@ impl Content {
             upload: Upload::Idle,
             notice: None,
             metadata_removed: None,
+            updates: updates::Updates::Closed,
+            applying_updates: false,
             loading: false,
             resource_view_saving: false,
             resource_columns_open: false,
@@ -384,12 +389,22 @@ fn resource_count_status(text: String) -> Stateful<Div> {
 }
 
 impl Editor {
+    pub(super) fn applying_resource_updates(&self) -> bool {
+        self.content.applying_updates
+    }
+
+    pub(super) fn holds_resource_update_outcome(&self) -> bool {
+        self.applying_resource_updates()
+            || matches!(self.content.updates, updates::Updates::Finished { .. })
+    }
+
     fn can_refresh_content(&self, section: Section) -> bool {
         self.page == Page::Files(section)
             && self.available
             && self.backend.is_some()
             && !self.content.loading
             && !self.content.saving
+            && !self.applying_resource_updates()
             && (section != Servers || !self.content.servers.pending)
     }
 
@@ -400,6 +415,9 @@ impl Editor {
     }
 
     pub(super) fn load_content(&mut self, section: Section, changed: bool, cx: &mut Context<Self>) {
+        if self.applying_resource_updates() {
+            return;
+        }
         self.cancel_upload_confirmation(cx);
         if section == Logs
             && !changed
@@ -425,6 +443,7 @@ impl Editor {
         c.dependency_verification = None;
         c.notice = None;
         c.metadata_removed = None;
+        c.updates = updates::Updates::Closed;
         c.selected.clear();
         c.anchor = None;
         c.log = None;
@@ -1694,7 +1713,11 @@ impl Editor {
                         e.change_files(json!({"action":"export","id":id}), cx);
                     }),
                 ));
-                let target = (item.id.clone(), item.name.clone(), item.world_identity.clone().unwrap_or_default());
+                let target = (
+                    item.id.clone(),
+                    item.name.clone(),
+                    item.world_identity.clone().unwrap_or_default(),
+                );
                 let generation = c.generation;
                 let open_world_packs = move |e: &mut Self, cx: &mut Context<Self>| {
                     if e.content.current_world(&target.0, generation) {
@@ -1806,37 +1829,35 @@ impl Editor {
             }
             if item.can_toggle
                 && c.world.is_none()
-                && matches!(section, Mods | ResourcePacks | TexturePacks | ShaderPacks | DataPacks)
+                && matches!(
+                    section,
+                    Mods | ResourcePacks | TexturePacks | ShaderPacks | DataPacks
+                )
             {
                 let id = item.id.clone();
-                row = row.child(
-                    super::downloads::download_control(
-                        button("check-resource", "Check Version…", can_change),
-                        "check-resource",
-                        can_change,
-                        cx,
-                        move |_, w, cx| {
-                            let request = w.prompt(
-                                PromptLevel::Info,
-                                "Look up this file on Modrinth?",
-                                Some(
-                                    "Only the file’s SHA-512 hash is sent to identify the project.",
-                                ),
-                                &["Cancel", "Check Version"],
-                                cx,
-                            );
-                            let id = id.clone();
-                            cx.spawn(async move |view, cx| {
-                                if request.await == Ok(1) {
-                                    let _ = view.update(cx, |e, cx| {
-                                        e.check_download(section.key(), id, cx)
-                                    });
-                                }
-                            })
-                            .detach();
-                        },
-                    ),
-                );
+                row = row.child(super::downloads::download_control(
+                    button("check-resource", "Check Version…", can_change),
+                    "check-resource",
+                    can_change,
+                    cx,
+                    move |_, w, cx| {
+                        let request = w.prompt(
+                            PromptLevel::Info,
+                            "Look up this file on Modrinth?",
+                            Some("Only the file’s SHA-512 hash is sent to identify the project."),
+                            &["Cancel", "Check Version"],
+                            cx,
+                        );
+                        let id = id.clone();
+                        cx.spawn(async move |view, cx| {
+                            if request.await == Ok(1) {
+                                let _ = view
+                                    .update(cx, |e, cx| e.check_download(section.key(), id, cx));
+                            }
+                        })
+                        .detach();
+                    },
+                ));
             }
             if let Some(path) = item.path.clone() {
                 row = row.child(
@@ -1967,6 +1988,9 @@ impl Editor {
             );
         }
         panel = panel.children(self.upload_panel(section, cx));
+        if let Some(updates) = self.updates_panel(cx) {
+            return panel.child(updates);
+        }
         if section.is_mod()
             && let Some(export) = &c.mod_export
         {
@@ -2017,8 +2041,10 @@ impl Editor {
                     })))
             }else{muted("Global packs · To edit one world’s packs, select it in Worlds and choose Data Packs.")});
         }
-        let can_download =
-            matches!(section, Mods | ResourcePacks | TexturePacks | ShaderPacks | DataPacks);
+        let can_download = matches!(
+            section,
+            Mods | ResourcePacks | TexturePacks | ShaderPacks | DataPacks
+        );
         let bar = div()
             .flex()
             .flex_none()
@@ -2179,6 +2205,27 @@ impl Editor {
                         },
                     )),
                 )
+            })
+            .when(can_download, |r| {
+                let enabled = change
+                    && !c.applying_updates
+                    && if c.selected.is_empty() {
+                        c.listing.items.iter().any(|item| item.can_toggle)
+                    } else {
+                        c.selection().any(|item| item.can_toggle)
+                    };
+                let label = if c.selected.is_empty() {
+                    "Check All Updates…"
+                } else {
+                    "Check Selected Updates…"
+                };
+                r.child(super::downloads::download_control(
+                    button("resource-update-open", label, enabled),
+                    "resource-update-open",
+                    enabled,
+                    cx,
+                    |editor, _, cx| editor.open_update_options(cx),
+                ))
             })
             .when(can_download, |r| {
                 let world = c.world.clone();

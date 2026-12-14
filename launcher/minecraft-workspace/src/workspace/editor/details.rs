@@ -200,7 +200,10 @@ impl Editor {
     }
 
     pub(super) fn try_close(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.downloading_version_files() || self.installing_instance_java() {
+        if self.applying_resource_updates()
+            || self.downloading_version_files()
+            || self.installing_instance_java()
+        {
             return false;
         }
         if !self.has_drafts(cx)

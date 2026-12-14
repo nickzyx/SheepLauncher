@@ -757,10 +757,11 @@ struct ResourceSnapshot {
     QHash<QString, QString> revisions;
     QHash<QString, QList<ResourceMetadata>> metadata;
     std::vector<Folder> indexes;
+    QJsonObject updateInfo;
 };
 
 ResourceSnapshot loadResources(MinecraftInstance* instance, const Folder& folder, const Section& section, QString& error,
-                               bool resetMetadata)
+                               bool resetMetadata, const QString& updateTarget = {})
 {
     ResourceSnapshot snapshot;
     snapshot.model = instance->createResourceModel(section.key, QDir(folder.path), false);
@@ -820,10 +821,31 @@ ResourceSnapshot loadResources(MinecraftInstance* instance, const Folder& folder
                 if (!item.isValid() || !validName(item.filename) ||
                     (!snapshot.revisions.contains(item.filename) && !snapshot.revisions.contains(item.filename + disabledSuffix)))
                     continue;
+                if (!updateTarget.isEmpty() && (item.filename == updateTarget || item.filename == enabledName(updateTarget))) {
+                    if (!snapshot.updateInfo.isEmpty()) {
+                        error = tr("Multiple metadata entries refer to this resource. Resolve them before updating.");
+                        return {};
+                    }
+                    snapshot.updateInfo = {{"updateLocked", item.lockUpdate}, {"indexFile", entry},
+                                           {"revision", fileRevision(after)}, {"rootIndex", i != 0},
+                                           {"curseforge", item.provider == ModPlatform::ResourceProvider::FLAME},
+                                           {"projectId", item.projectId.toString()}};
+                }
                 metadata.append(item);
                 snapshot.metadata[item.filename].append({i, entry, fileRevision(after)});
             }
         }
+    }
+    if (!updateTarget.isEmpty()) {
+        const auto name = enabledName(updateTarget);
+        if (!snapshot.revisions.contains(updateTarget) ||
+            (snapshot.revisions.contains(name) && snapshot.revisions.contains(name + disabledSuffix))) {
+            error = tr("The selected resource is missing or has duplicate copies. Refresh the folder before updating.");
+            return {};
+        }
+        if (snapshot.updateInfo.isEmpty())
+            snapshot.updateInfo.insert("rootIndex", snapshot.model->indexDir() == snapshot.model->dir());
+        return snapshot;
     }
     const auto version = !metadata.isEmpty() && settings->get("ShowModIncompat").toBool()
         ? instance->getPackProfile()->storedComponentVersion("net.minecraft") : QString{};
@@ -2236,9 +2258,12 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
                                                 : saveResourceVisibility(*model, instanceFolder, dataRoot, params, error);
             }
             const bool resetMetadata = action == "resetMetadata";
-            auto snapshot = loadResources(instance, folder, *section, error, resetMetadata);
+            const auto updateTarget = params.value("updateTarget").toString();
+            auto snapshot = loadResources(instance, folder, *section, error, resetMetadata || !updateTarget.isEmpty(), updateTarget);
             if (!error.isEmpty())
                 return {};
+            if (!updateTarget.isEmpty())
+                return snapshot.updateInfo;
             if (resetMetadata)
                 return resetResourceMetadata(folder, snapshot, params, error);
             if (params.contains("action"))

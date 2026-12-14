@@ -434,7 +434,10 @@ impl Workspace {
                                 .find(|instance| instance.id == editor.instance.id)
                             else {
                                 editor.available = false;
-                                if workspace.sheep_backend().is_some() && !editor.has_drafts(cx) {
+                                if workspace.sheep_backend().is_some()
+                                    && !editor.has_drafts(cx)
+                                    && !editor.holds_resource_update_outcome()
+                                {
                                     window.remove_window();
                                 } else {
                                     cx.notify();
@@ -453,6 +456,7 @@ impl Workspace {
                                 if let Page::Files(section) = editor.page
                                     && section.is_mod()
                                     && !editor.content.saving
+                                    && !editor.holds_resource_update_outcome()
                                 {
                                     editor.load_content(section, false, cx);
                                 }
@@ -461,8 +465,12 @@ impl Workspace {
                         },
                     )
                     .detach();
-                    cx.observe_release_in(&owner, window, |_, _, window, _| window.remove_window())
-                        .detach();
+                    cx.observe_release_in(&owner, window, |editor, _, window, _| {
+                        if !editor.holds_resource_update_outcome() {
+                            window.remove_window();
+                        }
+                    })
+                    .detach();
                     let focus = cx.focus_handle();
                     window.focus(&focus, cx);
                     let weak = cx.weak_entity();
@@ -622,6 +630,9 @@ impl Editor {
     }
 
     fn select(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.applying_resource_updates() {
+            return;
+        }
         if self.page != page {
             if page == Page::Downloads {
                 self.back.retain(|p| *p != Page::Downloads);

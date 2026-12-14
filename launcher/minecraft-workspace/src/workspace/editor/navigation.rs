@@ -84,6 +84,7 @@ impl Editor {
             || (!self.running && !self.editable())
             || self.settings.saving
             || self.content.saving
+            || self.applying_resource_updates()
         {
             return;
         }
@@ -165,6 +166,9 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.applying_resource_updates() {
+            return;
+        }
         let (from, to) = if forward {
             (&mut self.forward, &mut self.back)
         } else {
@@ -184,6 +188,7 @@ impl Editor {
         if pages.peek().is_none() {
             rows = rows.child(div().p_2().child(translate("No matching settings")));
         }
+        let applying = self.applying_resource_updates();
         for page in pages {
             let (label, icon) = page.info();
             let selected = page == self.active_page();
@@ -196,6 +201,9 @@ impl Editor {
                 _ => false,
             };
             let select = move |editor: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                if editor.applying_resource_updates() {
+                    return;
+                }
                 window.focus(&editor.focus, cx);
                 editor.select(page, cx);
                 if let Page::Settings(tab) = page {
@@ -233,6 +241,7 @@ impl Editor {
                             })
                     },
                 )
+                .when(applying, super::super::view::disabled_control)
                 .when(dirty, |r| {
                     r.child(
                         div()
@@ -257,14 +266,16 @@ impl Editor {
         } else {
             page.info().0
         };
+        let applying = self.applying_resource_updates();
         let launch = (self.editable() || (self.running && self.available))
             && !self.settings.saving
-            && !self.content.saving;
+            && !self.content.saving
+            && !applying;
         shell::header(
             translate(title),
             history_buttons(
-                !self.back.is_empty(),
-                !self.forward.is_empty(),
+                !applying && !self.back.is_empty(),
+                !applying && !self.forward.is_empty(),
                 cx,
                 Self::navigate_history,
             ),
@@ -292,15 +303,15 @@ impl Editor {
             matches!(page, Page::Version | Page::Files(_) | Page::Overview),
             |row| {
                 row.child(
-                    button("editor-refresh", "Refresh", self.available).on_click(cx.listener(
-                        move |e, _, _, cx| {
+                    button("editor-refresh", "Refresh", self.available && !applying).on_click(
+                        cx.listener(move |e, _, _, cx| {
                             if page == Page::Overview {
                                 e.rediscover(cx);
                             } else {
                                 e.select(page, cx);
                             }
-                        },
-                    )),
+                        }),
+                    ),
                 )
             },
         )

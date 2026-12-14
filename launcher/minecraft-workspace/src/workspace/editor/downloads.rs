@@ -41,9 +41,9 @@ struct Version {
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Dependency {
-    project_id: String,
-    version_id: String,
+pub(super) struct Dependency {
+    pub(super) project_id: String,
+    pub(super) version_id: String,
 }
 
 #[derive(Deserialize)]
@@ -76,15 +76,15 @@ struct Installed {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct InstallPlan {
+pub(super) struct InstallPlan {
     #[serde(default)]
     queued: Vec<PlannedFile>,
     #[serde(default)]
     optional_choices: Vec<OptionalChoice>,
-    dependencies: Vec<PlannedFile>,
-    satisfied_dependencies: Vec<PlannedFile>,
-    manual_dependencies: Vec<Dependency>,
-    manual_count: usize,
+    pub(super) dependencies: Vec<PlannedFile>,
+    pub(super) satisfied_dependencies: Vec<PlannedFile>,
+    pub(super) manual_dependencies: Vec<Dependency>,
+    pub(super) manual_count: usize,
 }
 
 #[derive(Deserialize)]
@@ -97,7 +97,7 @@ struct OptionalChoice {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PlannedFile {
+pub(super) struct PlannedFile {
     project_id: String,
     name: String,
     filename: String,
@@ -106,7 +106,7 @@ struct PlannedFile {
 }
 
 impl PlannedFile {
-    fn display(&self) -> String {
+    pub(super) fn display(&self) -> String {
         let mut text = format!("{} · {}", self.name, self.filename);
         if !self.required_by.is_empty() {
             text.push_str(&format!(" · Required by {}", self.required_by.join(", ")));
@@ -401,7 +401,9 @@ impl Editor {
                 "category": filters.category.read(cx).value().trim(),
             });
             if ["gameVersion", "loader", "category"].iter().any(|key| {
-                proposed[*key].as_str().is_some_and(|value| value.len() > 64)
+                proposed[*key]
+                    .as_str()
+                    .is_some_and(|value| value.len() > 64)
             }) {
                 self.reject_search("Use at most 64 bytes per search filter.", cx);
                 return;
@@ -800,13 +802,17 @@ impl Editor {
                             editor.downloads.queue.retain(|entry| {
                                 !queued.iter().any(|item| {
                                     item["projectId"].as_str() == Some(entry.project.id.as_str())
-                                        && item["versionId"].as_str() == Some(entry.version.id.as_str())
+                                        && item["versionId"].as_str()
+                                            == Some(entry.version.id.as_str())
                                 })
                             });
                             if installed.installed_projects == 1 {
                                 "Installed 1 queued project.".into()
                             } else {
-                                format!("Installed {} queued projects.", installed.installed_projects)
+                                format!(
+                                    "Installed {} queued projects.",
+                                    installed.installed_projects
+                                )
                             }
                         } else {
                             format!("Installed {}.", installed.filename)
@@ -840,7 +846,9 @@ impl Editor {
     pub(super) fn download_panel(&self, cx: &Context<Self>) -> Div {
         let state = &self.downloads;
         let body = div().flex().flex_col().flex_1().min_h_0().gap_3().when(
-            state.queue_review.is_none() && !state.busy && (state.curseforge || state.selected.is_none()),
+            state.queue_review.is_none()
+                && !state.busy
+                && (state.curseforge || state.selected.is_none()),
             |body| {
                 body.child(div().flex().items_center().gap_2().children(
                     [(false, "Modrinth"), (true, "CurseForge")].into_iter().map(
@@ -1104,7 +1112,9 @@ impl Editor {
                     ))
                     .child(download_control(
                         button("download-filters", "Filters", can_search)
-                            .when(state.filters.visible, |button| button.aria_label("Filters, expanded"))
+                            .when(state.filters.visible, |button| {
+                                button.aria_label("Filters, expanded")
+                            })
                             .aria_expanded(state.filters.visible),
                         "download-filters",
                         can_search,
