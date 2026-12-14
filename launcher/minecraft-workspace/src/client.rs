@@ -29,7 +29,6 @@ pub struct Instance {
     pub min_mib: Option<u64>,
     pub play_time: u64,
     pub show_time: bool,
-    pub count_time: bool,
     pub last_launch: u64,
     pub console: Option<[bool; 3]>,
     pub version: Option<String>,
