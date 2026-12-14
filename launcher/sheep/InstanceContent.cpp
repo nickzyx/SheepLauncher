@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QSet>
+#include <QSortFilterProxyModel>
 #include <QUuid>
 #include <algorithm>
 #include <cerrno>
@@ -49,6 +50,8 @@
 #include "minecraft/mod/tasks/LocalTexturePackParseTask.h"
 #include "modplatform/packwiz/Packwiz.h"
 #include "screenshots/Screenshot.h"
+#include "settings/Setting.h"
+#include "settings/INISettingsObject.h"
 #include "settings/SettingsObject.h"
 #include "tasks/ConcurrentTask.h"
 #include "ui/pages/instance/ServerPingTask.h"
@@ -922,6 +925,58 @@ QJsonObject resourceDetails(const Folder& folder, const ResourceSnapshot& snapsh
     return details;
 }
 
+QString resourceSortSetting(ResourceFolderModel& model)
+{
+    return QString("UI/%1_Page/SortColumn").arg(model.id());
+}
+
+QJsonObject resourceSort(ResourceFolderModel& model)
+{
+    const auto setting = model.instance()->settings()->getOrRegisterSetting(resourceSortSetting(model), "Name ^");
+    auto column = setting->get().toString();
+    const bool descending = column.endsWith(" v");
+    if (descending || column.endsWith(" ^"))
+        column.chop(2);
+    if (!model.columnNames(false).contains(column))
+        return {{"column", "Name"}, {"descending", false}};
+    return {{"column", column}, {"descending", descending}};
+}
+
+bool saveResourcePreference(ResourceFolderModel& model, const Folder& folder, const QString& key, const QVariant& value)
+{
+    auto* settings = qobject_cast<INISettingsObject*>(model.instance()->settings());
+    const auto before = fileInfo(folder.fd(), "instance.cfg");
+    if (!settings || !before || !isRegular(*before) || !(before->st_mode & 0222))
+        return false;
+    bool ok, truncated;
+    const auto bytes = readBounded(openRegular(folder.fd(), "instance.cfg"), false, 16 * 1024 * 1024, ok, truncated);
+    INIFile config;
+    if (!ok || truncated || bytes.isEmpty() || !config.loadFile(bytes))
+        return false;
+    config.set(key, value);
+    const auto after = fileInfo(folder.fd(), "instance.cfg");
+    if (!after || fileRevision(*before) != fileRevision(*after) || !isCurrentFolder(folder))
+        return false;
+    return config.saveFile(FS::PathCombine(folder.path, "instance.cfg")) && settings->reloadFromSnapshot(config);
+}
+
+QJsonObject saveResourceSort(ResourceFolderModel& model, const Folder& folder, const QJsonObject& params, QString& error)
+{
+    const auto column = params.value("column").toString();
+    const auto descending = params.value("descending");
+    if (!model.columnNames(false).contains(column) || !descending.isBool()) {
+        error = tr("Choose an installed resource sort column.");
+        return {};
+    }
+    const auto key = resourceSortSetting(model);
+    model.instance()->settings()->getOrRegisterSetting(key, "Name ^");
+    if (!saveResourcePreference(model, folder, key, column + (descending.toBool() ? " v" : " ^"))) {
+        error = tr("Could not save the resource sort order. Check the instance configuration and try again.");
+        return {};
+    }
+    return resourceSort(model);
+}
+
 QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapshot)
 {
     auto& model = *snapshot.model;
@@ -929,8 +984,8 @@ QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapsh
     std::stable_sort(resources.begin(), resources.end(), [](const Resource* a, const Resource* b) {
         return QString::compare(a->internalId(), b->internalId(), Qt::CaseInsensitive) < 0;
     });
-    QJsonArray items;
-    qsizetype remaining = 12 * 1024 * 1024;
+    QList<QJsonObject> items;
+    QList<Resource*> listed;
     for (auto* resource : resources) {
         const auto id = resource->internalId();
         const auto info = fileInfo(folder.fd(), id);
@@ -949,12 +1004,53 @@ QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapsh
             const auto version = model.instance()->getPackProfile()->storedComponentVersion("net.minecraft");
             item.insert("detail", resourceDisplayText(tr("Minecraft %1 · %2").arg(version, resource->issues().join('\n')), 2048));
         }
+        items.append(std::move(item));
+        listed.append(resource);
+    }
+
+    const auto keys = model.columnNames(false);
+    const auto labels = model.columnNames();
+    QJsonArray columns;
+    QList<QJsonArray> ranks(items.size());
+    QList<QJsonArray> values(items.size());
+    QHash<QString, int> rows;
+    for (int row = 0; row < model.rowCount(); ++row)
+        rows.insert(model.at(row).internalId(), row);
+
+    std::unique_ptr<QSortFilterProxyModel> proxy(ResourceFolderModel::createFilterProxyModel(nullptr));
+    proxy->setSourceModel(&model);
+    proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
+    for (int column = 0; column < keys.size(); ++column) {
+        const auto key = keys.at(column);
+        const auto label = key == "Enable" ? tr("Status") : labels.at(column);
+        columns.append(QJsonObject{{"key", key}, {"label", label}});
+        proxy->sort(column, Qt::AscendingOrder);
+        for (int index = 0; index < listed.size(); ++index) {
+            const auto resource = listed.at(index);
+            const auto sourceIndex = model.index(rows.value(resource->internalId()), column);
+            ranks[index].append(proxy->mapFromSource(sourceIndex).row());
+            // Use the model's formatted display data, with the GPUI name and status.
+            const auto value = model.data(sourceIndex);
+            const auto text = key == "Name" ? items.at(index).value("name").toString()
+                : key == "Enable" ? (resource->enabled() ? tr("Enabled") : tr("Disabled"))
+                : value.typeId() == QMetaType::QDateTime ? value.toDateTime().toString("yyyy-MM-dd HH:mm")
+                : value.toString();
+            values[index].append(resourceDisplayText(text));
+        }
+    }
+
+    QJsonArray result;
+    qsizetype remaining = 12 * 1024 * 1024;
+    for (int index = 0; index < items.size(); ++index) {
+        auto& item = items[index];
+        item.insert("resourceRanks", ranks.at(index));
+        item.insert("resourceCells", values.at(index));
         remaining -= QJsonDocument(item).toJson(QJsonDocument::Compact).size() + 1;
         if (remaining < 0)
             return {};
-        items.append(item);
+        result.append(std::move(item));
     }
-    return {{"directory", folder.path}, {"items", items}};
+    return {{"directory", folder.path}, {"items", result}, {"resourceColumns", columns}, {"resourceSort", resourceSort(model)}};
 }
 
 bool resourceUnchanged(const Folder& folder, const ResourceSnapshot& snapshot, const QString& name)
@@ -1898,6 +1994,10 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
         if (add)
             return addContent(instance, folder, *section, params, error);
         if (section->toggle) {
+            if (action == "sortResources") {
+                const auto model = instance->createResourceModel(section->key, QDir(folder.path), false);
+                return saveResourceSort(*model, instanceFolder, params, error);
+            }
             const bool resetMetadata = action == "resetMetadata";
             auto snapshot = loadResources(instance, folder, *section, error, resetMetadata);
             if (!error.isEmpty())

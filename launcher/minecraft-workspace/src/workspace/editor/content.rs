@@ -95,6 +95,10 @@ struct Item {
     size: Option<u64>,
     last_played: Option<u64>,
     resource_details: Option<ResourceDetails>,
+    #[serde(default)]
+    resource_ranks: Vec<i32>,
+    #[serde(default)]
+    resource_cells: Vec<String>,
     kind: String,
     #[serde(default)]
     can_toggle: bool,
@@ -112,12 +116,46 @@ struct ResourceDetails {
     pack_format: Option<u32>,
 }
 
+#[derive(Deserialize)]
+struct ResourceColumn {
+    key: String,
+    label: String,
+}
+
+impl ResourceColumn {
+    fn control_id(&self, control: &str) -> String {
+        format!(
+            "{control}-{}",
+            self.key.to_ascii_lowercase().replace(' ', "-")
+        )
+    }
+
+    fn width(&self) -> Pixels {
+        px(match self.key.as_str() {
+            "Name" => 184.,
+            "Last Modified" | "Minecraft Versions" | "File Name" => 148.,
+            "Enable" => 88.,
+            _ => 108.,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct ResourceSort {
+    column: String,
+    descending: bool,
+}
+
 #[derive(Deserialize, Default)]
 struct Listing {
     directory: PathBuf,
     #[serde(rename = "configDirectory")]
     config_directory: Option<PathBuf>,
     items: Vec<Item>,
+    #[serde(default, rename = "resourceColumns")]
+    resource_columns: Vec<ResourceColumn>,
+    #[serde(default, rename = "resourceSort")]
+    resource_sort: Option<ResourceSort>,
 }
 
 struct Draft {
@@ -151,6 +189,7 @@ pub(super) struct Content {
     notice: Option<String>,
     metadata_removed: Option<u64>,
     loading: bool,
+    resource_view_saving: bool,
     pub(super) saving: bool,
     generation: u64,
     scroll: UniformListScrollHandle,
@@ -195,6 +234,7 @@ impl Content {
             notice: None,
             metadata_removed: None,
             loading: false,
+            resource_view_saving: false,
             saving: false,
             generation: 0,
             scroll: Default::default(),
@@ -257,7 +297,8 @@ impl Content {
 
     fn visible(&self, cx: &Context<Editor>) -> Vec<usize> {
         let q = self.query.read(cx).value().trim().to_lowercase();
-        self.listing
+        let mut visible: Vec<_> = self
+            .listing
             .items
             .iter()
             .enumerate()
@@ -272,7 +313,37 @@ impl Content {
                     .any(|v| v.to_lowercase().contains(&q)))
                 .then_some(i)
             })
-            .collect()
+            .collect();
+        if let Some(sort) = &self.listing.resource_sort
+            && let Some(column) = self
+                .listing
+                .resource_columns
+                .iter()
+                .position(|c| c.key == sort.column)
+        {
+            visible.sort_by_key(|&index| {
+                let rank = self.listing.items[index]
+                    .resource_ranks
+                    .get(column)
+                    .copied()
+                    .unwrap_or_default();
+                if sort.descending { -rank } else { rank }
+            });
+        }
+        visible
+    }
+
+    fn shown_columns(&self) -> impl Iterator<Item = (usize, &ResourceColumn)> {
+        self.listing
+            .resource_columns
+            .iter()
+            .enumerate()
+            .filter(|(_, column)| {
+                matches!(
+                    column.key.as_str(),
+                    "Enable" | "Name" | "Version" | "Last Modified" | "Provider" | "Pack Format"
+                ) || self.listing.resource_sort.as_ref().is_some_and(|sort| sort.column == column.key)
+            })
     }
 }
 
@@ -328,6 +399,7 @@ impl Editor {
         c.log = None;
         c.servers = ServerView::default();
         c.loading = false;
+        c.resource_view_saving = false;
         let Some(backend) = self.backend.clone() else {
             cx.notify();
             return;
@@ -896,11 +968,15 @@ impl Editor {
         self.cancel_upload_confirmation(cx);
         let c = &mut self.content;
         if shift && let Some(start) = c.anchor {
-            c.selected = c
-                .visible(cx)
-                .into_iter()
-                .filter(|i| (start.min(index)..=start.max(index)).contains(i))
-                .collect();
+            let displayed = c.visible(cx);
+            let start = displayed.iter().position(|&row| row == start);
+            let end = displayed.iter().position(|&row| row == index);
+            if let (Some(start), Some(end)) = (start, end) {
+                c.selected = displayed[start.min(end)..=start.max(end)]
+                    .iter()
+                    .copied()
+                    .collect();
+            }
         } else {
             if !extend_selection {
                 c.selected.clear();
@@ -911,6 +987,135 @@ impl Editor {
             c.anchor = Some(index);
         }
         cx.notify();
+    }
+
+    fn resource_button<F>(
+        &self,
+        id: String,
+        label: String,
+        enabled: bool,
+        cx: &Context<Self>,
+        action: F,
+    ) -> Stateful<Div>
+    where
+        F: Fn(&mut Self, &mut Window, &mut Context<Self>) + Clone + 'static,
+    {
+        let editor = cx.weak_entity();
+        button(id.clone(), label, enabled)
+            .accessibility_id(id)
+            .when(!enabled, disabled_control)
+            .when(enabled, |button| {
+                let press = action.clone();
+                let key = action.clone();
+                button
+                    .on_click(cx.listener(move |e, _, window, cx| action(e, window, cx)))
+                    .on_key_down(
+                        cx.listener(move |e, event: &gpui::KeyDownEvent, window, cx| {
+                            if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                                && !event.keystroke.modifiers.modified()
+                            {
+                                if !event.is_held {
+                                    key(e, window, cx);
+                                }
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        }),
+                    )
+                    .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                        let _ = editor.update(cx, |e, cx| press(e, window, cx));
+                    })
+            })
+    }
+
+    fn sort_resources(&mut self, column: String, cx: &mut Context<Self>) {
+        let c = &mut self.content;
+        if c.loading || c.saving || c.resource_view_saving || !c.section.is_resource() {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let descending = c
+            .listing
+            .resource_sort
+            .as_ref()
+            .is_some_and(|previous| previous.column == column && !previous.descending);
+        let generation = c.generation;
+        let mut params = c.params(&self.instance.id);
+        params["action"] = json!("sortResources");
+        params["column"] = json!(column);
+        params["descending"] = json!(descending);
+        c.resource_view_saving = true;
+        c.notice = None;
+        cx.spawn(async move |view, cx| {
+            let result = backend
+                .request("instances.content.update", params)
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<ResourceSort>(value).map_err(|error| error.to_string())
+                });
+            let _ = view.update(cx, |editor, cx| {
+                let c = &mut editor.content;
+                if c.generation != generation {
+                    return;
+                }
+                c.resource_view_saving = false;
+                match result {
+                    Ok(sort) => {
+                        c.listing.resource_sort = Some(sort);
+                        c.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                    }
+                    Err(error) => c.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn resource_header(&self, cx: &Context<Self>) -> Div {
+        let c = &self.content;
+        let enabled = self.editable() && !c.saving && !c.loading && !c.resource_view_saving;
+        div()
+            .flex()
+            .flex_none()
+            .h(px(32.))
+            .items_center()
+            .px_3()
+            .border_b_1()
+            .border_color(color("controls.divider"))
+            .children(c.shown_columns().map(|(_, column)| {
+                let sort = c
+                    .listing
+                    .resource_sort
+                    .as_ref()
+                    .filter(|sort| sort.column == column.key);
+                let label = match sort {
+                    Some(sort) if sort.descending => format!("{} ↓", column.label),
+                    Some(_) => format!("{} ↑", column.label),
+                    None => column.label.clone(),
+                };
+                let accessible_label = match sort {
+                    Some(sort) if sort.descending => format!("{}, descending", column.label),
+                    Some(_) => format!("{}, ascending", column.label),
+                    None => column.label.clone(),
+                };
+                let key = column.key.clone();
+                div().w(column.width()).flex_none().pr_2().child(
+                    self.resource_button(
+                        column.control_id("installed-resource-sort"),
+                        label,
+                        enabled,
+                        cx,
+                        move |e, _, cx| e.sort_resources(key.clone(), cx),
+                    )
+                    .aria_label(accessible_label)
+                    .w_full()
+                    .justify_start(),
+                )
+            }))
     }
 
     fn file_row(&self, index: usize, cx: &Context<Self>) -> Stateful<Div> {
@@ -977,6 +1182,30 @@ impl Editor {
                         });
                     })
             });
+        if c.section.is_resource() && !c.listing.resource_columns.is_empty() {
+            return row
+                .gap_0()
+                .children(c.shown_columns().map(|(column_index, column)| {
+                    let value = item
+                        .resource_cells
+                        .get(column_index)
+                        .filter(|value| !value.is_empty())
+                        .map(String::as_str)
+                        .unwrap_or("—");
+                    let cell = div()
+                        .w(column.width())
+                        .flex_none()
+                        .pr_2()
+                        .child(div().truncate().child(value.to_owned()));
+                    if column.key == "Name" {
+                        cell.when_some(item.detail.clone(), |cell, detail| {
+                            cell.child(muted(detail).text_color(color("window.warning")).truncate())
+                        })
+                    } else {
+                        cell.text_color(color("window.mutedText"))
+                    }
+                }));
+        }
         let row = if c.section == Screenshots
             && let Some(path) = &item.path
         {
@@ -1734,11 +1963,29 @@ impl Editor {
             panel.children(c.servers.summary())
         });
         let panel = if section.is_resource() {
+            let width = c
+                .shown_columns()
+                .fold(px(24.), |total, (_, column)| total + column.width());
             panel.child(
-                body.id("installed-resource-list")
+                div()
+                    .id("installed-resource-list")
                     .accessibility_id("installed-resource-list")
                     .role(Role::Group)
-                    .aria_label("Installed resources"),
+                    .aria_label("Installed resources")
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_x_scroll()
+                    .child(
+                        div()
+                            .size_full()
+                            .min_w(width)
+                            .flex()
+                            .flex_col()
+                            .when(!c.listing.resource_columns.is_empty(), |table| {
+                                table.child(self.resource_header(cx))
+                            })
+                            .child(body),
+                    ),
             )
         } else {
             panel.child(body)
