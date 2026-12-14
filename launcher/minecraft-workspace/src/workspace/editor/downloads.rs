@@ -66,6 +66,7 @@ struct Installed {
     filename: String,
     backup_path: Option<String>,
     installed_dependencies: usize,
+    installed_projects: usize,
     #[serde(default)]
     metadata_warning: bool,
 }
@@ -73,13 +74,18 @@ struct Installed {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct InstallPlan {
+    #[serde(default)]
+    queued: Vec<PlannedFile>,
     dependencies: Vec<PlannedFile>,
     manual_dependencies: Vec<Dependency>,
     manual_count: usize,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PlannedFile {
+    project_id: String,
+    name: String,
     filename: String,
 }
 
@@ -138,6 +144,17 @@ impl SearchFilters {
     }
 }
 
+struct QueuedProject {
+    project: Project,
+    version: Version,
+}
+
+struct QueueReview {
+    params: Value,
+    reply: Value,
+    plan: InstallPlan,
+}
+
 pub(super) struct Downloads {
     curseforge: bool,
     section: &'static str,
@@ -145,6 +162,8 @@ pub(super) struct Downloads {
     search: Entity<TextInput>,
     scroll: ScrollHandle,
     projects: Vec<Project>,
+    queue: Vec<QueuedProject>,
+    queue_review: Option<QueueReview>,
     query: String,
     sort: &'static str,
     missing_loader: bool,
@@ -179,6 +198,8 @@ impl Downloads {
             search,
             scroll: ScrollHandle::new(),
             projects: Vec::new(),
+            queue: Vec::new(),
+            queue_review: None,
             query: String::new(),
             sort: "relevance",
             missing_loader: false,
@@ -230,6 +251,9 @@ impl Editor {
         if !self.editable() || self.downloads.installing {
             return;
         }
+        if self.downloads.section != section || self.downloads.world != world {
+            self.downloads.queue.clear();
+        }
         self.downloads.curseforge = false;
         self.downloads.section = section;
         self.downloads.world = world;
@@ -238,6 +262,7 @@ impl Editor {
         self.downloads.resume_after_loader = false;
         self.downloads.filters.visible = false;
         self.downloads.filters.reset(cx);
+        self.downloads.queue_review = None;
         self.downloads
             .search
             .update(cx, |input, cx| input.set_value(String::new(), cx));
@@ -261,6 +286,10 @@ impl Editor {
         };
         let id = self.instance.id.clone();
         self.downloads.curseforge = false;
+        if self.downloads.section != section || self.downloads.world.is_some() {
+            self.downloads.queue.clear();
+        }
+        self.downloads.queue_review = None;
         self.downloads.section = section;
         self.downloads.world = None;
         self.downloads.missing_loader = false;
@@ -481,6 +510,87 @@ impl Editor {
         .detach();
     }
 
+    fn toggle_download_queue(
+        &mut self,
+        project: Project,
+        version: Version,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editable() || self.downloads.busy {
+            return;
+        }
+        let queue = &mut self.downloads.queue;
+        if let Some(index) = queue
+            .iter()
+            .position(|entry| entry.project.id == project.id)
+        {
+            if queue[index].version.id == version.id {
+                queue.remove(index);
+            } else {
+                queue[index] = QueuedProject { project, version };
+            }
+        } else if queue.len() < 12 {
+            queue.push(QueuedProject { project, version });
+        }
+        cx.notify();
+    }
+
+    fn review_download_queue(&mut self, cx: &mut Context<Self>) {
+        if !self.editable() || self.downloads.busy || self.downloads.queue.is_empty() {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let queue: Vec<_> = self
+            .downloads
+            .queue
+            .iter()
+            .map(|entry| json!({"projectId": entry.project.id, "versionId": entry.version.id}))
+            .collect();
+        let params = download_params(
+            json!({"instanceId": self.instance.id, "section": self.downloads.section, "queue": queue}),
+            &self.downloads.world,
+        );
+        let generation = self.downloads.generation;
+        self.downloads.busy = true;
+        self.downloads.notice = None;
+        cx.notify();
+        cx.spawn(async move |editor, cx| {
+            let result = backend.request("instances.downloads", params.clone()).await;
+            let _ = editor.update(cx, |editor, cx| {
+                if editor.downloads.generation != generation {
+                    return;
+                }
+                editor.downloads.busy = false;
+                match result.and_then(|reply| {
+                    serde_json::from_value::<InstallPlan>(reply.clone())
+                        .map(|plan| QueueReview {
+                            params,
+                            reply,
+                            plan,
+                        })
+                        .map_err(|error| error.to_string())
+                }) {
+                    Ok(review) => editor.downloads.queue_review = Some(review),
+                    Err(error) => editor.downloads.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn submit_download_queue(&mut self, cx: &mut Context<Self>) {
+        if !self.editable() || self.downloads.busy {
+            return;
+        }
+        let Some(review) = self.downloads.queue_review.take() else {
+            return;
+        };
+        self.install_download(review.params, Some(review.reply), cx);
+    }
+
     fn confirm_download(
         &mut self,
         project: String,
@@ -588,7 +698,10 @@ impl Editor {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        params["action"] = json!(if params.get("source").is_some() {
+        let queued = params.get("queue").is_some();
+        params["action"] = json!(if queued {
+            "installQueue"
+        } else if params.get("source").is_some() {
             "replace"
         } else {
             "install"
@@ -618,6 +731,13 @@ impl Editor {
                             editor.downloads.selected = None;
                             editor.downloads.versions.clear();
                             format!("Replaced {}. Backup: {backup}", installed.filename)
+                        } else if queued {
+                            editor.downloads.queue.clear();
+                            if installed.installed_projects == 1 {
+                                "Installed 1 queued project.".into()
+                            } else {
+                                format!("Installed {} queued projects.", installed.installed_projects)
+                            }
                         } else {
                             format!("Installed {}.", installed.filename)
                         };
@@ -650,7 +770,7 @@ impl Editor {
     pub(super) fn download_panel(&self, cx: &Context<Self>) -> Div {
         let state = &self.downloads;
         let body = div().flex().flex_col().flex_1().min_h_0().gap_3().when(
-            state.curseforge || state.selected.is_none(),
+            state.queue_review.is_none() && !state.busy && (state.curseforge || state.selected.is_none()),
             |body| {
                 body.child(div().flex().items_center().gap_2().children(
                     [(false, "Modrinth"), (true, "CurseForge")].into_iter().map(
@@ -673,6 +793,68 @@ impl Editor {
                 ))
             },
         );
+        if let Some(review) = &state.queue_review {
+            let heading = "Review Downloads";
+            let references = dependency_references(&review.plan.manual_dependencies);
+            return body.child(
+                div()
+                    .id("download-queue-review-panel")
+                    .accessibility_id("download-queue-review-panel")
+                    .role(Role::Group)
+                    .aria_label(heading)
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(div().text_lg().child(heading))
+                    .child(
+                        div()
+                            .id("download-queue-review-files")
+                            .overflow_y_scroll()
+                            .max_h(px(320.))
+                            .children(
+                                review
+                                    .plan
+                                    .queued
+                                    .iter()
+                                    .map(|file| planned_row("selected", None, file)),
+                            )
+                            .children(
+                                review.plan.dependencies.iter().map(|file| {
+                                    planned_row("required", Some("Required"), file)
+                                }),
+                            )
+                            .when(review.plan.manual_count > 0, |list| {
+                                let warning = format!(
+                                    "Required dependencies to install manually: {}. Review these references before installing the queue: {references}",
+                                    review.plan.manual_count
+                                );
+                                list.child(queue_label("download-plan-manual", warning))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(download_control(
+                                button("download-queue-cancel", "Cancel", true),
+                                "download-queue-cancel",
+                                true,
+                                cx,
+                                |editor, _, cx| {
+                                    editor.downloads.queue_review = None;
+                                    cx.notify();
+                                },
+                            ))
+                            .child(download_control(
+                                primary("download-queue-install", "Install Queue", self.editable()),
+                                "download-queue-install",
+                                self.editable(),
+                                cx,
+                                |editor, _, cx| editor.submit_download_queue(cx),
+                            )),
+                    ),
+            );
+        }
         if state.curseforge {
             return body.child(download_hint(crate::workspace::creation::CURSEFORGE_NOTICE));
         }
@@ -916,26 +1098,57 @@ impl Editor {
                         version.filename, version.release_type, version.required_dependencies
                     )
                 };
-                entries = entries.child(download_row(version.name.clone(), description).child(
-                    download_control(
-                        primary(
+                let queued = state
+                    .queue
+                    .iter()
+                    .find(|entry| entry.project.id == project.id);
+                let this_version_queued =
+                    queued.is_some_and(|entry| entry.version.id == version.id);
+                let can_queue = can_install && (queued.is_some() || state.queue.len() < 12);
+                let queue_project = project.clone();
+                let queue_version = version.clone();
+                let queue_id = format!("modrinth-queue/{}", version.id);
+                entries = entries.child(
+                    download_row(version.name.clone(), description)
+                        .child(download_control(
+                            primary(
+                                format!("modrinth-install/{}", version.id),
+                                label,
+                                install_enabled,
+                            ),
                             format!("modrinth-install/{}", version.id),
-                            label,
                             install_enabled,
-                        ),
-                        format!("modrinth-install/{}", version.id),
-                        install_enabled,
-                        cx,
-                        move |editor, window, cx| {
-                            editor.confirm_download(
-                                project_id.clone(),
-                                selected.clone(),
-                                window,
+                            cx,
+                            move |editor, window, cx| {
+                                editor.confirm_download(
+                                    project_id.clone(),
+                                    selected.clone(),
+                                    window,
+                                    cx,
+                                );
+                            },
+                        ))
+                        .when(state.identified.is_none(), |row| {
+                            let label = if this_version_queued {
+                                "Remove from Queue"
+                            } else {
+                                "Queue"
+                            };
+                            row.child(download_control(
+                                button(queue_id.clone(), label, can_queue),
+                                queue_id,
+                                can_queue,
                                 cx,
-                            );
-                        },
-                    ),
-                ));
+                                move |editor, _, cx| {
+                                    editor.toggle_download_queue(
+                                        queue_project.clone(),
+                                        queue_version.clone(),
+                                        cx,
+                                    )
+                                },
+                            ))
+                        }),
+                );
             }
             if !state.busy
                 && state.versions_requested
@@ -1093,8 +1306,73 @@ impl Editor {
             &state.scroll,
             entries,
         ))
+        .when(!state.queue.is_empty() && state.identified.is_none(), |body| {
+            body.child(div()
+                .id("download-queue")
+                .accessibility_id("download-queue")
+                .role(Role::Group)
+                .aria_label("Download queue")
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().flex().items_center().gap_2()
+                    .child(queue_label("download-queue-count", format!("Queued · {}", state.queue.len())))
+                    .child(download_control(
+                        primary("download-queue-review", "Review Queue", can_search && self.editable()),
+                        "download-queue-review", can_search && self.editable(), cx,
+                        |editor, _, cx| editor.review_download_queue(cx),
+                    ))
+                    .child(download_control(
+                        button("download-queue-clear", "Clear Queue", can_search),
+                        "download-queue-clear", can_search, cx,
+                        |editor, _, cx| {
+                            editor.downloads.queue.clear();
+                            cx.notify();
+                        },
+                    )))
+                .child(div().id("download-queue-rows").overflow_y_scroll().max_h(px(104.))
+                    .children(state.queue.iter().map(|entry| {
+                        let project = entry.project.id.clone();
+                        let id = format!("download-queue-remove/{project}");
+                        let label = format!("Remove {} from queue", entry.project.name);
+                        div().flex().items_center().justify_between().gap_2()
+                            .child(download_hint(format!("{} · {}", entry.project.name, entry.version.name)))
+                            .child(download_control(
+                                button(id.clone(), "Remove", can_search).aria_label(label),
+                                id, can_search, cx,
+                                move |editor, _, cx| {
+                                    editor.downloads.queue.retain(|entry| entry.project.id != project);
+                                    cx.notify();
+                                },
+                            ))
+                    })),
+                ))
+        })
         .child(footer)
     }
+}
+
+fn queue_label(id: &str, label: String) -> Stateful<Div> {
+    download_hint(label.clone())
+        .id(id.to_owned())
+        .accessibility_id(id.to_owned())
+        .role(Role::Label)
+        .aria_label(label)
+}
+
+fn planned_row(kind: &str, prefix: Option<&str>, file: &PlannedFile) -> Stateful<Div> {
+    let id = format!("download-plan-{kind}/{}", file.project_id);
+    let title = format!("{} · {}", file.name, file.filename);
+    let label = if let Some(prefix) = prefix {
+        format!("{prefix} · {title}")
+    } else {
+        title
+    };
+    download_hint(label.clone())
+        .id(id.clone())
+        .accessibility_id(id)
+        .role(Role::ListItem)
+        .aria_label(label)
 }
 
 fn download_params(mut params: Value, world: &Option<(String, String, String)>) -> Value {

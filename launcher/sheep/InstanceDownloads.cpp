@@ -346,6 +346,14 @@ void identifyVersion(const QString& sha512, QObject* context, std::function<void
 
 using PlannedResource = GetModDependenciesTask::PackDependency;
 
+QString planName(const QString& name)
+{
+    auto text = name.left(128);
+    if (!text.isEmpty() && text.at(text.size() - 1).isHighSurrogate())
+        text.chop(1);
+    return text;
+}
+
 struct InstallPlan {
     QList<PlannedResource> dependencies;
     QJsonArray manualDependencies;
@@ -357,7 +365,7 @@ struct InstallPlan {
         for (const auto& dependency : dependencies) {
             const auto& item = dependency.version;
             files.append(QJsonObject{{"projectId", item.addonId.toString()}, {"versionId", item.fileId.toString()},
-                                     {"name", item.version.left(128)}, {"filename", item.fileName}, {"hash", item.hash},
+                                     {"name", planName(item.version)}, {"filename", item.fileName}, {"hash", item.hash},
                                      {"hashType", item.hashType}});
         }
         return {{"dependencies", files}, {"manualDependencies", manualDependencies}, {"manualCount", manualCount}};
@@ -784,7 +792,7 @@ bool saveModIndex(const Catalog& catalog, const QDir& staging, const PlannedReso
     return false;
 }
 
-void downloadInstallPlan(const Catalog& catalog, const PlannedResource& selected, InstallPlan plan, QObject* context, Reply reply,
+void downloadInstallPlan(const Catalog& catalog, const QList<PlannedResource>& selected, InstallPlan plan, QObject* context, Reply reply,
                          std::optional<Source> replacement)
 {
     auto temporary = std::make_shared<QTemporaryDir>();
@@ -793,8 +801,8 @@ void downloadInstallPlan(const Catalog& catalog, const PlannedResource& selected
         return;
     }
 
-    const auto filename = replacement ? replacement->filename : selected.version.fileName;
-    if (replacement && QFileInfo(enabledName(filename)).suffix().compare(QFileInfo(selected.version.fileName).suffix(), Qt::CaseInsensitive) != 0) {
+    const auto filename = replacement ? replacement->filename : selected.first().version.fileName;
+    if (replacement && QFileInfo(enabledName(filename)).suffix().compare(QFileInfo(selected.first().version.fileName).suffix(), Qt::CaseInsensitive) != 0) {
         reply({}, tr("The chosen file has a different extension and cannot replace this file safely."));
         return;
     }
@@ -816,9 +824,11 @@ void downloadInstallPlan(const Catalog& catalog, const PlannedResource& selected
     };
     for (const auto& dependency : plan.dependencies)
         add(dependency, dependency.version.fileName);
-    add(selected, filename);
+    for (const auto& item : selected)
+        add(item, replacement ? filename : item.version.fileName);
 
-    QObject::connect(task.get(), &Task::finished, context, [task, temporary, artifacts = std::move(artifacts), catalog, filename,
+    const auto count = selected.size();
+    QObject::connect(task.get(), &Task::finished, context, [task, temporary, artifacts = std::move(artifacts), catalog, filename, count,
                                                            replacement = std::move(replacement), reply = std::move(reply)]() mutable {
         if (!task->wasSuccessful()) {
             const auto reason = task->failReason();
@@ -851,7 +861,7 @@ void downloadInstallPlan(const Catalog& catalog, const PlannedResource& selected
             reply({}, message);
             return;
         }
-        QJsonObject result{{"filename", filename}, {"installedDependencies", artifacts.size() - 1}};
+        QJsonObject result{{"filename", filename}, {"installedProjects", count}, {"installedDependencies", artifacts.size() - count}};
         if (catalog.type == ResourceType::Mod && !APPLICATION->settings()->get("ModMetadataDisabled").toBool()) {
             for (const auto& artifact : std::as_const(artifacts)) {
                 if (!saveModIndex(catalog, QDir(temporary->path()), artifact.resource, artifact.filename))
@@ -914,7 +924,7 @@ void fetchInstallPlan(const Catalog& catalog, const QString& project, const QStr
                            confirmedPlan != currentPlan) {
                     reply({}, tr("Review the installation plan again. The files or dependency settings have changed."));
                 } else if (guardedContext) {
-                    downloadInstallPlan(catalog, selectedResource, std::move(plan), guardedContext.data(), std::move(reply), std::move(replacement));
+                    downloadInstallPlan(catalog, {selectedResource}, std::move(plan), guardedContext.data(), std::move(reply), std::move(replacement));
                 }
             };
             if (required.isEmpty() || !catalog.automaticDependencies) {
@@ -936,6 +946,116 @@ void fetchInstallPlan(const Catalog& catalog, const QString& project, const QStr
         });
 }
 
+using QueueEntries = QList<std::pair<QString, QString>>;
+
+void fetchQueueEntries(const Catalog& catalog, QueueEntries pending, QList<PlannedResource> selected, QObject* context,
+                       std::function<void(QList<PlannedResource>, QString)> complete)
+{
+    if (pending.isEmpty()) {
+        complete(std::move(selected), {});
+        return;
+    }
+    const auto [projectId, versionId] = pending.takeFirst();
+    const QPointer guard(context);
+    fetchVersions(catalog, projectId, context,
+        [catalog, pending = std::move(pending), selected = std::move(selected), versionId, guard, complete = std::move(complete)]
+        (IndexedPack::Ptr pack, QList<IndexedVersion> versions, QString error) mutable {
+            if (!error.isEmpty()) {
+                complete({}, error);
+                return;
+            }
+            const auto match = std::ranges::find_if(versions, [&](const IndexedVersion& version) {
+                return version.fileId.toString() == versionId && InstanceDownloadPolicy::allowedRelease(catalog.releaseTypes, version);
+            });
+            if (match == versions.cend()) {
+                complete({}, tr("A queued version is unavailable for this instance and its update channels."));
+                return;
+            }
+            if (guard) {
+                selected.append(PlannedResource(std::move(pack), *match));
+                fetchQueueEntries(catalog, std::move(pending), std::move(selected), guard.data(), std::move(complete));
+            }
+        });
+}
+
+void reviewQueue(const Catalog& catalog, QueueEntries queue, bool preview, QJsonObject confirmedPlan, QObject* context, Reply reply)
+{
+    const QPointer guard(context);
+    fetchQueueEntries(catalog, std::move(queue), {}, context,
+        [catalog, preview, confirmedPlan = std::move(confirmedPlan), guard, reply = std::move(reply)]
+        (QList<PlannedResource> selected, QString error) mutable {
+            if (!error.isEmpty()) {
+                reply({}, error);
+                return;
+            }
+            auto finish = [catalog, selected, preview, confirmedPlan = std::move(confirmedPlan), guard, reply = std::move(reply)]
+                (InstallPlan plan, QString failure) mutable {
+                if (!failure.isEmpty()) {
+                    reply({}, failure);
+                    return;
+                }
+                QSet<QString> filenames;
+                for (const auto& resource : selected + plan.dependencies) {
+                    const auto key = resource.version.fileName.toCaseFolded().normalized(QString::NormalizationForm_C);
+                    if (filenames.contains(key)) {
+                        reply({}, tr("Queued files contain conflicting filenames."));
+                        return;
+                    }
+                    filenames.insert(key);
+                }
+                QJsonArray resources;
+                for (const auto& item : selected) {
+                    const auto& version = item.version;
+                    resources.append(QJsonObject{{"projectId", item.pack->addonId.toString()}, {"versionId", version.fileId.toString()},
+                        {"name", planName(item.pack->name)}, {"filename", version.fileName}, {"hash", version.hash}, {"hashType", version.hashType}});
+                }
+                auto current = plan.toJson();
+                const auto destination = QJsonDocument(QJsonArray{static_cast<int>(catalog.type), catalog.instanceRoot,
+                    catalog.destination, catalog.worldIdentity}).toJson(QJsonDocument::Compact);
+                current.insert("destination", QString::fromLatin1(QCryptographicHash::hash(destination, QCryptographicHash::Sha256).toHex()));
+                current.insert("queued", resources);
+                if (preview) {
+                    reply(current, {});
+                } else if (confirmedPlan != current) {
+                    reply({}, tr("Review the installation plan again. The files or dependency settings have changed."));
+                } else if (guard) {
+                    downloadInstallPlan(catalog, selected, std::move(plan), guard.data(), std::move(reply), {});
+                }
+            };
+
+            bool hasRequired = false;
+            InstallPlan plan;
+            for (const auto& item : selected) {
+                const auto required = requiredDependencies(item.version);
+                hasRequired |= !required.isEmpty();
+                if (!catalog.automaticDependencies) {
+                    plan.manualCount += required.size();
+                    for (const auto& dependency : required) {
+                        if (plan.manualDependencies.size() >= 20)
+                            break;
+                        plan.manualDependencies.append(dependency);
+                    }
+                }
+            }
+            if (!hasRequired || !catalog.automaticDependencies) {
+                finish(std::move(plan), {});
+                return;
+            }
+            if (!guard)
+                return;
+            auto hashes = installedHashes(catalog);
+            if (!hashes) {
+                finish({}, hashes.error());
+                return;
+            }
+            QList<std::shared_ptr<PlannedResource>> dependencyRoots;
+            dependencyRoots.reserve(selected.size());
+            for (const auto& item : selected)
+                dependencyRoots.append(std::make_shared<PlannedResource>(item));
+            resolveDependencies(catalog, std::move(dependencyRoots), std::move(*hashes), guard.data(), std::move(finish));
+        });
+}
+
 }
 
 void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, QObject* context, Reply reply)
@@ -952,7 +1072,9 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
         return;
     }
     const auto action = params.value("action");
-    const bool install = action == "install" || action == "replace";
+    const auto queue = params.value("queue");
+    const bool bulk = !queue.isUndefined();
+    const bool install = action == "install" || action == "replace" || action == "installQueue";
     const auto fileId = params.value("fileId");
     const auto source = params.value("source");
     const auto verification = params.value("verifyDependencies");
@@ -960,17 +1082,19 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
     const bool identify = !fileId.isUndefined();
     const auto project = params.value("projectId");
     const auto version = params.value("versionId");
-    const bool preview = action.isUndefined() && !version.isUndefined();
+    const bool preview = action.isUndefined() && (!version.isUndefined() || bulk);
     const bool replace = action == "replace" || (preview && source.isObject());
     const auto confirmedPlan = params.value("confirmedPlan");
     const bool selecting = install || preview;
     if ((verify && (!verification.isArray() || verification.toArray().size() > 1024 || type != ResourceType::Mod ||
-                    !action.isUndefined() || identify || !project.isUndefined() || !version.isUndefined() ||
+                    !action.isUndefined() || bulk || identify || !project.isUndefined() || !version.isUndefined() ||
                     !source.isUndefined() || params.contains("query") || params.contains("offset"))) ||
         params.contains("acknowledgeDependencies") || (!action.isUndefined() && !install) ||
         (!project.isUndefined() && !validId(project.toString())) ||
         (!confirmedPlan.isUndefined() && (!install || !confirmedPlan.isObject())) ||
-        (selecting && (!validId(project.toString()) || !validId(version.toString()))) ||
+        (bulk && (!project.isUndefined() || !version.isUndefined() || identify || !source.isUndefined() ||
+                  (install && (action != "installQueue" || !confirmedPlan.isObject())))) ||
+        (!bulk && (action == "installQueue" || (selecting && (!validId(project.toString()) || !validId(version.toString()))))) ||
         (replace ? !source.isObject() : !source.isUndefined()) ||
         (identify && (selecting || !project.isUndefined() || !artifactName(enabledName(fileId.toString()), type)))) {
         reply({}, tr("Invalid Modrinth project or version request."));
@@ -1040,6 +1164,28 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             return;
         }
         verifyInstalledDependencies(catalog, verification.toArray(), context, std::move(reply));
+        return;
+    }
+
+    if (bulk) {
+        if (!queue.isArray() || queue.toArray().isEmpty() || queue.toArray().size() > 12) {
+            reply({}, tr("Choose up to 12 projects for the download queue."));
+            return;
+        }
+        QueueEntries entries;
+        QSet<QString> seen;
+        for (const auto& row : queue.toArray()) {
+            const auto object = row.toObject();
+            const auto id = object.value("projectId").toString();
+            const auto file = object.value("versionId").toString();
+            if (!validId(id) || !validId(file) || seen.contains(id.toCaseFolded())) {
+                reply({}, tr("Choose one version per queued Modrinth project."));
+                return;
+            }
+            seen.insert(id.toCaseFolded());
+            entries.append({id, file});
+        }
+        reviewQueue(catalog, std::move(entries), preview, confirmedPlan.toObject(), context, std::move(reply));
         return;
     }
 
