@@ -1096,11 +1096,18 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             reply({}, tr("Invalid Modrinth search query or page."));
             return;
         }
+        const auto sorting = provider().getSortingMethods();
+        const auto sortName = params.value("sort").toString("relevance");
+        const auto sort = std::ranges::find(sorting, sortName, &ResourceAPI::SortingMethod::name);
+        if (sort == sorting.end()) {
+            reply({}, tr("Choose a supported Modrinth search sort."));
+            return;
+        }
         const int start = offset.toInt(0);
         const auto encoded = QString::fromUtf8(QUrl::toPercentEncoding(query.toString().trimmed()));
         const auto spec = provider().searchProjects({
             .type = providerType(type), .offset = start, .search = encoded,
-            .loaders = catalog.loaders, .versions = std::vector<Version>{Version(catalog.gameVersion)},
+            .sorting = *sort, .loaders = catalog.loaders, .versions = std::vector<Version>{Version(catalog.gameVersion)},
         });
         publicModrinthRequest<QList<IndexedPack>>(spec, context, [type, start, reply = std::move(reply)](QList<IndexedPack> projects, QString error) {
             if (!error.isEmpty()) {

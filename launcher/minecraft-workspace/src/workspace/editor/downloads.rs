@@ -81,6 +81,14 @@ struct Identified {
     dependencies: Vec<Dependency>,
 }
 
+const SEARCH_SORTS: [(&str, &str); 5] = [
+    ("relevance", "Relevance"),
+    ("downloads", "Downloads"),
+    ("follows", "Follows"),
+    ("newest", "Newest"),
+    ("updated", "Last Updated"),
+];
+
 pub(super) struct Downloads {
     curseforge: bool,
     section: &'static str,
@@ -89,6 +97,7 @@ pub(super) struct Downloads {
     scroll: ScrollHandle,
     projects: Vec<Project>,
     query: String,
+    sort: &'static str,
     offset: i32,
     next_offset: Option<i32>,
     selected: Option<Project>,
@@ -117,6 +126,7 @@ impl Downloads {
             scroll: ScrollHandle::new(),
             projects: Vec::new(),
             query: String::new(),
+            sort: "relevance",
             offset: 0,
             next_offset: None,
             selected: None,
@@ -164,6 +174,7 @@ impl Editor {
         self.downloads.curseforge = false;
         self.downloads.section = section;
         self.downloads.world = world;
+        self.downloads.sort = "relevance";
         self.downloads
             .search
             .update(cx, |input, cx| input.set_value(String::new(), cx));
@@ -251,6 +262,7 @@ impl Editor {
         let id = self.instance.id.clone();
         let section = self.downloads.section;
         let world = self.downloads.world.clone();
+        let sort = self.downloads.sort;
         self.downloads.generation = self.downloads.generation.wrapping_add(1);
         let generation = self.downloads.generation;
         self.downloads.busy = true;
@@ -263,7 +275,7 @@ impl Editor {
             let result = backend
                 .request(
                     "instances.downloads",
-                    download_params(json!({"instanceId": id, "section": section, "query": query, "offset": offset}), &world),
+                    download_params(json!({"instanceId": id, "section": section, "query": query, "offset": offset, "sort": sort}), &world),
                 )
                 .await
                 .and_then(|value| {
@@ -283,7 +295,12 @@ impl Editor {
                         downloads.query = query;
                         downloads.scroll = ScrollHandle::new();
                     }
-                    Err(error) => downloads.notice = Some(error),
+                    Err(error) => {
+                        downloads.projects.clear();
+                        downloads.offset = 0;
+                        downloads.next_offset = None;
+                        downloads.notice = Some(error);
+                    }
                 }
                 cx.notify();
             });
@@ -718,43 +735,30 @@ impl Editor {
         let footer = div().flex().items_center().gap_2().when(
             state.selected.is_none() && (state.offset > 0 || state.next_offset.is_some()),
             |footer| {
+                let previous = can_search && state.offset > 0;
+                let next = can_search && state.next_offset.is_some();
                 footer
-                    .child(
-                        button(
-                            "download-previous",
-                            "Previous",
-                            can_search && state.offset > 0,
-                        )
-                        .when(can_search && state.offset > 0, |b| {
-                            b.on_click(cx.listener(|editor, _, _, cx| {
-                                let previous = (editor.downloads.offset - 25).max(0);
-                                editor.search_downloads(
-                                    editor.downloads.query.clone(),
-                                    previous,
-                                    cx,
-                                );
-                            }))
-                        }),
-                    )
-                    .child(
-                        button(
-                            "download-next",
-                            "Next",
-                            can_search && state.next_offset.is_some(),
-                        )
-                        .when_some(
-                            state.next_offset.filter(|_| can_search),
-                            |b, offset| {
-                                b.on_click(cx.listener(move |editor, _, _, cx| {
-                                    editor.search_downloads(
-                                        editor.downloads.query.clone(),
-                                        offset,
-                                        cx,
-                                    );
-                                }))
-                            },
-                        ),
-                    )
+                    .child(download_control(
+                        button("download-previous", "Previous", previous),
+                        "download-previous",
+                        previous,
+                        cx,
+                        |editor, _, cx| {
+                            let offset = (editor.downloads.offset - 25).max(0);
+                            editor.search_downloads(editor.downloads.query.clone(), offset, cx);
+                        },
+                    ))
+                    .child(download_control(
+                        button("download-next", "Next", next),
+                        "download-next",
+                        next,
+                        cx,
+                        |editor, _, cx| {
+                            if let Some(offset) = editor.downloads.next_offset {
+                                editor.search_downloads(editor.downloads.query.clone(), offset, cx);
+                            }
+                        },
+                    ))
             },
         );
 
@@ -764,6 +768,39 @@ impl Editor {
                 .accessibility_id("download-world-target").role(Role::Status).aria_label(label))
         })
         .child(toolbar)
+        .when(state.selected.is_none(), |body| {
+            body.child(
+                div()
+                    .id("download-sort")
+                    .accessibility_id("download-sort")
+                    .role(Role::Group)
+                    .aria_label("Sort by")
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(download_hint("Sort by"))
+                    .children(SEARCH_SORTS.map(|(sort, label)| {
+                        let active = sort == state.sort;
+                        let id = format!("download-sort/{sort}");
+                        let action = if active {
+                            primary(id.clone(), label, can_search)
+                        } else {
+                            button(id.clone(), label, can_search)
+                        }
+                        .aria_selected(active)
+                        .when(active, |b| b.aria_label(format!("{label}, selected")));
+                        download_control(action, id, can_search, cx, move |editor, _, cx| {
+                            let input = editor.downloads.search.read(cx);
+                            if !input.is_composing() && !editor.downloads.busy {
+                                let query = input.value().trim().to_owned();
+                                editor.downloads.sort = sort;
+                                editor.search_downloads(query, 0, cx);
+                            }
+                        })
+                    })),
+            )
+        })
         .when(state.busy, |view| {
             let label = if state.installing {
                 "Downloading…"
