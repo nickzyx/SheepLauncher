@@ -5,7 +5,7 @@ git submodule update --init libraries/libnbtplusplus
 if [[ "$(uname -s)" == Linux ]]; then
   sudo apt-get update
   sudo apt-get install -y --no-install-recommends ninja-build extra-cmake-modules \
-    qt6-base-dev qt6-networkauth-dev libqt6opengl6-dev libcmark-dev libqrencode-dev \
+    qt6-base-dev qt6-networkauth-dev libqt6opengl6-dev cmark libcmark-dev libqrencode-dev \
     libtomlplusplus-dev libarchive-dev pkg-config
   export JAVA_HOME="${JAVA_HOME_17_X64}"
   export CC=clang CXX=clang++

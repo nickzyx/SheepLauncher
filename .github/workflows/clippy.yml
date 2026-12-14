@@ -16,16 +16,19 @@ concurrency:
 
 jobs:
   plan:
+    name: Select clippy runners
     uses: ./.github/workflows/lint-runners.yml
 
   clippy:
     needs: plan
+    # Never let a planner outage turn a required check into a successful skip.
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(needs.plan.outputs.runners) }}
+        runner: ${{ fromJSON(needs.plan.outputs.runners || '["macos-26"]') }}
     # Keep the existing required name on the primary job, even when testing both OSes.
-    name: ${{ matrix.runner == fromJSON(needs.plan.outputs.runners)[0] && 'clippy' || 'clippy (Linux validation)' }}
+    name: ${{ matrix.runner == fromJSON(needs.plan.outputs.runners || '["macos-26"]')[0] && 'clippy' || 'clippy (Linux validation)' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
