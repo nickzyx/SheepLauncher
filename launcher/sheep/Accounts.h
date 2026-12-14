@@ -13,22 +13,21 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "minecraft/auth/AccountList.h"
 #include "minecraft/auth/MinecraftAccount.h"
-
-class AccountList;
 
 namespace Sheep {
 class Accounts final : public QObject {
    public:
     using Reply = std::function<void(QJsonObject result, const QString& error)>;
 
-    explicit Accounts(const QString& path);
+    explicit Accounts(QString path);
     ~Accounts() override;
 
     QJsonObject snapshot() const;
     bool demoSelected() const;
     bool canChooseForLaunch(const MinecraftAccountPtr& account) const;
-    QString loadError() const { return storageError; }
+    QString loadError() const { return m_storageError; }
     QString login(const QString& id);
     QString cancel(const QString& id);
     QString select(const QString& id, bool demo = false);
@@ -47,22 +46,22 @@ class Accounts final : public QObject {
     void stopLogin(const QString& status);
     void saveLogin();
 
-    AccountList* const list;
-    const QString path;
-    const bool configured;
-    bool demo = false;
-    QString storageError;
-    QHash<AuthFlow*, QList<Reply>> refreshReplies;
-    QSet<QString> unsavedRefreshes;
-    QCache<QUrl, QByteArray> capeCache{ 4 * 1024 * 1024 };
-    QHash<QNetworkReply*, QByteArray> capeDownloads;
+    AccountList* const m_list;
+    const QString m_path;
+    const bool m_configured;
+    bool m_demo = false;
+    QString m_storageError;
+    QHash<AuthFlow*, QList<Reply>> m_refreshReplies;
+    QSet<QString> m_unsavedRefreshes;
+    QCache<QUrl, QByteArray> m_capeCache{ qsizetype{ 4 } * 1024 * 1024 };
+    QHash<QNetworkReply*, QByteArray> m_capeDownloads;
 
-    QSet<QString> usedLoginIds;
-    QJsonObject loginState;
-    QElapsedTimer codeTimer;
-    QTimer loginTimer;
-    int codeLifetime = 0;
-    MinecraftAccountPtr candidate;
-    shared_qobject_ptr<AuthFlow> task;
+    QSet<QString> m_usedLoginIds;
+    QJsonObject m_loginState;
+    QElapsedTimer m_codeTimer;
+    QTimer m_loginTimer;
+    int m_codeLifetime = 0;
+    MinecraftAccountPtr m_candidate;
+    shared_qobject_ptr<AuthFlow> m_task;
 };
 }  // namespace Sheep

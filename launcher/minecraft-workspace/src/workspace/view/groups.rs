@@ -90,8 +90,8 @@ impl Workspace {
         sections
             .into_iter()
             .enumerate()
-            .map(|(index, (name, instances))| {
-                self.library_group(index, name, &instances, pane, ready, cx, &keyboard_rows)
+            .map(|(index, section)| {
+                self.library_group(index, section, pane, ready, cx, &keyboard_rows)
                     .into_any_element()
             })
             .collect()
@@ -141,8 +141,7 @@ impl Workspace {
     fn library_group(
         &self,
         index: usize,
-        name: &str,
-        instances: &[&Instance],
+        (name, instances): (&str, Vec<&Instance>),
         pane: u64,
         ready: bool,
         cx: Option<&Context<Self>>,
@@ -309,7 +308,7 @@ impl Workspace {
                     ),
             )
             .when(!collapsed && !instances.is_empty(), |section| {
-                section.child(self.instance_grid(instances, pane, ready, cx, keyboard_rows))
+                section.child(self.instance_grid(&instances, pane, ready, cx, keyboard_rows))
             })
     }
 

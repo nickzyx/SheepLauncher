@@ -40,25 +40,24 @@ namespace {
 QJsonObject versionResult(const Meta::VersionList& list)
 {
     auto versions = list.versions();
-    std::stable_sort(versions.begin(), versions.end(), [](const auto& left, const auto& right) {
-        return left->rawTime() > right->rawTime();
-    });
+    std::ranges::stable_sort(versions, [](const auto& left, const auto& right) { return left->rawTime() > right->rawTime(); });
 
     QJsonArray result;
     for (const auto& version : versions) {
         // Looking up an individual component can create an entry before its metadata loads.
         if (!version->version().isEmpty() && !version->type().isEmpty()) {
             QJsonObject entry{
-                {"id", version->version()},
-                {"type", version->type()},
-                {"releaseTime", version->time().toUTC().toString(Qt::ISODate)},
+                { "id", version->version() },
+                { "type", version->type() },
+                { "releaseTime", version->time().toUTC().toString(Qt::ISODate) },
             };
-            if (version->isRecommended())
+            if (version->isRecommended()) {
                 entry.insert("recommended", true);
+            }
             result.append(entry);
         }
     }
-    return {{"versions", result}};
+    return { { "versions", result } };
 }
 
 bool isJavaExecutable(const QFileInfo& file)
@@ -76,10 +75,11 @@ bool isJavaExecutable(const QFileInfo& file)
 void saveJavaSelection(const QString& path, const JavaChecker::Result& details, bool preserveAutomatic)
 {
     auto* settings = APPLICATION->settings();
-    SettingsObject::Lock lock(settings);
+    const SettingsObject::Lock lock(settings);
     settings->set("JavaPath", path);
-    if (!preserveAutomatic)
+    if (!preserveAutomatic) {
         settings->set("AutomaticJavaSwitch", path.isEmpty());
+    }
     settings->set("JavaVersion", details.javaVersion.toString());
     settings->set("JavaArchitecture", details.mojangPlatform);
     settings->set("JavaRealArchitecture", details.realPlatform);
@@ -90,15 +90,18 @@ void saveJavaSelection(const QString& path, const JavaChecker::Result& details, 
 QString installationId(const QString& executable)
 {
     const auto directory = QFileInfo(APPLICATION->javaPath()).canonicalFilePath();
-    if (directory.isEmpty())
+    if (directory.isEmpty()) {
         return {};
+    }
     const QDir root(directory);
     const auto path = QFileInfo(executable).canonicalFilePath();
-    if (path.isEmpty())
+    if (path.isEmpty()) {
         return {};
+    }
     const auto relative = root.relativeFilePath(path);
-    if (QDir::isAbsolutePath(relative) || relative.startsWith("../"))
+    if (QDir::isAbsolutePath(relative) || relative.startsWith("../")) {
         return {};
+    }
     const auto id = relative.section(u'/', 0, 0);
     const QFileInfo installation(root.filePath(id));
     return installation.isDir() && !installation.isSymLink() ? id : QString{};
@@ -116,8 +119,9 @@ class HeadlessJavaList final : public JavaInstallList {
         for (const auto& path : JavaInstallList::candidatePaths()) {
             const QFileInfo executable(FS::ResolveExecutable(path));
             if (!isJavaExecutable(executable) || seen.contains(executable.canonicalFilePath()) ||
-                (m_only_managed_versions && installationId(executable.absoluteFilePath()).isEmpty()))
+                (m_only_managed_versions && installationId(executable.absoluteFilePath()).isEmpty())) {
                 continue;
+            }
             seen.insert(executable.canonicalFilePath());
             paths.append(executable.absoluteFilePath());
         }
@@ -127,8 +131,7 @@ class HeadlessJavaList final : public JavaInstallList {
 
 bool safeInstallationId(const QString& id)
 {
-    return !id.isEmpty() && !id.startsWith(u'.') && id != ".." && !id.contains(u'/') &&
-           !id.contains(u'\\') && !id.contains(QChar::Null);
+    return !id.isEmpty() && !id.startsWith(u'.') && id != ".." && !id.contains(u'/') && !id.contains(u'\\') && !id.contains(QChar::Null);
 }
 
 // A user-selected Java directory can contain installations managed by other
@@ -137,8 +140,9 @@ bool removableInstallation(const QString& id)
 {
     const QDir root(APPLICATION->javaPath());
     const QFileInfo path(root.filePath(id));
-    if (!safeInstallationId(id) || path.isSymLink() || !path.isDir())
+    if (!safeInstallationId(id) || path.isSymLink() || !path.isDir()) {
         return false;
+    }
     return root.canonicalPath() == QDir::current().canonicalPath() + "/java" ||
            QFileInfo(QDir(path.filePath()).filePath(".sheep-installed")).isFile();
 }
@@ -175,17 +179,22 @@ void afterLoad(const Task::Ptr& task, QObject* context, F finished)
         finished(task ? task->failReason() : QString{});
         return;
     }
-    QObject::connect(task.get(), &Task::finished, context, [task, finished = std::move(finished)] {
-        auto error = task->failReason();
-        if (!task->wasSuccessful() && error.isEmpty())
-            error = QObject::tr("The Java operation did not finish.");
-        finished(error);
-    }, Qt::SingleShotConnection);
-    if (!task->isRunning())
+    QObject::connect(
+        task.get(), &Task::finished, context,
+        [task, finished = std::move(finished)] {
+            auto error = task->failReason();
+            if (!task->wasSuccessful() && error.isEmpty()) {
+                error = QObject::tr("The Java operation did not finish.");
+            }
+            finished(error);
+        },
+        Qt::SingleShotConnection);
+    if (!task->isRunning()) {
         task->start();
+    }
 }
 
-}
+}  // namespace
 
 void RuntimeCatalog::versions(Reply reply, bool refresh)
 {
@@ -208,30 +217,33 @@ void RuntimeCatalog::versions(Reply reply, bool refresh)
     // The cached package list is sufficient for browsing. On a fresh cache Prism
     // fetches the parent index as well, so it can verify the package metadata.
     const auto cachedPath = FS::PathCombine("meta", list->localFilename());
-    auto task = !refresh && QFileInfo(cachedPath).isFile() ? list->loadTask(Net::Mode::Offline) : list->getLoadTask(refresh);
+    const auto task = !refresh && QFileInfo(cachedPath).isFile() ? list->loadTask(Net::Mode::Offline) : list->getLoadTask(refresh);
     m_versionTask = task;
-    connect(task.get(), &Task::finished, this, [this, list] {
-        const auto completed = std::exchange(m_versionTask, Task::Ptr{});
-        const auto replies = std::exchange(m_versionReplies, {});
-        auto error = completed->wasSuccessful() ? QString{} : completed->failReason();
-        if (!completed->wasSuccessful() && error.isEmpty()) {
-            error = tr("Prism could not load the Minecraft version catalog.");
-        }
-        QJsonObject result;
-        if (completed->wasSuccessful()) {
-            result = versionResult(*list);
-            m_lastVersions = result;
-        }
-        for (const auto& respond : replies) {
-            respond(result, error);
-        }
-    }, Qt::SingleShotConnection);
+    connect(
+        task.get(), &Task::finished, this,
+        [this, list] {
+            const auto completed = std::exchange(m_versionTask, Task::Ptr{});
+            const auto replies = std::exchange(m_versionReplies, {});
+            auto error = completed->wasSuccessful() ? QString{} : completed->failReason();
+            if (!completed->wasSuccessful() && error.isEmpty()) {
+                error = tr("Prism could not load the Minecraft version catalog.");
+            }
+            QJsonObject result;
+            if (completed->wasSuccessful()) {
+                result = versionResult(*list);
+                m_lastVersions = result;
+            }
+            for (const auto& respond : replies) {
+                respond(result, error);
+            }
+        },
+        Qt::SingleShotConnection);
     if (!task->isRunning()) {
         task->start();
     }
 }
 
-void RuntimeCatalog::javaList(Reply reply)
+void RuntimeCatalog::javaList(const Reply& reply)
 {
     const auto configured = APPLICATION->settings()->get("JavaPath").toString();
     const auto resolved = FS::ResolveExecutable(configured);
@@ -288,18 +300,21 @@ void RuntimeCatalog::selectJava(const QString& path, Reply reply, bool preserveA
     auto* checker = new JavaChecker(absolutePath, {});
     checker->setParent(this);
     connect(checker, &Task::finished, checker, &QObject::deleteLater);
-    connect(checker, &JavaChecker::checkFinished, this, [this, generation, absolutePath, preserveAutomatic, reply = std::move(reply)](const JavaChecker::Result& result) {
-        if (generation != m_javaSelection) {
-            reply({}, tr("A newer Java selection replaced this request."));
-            return;
-        }
-        if (result.validity != JavaChecker::Result::Validity::Valid) {
-            reply({}, tr("Prism could not verify the selected Java binary."));
-            return;
-        }
-        saveJavaSelection(absolutePath, result, preserveAutomatic);
-        reply({}, {});
-    }, Qt::SingleShotConnection);
+    connect(
+        checker, &JavaChecker::checkFinished, this,
+        [this, generation, absolutePath, preserveAutomatic, reply = std::move(reply)](const JavaChecker::Result& result) {
+            if (generation != m_javaSelection) {
+                reply({}, tr("A newer Java selection replaced this request."));
+                return;
+            }
+            if (result.validity != JavaChecker::Result::Validity::Valid) {
+                reply({}, tr("Prism could not verify the selected Java binary."));
+                return;
+            }
+            saveJavaSelection(absolutePath, result, preserveAutomatic);
+            reply({}, {});
+        },
+        Qt::SingleShotConnection);
     checker->start();
 }
 
@@ -309,40 +324,61 @@ void RuntimeCatalog::testJava(const QJsonObject& params, Reply reply)
     const auto args = params.value("jvmArgs");
     const auto minimum = params.value("minMemory").toInt();
     const auto maximum = params.value("maxMemory").toInt();
-    if (!path.isString() || path.toString().isEmpty() || path.toString().contains(QChar::Null) ||
-        !args.isString() || args.toString().contains(QChar::Null) || args.toString().toUtf8().size() > 64 * 1024 ||
-        minimum < 8 || maximum > 1048576 || maximum < minimum) {
-        return reply({}, tr("Enter a Java executable and valid minimum and maximum memory settings."));
+    if (!path.isString() || path.toString().isEmpty() || path.toString().contains(QChar::Null) || !args.isString() ||
+        args.toString().contains(QChar::Null) || args.toString().toUtf8().size() > qsizetype{ 64 } * 1024 || minimum < 8 ||
+        maximum > 1048576 || maximum < minimum) {
+        reply({}, tr("Enter a Java executable and valid minimum and maximum memory settings."));
+        return;
     }
     const QFileInfo executable(FS::ResolveExecutable(path.toString()));
-    if (!isJavaExecutable(executable))
-        return reply({}, tr("The selected Java executable could not be found."));
-    if (JavaUtils::getJavaCheckPath().isEmpty())
-        return reply({}, tr("The Prism Java checker is missing from this installation."));
-    if (const auto problem = JavaCommon::jvmArgsError(args.toString()); !problem.isEmpty())
-        return reply({}, problem);
+    if (!isJavaExecutable(executable)) {
+        reply({}, tr("The selected Java executable could not be found."));
+        return;
+    }
+    if (JavaUtils::getJavaCheckPath().isEmpty()) {
+        reply({}, tr("The Prism Java checker is missing from this installation."));
+        return;
+    }
+    if (const auto problem = JavaCommon::jvmArgsError(args.toString()); !problem.isEmpty()) {
+        reply({}, problem);
+        return;
+    }
 
     auto* checker = new JavaChecker(executable.absoluteFilePath(), args.toString(), minimum, maximum);
     checker->setParent(this);
     connect(checker, &Task::finished, checker, &QObject::deleteLater);
-    connect(checker, &JavaChecker::checkFinished, this, [reply = std::move(reply)](const JavaChecker::Result& result) {
-        const auto evidence = result.errorLog.left(4096).trimmed();
-        if (result.validity != JavaChecker::Result::Validity::Valid) {
-            const auto message = tr("The selected Java executable could not run with these settings.");
-            return reply({}, evidence.isEmpty() ? message : message + u'\n' + evidence);
-        }
-        reply({{"version", result.javaVersion.toString()}, {"architecture", result.realPlatform},
-               {"vendor", result.javaVendor}, {"warnings", evidence}}, {});
-    }, Qt::SingleShotConnection);
+    connect(
+        checker, &JavaChecker::checkFinished, this,
+        [reply = std::move(reply)](const JavaChecker::Result& result) {
+            const auto evidence = result.errorLog.left(4096).trimmed();
+            if (result.validity != JavaChecker::Result::Validity::Valid) {
+                const auto message = tr("The selected Java executable could not run with these settings.");
+                reply({}, evidence.isEmpty() ? message : message + u'\n' + evidence);
+                return;
+            }
+            reply(
+                {
+                    { "version", result.javaVersion.toString() },
+                    { "architecture", result.realPlatform },
+                    { "vendor", result.javaVendor },
+                    { "warnings", evidence },
+                },
+                {});
+        },
+        Qt::SingleShotConnection);
     checker->start();
 }
 
 void RuntimeCatalog::detectJava(bool managed, Reply reply)
 {
-    if (managed && !BuildConfig.JAVA_DOWNLOADER_ENABLED)
-        return reply({}, tr("Java downloads are disabled in this build."));
-    if (JavaUtils::getJavaCheckPath().isEmpty())
-        return reply({}, tr("The Prism Java checker is missing from this installation."));
+    if (managed && !BuildConfig.JAVA_DOWNLOADER_ENABLED) {
+        reply({}, tr("Java downloads are disabled in this build."));
+        return;
+    }
+    if (JavaUtils::getJavaCheckPath().isEmpty()) {
+        reply({}, tr("The Prism Java checker is missing from this installation."));
+        return;
+    }
 
     const auto list = std::make_shared<HeadlessJavaList>(managed);
     afterLoad(list->getLoadTask(), this, [list, managed, reply = std::move(reply)](const QString& error) {
@@ -350,31 +386,41 @@ void RuntimeCatalog::detectJava(bool managed, Reply reply)
         for (int i = 0; i < list->count(); ++i) {
             const auto runtime = std::static_pointer_cast<JavaInstall>(list->at(i));
             const auto installation = managed ? installationId(runtime->path) : QString{};
-            if (managed && installation.isEmpty())
+            if (managed && installation.isEmpty()) {
                 continue;
+            }
             result.append(QJsonObject{
-                {"id", installation}, {"path", runtime->path}, {"version", runtime->id.toString()},
-                {"removable", managed && removableInstallation(installation)},
-                {"major", runtime->id.major()}, {"architecture", runtime->arch}, {"is64Bit", runtime->is_64bit},
+                { "id", installation },
+                { "path", runtime->path },
+                { "version", runtime->id.toString() },
+                { "removable", managed && removableInstallation(installation) },
+                { "major", runtime->id.major() },
+                { "architecture", runtime->arch },
+                { "is64Bit", runtime->is_64bit },
             });
         }
-        reply({{"installations", result}}, error);
+        reply({ { "installations", result } }, error);
     });
 }
 
 void RuntimeCatalog::removeJava(const QString& id, Reply reply)
 {
-    if (!BuildConfig.JAVA_DOWNLOADER_ENABLED || m_javaDownload)
-        return reply({}, tr("Managed Java installations are currently unavailable."));
+    if (!BuildConfig.JAVA_DOWNLOADER_ENABLED || m_javaDownload) {
+        reply({}, tr("Managed Java installations are currently unavailable."));
+        return;
+    }
     const auto installations = getPrismJavaBundle();
     if (!removableInstallation(id) || !std::ranges::any_of(installations, [&id](const auto& path) {
             return isJavaExecutable(QFileInfo(path)) && installationId(path) == id;
         })) {
-        return reply({}, tr("The selected installation is no longer in the managed Java directory."));
+        reply({}, tr("The selected installation is no longer in the managed Java directory."));
+        return;
     }
     const QString path = QDir(APPLICATION->javaPath()).filePath(id);
-    if (!FS::deletePath(path))
-        return reply({}, tr("The selected Java installation could not be removed."));
+    if (!FS::deletePath(path)) {
+        reply({}, tr("The selected Java installation could not be removed."));
+        return;
+    }
     detectJava(true, std::move(reply));
 }
 
@@ -504,28 +550,40 @@ void RuntimeCatalog::downloadJava(const QJsonObject& params, Reply reply)
     const auto major = params.value("major").toInt();
     const auto id = params.value("id").toString();
     const auto includeInstallations = params.value("includeInstallations").toBool(true);
-    if (!BuildConfig.JAVA_DOWNLOADER_ENABLED || m_javaDownload || !knownProvider(provider) || major <= 0 || id.isEmpty())
-        return reply({}, tr("Select an available Java download."));
+    if (!BuildConfig.JAVA_DOWNLOADER_ENABLED || m_javaDownload || !knownProvider(provider) || major <= 0 || id.isEmpty()) {
+        reply({}, tr("Select an available Java download."));
+        return;
+    }
     const auto version = APPLICATION->metadataIndex()->get(provider)->getVersion(QStringLiteral("java%1").arg(major));
-    if (!version || !version->isLoaded())
-        return reply({}, tr("Refresh the Java downloads before installing."));
+    if (!version || !version->isLoaded()) {
+        reply({}, tr("Refresh the Java downloads before installing."));
+        return;
+    }
     const auto arch = SysInfo::getSupportedJavaArchitecture();
     const auto& runtimes = version->data()->runtimes;
     const auto found = std::ranges::find_if(runtimes, [&arch, &id](const auto& runtime) {
         return !arch.isEmpty() && runtime->runtimeOS == arch && downloadId(*runtime) == id && safeInstallationId(runtime->m_name);
     });
-    if (found == runtimes.end())
-        return reply({}, tr("The selected Java download is no longer available."));
+    if (found == runtimes.end()) {
+        reply({}, tr("The selected Java download is no longer available."));
+        return;
+    }
     const auto& runtime = **found;
-    QDir root(APPLICATION->javaPath());
+    const QDir root(APPLICATION->javaPath());
     const auto finalPath = root.absoluteFilePath(runtime.m_name);
-    if (QFileInfo::exists(finalPath) || QFileInfo(finalPath).isSymLink())
-        return reply({}, tr("A Java installation with this name already exists."));
-    if (!QDir().mkpath(root.absolutePath()))
-        return reply({}, tr("Could not create the managed Java directory."));
+    if (QFileInfo::exists(finalPath) || QFileInfo(finalPath).isSymLink()) {
+        reply({}, tr("A Java installation with this name already exists."));
+        return;
+    }
+    if (!QDir().mkpath(root.absolutePath())) {
+        reply({}, tr("Could not create the managed Java directory."));
+        return;
+    }
     const auto staging = std::make_shared<QTemporaryDir>(root.absoluteFilePath(".sheep-java-XXXXXX"));
-    if (!staging->isValid())
-        return reply({}, tr("Could not create a temporary Java download directory."));
+    if (!staging->isValid()) {
+        reply({}, tr("Could not create a temporary Java download directory."));
+        return;
+    }
     const auto temporaryPath = staging->filePath(runtime.m_name);
 
     Task::Ptr task;
@@ -537,56 +595,70 @@ void RuntimeCatalog::downloadJava(const QJsonObject& params, Reply reply)
             task = makeShared<Java::ArchiveDownloadTask>(runtime.url, temporaryPath, runtime.checksumType, runtime.checksumHash);
             break;
         case Java::DownloadType::Unknown:
-            return reply({}, tr("The selected Java download has an unsupported format."));
+            reply({}, tr("The selected Java download has an unsupported format."));
+            return;
     }
 
     m_javaDownload = true;
     m_javaDownloadId = params.value("operationId").toString();
     m_javaDownloadTask = task;
-    afterLoad(task, this, [this, task, temporaryPath, finalPath, staging, includeInstallations, reply = std::move(reply)](const QString& error) {
-        m_javaDownloadId.clear();
-        m_javaDownloadTask.reset();
-        if (task->getState() == Task::State::AbortedByUser) {
-            m_javaDownload = false;
-            if (!staging->remove())
-                return reply({}, tr("Could not remove the canceled Java download."));
-            return reply({{"canceled", true}}, {});
-        }
-        if (!error.isEmpty() || !QDir().rename(temporaryPath, finalPath)) {
-            m_javaDownload = false;
-            return reply({}, error.isEmpty() ? tr("Could not place Java in the managed Java directory.") : error);
-        }
-        auto finish = [this, finalPath, includeInstallations, reply = std::move(reply)](const QString& error) {
-            m_javaDownload = false;
-            const QFileInfo executable(QDir(finalPath).filePath("bin/java"));
-            if (!error.isEmpty() || !isJavaExecutable(executable) ||
-                installationId(executable.absoluteFilePath()) != QFileInfo(finalPath).fileName()) {
-                FS::deletePath(finalPath);
-                return reply({}, error.isEmpty() ? tr("The download did not provide a Java executable.") : error);
-            }
-            QFile marker(QDir(finalPath).filePath(".sheep-installed"));
-            if (!marker.open(QIODevice::NewOnly | QIODevice::WriteOnly))
-                qWarning() << "Could not mark Java installation as managed";
-            if (includeInstallations)
-                return detectJava(true, std::move(reply));
-            reply({{"installedPath", executable.absoluteFilePath()}}, {});
-        };
+    afterLoad(task, this,
+              [this, task, temporaryPath, finalPath, staging, includeInstallations, reply = std::move(reply)](const QString& error) {
+                  m_javaDownloadId.clear();
+                  m_javaDownloadTask.reset();
+                  if (task->getState() == Task::State::AbortedByUser) {
+                      m_javaDownload = false;
+                      if (!staging->remove()) {
+                          reply({}, tr("Could not remove the canceled Java download."));
+                          return;
+                      }
+                      reply({ { "canceled", true } }, {});
+                      return;
+                  }
+                  if (!error.isEmpty() || !QDir().rename(temporaryPath, finalPath)) {
+                      m_javaDownload = false;
+                      reply({}, error.isEmpty() ? tr("Could not place Java in the managed Java directory.") : error);
+                      return;
+                  }
+                  auto finish = [this, finalPath, includeInstallations, reply](const QString& error) {
+                      m_javaDownload = false;
+                      const QFileInfo executable(QDir(finalPath).filePath("bin/java"));
+                      if (!error.isEmpty() || !isJavaExecutable(executable) ||
+                          installationId(executable.absoluteFilePath()) != QFileInfo(finalPath).fileName()) {
+                          FS::deletePath(finalPath);
+                          reply({}, error.isEmpty() ? tr("The download did not provide a Java executable.") : error);
+                          return;
+                      }
+                      QFile marker(QDir(finalPath).filePath(".sheep-installed"));
+                      if (!marker.open(QIODevice::NewOnly | QIODevice::WriteOnly)) {
+                          qWarning() << "Could not mark Java installation as managed";
+                      }
+                      if (includeInstallations) {
+                          detectJava(true, reply);
+                          return;
+                      }
+                      reply({ { "installedPath", executable.absoluteFilePath() } }, {});
+                  };
 #ifdef Q_OS_MACOS
-        afterLoad(makeShared<Java::SymlinkTask>(finalPath), this, std::move(finish));
+                  afterLoad(makeShared<Java::SymlinkTask>(finalPath), this, std::move(finish));
 #else
         finish({});
 #endif
-    });
+              });
 }
 
-void RuntimeCatalog::cancelJavaDownload(const QString& operationId, Reply reply)
+void RuntimeCatalog::cancelJavaDownload(const QString& operationId, const Reply& reply)
 {
     const auto task = m_javaDownloadTask;
-    if (operationId.isEmpty() || operationId != m_javaDownloadId || !task || !task->isRunning())
-        return reply({}, tr("This Java download is no longer active."));
-    if (!task->canAbort() || !task->abort())
-        return reply({}, tr("The Java download could not be canceled at this stage."));
+    if (operationId.isEmpty() || operationId != m_javaDownloadId || !task || !task->isRunning()) {
+        reply({}, tr("This Java download is no longer active."));
+        return;
+    }
+    if (!task->canAbort() || !task->abort()) {
+        reply({}, tr("The Java download could not be canceled at this stage."));
+        return;
+    }
     reply({}, {});
 }
 
-}
+}  // namespace Sheep

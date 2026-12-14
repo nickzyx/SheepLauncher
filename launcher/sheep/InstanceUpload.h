@@ -3,7 +3,7 @@
 #include <QJsonObject>
 #include <functional>
 
-class MinecraftInstance;
+#include "minecraft/MinecraftInstance.h"
 class QObject;
 
 namespace Sheep {

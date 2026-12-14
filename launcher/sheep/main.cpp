@@ -10,13 +10,15 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
-#include <QTimer>
 #include <QResource>
+#include <QTimer>
 
 #include <pthread.h>
-#include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <array>
+#include <csignal>
+#include <span>
 
 #include "Accounts.h"
 #include "Application.h"
@@ -34,10 +36,10 @@
 #include "tools/BaseProfiler.h"
 
 namespace {
-constexpr int protocolVersion = 1;
-constexpr int maxRequest = 1024 * 1024;
+constexpr int g_protocolVersion = 1;
+constexpr int g_maxRequest = 1024 * 1024;
 
-constexpr int maxShortcut = 8192;
+constexpr int g_maxShortcut = 8192;
 
 ApplicationId shortcutPeerId(const QDir& data)
 {
@@ -48,43 +50,47 @@ ApplicationId shortcutPeerId(const QDir& data)
 // in a private, randomly named directory created by that frontend.
 class Server final : public QObject {
    public:
-    explicit Server(const QDir& data) : accounts(data.filePath("accounts.json"))
+    Server(const QDir& data, QObject* parent) : QObject(parent), m_accounts(data.filePath("accounts.json"))
     {
         // Keep external launches separate from the private RPC command channel.
         auto* shortcuts = new LocalPeer(this, shortcutPeerId(data));
         connect(shortcuts, &LocalPeer::messageReceived, this, [this](const QByteArray& message) {
-            if (!ready || closing || message.size() > maxShortcut)
+            if (!m_ready || m_closing || message.size() > g_maxShortcut) {
                 return;
+            }
             const auto params = QJsonDocument::fromJson(message).object();
-            if (!params.isEmpty())
+            if (!params.isEmpty()) {
                 send({ { "method", "shortcut.open" }, { "params", params } });
+            }
         });
-        shortcutPeer = shortcuts;
+        m_shortcutPeer = shortcuts;
     }
 
     bool listen(const QString& path)
     {
-        listener.setSocketOptions(QLocalServer::UserAccessOption);
-        connect(&listener, &QLocalServer::newConnection, this, [this] {
-            peer = listener.nextPendingConnection();
-            listener.close();
-            peer->setReadBufferSize(maxRequest + 1);
-            connect(peer, &QLocalSocket::readyRead, this, &Server::readRequests);
-            connect(peer, &QLocalSocket::disconnected, this, [this] {
-                closing = true;
-                accounts.disconnectFrontend();
-                for (auto* session : sessions.values())
+        m_listener.setSocketOptions(QLocalServer::UserAccessOption);
+        connect(&m_listener, &QLocalServer::newConnection, this, [this] {
+            m_peer = m_listener.nextPendingConnection();
+            m_listener.close();
+            m_peer->setReadBufferSize(g_maxRequest + 1);
+            connect(m_peer, &QLocalSocket::readyRead, this, &Server::readRequests);
+            connect(m_peer, &QLocalSocket::disconnected, this, [this] {
+                m_closing = true;
+                m_accounts.disconnectFrontend();
+                for (auto* session : m_sessions.values()) {
                     session->frontendDisconnected();
+                }
                 quitIfIdle();
             });
             readRequests();
         });
         QTimer::singleShot(15000, this, [this] {
-            if (!ready)
+            if (!m_ready) {
                 QCoreApplication::exit(1);
+            }
         });
-        if (!listener.listen(path)) {
-            qCritical() << listener.errorString();
+        if (!m_listener.listen(path)) {
+            qCritical() << m_listener.errorString();
             return false;
         }
         return true;
@@ -93,16 +99,18 @@ class Server final : public QObject {
    private:
     void quitIfIdle()
     {
-        if (closing && sessions.isEmpty() && !library.staging() && !library.catalog.managingJava())
+        if (m_closing && m_sessions.isEmpty() && !m_library.staging() && !m_library.catalog.managingJava()) {
             QCoreApplication::quit();
+        }
     }
 
     void send(QJsonObject message)
     {
-        if (closing)
+        if (m_closing) {
             return;
+        }
         message.insert("jsonrpc", "2.0");
-        peer->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+        m_peer->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
     }
 
     void error(QJsonValue id, int code, const QString& message)
@@ -112,97 +120,135 @@ class Server final : public QObject {
 
     void readRequests()
     {
-        while (!closing && peer->canReadLine()) {
+        while (!m_closing && m_peer->canReadLine()) {
             QJsonParseError parse;
-            auto doc = QJsonDocument::fromJson(peer->readLine(), &parse);
-            if (parse.error != QJsonParseError::NoError)
+            const auto doc = QJsonDocument::fromJson(m_peer->readLine(), &parse);
+            if (parse.error != QJsonParseError::NoError) {
                 error(QJsonValue::Null, -32700, "Invalid JSON");
-            else
+            } else {
                 dispatch(doc.object());
+            }
         }
-        if (peer->bytesAvailable() > maxRequest)
-            peer->abort();
+        if (m_peer->bytesAvailable() > g_maxRequest) {
+            m_peer->abort();
+        }
     }
 
     void dispatch(const QJsonObject& request)
     {
         auto id = request.value("id");
-        auto method = request.value("method").toString();
-        auto params = request.value("params").toObject();
-        if (request.value("jsonrpc") != "2.0" || method.isEmpty() || (!id.isString() && !id.isDouble()))
-            return error(QJsonValue::Null, -32600, "Invalid JSON-RPC request");
-        if (request.contains("params") && !request.value("params").isObject())
-            return error(id, -32602, "Expected an object for params");
+        const auto method = request.value("method").toString();
+        const auto params = request.value("params").toObject();
+        if (request.value("jsonrpc") != "2.0" || method.isEmpty() || (!id.isString() && !id.isDouble())) {
+            error(QJsonValue::Null, -32600, "Invalid JSON-RPC request");
+            return;
+        }
+        if (request.contains("params") && !request.value("params").isObject()) {
+            error(id, -32602, "Expected an object for params");
+            return;
+        }
 
         const auto reply = [this, id](QJsonObject result, const QString& failure) {
             quitIfIdle();
-            if (!failure.isEmpty())
-                return error(id, -32005, failure);
+            if (!failure.isEmpty()) {
+                error(id, -32005, failure);
+                return;
+            }
             send({ { "id", id }, { "result", result } });
         };
         QJsonObject result;
         if (method == "hello") {
-            if (params.value("version").toInt() != protocolVersion)
-                return error(id, -32001, "Unsupported Sheep protocol version");
-            if (!ready)
-                shortcutPeer->isClient();
-            ready = true;
-            result.insert("version", protocolVersion);
-        } else if (!ready) {
-            return error(id, -32001, "Send hello first");
+            if (params.value("version").toInt() != g_protocolVersion) {
+                error(id, -32001, "Unsupported Sheep protocol version");
+                return;
+            }
+            if (!m_ready) {
+                m_shortcutPeer->isClient();
+            }
+            m_ready = true;
+            result.insert("version", g_protocolVersion);
+        } else if (!m_ready) {
+            error(id, -32001, "Send hello first");
+            return;
         } else if (method == "accounts.list" || method == "accounts.login" || method == "accounts.cancel" || method == "accounts.select" ||
                    method == "accounts.remove" || method == "accounts.refresh" || method == "accounts.cape" || method == "accounts.move") {
-            if (!accounts.loadError().isEmpty())
-                return error(id, -32005, accounts.loadError());
+            if (!m_accounts.loadError().isEmpty()) {
+                error(id, -32005, m_accounts.loadError());
+                return;
+            }
             if (method == "accounts.cape") {
                 const auto accountId = params.value("accountId").toString();
                 const auto capeId = params.value("capeId").toString();
-                if (accountId.isEmpty() || accountId.size() > 32 || capeId.isEmpty() || capeId.size() > 64)
-                    return error(id, -32602, "Specify an account ID and cape ID");
-                return accounts.cape(accountId, capeId, reply);
-            } else if (method == "accounts.login" || method == "accounts.cancel") {
+                if (accountId.isEmpty() || accountId.size() > 32 || capeId.isEmpty() || capeId.size() > 64) {
+                    error(id, -32602, "Specify an account ID and cape ID");
+                    return;
+                }
+                m_accounts.cape(accountId, capeId, reply);
+                return;
+            }
+            if (method == "accounts.login" || method == "accounts.cancel") {
                 const auto value = params.value("loginId");
                 const auto key = value.toString();
-                if (!value.isString() || key.trimmed().isEmpty() || key.size() > 128)
-                    return error(id, -32602, "Specify a nonempty login ID of at most 128 characters");
-                const auto failure = method == "accounts.login" ? accounts.login(key) : accounts.cancel(key);
-                if (!failure.isEmpty())
-                    return error(id, -32005, failure);
+                if (!value.isString() || key.trimmed().isEmpty() || key.size() > 128) {
+                    error(id, -32602, "Specify a nonempty login ID of at most 128 characters");
+                    return;
+                }
+                const auto failure = method == "accounts.login" ? m_accounts.login(key) : m_accounts.cancel(key);
+                if (!failure.isEmpty()) {
+                    error(id, -32005, failure);
+                    return;
+                }
             } else if (method == "accounts.move") {
                 const auto source = params.value("accountId").toString();
                 const auto target = params.value("targetId").toString();
-                if (source.size() != 32 || target.size() != 32)
-                    return error(id, -32602, "Specify two saved account IDs");
-                const auto failure = accounts.move(source, target);
-                if (!failure.isEmpty())
-                    return error(id, -32005, failure);
+                if (source.size() != 32 || target.size() != 32) {
+                    error(id, -32602, "Specify two saved account IDs");
+                    return;
+                }
+                const auto failure = m_accounts.move(source, target);
+                if (!failure.isEmpty()) {
+                    error(id, -32005, failure);
+                    return;
+                }
             } else if (method == "accounts.select" || method == "accounts.remove" || method == "accounts.refresh") {
                 const auto value = params.value("accountId");
-                if (!value.isString() || (method != "accounts.select" && value.toString().isEmpty()))
-                    return error(id, -32602, "Specify an account ID");
+                if (!value.isString() || (method != "accounts.select" && value.toString().isEmpty())) {
+                    error(id, -32602, "Specify an account ID");
+                    return;
+                }
                 const auto key = value.toString();
-                if (method == "accounts.refresh")
-                    return accounts.refresh(key, reply);
+                if (method == "accounts.refresh") {
+                    m_accounts.refresh(key, reply);
+                    return;
+                }
                 const auto demo = params.value("demo");
-                if (method == "accounts.select" && !demo.isUndefined() && (!demo.isBool() || (demo.toBool() && !key.isEmpty())))
-                    return error(id, -32602, "Demo mode requires an empty account ID");
-                const auto failure = method == "accounts.select" ? accounts.select(key, demo.toBool()) : accounts.remove(key);
-                if (!failure.isEmpty())
-                    return error(id, -32005, failure);
+                if (method == "accounts.select" && !demo.isUndefined() && (!demo.isBool() || (demo.toBool() && !key.isEmpty()))) {
+                    error(id, -32602, "Demo mode requires an empty account ID");
+                    return;
+                }
+                const auto failure = method == "accounts.select" ? m_accounts.select(key, demo.toBool()) : m_accounts.remove(key);
+                if (!failure.isEmpty()) {
+                    error(id, -32005, failure);
+                    return;
+                }
             }
-            result = accounts.snapshot();
+            result = m_accounts.snapshot();
         } else if (method == "skins.list" || method == "skins.import" || method == "skins.export") {
             QString failure;
             const auto skins = Sheep::skinLibrary(method, params, failure);
-            return reply(skins, failure);
+            reply(skins, failure);
+            return;
         } else if (method == "settings.get") {
-            return reply(Sheep::globalSettings(), {});
+            reply(Sheep::globalSettings(), {});
+            return;
         } else if (method == "settings.update") {
-            if (!params.value("changes").isObject())
-                return error(id, -32602, "Expected a changes object");
+            if (!params.value("changes").isObject()) {
+                error(id, -32602, "Expected a changes object");
+                return;
+            }
             const auto changes = params.value("changes").toObject();
             const auto failure =
-                Sheep::updateGlobalSettings(changes, !active.isEmpty() || library.staging() || library.catalog.managingJava());
+                Sheep::updateGlobalSettings(changes, !m_active.isEmpty() || m_library.staging() || m_library.catalog.managingJava());
             reply(failure.isEmpty() ? Sheep::globalSettings(changes.contains("PinnedJavaPaths")) : QJsonObject{}, failure);
             return;
         } else if (method == "settings.profiler.check") {
@@ -227,31 +273,40 @@ class Server final : public QObject {
             }
             result.insert("path", candidate);
         } else if (method == "settings.java.test") {
-            return library.catalog.testJava(params, reply);
+            m_library.catalog.testJava(params, reply);
+            return;
         } else if (method == "settings.java.detect" || method == "settings.java.installed") {
-            return library.catalog.detectJava(method.endsWith("installed"), reply);
+            m_library.catalog.detectJava(method.endsWith("installed"), reply);
+            return;
         } else if (method == "settings.java.pinnable") {
-            library.catalog.pinnableJava(reply);
+            m_library.catalog.pinnableJava(reply);
             return;
         } else if (method == "settings.java.catalog") {
-            library.catalog.javaCatalog(params, nullptr, reply);
+            m_library.catalog.javaCatalog(params, nullptr, reply);
             return;
         } else if (method == "settings.java.downloads") {
-            return library.catalog.javaDownloads(params, reply);
+            m_library.catalog.javaDownloads(params, reply);
+            return;
         } else if (method == "settings.java.download.cancel") {
-            return library.catalog.cancelJavaDownload(params.value("operationId").toString(), reply);
+            m_library.catalog.cancelJavaDownload(params.value("operationId").toString(), reply);
+            return;
         } else if (method == "settings.java.download" || method == "settings.java.remove") {
-            if (!active.isEmpty() || library.catalog.managingJava())
-                return error(id, -32002, "Finish active Java operations and stop instances first");
-            if (method == "settings.java.remove")
-                return library.catalog.removeJava(params.value("id").toString(), reply);
-            return library.catalog.downloadJava(params, reply);
+            if (!m_active.isEmpty() || m_library.catalog.managingJava()) {
+                error(id, -32002, "Finish active Java operations and stop instances first");
+                return;
+            }
+            if (method == "settings.java.remove") {
+                m_library.catalog.removeJava(params.value("id").toString(), reply);
+                return;
+            }
+            m_library.catalog.downloadJava(params, reply);
+            return;
         } else if (method == "instances.list") {
             auto* const settings = APPLICATION->settings();
             const bool withoutDays = settings->get("ShowGameTimeWithoutDays").toBool();
-            result.insert("instances", library.instances(withoutDays));
-            result.insert("groups", library.groups());
-            result.insert("groupIcons", library.groupIcons());
+            result.insert("instances", Sheep::Library::instances(withoutDays));
+            result.insert("groups", Sheep::Library::groups());
+            result.insert("groupIcons", Sheep::Library::groupIcons());
             result.insert("canUndoTrash", APPLICATION->instances()->trashedSomething());
             if (settings->get("ShowGlobalGameTime").toBool()) {
                 const auto seconds = APPLICATION->instances()->getTotalPlayTime();
@@ -267,34 +322,46 @@ class Server final : public QObject {
         } else if (method == "instances.icons.list" || method == "instances.icons.import" || method == "instances.icons.remove") {
             QString failure;
             const auto icons = Sheep::instanceIcons(method, params, failure);
-            return reply(icons, failure);
+            reply(icons, failure);
+            return;
         } else if (method == "instances.undoTrash") {
             auto* instances = APPLICATION->instances();
-            if (!instances->trashedSomething())
-                return error(id, -32002, "No instance is available to restore.");
-            if (library.staging())
-                return error(id, -32002, "Wait for the current instance operation to finish.");
+            if (!instances->trashedSomething()) {
+                error(id, -32002, "No instance is available to restore.");
+                return;
+            }
+            if (m_library.staging()) {
+                error(id, -32002, "Wait for the current instance operation to finish.");
+                return;
+            }
             const bool restored = instances->undoTrashInstance();
             instances->loadList();
             result.insert("restored", restored);
         } else if (method == "instances.resourceTarget") {
             QString failure;
             const auto target = Sheep::instanceResourceTarget(params, failure);
-            return reply(target, failure);
+            reply(target, failure);
+            return;
         } else if (method == "instances.details") {
             QString failure;
-            const auto details = library.details(params.value("instanceId").toString(), failure);
-            return reply(details, failure);
+            const auto details = Sheep::Library::details(params.value("instanceId").toString(), failure);
+            reply(details, failure);
+            return;
         } else if (method == "instances.shortcutOptions" || method == "instances.shortcut") {
             const auto instanceId = params.value("instanceId").toString();
-            if (active.contains(instanceId))
-                return error(id, -32002, "Stop the instance before creating a shortcut");
-            if (method == "instances.shortcut" && params.contains("profileId") && !accounts.loadError().isEmpty())
-                return error(id, -32005, accounts.loadError());
+            if (m_active.contains(instanceId)) {
+                error(id, -32002, "Stop the instance before creating a shortcut");
+                return;
+            }
+            if (method == "instances.shortcut" && params.contains("profileId") && !m_accounts.loadError().isEmpty()) {
+                error(id, -32005, m_accounts.loadError());
+                return;
+            }
             QString failure;
-            const auto shortcut = method == "instances.shortcutOptions" ? library.shortcutOptions(instanceId, failure)
-                                                                       : library.shortcut(instanceId, params, failure);
-            return reply(shortcut, failure);
+            const auto shortcut = method == "instances.shortcutOptions" ? Sheep::Library::shortcutOptions(instanceId, failure)
+                                                                        : Sheep::Library::shortcut(instanceId, params, failure);
+            reply(shortcut, failure);
+            return;
         } else if (method == "instances.settings" || method == "instances.settings.update" || method == "instances.content" ||
                    method == "instances.content.update" || method == "instances.servers.status" ||
                    method == "instances.content.uploadOptions" || method == "instances.content.upload" || method == "instances.downloads" ||
@@ -303,138 +370,190 @@ class Server final : public QObject {
                    method == "instances.versions.downloadAll" || method == "instances.versions.downloadStatus" ||
                    method == "instances.versions.cancelDownload" || method == "instances.java.catalog" || method == "java.test") {
             if ((method.endsWith(".update") || method == "instances.versions.downloadAll") &&
-                active.contains(params.value("instanceId").toString()))
-                return error(id, -32002, "Stop the instance before editing it");
-            if (method == "instances.versions.downloadAll" && !accounts.loadError().isEmpty())
-                return error(id, -32005, accounts.loadError());
-            return library.editor(method, params, reply);
+                m_active.contains(params.value("instanceId").toString())) {
+                error(id, -32002, "Stop the instance before editing it");
+                return;
+            }
+            if (method == "instances.versions.downloadAll" && !m_accounts.loadError().isEmpty()) {
+                error(id, -32005, m_accounts.loadError());
+                return;
+            }
+            m_library.editor(method, params, reply);
+            return;
         } else if (method == "versions.list") {
-            if (params.contains("refresh") && !params.value("refresh").isBool())
-                return error(id, -32602, "Specify a boolean refresh value");
+            if (params.contains("refresh") && !params.value("refresh").isBool()) {
+                error(id, -32602, "Specify a boolean refresh value");
+                return;
+            }
             const bool loaders = params.value("includeLoaders").toBool();
-            return library.catalog.versions([loaders, reply](QJsonObject result, QString error) {
-                if (loaders && error.isEmpty())
-                    result.insert("loaders", Sheep::installableLoaders());
-                reply(result, error);
-            }, params.value("refresh").toBool());
+            m_library.catalog.versions(
+                [loaders, reply](QJsonObject result, const QString& error) {
+                    if (loaders && error.isEmpty()) {
+                        result.insert("loaders", Sheep::installableLoaders());
+                    }
+                    reply(result, error);
+                },
+                params.value("refresh").toBool());
+            return;
         } else if (method == "versions.loader") {
-            return Sheep::loadLoaderVersions(params, reply);
+            Sheep::loadLoaderVersions(params, reply);
+            return;
         } else if (method == "packs.catalog") {
-            return library.packs(params, reply);
+            m_library.packs(params, reply);
+            return;
         } else if (method == "java.list") {
-            return library.catalog.javaList(reply);
+            Sheep::RuntimeCatalog::javaList(reply);
+            return;
         } else if (method == "java.select") {
-            if (!params.value("path").isString())
-                return error(id, -32602, "Specify a Java path or an empty string for automatic selection");
-            if (!sessions.isEmpty())
-                return error(id, -32002, "Stop active instances before changing Java");
-            return library.catalog.selectJava(params.value("path").toString(), reply, params.value("preserveAutomatic").toBool());
+            if (!params.value("path").isString()) {
+                error(id, -32602, "Specify a Java path or an empty string for automatic selection");
+                return;
+            }
+            if (!m_sessions.isEmpty()) {
+                error(id, -32002, "Stop active instances before changing Java");
+                return;
+            }
+            m_library.catalog.selectJava(params.value("path").toString(), reply, params.value("preserveAutomatic").toBool());
+            return;
         } else if (method == "instances.modpack.preview" || method == "instances.modpack.update") {
-            if (active.contains(params.value("instanceId").toString()))
-                return error(id, -32002, "Stop the instance before updating its modpack");
-            return library.managedPack(method, params, reply);
+            if (m_active.contains(params.value("instanceId").toString())) {
+                error(id, -32002, "Stop the instance before updating its modpack");
+                return;
+            }
+            m_library.managedPack(method, params, reply);
+            return;
         } else if (method == "instances.template") {
-            result.insert("revision", library.templateRevision());
+            result.insert("revision", Sheep::Library::templateRevision());
         } else if (method == "instances.creationRoots") {
-            result = library.creationRoots();
+            result = Sheep::Library::creationRoots();
         } else if (method == "instances.create" || method == "instances.import") {
-            return library.create(params, method == "instances.import", reply);
+            m_library.create(params, method == "instances.import", reply);
+            return;
         } else if (method == "groups.create" || method == "groups.rename" || method == "groups.remove" || method == "groups.icon") {
-            return reply({}, library.editGroup(params, method));
+            reply({}, m_library.editGroup(params, method));
+            return;
         } else if (method == "instances.notes") {
             const auto instanceId = params.value("instanceId").toString();
-            if (active.contains(instanceId))
-                return error(id, -32002, "Stop the instance before editing it");
+            if (m_active.contains(instanceId)) {
+                error(id, -32002, "Stop the instance before editing it");
+                return;
+            }
             QString failure;
-            const auto saved = library.saveNotes(instanceId, params, failure);
-            return reply(saved, failure);
+            const auto saved = Sheep::Library::saveNotes(instanceId, params, failure);
+            reply(saved, failure);
+            return;
         } else if (method == "instances.copy" || method == "instances.rename" || method == "instances.group" ||
                    method == "instances.remove" || method == "instances.memory" || method == "instances.icon") {
             const auto instanceId = params.value("instanceId").toString();
-            if (active.contains(instanceId))
-                return error(id, -32002, "Stop the instance before editing it");
-            if (method == "instances.copy")
-                return library.copy(instanceId, params, reply);
+            if (m_active.contains(instanceId)) {
+                error(id, -32002, "Stop the instance before editing it");
+                return;
+            }
+            if (method == "instances.copy") {
+                m_library.copy(instanceId, params, reply);
+                return;
+            }
             if (method == "instances.rename") {
                 QString failure;
-                const auto renamed = library.rename(instanceId, params, failure);
-                return reply(renamed, failure);
+                const auto renamed = m_library.rename(instanceId, params, failure);
+                reply(renamed, failure);
+                return;
             }
             if (method == "instances.remove") {
                 QString failure;
-                const auto removed = library.remove(instanceId, params, failure);
-                return reply(removed, failure);
+                const auto removed = m_library.remove(instanceId, params, failure);
+                reply(removed, failure);
+                return;
             }
-            return reply({}, library.edit(instanceId, params, method));
+            reply({}, Sheep::Library::edit(instanceId, params, method));
+            return;
         } else if (method == "launch.start") {
-            if (!accounts.loadError().isEmpty())
-                return error(id, -32005, accounts.loadError());
-            auto key = params.value("launchId").toString();
-            auto instanceId = params.value("instanceId").toString();
+            if (!m_accounts.loadError().isEmpty()) {
+                error(id, -32005, m_accounts.loadError());
+                return;
+            }
+            const auto key = params.value("launchId").toString();
+            const auto instanceId = params.value("instanceId").toString();
             auto* instance = APPLICATION->instances()->getInstanceById(instanceId);
-            if (key.isEmpty() || key.size() > 128 || !instance || instance->id() != instanceId)
-                return error(id, -32602, "Invalid launch ID or unknown instance");
-            if (params.contains("instanceUuid") && params.value("instanceUuid").toString() != instance->uuid())
-                return error(id, -32002, "The instance associated with this shortcut has changed");
-            if (sessions.contains(key) || active.contains(instanceId) || instance->isRunning())
-                return error(id, -32002, "Launch ID or instance already active");
+            if (key.isEmpty() || key.size() > 128 || !instance || instance->id() != instanceId) {
+                error(id, -32602, "Invalid launch ID or unknown instance");
+                return;
+            }
+            if (params.contains("instanceUuid") && params.value("instanceUuid").toString() != instance->uuid()) {
+                error(id, -32002, "The instance associated with this shortcut has changed");
+                return;
+            }
+            if (m_sessions.contains(key) || m_active.contains(instanceId) || instance->isRunning()) {
+                error(id, -32002, "Launch ID or instance already active");
+                return;
+            }
 
             QString lockError;
-            auto lock = library.lockInstance(instanceId, lockError);
-            if (!lock)
-                return error(id, -32002, lockError);
-            launchLocks.insert(instanceId, std::move(lock));
+            auto lock = Sheep::Library::lockInstance(instanceId, lockError);
+            if (!lock) {
+                error(id, -32002, lockError);
+                return;
+            }
+            m_launchLocks.insert(instanceId, std::move(lock));
 
-            auto* session = new Sheep::LaunchSession(instance, accounts, params, this);
-            sessions.insert(key, session);
-            active.insert(instanceId);
+            auto* session = new Sheep::LaunchSession(instance, m_accounts, params, this);
+            m_sessions.insert(key, session);
+            m_active.insert(instanceId);
             connect(session, &Sheep::LaunchSession::launchEvent, this, [this, key](QJsonObject event) {
                 event.insert("launchId", key);
                 send({ { "method", "launch.event" }, { "params", event } });
             });
             connect(session, &Sheep::LaunchSession::finished, this, [this, session, key, instanceId] {
-                sessions.remove(key);
-                active.remove(instanceId);
-                launchLocks.remove(instanceId);
+                m_sessions.remove(key);
+                m_active.remove(instanceId);
+                m_launchLocks.remove(instanceId);
                 session->deleteLater();
                 quitIfIdle();
             });
-            if (auto failure = session->start(); !failure.isEmpty()) {
-                sessions.remove(key);
-                active.remove(instanceId);
-                launchLocks.remove(instanceId);
+            if (const auto failure = session->start(); !failure.isEmpty()) {
+                m_sessions.remove(key);
+                m_active.remove(instanceId);
+                m_launchLocks.remove(instanceId);
                 session->deleteLater();
-                return error(id, -32003, failure);
+                error(id, -32003, failure);
+                return;
             }
             result.insert("launchId", key);
-            if (params.value("rememberAccount").toBool())
+            if (params.value("rememberAccount").toBool()) {
                 result.insert("accountDefaultChanged", true);
+            }
         } else if (method == "launch.cancel" || method == "launch.respond") {
-            auto* session = sessions.value(params.value("launchId").toString());
-            if (!session)
-                return error(id, -32602, "Unknown launch ID");
+            auto* session = m_sessions.value(params.value("launchId").toString());
+            if (!session) {
+                error(id, -32602, "Unknown launch ID");
+                return;
+            }
             if (method == "launch.cancel") {
-                if (!session->cancel())
-                    return error(id, -32004, "Unable to cancel this launch");
+                if (!session->cancel()) {
+                    error(id, -32004, "Unable to cancel this launch");
+                    return;
+                }
             } else if (!session->respond(params.value("promptId").toString(), params.value("response"))) {
-                return error(id, -32602, "Invalid prompt or response");
+                error(id, -32602, "Invalid prompt or response");
+                return;
             }
         } else {
-            return error(id, -32601, "Unknown method");
+            error(id, -32601, "Unknown method");
+            return;
         }
         send({ { "id", id }, { "result", result } });
     }
 
-    QLocalServer listener;
-    Sheep::Accounts accounts;
-    Sheep::Library library;
-    QLocalSocket* peer = nullptr;
-    QHash<QString, Sheep::LaunchSession*> sessions;
-    QSet<QString> active;
-    QHash<QString, std::shared_ptr<Sheep::InstanceLock>> launchLocks;
-    LocalPeer* shortcutPeer;
-    bool ready = false;
-    bool closing = false;
+    QLocalServer m_listener;
+    Sheep::Accounts m_accounts;
+    Sheep::Library m_library;
+    QLocalSocket* m_peer = nullptr;
+    QHash<QString, Sheep::LaunchSession*> m_sessions;
+    QSet<QString> m_active;
+    QHash<QString, std::shared_ptr<Sheep::InstanceLock>> m_launchLocks;
+    LocalPeer* m_shortcutPeer;
+    bool m_ready = false;
+    bool m_closing = false;
 };
 }  // namespace
 
@@ -443,31 +562,33 @@ int main(int argc, char** argv)
     Q_INIT_RESOURCE(multimc);
     // GPUI spawns us from a dispatch worker. Its blocked signal mask survives
     // exec, but Qt needs SIGCHLD to reap JavaCheck and the game processes.
-    sigset_t signalsToUnblock;
+    sigset_t signalsToUnblock{};
     sigemptyset(&signalsToUnblock);
     sigaddset(&signalsToUnblock, SIGCHLD);
     pthread_sigmask(SIG_UNBLOCK, &signalsToUnblock, nullptr);
 
-    if (argc == 5 && QByteArray(argv[1]) == "--forward-shortcut" && QByteArray(argv[3]) == "--request") {
-        const QDir data(QFile::decodeName(argv[2]));
-        const QByteArray request(argv[4]);
-        if (!data.isAbsolute() || !data.exists(".sheep.lock") || request.size() > maxShortcut)
+    const std::span<char*> args(argv, static_cast<std::size_t>(argc));
+    if (argc == 5 && QByteArray(args[1]) == "--forward-shortcut" && QByteArray(args[3]) == "--request") {
+        const QDir data(QFile::decodeName(args[2]));
+        const QByteArray request(args[4]);
+        if (!data.isAbsolute() || !data.exists(".sheep.lock") || request.size() > g_maxShortcut) {
             return 2;
+        }
         ::umask(0077);
         QCoreApplication core(argc, argv);
-        LocalPeer peer(nullptr, shortcutPeerId(data));
+        LocalPeer peer(&core, shortcutPeerId(data));
         return peer.sendMessage(request, 3000) ? 0 : 1;
     }
 
-    if (argc != 5 || QByteArray(argv[1]) != "--socket" || QByteArray(argv[3]) != "--data") {
+    if (argc != 5 || QByteArray(args[1]) != "--socket" || QByteArray(args[3]) != "--data") {
         qCritical("Usage: sheep-backend --socket /private/directory/rpc --data /absolute/data/root");
         return 2;
     }
-    const QFileInfo socket(QFile::decodeName(argv[2]));
-    const QDir data(QFile::decodeName(argv[4]));
-    struct stat info {};
-    if (!socket.isAbsolute() || ::lstat(QFile::encodeName(socket.absolutePath()).constData(), &info) != 0 ||
-        !S_ISDIR(info.st_mode) || info.st_uid != ::geteuid() || (info.st_mode & 0077)) {
+    const QFileInfo socket(QFile::decodeName(args[2]));
+    const QDir data(QFile::decodeName(args[4]));
+    struct stat info = {};
+    if (!socket.isAbsolute() || ::lstat(QFile::encodeName(socket.absolutePath()).constData(), &info) != 0 || !S_ISDIR(info.st_mode) ||
+        info.st_uid != ::geteuid() || ((info.st_mode & 0077U) != 0)) {
         qCritical("The socket requires a private directory owned by the current user.");
         return 2;
     }
@@ -486,14 +607,16 @@ int main(int argc, char** argv)
 
     // Only the GPUI process should own desktop windows, menus and Dock integration.
     qputenv("QT_QPA_PLATFORM", "offscreen");
-    char dirOption[] = "--dir";
-    char* appArgs[] = { argv[0], dirOption, argv[4], nullptr };
+    auto dirOption = std::to_array("--dir");
+    std::array<char*, 4> appArgs{ args[0], dirOption.data(), args[4], nullptr };
     int appArgc = 3;
-    Application app(appArgc, appArgs, Application::Mode::Backend);
-    if (app.status() != Application::Initialized)
+    Application app(appArgc, appArgs.data(), Application::Mode::Backend);
+    if (app.status() != Application::Initialized) {
         return 1;
-    Server server(data);
-    if (!server.listen(socket.absoluteFilePath()))
+    }
+    Server server(data, &app);
+    if (!server.listen(socket.absoluteFilePath())) {
         return 1;
-    return app.exec();
+    }
+    return Application::exec();
 }

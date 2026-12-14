@@ -1,54 +1,85 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <sys/stat.h>
 #include <memory>
-#include <sys/types.h>
 
 #include <QHash>
+#include <QPointer>
 
 #include "RuntimeCatalog.h"
 
-class InstanceTask;
-class MinecraftInstance;
+#include "InstanceTask.h"
+#include "minecraft/MinecraftInstance.h"
 
 namespace Sheep {
 
-class InstanceLock;
+class InstanceLock {
+   public:
+    explicit InstanceLock(const QString& path);
+    ~InstanceLock();
+    bool acquired() const { return m_descriptor != -1; }
+    bool identity(struct stat& info) const;
+    bool matches(const QString& path) const;
+
+   private:
+    Q_DISABLE_COPY(InstanceLock)
+    int m_descriptor;
+};
 
 class Library : public QObject {
    public:
     using Reply = RuntimeCatalog::Reply;
     RuntimeCatalog catalog;
-    bool staging() const { return creating || pendingEdits > 0; }
-    QJsonArray instances(bool withoutDays) const;
-    QJsonArray groups() const;
-    QJsonObject groupIcons() const;
-    QJsonObject details(const QString& id, QString& error) const;
-    QJsonObject saveNotes(const QString& id, const QJsonObject& params, QString& error);
-    QJsonObject shortcutOptions(const QString& id, QString& error) const;
-    QJsonObject shortcut(const QString& id, const QJsonObject& params, QString& error);
+    bool staging() const { return m_creating || m_pendingEdits > 0; }
+    static QJsonArray instances(bool withoutDays);
+    static QJsonArray groups();
+    static QJsonObject groupIcons();
+    static QJsonObject details(const QString& id, QString& error);
+    static QJsonObject saveNotes(const QString& id, const QJsonObject& params, QString& error);
+    static QJsonObject shortcutOptions(const QString& id, QString& error);
+    static QJsonObject shortcut(const QString& id, const QJsonObject& params, QString& error);
     void editor(const QString& method, const QJsonObject& params, Reply reply);
-    std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error) const;
-    void packs(const QJsonObject& params, Reply reply);
-    QJsonObject creationRoots() const;
-    void create(const QJsonObject& params, bool importPack, Reply reply);
-    QString templateRevision() const;
+    static std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error);
+    void packs(const QJsonObject& params, const Reply& reply);
+    static QJsonObject creationRoots();
+    void create(const QJsonObject& params, bool importPack, const Reply& reply);
+    static QString templateRevision();
     void managedPack(const QString& method, const QJsonObject& params, Reply reply);
     void copy(const QString& id, const QJsonObject& params, Reply reply);
-    QJsonObject rename(const QString& id, const QJsonObject& params, QString& error);
+    QJsonObject rename(const QString& id, const QJsonObject& params, QString& error) const;
     QJsonObject remove(const QString& id, const QJsonObject& params, QString& error);
-    QString edit(const QString& id, const QJsonObject& params, const QString& method);
-    QString editGroup(const QJsonObject& params, const QString& method);
+    static QString edit(const QString& id, const QJsonObject& params, const QString& method);
+    QString editGroup(const QJsonObject& params, const QString& method) const;
 
    private:
-    struct VersionDownload;
+    struct VersionDownload {
+        QPointer<MinecraftInstance> instance;
+        std::shared_ptr<InstanceLock> lock;
+        Reply reply;
+        Task::Ptr task;
+        QList<Task::Ptr> steps;
+        bool resolving = true;
+        bool cancelRequested = false;
+        qsizetype totalSteps = 0;
+    };
     void startVersionDownload(MinecraftInstance* instance, Reply reply);
+    void waitForVersionTask(Task* task, const QString& id);
     void nextVersionDownloadStep(const QString& id);
     void finishVersionDownload(const QString& id, const QString& error = {});
-    QHash<QString, std::shared_ptr<VersionDownload>> versionDownloads;
-    void createPack(const QJsonObject& params, const QString& name, const QString& group,
-                    const QString& icon, const QString& templateId, const QString& root, Reply reply);
-    void stage(InstanceTask* task, const QString& name, const QString& group, Reply reply, const QString& icon = "default",
+    QHash<QString, std::shared_ptr<VersionDownload>> m_versionDownloads;
+    void createPack(const QJsonObject& params,
+                    const QString& name,
+                    const QString& group,
+                    const QString& icon,
+                    const QString& templateId,
+                    const QString& root,
+                    const Reply& reply);
+    void stage(InstanceTask* task,
+               const QString& name,
+               const QString& group,
+               const Reply& reply,
+               const QString& icon = "default",
                const QString& creationRoot = {});
     struct TrashFailure {
         QString instance;
@@ -59,9 +90,9 @@ class Library : public QObject {
         ino_t inode = 0;
         QByteArray configHash;
     };
-    TrashFailure trashFailure;
-    bool creating = false;
-    int pendingEdits = 0;
+    TrashFailure m_trashFailure;
+    bool m_creating = false;
+    int m_pendingEdits = 0;
 };
 
 }  // namespace Sheep

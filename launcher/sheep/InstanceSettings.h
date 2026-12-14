@@ -6,7 +6,8 @@
 #include <functional>
 #include <optional>
 
-class MinecraftInstance;
+#include "minecraft/MinecraftInstance.h"
+
 class QObject;
 
 namespace Sheep {
@@ -20,4 +21,4 @@ void testInstanceJava(MinecraftInstance* instance,
                       QObject* context,
                       std::function<void(QJsonObject result, QString error)> reply);
 
-}
+}  // namespace Sheep

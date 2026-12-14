@@ -12,8 +12,8 @@
 #include <limits>
 #include <utility>
 
-#include "Application.h"
 #include "Accounts.h"
+#include "Application.h"
 #include "InstanceSettings.h"
 #include "LaunchController.h"
 #include "launch/LaunchTask.h"
@@ -23,8 +23,8 @@
 
 namespace Sheep {
 
-LaunchSession::LaunchSession(MinecraftInstance* instance, Accounts& accounts, const QJsonObject& options, QObject* parent)
-    : QObject(parent), m_instance(instance), m_accounts(accounts), m_options(options)
+LaunchSession::LaunchSession(MinecraftInstance* instance, Accounts& accounts, QJsonObject options, QObject* parent)
+    : QObject(parent), m_instance(instance), m_accounts(accounts), m_options(std::move(options))
 {}
 
 QString LaunchSession::start()
@@ -44,29 +44,33 @@ QString LaunchSession::start()
         return tr("accountId must be a string.");
     }
     const bool shortcutAccount = m_options.contains("profileId");
-    auto pinnedAccount = shortcutAccount
-        ? std::optional(m_options.value("profileId").toString().toLower())
-        : instanceAccountId(*m_instance);
+    auto pinnedAccount =
+        shortcutAccount ? std::optional(m_options.value("profileId").toString().toLower()) : instanceAccountId(*m_instance);
     const auto chosen = m_options.value("chosenProfileId");
     const auto remember = m_options.value("rememberAccount");
-    if ((!remember.isUndefined() && !remember.isBool()) || (remember.toBool() && chosen.isUndefined()))
+    if ((!remember.isUndefined() && !remember.isBool()) || (remember.toBool() && chosen.isUndefined())) {
         return tr("Choose an account before setting the launcher default.");
+    }
     if (!chosen.isUndefined()) {
-        if (!chosen.isString() || chosen.toString().isEmpty())
+        if (!chosen.isString() || chosen.toString().isEmpty()) {
             return tr("Choose a signed-in Minecraft account.");
-        if (pinnedAccount || account || m_accounts.demoSelected())
+        }
+        if (pinnedAccount || account || m_accounts.demoSelected()) {
             return tr("The launch account preferences have changed. Launch the instance again.");
+        }
         pinnedAccount = chosen.toString().toLower();
     }
     if (pinnedAccount) {
         const auto& profileId = *pinnedAccount;
         const int index = accounts && !profileId.isEmpty() ? accounts->findAccountByProfileId(profileId, Qt::CaseInsensitive) : -1;
         account = index >= 0 ? accounts->at(index) : nullptr;
-        if (!chosen.isUndefined() && !m_accounts.canChooseForLaunch(account))
+        if (!chosen.isUndefined() && !m_accounts.canChooseForLaunch(account)) {
             return tr("The chosen Minecraft account is unavailable. Choose a signed-in account and retry.");
+        }
         if (!account || account->accountType() != AccountType::MSA) {
             return shortcutAccount ? tr("The shortcut account is unavailable. Sign in to that account and retry.")
-                                   : tr("The account selected for this instance is unavailable. Choose a saved account in instance settings or use the launcher account.");
+                                   : tr("The account selected for this instance is unavailable. Choose a saved account in instance "
+                                        "settings or use the launcher account.");
         }
     } else if (!requestedId.isUndefined() && requestedId.toString() != activeId) {
         return tr("The active Minecraft account has changed. Choose the account again and retry.");
@@ -74,8 +78,8 @@ QString LaunchSession::start()
 
     QString demoUsername;
     if (account) {
-        static const QRegularExpression profileIdPattern(QStringLiteral("\\A[0-9a-f]{32}\\z"));
-        if (account->accountType() != AccountType::MSA || !profileIdPattern.match(account->profileId().toLower()).hasMatch() ||
+        static const QRegularExpression s_profileIdPattern(QStringLiteral("\\A[0-9a-f]{32}\\z"));
+        if (account->accountType() != AccountType::MSA || !s_profileIdPattern.match(account->profileId().toLower()).hasMatch() ||
             account->profileId() == QString(32, '0')) {
             return tr("The active account has no valid Microsoft Minecraft profile. Sign in again and retry.");
         }
@@ -83,11 +87,13 @@ QString LaunchSession::start()
             return tr("The active Microsoft account supplies the Minecraft username.");
         }
     } else {
-        if (!m_accounts.demoSelected())
+        if (!m_accounts.demoSelected()) {
             return tr("Choose a signed-in Minecraft account before launching, or select Demo Mode in Accounts.");
+        }
         demoUsername = m_options.value("username").toString("SheepDemo");
-        static const QRegularExpression usernamePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
-        if ((m_options.contains("username") && !m_options.value("username").isString()) || !usernamePattern.match(demoUsername).hasMatch()) {
+        static const QRegularExpression s_usernamePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
+        if ((m_options.contains("username") && !m_options.value("username").isString()) ||
+            !s_usernamePattern.match(demoUsername).hasMatch()) {
             return tr("The demo username must contain one to sixteen letters, digits, or underscores.");
         }
     }
@@ -113,7 +119,8 @@ QString LaunchSession::start()
         const auto frontendPid = m_options.value("frontendPid").toInteger(-1);
         const auto topInset = m_options.value("topInset").toDouble(-1);
         constexpr auto maxUInt32 = std::numeric_limits<quint32>::max();
-        if (windowId <= 0 || windowId > maxUInt32 || frontendPid <= 0 || frontendPid > maxUInt32 || topInset < 0 || !std::isfinite(topInset)) {
+        if (windowId <= 0 || std::cmp_greater(windowId, maxUInt32) || frontendPid <= 0 || std::cmp_greater(frontendPid, maxUInt32) ||
+            topInset < 0 || !std::isfinite(topInset)) {
             return tr("A native window agent requires windowId, frontendPid, and topInset.");
         }
 
@@ -165,17 +172,18 @@ QString LaunchSession::start()
             const QFileInfo saves(m_instance->gameRoot() + "/saves");
             const QFileInfo world(saves.absoluteFilePath() + "/" + value);
             const QFileInfo level(world.absoluteFilePath() + "/level.dat");
-            if (value == "." || value == ".." || value.contains('/') || value.contains('\\') ||
-                saves.isSymLink() || world.isSymLink() || level.isSymLink() || !level.isFile()) {
+            if (value == "." || value == ".." || value.contains('/') || value.contains('\\') || saves.isSymLink() || world.isSymLink() ||
+                level.isSymLink() || !level.isFile()) {
                 return tr("Choose an existing world in this instance's saves folder.");
             }
         }
         quickPlay = std::make_shared<MinecraftTarget>(MinecraftTarget::parse(value, type == "world"));
     }
 
-    if (remember.toBool()) {
-        if (const auto error = m_accounts.select(*pinnedAccount); !error.isEmpty())
+    if (remember.toBool() && pinnedAccount) {
+        if (const auto error = m_accounts.select(*pinnedAccount); !error.isEmpty()) {
             return error;
+        }
     }
 
     m_controller = new LaunchController;
@@ -187,23 +195,24 @@ QString LaunchSession::start()
     m_controller->setTargetToJoin(std::move(quickPlay));
     connect(m_controller, &LaunchController::launchTaskCreated, this, &LaunchSession::observeLaunch);
     connect(m_controller, &Task::status, this, [this](const QString& status) {
-        emit launchEvent({{"type", "progress"}, {"message", status}, {"current", 0}, {"total", -1}});
+        emit launchEvent({ { "type", "progress" }, { "message", status }, { "current", 0 }, { "total", -1 } });
     });
-    connect(m_controller, &Task::finished, this, [this] {
-        finish(m_controller->failReason());
-    });
+    connect(m_controller, &Task::finished, this, [this] { finish(m_controller->failReason()); });
 
     // Let the caller register the request and send its acknowledgement before any events.
-    QMetaObject::invokeMethod(this, [this] {
-        if (m_finished) {
-            return;
-        }
-        if (!m_instance || !m_instance->canLaunch()) {
-            finish(tr("The requested Minecraft instance is unavailable or already running."));
-            return;
-        }
-        m_controller->start();
-    }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+            if (m_finished) {
+                return;
+            }
+            if (!m_instance || !m_instance->canLaunch()) {
+                finish(tr("The requested Minecraft instance is unavailable or already running."));
+                return;
+            }
+            m_controller->start();
+        },
+        Qt::QueuedConnection);
     return {};
 }
 
@@ -239,7 +248,7 @@ bool LaunchSession::respond(const QString& promptId, const QJsonValue& response)
     if (choice == "cancel") {
         return cancel();
     }
-    auto reply = std::exchange(m_promptReply, {});
+    const auto reply = std::exchange(m_promptReply, {});
     m_promptId.clear();
     reply(true);
     return true;
@@ -248,23 +257,27 @@ bool LaunchSession::respond(const QString& promptId, const QJsonValue& response)
 void LaunchSession::observeLaunch(LaunchTask* launch)
 {
     m_launch = launch;
-    launch->setConfirmationHandler([session = QPointer(this)](const QString& title, const QString& message, std::function<void(bool)> reply) {
-        if (session) {
-            session->requestConfirmation(title, message, std::move(reply));
-        } else {
-            reply(false);
-        }
-    });
+    launch->setConfirmationHandler(
+        [session = QPointer(this)](const QString& title, const QString& message, std::function<void(bool)> reply) {
+            if (session) {
+                session->requestConfirmation(title, message, std::move(reply));
+            } else {
+                reply(false);
+            }
+        });
     connect(launch, &LaunchTask::stepStarted, this, &LaunchSession::observeStep);
     connect(launch, &LaunchTask::processStarted, this, [this](qint64 pid) {
-        emit launchEvent({{"type", "started"}, {"pid", pid},
-                          {"hideLauncher", m_instance->settings()->get("CloseAfterLaunch").toBool()},
-                          {"quitAfterGameStop", m_instance->settings()->get("QuitAfterGameStop").toBool()}});
+        emit launchEvent({
+            { "type", "started" },
+            { "pid", pid },
+            { "hideLauncher", m_instance->settings()->get("CloseAfterLaunch").toBool() },
+            { "quitAfterGameStop", m_instance->settings()->get("QuitAfterGameStop").toBool() },
+        });
     });
     connect(launch, &LaunchTask::logMessage, this, [this, launch](const QString& line, MessageLevel level) {
-        emit launchEvent({{"type", "log"}, {"message", launch->censorPrivateInfo(line)}, {"level", level.toString()}});
+        emit launchEvent({ { "type", "log" }, { "message", launch->censorPrivateInfo(line) }, { "level", level.toString() } });
     });
-    emit launchEvent({{"type", "progress"}, {"message", tr("Preparing Minecraft")}, {"current", 0}, {"total", -1}});
+    emit launchEvent({ { "type", "progress" }, { "message", tr("Preparing Minecraft") }, { "current", 0 }, { "total", -1 } });
 }
 
 void LaunchSession::observeStep(Task* step)
@@ -279,10 +292,12 @@ void LaunchSession::observeStep(Task* step)
             status += status.isEmpty() ? details : QStringLiteral("\n") + details;
         }
         if (!status.isEmpty()) {
-            emit launchEvent({{"type", "progress"},
-                              {"message", m_launch->censorPrivateInfo(status)},
-                              {"current", step->getProgress()},
-                              {"total", step->getTotalProgress()}});
+            emit launchEvent({
+                { "type", "progress" },
+                { "message", m_launch->censorPrivateInfo(status) },
+                { "current", step->getProgress() },
+                { "total", step->getTotalProgress() },
+            });
         }
     };
     connect(step, &Task::status, this, report);
@@ -294,14 +309,16 @@ void LaunchSession::requestConfirmation(const QString& title, const QString& mes
 {
     m_promptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_promptReply = std::move(reply);
-    emit launchEvent({{"type", "prompt"},
-                {"promptId", m_promptId},
-                {"title", m_launch->censorPrivateInfo(title)},
-                {"message", m_launch->censorPrivateInfo(message)},
-                {"choices", QJsonArray{"continue", "cancel"}}});
+    emit launchEvent({
+        { "type", "prompt" },
+        { "promptId", m_promptId },
+        { "title", m_launch->censorPrivateInfo(title) },
+        { "message", m_launch->censorPrivateInfo(message) },
+        { "choices", QJsonArray{ "continue", "cancel" } },
+    });
 }
 
-void LaunchSession::finish(QString error)
+void LaunchSession::finish(const QString& error)
 {
     if (m_finished) {
         return;
@@ -310,12 +327,12 @@ void LaunchSession::finish(QString error)
     m_promptReply = {};
     m_promptId.clear();
     const int exitCode = m_launch ? m_launch->processExitCode() : -1;
-    QJsonObject payload{{"type", "exited"}, {"exitCode", exitCode}};
+    QJsonObject payload{ { "type", "exited" }, { "exitCode", exitCode } };
     if (!error.isEmpty()) {
-        payload.insert("error", std::move(error));
+        payload.insert("error", error);
     }
     emit launchEvent(payload);
     emit finished();
 }
 
-}
+}  // namespace Sheep

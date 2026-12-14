@@ -307,12 +307,12 @@ pub(super) fn validate(changes: &Edits, values: &Edits) -> Result<(), String> {
                     return Err("Enter a valid environment variable name and value.".into());
                 }
             }
-            "PinnedJavaPaths" => {
+            "PinnedJavaPaths"
                 if parse_map(value)?.iter().any(|(major, path)| {
                     number(major, 1..=u32::MAX).is_none() || path.contains(['\0', '\r', '\n'])
-                }) {
-                    return Err("Enter a valid Java executable path for each major version.".into());
-                }
+                }) =>
+            {
+                return Err("Enter a valid Java executable path for each major version.".into());
             }
             _ => {}
         }

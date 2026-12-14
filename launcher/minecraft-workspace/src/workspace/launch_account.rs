@@ -109,11 +109,13 @@ impl Workspace {
             let _ = home.update(cx, |workspace, window, cx| {
                 workspace.launch_with_options(
                     &id,
-                    target,
                     source_pane,
                     window.viewport_size(),
-                    shortcut.as_ref(),
-                    Some(&choice),
+                    super::LaunchOptions {
+                        target,
+                        shortcut: shortcut.as_ref(),
+                        account_choice: Some(&choice),
+                    },
                     cx,
                 );
             });

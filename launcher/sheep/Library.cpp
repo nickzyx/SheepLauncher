@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <utility>
 #include "Application.h"
+#include "FileDescriptor.h"
 #include "FileSystem.h"
 #include "InstanceContent.h"
 #include "InstanceCopyPrefs.h"
@@ -36,7 +37,6 @@
 #include "archive/ArchiveReader.h"
 #include "icons/IconList.h"
 #include "meta/Index.h"
-#include "meta/VersionList.h"
 #include "minecraft/ModLoaderType.h"
 #include "minecraft/PackProfile.h"
 #include "minecraft/ShortcutUtils.h"
@@ -48,49 +48,34 @@
 
 namespace Sheep {
 
-class InstanceLock {
-   public:
-    explicit InstanceLock(const QString& path)
-        : descriptor(::open(QFile::encodeName(path).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW))
-    {
-        if (descriptor != -1 && ::flock(descriptor, LOCK_EX | LOCK_NB) == -1) {
-            ::close(descriptor);
-            descriptor = -1;
-        }
+InstanceLock::InstanceLock(const QString& path)
+    : m_descriptor(openFile(QFile::encodeName(path).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW))
+{
+    if (m_descriptor != -1 && ::flock(m_descriptor, LOCK_EX | LOCK_NB) == -1) {
+        ::close(m_descriptor);
+        m_descriptor = -1;
     }
+}
 
-    ~InstanceLock()
-    {
-        if (descriptor != -1) {
-            ::close(descriptor);
-        }
+InstanceLock::~InstanceLock()
+{
+    if (m_descriptor != -1) {
+        ::close(m_descriptor);
     }
+}
 
-    bool acquired() const { return descriptor != -1; }
-    bool identity(struct stat& info) const { return ::fstat(descriptor, &info) == 0; }
+bool InstanceLock::identity(struct stat& info) const
+{
+    return ::fstat(m_descriptor, &info) == 0;
+}
 
-    bool matches(const QString& path) const
-    {
-        struct stat locked{}, current{};
-        return !path.isEmpty() && ::fstat(descriptor, &locked) == 0 && ::lstat(QFile::encodeName(path).constData(), &current) == 0 &&
-               locked.st_dev == current.st_dev && locked.st_ino == current.st_ino;
-    }
-
-   private:
-    Q_DISABLE_COPY(InstanceLock)
-    int descriptor;
-};
-
-struct Library::VersionDownload {
-    QPointer<MinecraftInstance> instance;
-    std::shared_ptr<InstanceLock> lock;
-    Reply reply;
-    Task::Ptr task;
-    QList<LaunchStep::Ptr> steps;
-    bool resolving = true;
-    bool cancelRequested = false;
-    qsizetype totalSteps = 0;
-};
+bool InstanceLock::matches(const QString& path) const
+{
+    struct stat locked = {};
+    struct stat current = {};
+    return !path.isEmpty() && ::fstat(m_descriptor, &locked) == 0 && ::lstat(QFile::encodeName(path).constData(), &current) == 0 &&
+           locked.st_dev == current.st_dev && locked.st_ino == current.st_ino;
+}
 
 namespace {
 
@@ -104,7 +89,7 @@ QString ownedInstancePath(const MinecraftInstance& instance)
         folder.isSymLink() || !folder.isDir()) {
         return {};
     }
-    const auto path = folder.canonicalFilePath();
+    auto path = folder.canonicalFilePath();
     const QFileInfo config(FS::PathCombine(path, "instance.cfg"));
     if (path.isEmpty() || config.isSymLink() || !config.isFile()) {
         return {};
@@ -117,58 +102,67 @@ QString ownedInstancePath(const MinecraftInstance& instance)
 bool ownsShortcut(const MinecraftInstance& instance, const ShortcutData& shortcut)
 {
     const QFileInfo path(shortcut.filePath);
-    if (!path.isAbsolute() || path.isSymLink() || instance.uuid().isEmpty())
+    if (!path.isAbsolute() || path.isSymLink() || instance.uuid().isEmpty()) {
         return false;
+    }
 #ifdef Q_OS_MACOS
-    if (!path.isDir() || path.suffix() != "app")
+    if (!path.isDir() || path.suffix() != "app") {
         return false;
+    }
     const QFileInfo script(QDir(path.filePath()).filePath("Contents/MacOS/Run.command"));
-    if (script.canonicalFilePath() != path.canonicalFilePath() + "/Contents/MacOS/Run.command")
+    if (script.canonicalFilePath() != path.canonicalFilePath() + "/Contents/MacOS/Run.command") {
         return false;
-    const auto arguments = FS::quoteShortcutArgs({"--launch", instance.uuid()});
+    }
+    const auto arguments = FS::quoteShortcutArgs({ "--launch", instance.uuid() });
     // Both the original Prism script and the current writer put --launch first.
     const QRegularExpression command(QStringLiteral(R"re(\A#!/bin/bash\n(?:exec )?"(?:[^"\\\r\n]|\\[^\r\n])*" %1(?: |\n))re")
                                          .arg(QRegularExpression::escape(arguments)));
 #else
-    if (path.suffix() != "desktop")
+    if (path.suffix() != "desktop") {
         return false;
+    }
     const auto script = path;
     const auto arguments = QString("--launch %1").arg(instance.uuid());
 #endif
+    constexpr qint64 maxScriptBytes = qint64{ 64 } * 1024;
     QFile file(script.filePath());
-    if (!script.isFile() || script.size() > 64 * 1024 || !file.open(QIODevice::ReadOnly))
+    if (!script.isFile() || script.size() > maxScriptBytes || !file.open(QIODevice::ReadOnly)) {
         return false;
+    }
 #ifdef Q_OS_MACOS
-    const auto scriptText = QString::fromUtf8(file.read(64 * 1024));
-    const auto dataArgs = FS::quoteShortcutArgs({"--data", QDir::current().canonicalPath()});
+    const auto scriptText = QString::fromUtf8(file.read(maxScriptBytes));
+    const auto dataArgs = FS::quoteShortcutArgs({ "--data", QDir::current().canonicalPath() });
     return command.match(scriptText).hasMatch() && scriptText.endsWith(" " + dataArgs + "\n");
 #else
-    return file.read(64 * 1024).contains(arguments.toUtf8());
+    return file.read(maxScriptBytes).contains(arguments.toUtf8());
 #endif
 }
 
-constexpr qsizetype maxDetailEntries = 128;
-constexpr qsizetype maxNoteReadBytes = 2 * 1024 * 1024;
-constexpr qsizetype maxNoteWriteBytes = 1024 * 1024 - 4096;
-constexpr qsizetype maxLogBytes = 256 * 1024;
-constexpr int readDirectoryFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+constexpr qsizetype g_maxDetailEntries = 128;
+constexpr qsizetype g_maxNoteReadBytes = qsizetype{ 2 } * 1024 * 1024;
+constexpr qsizetype g_maxNoteWriteBytes = (1024 * 1024) - 4096;
+constexpr qsizetype g_maxLogBytes = qsizetype{ 256 } * 1024;
+constexpr int g_readDirectoryFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
 
 bool readInstanceConfig(const QString& folder, INIFile& config, QByteArray& bytes)
 {
-    if (folder.isEmpty())
+    if (folder.isEmpty()) {
         return false;
+    }
     const auto path = FS::PathCombine(folder, "instance.cfg");
     QFile file;
-    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0)
+    const int fd = openFile(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
         return false;
+    }
     if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
         ::close(fd);
         return false;
     }
-    struct stat info {};
-    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode))
+    struct stat info = {};
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
         return false;
+    }
     bytes = file.readAll();
     return !bytes.isEmpty() && file.error() == QFileDevice::NoError && config.loadFile(bytes);
 }
@@ -191,9 +185,9 @@ QString ownedGamePath(const MinecraftInstance& instance)
 
 class CopySource final : public NullInstance {
    public:
-    CopySource(const QString& path, const QString& gameRoot)
+    CopySource(const QString& path, QString gameRoot)
         : NullInstance(APPLICATION->settings(), std::make_unique<INISettingsObject>(FS::PathCombine(path, "instance.cfg")), path)
-        , m_gameRoot(gameRoot)
+        , m_gameRoot(std::move(gameRoot))
     {}
 
     QString gameRoot() const override { return m_gameRoot; }
@@ -213,27 +207,27 @@ QFileInfoList contentEntries(const QString& gamePath, const QString& subfolder, 
 
 QString latestLog(const QString& gamePath)
 {
-    const int game = ::open(QFile::encodeName(gamePath).constData(), readDirectoryFlags);
+    const int game = openFile(QFile::encodeName(gamePath).constData(), g_readDirectoryFlags);
     if (game == -1) {
         return {};
     }
-    const int logs = ::openat(game, "logs", readDirectoryFlags);
+    const int logs = openFileAt(game, "logs", g_readDirectoryFlags);
     ::close(game);
     if (logs == -1) {
         return {};
     }
-    const int file = ::openat(logs, "latest.log", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    const int file = openFileAt(logs, "latest.log", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     ::close(logs);
     if (file == -1) {
         return {};
     }
 
-    struct stat info {};
+    struct stat info = {};
     QByteArray output;
     if (::fstat(file, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1) {
-        const auto offset = qMax<off_t>(0, info.st_size - maxLogBytes);
-        output.resize(maxLogBytes);
-        const auto readSize = ::pread(file, output.data(), maxLogBytes, offset);
+        const auto offset = qMax<off_t>(0, info.st_size - g_maxLogBytes);
+        output.resize(g_maxLogBytes);
+        const auto readSize = ::pread(file, output.data(), g_maxLogBytes, offset);
         output.resize(qMax<ssize_t>(0, readSize));
     }
     ::close(file);
@@ -256,9 +250,9 @@ bool containsSymlink(const QString& path)
     return false;
 }
 
-}
+}  // namespace
 
-std::shared_ptr<InstanceLock> Library::lockInstance(const QString& id, QString& error) const
+std::shared_ptr<InstanceLock> Library::lockInstance(const QString& id, QString& error)
 {
     const auto* instance = APPLICATION->instances()->getInstanceById(id);
     if (!instance || instance->id() != id || instance->isRunning()) {
@@ -278,10 +272,10 @@ std::shared_ptr<InstanceLock> Library::lockInstance(const QString& id, QString& 
     return lock;
 }
 
-QJsonArray Library::instances(bool withoutDays) const
+QJsonArray Library::instances(bool withoutDays)
 {
     QJsonArray result;
-    auto list = APPLICATION->instances();
+    const auto* list = APPLICATION->instances();
     const auto destination = FS::statFS(FS::PathCombine(list->primaryDir(), ".tmp"));
     QList<MinecraftInstance*> ordered;
     ordered.reserve(list->count());
@@ -294,7 +288,7 @@ QJsonArray Library::instances(bool withoutDays) const
     std::ranges::stable_sort(ordered, [&](const auto* left, const auto* right) { return sort.lessThan(*left, *right, mode); });
 
     for (auto* instance : std::as_const(ordered)) {
-        auto profile = instance->getPackProfile();
+        auto* profile = instance->getPackProfile();
         auto* settings = instance->settings();
         const auto memoryOverride = settings->get("OverrideMemory").toBool();
         const auto memoryValue = [settings, memoryOverride](const QString& key) {
@@ -311,8 +305,9 @@ QJsonArray Library::instances(bool withoutDays) const
         if (settings->get("OverrideWindow").toBool() && !launchMaximized) {
             const int width = settings->get("MinecraftWinWidth").toInt();
             const int height = settings->get("MinecraftWinHeight").toInt();
-            if (width > 0 && height > 0)
-                windowSize = QJsonArray{width, height};
+            if (width > 0 && height > 0) {
+                windowSize = QJsonArray{ width, height };
+            }
         }
         const auto installed = profile->getModLoaders();
         const auto filesystem = FS::statFS(instance->instanceRoot());
@@ -320,8 +315,9 @@ QJsonArray Library::instances(bool withoutDays) const
         const bool sameVolume = filesystem.rootPath == destination.rootPath;
         QJsonArray loaders;
         for (const auto loader : ModLoaderType::all()) {
-            if (installed.contains(loader))
+            if (installed.contains(loader)) {
                 loaders.append(loader.toString());
+            }
         }
         result.append(QJsonObject{
             { "id", instance->id() },
@@ -366,51 +362,59 @@ bool shortcutText(const QJsonValue& value, qsizetype maxLength)
 {
     const auto text = value.toString();
     return value.isString() && !text.trimmed().isEmpty() && text.size() <= maxLength &&
-           std::none_of(text.begin(), text.end(), [](QChar character) { return character.category() == QChar::Other_Control; });
+           std::ranges::none_of(text, [](QChar character) { return character.category() == QChar::Other_Control; });
 }
 
 QString shortcutDirectory(QString path, bool mayCreate)
 {
-    if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null) || path.split('/').contains(".."))
+    if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null) || path.split('/').contains("..")) {
         return {};
+    }
     path = QDir::cleanPath(path);
     // These system aliases are also returned by native file pickers.
-    if (path == "/var" || path == "/tmp" || path.startsWith("/var/") || path.startsWith("/tmp/"))
+    if (path == "/var" || path == "/tmp" || path.startsWith("/var/") || path.startsWith("/tmp/")) {
         path.prepend("/private");
+    }
 
-    for (QFileInfo entry(path); ; entry = QFileInfo(entry.absolutePath())) {
-        if (entry.isSymLink())
-            return {};
-        if (entry.exists()) {
-            if (entry.isDir() && entry.isWritable() && entry.canonicalFilePath() == entry.absoluteFilePath())
-                return path;
+    for (QFileInfo entry(path);; entry = QFileInfo(entry.absolutePath())) {
+        if (entry.isSymLink()) {
             return {};
         }
-        if (!mayCreate || entry.absoluteFilePath() == "/")
+        if (entry.exists()) {
+            if (entry.isDir() && entry.isWritable() && entry.canonicalFilePath() == entry.absoluteFilePath()) {
+                return path;
+            }
             return {};
+        }
+        if (!mayCreate || entry.absoluteFilePath() == "/") {
+            return {};
+        }
     }
 }
 
 QString applicationsShortcutDirectory()
 {
     const auto base = FS::getApplicationsDir();
-    if (base.isEmpty())
+    if (base.isEmpty()) {
         return {};
+    }
     const auto directory = QStringLiteral("Sheep Launcher Instances");
-    const auto path = shortcutDirectory(FS::PathCombine(base, directory), true);
-    if (!path.isEmpty() || base == QDir::home().filePath("Applications"))
+    auto path = shortcutDirectory(FS::PathCombine(base, directory), true);
+    if (!path.isEmpty() || base == QDir::home().filePath("Applications")) {
         return path;
+    }
     return shortcutDirectory(QDir::home().filePath("Applications/" + directory), true);
 }
 
 QJsonArray shortcutWorlds(MinecraftInstance* instance, QString& error)
 {
     QJsonArray worlds;
-    if (!instanceHasTrait(instance, QStringLiteral("feature:is_quick_play_singleplayer")))
+    if (!instanceHasTrait(instance, QStringLiteral("feature:is_quick_play_singleplayer"))) {
         return worlds;
+    }
 
     // Sheep's world editor reads Prism level metadata with bounded, no-follow file access.
-    const auto listing = instanceContent(instance, {{ "section", "worlds" }}, error);
+    const auto listing = instanceContent(instance, { { "section", "worlds" } }, error);
     for (const auto& value : listing.value("items").toArray()) {
         const auto item = value.toObject();
         if (shortcutText(item.value("id"), 255)) {
@@ -423,18 +427,22 @@ QJsonArray shortcutWorlds(MinecraftInstance* instance, QString& error)
 }  // namespace
 #endif
 
-QJsonObject Library::shortcutOptions(const QString& id, QString& error) const
+QJsonObject Library::shortcutOptions(const QString& id, QString& error)
 {
 #ifdef Q_OS_MACOS
     const auto lock = lockInstance(id, error);
-    if (!lock)
+    if (!lock) {
         return {};
+    }
     auto* instance = APPLICATION->instances()->getInstanceById(id);
     // An unreadable saves directory does not prevent creating plain or server shortcuts.
     QString worldError;
     const auto worlds = shortcutWorlds(instance, worldError);
-    return {{ "desktop", !shortcutDirectory(FS::getDesktopDir(), false).isEmpty() },
-            { "applications", !applicationsShortcutDirectory().isEmpty() }, { "worlds", worlds }};
+    return {
+        { "desktop", !shortcutDirectory(FS::getDesktopDir(), false).isEmpty() },
+        { "applications", !applicationsShortcutDirectory().isEmpty() },
+        { "worlds", worlds },
+    };
 #else
     Q_UNUSED(id);
     error = tr("Instance shortcuts are supported on macOS.");
@@ -446,17 +454,18 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
 {
 #ifdef Q_OS_MACOS
     const auto lock = lockInstance(id, error);
-    if (!lock)
+    if (!lock) {
         return {};
+    }
     auto* instance = APPLICATION->instances()->getInstanceById(id);
-    static const QRegularExpression uuidPattern(QStringLiteral("\\A[0-9a-fA-F]{32}\\z"));
-    if (!uuidPattern.match(instance->uuid()).hasMatch()) {
+    static const QRegularExpression s_uuidPattern(QStringLiteral("\\A[0-9a-fA-F]{32}\\z"));
+    if (!s_uuidPattern.match(instance->uuid()).hasMatch()) {
         error = tr("The instance has an invalid shortcut ID.");
         return {};
     }
-    const auto list = APPLICATION->instances();
+    const auto* const list = APPLICATION->instances();
     for (int i = 0; i < list->count(); ++i) {
-        auto other = list->at(i);
+        const auto* other = list->at(i);
         if (other->id() != id && other->uuid() == instance->uuid()) {
             error = tr("More than one instance has this shortcut ID.");
             return {};
@@ -468,15 +477,16 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
         return {};
     }
     auto fileName = FS::RemoveInvalidFilenameChars(name);
-    if (fileName.endsWith(".app", Qt::CaseInsensitive))
+    if (fileName.endsWith(".app", Qt::CaseInsensitive)) {
         fileName.chop(4);
+    }
     if (fileName.isEmpty() || fileName == "." || fileName == ".." || QFile::encodeName(fileName).size() > 251) {
         error = tr("The shortcut name cannot be used as a macOS application filename.");
         return {};
     }
 
     const auto destination = params.value("destination").toString();
-    ShortcutTarget target;
+    ShortcutTarget target{};
     QString directory;
     if (destination == "desktop") {
         target = ShortcutTarget::Desktop;
@@ -499,8 +509,8 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
     const QFileInfo frontend(qEnvironmentVariable("SHEEP_FRONTEND_EXECUTABLE"));
     const auto executable = frontend.canonicalFilePath();
     const auto data = QDir::current().canonicalPath();
-    if (!frontend.isAbsolute() || !frontend.isFile() || !frontend.isExecutable() || executable.isEmpty() ||
-        executable.contains('\r') || executable.contains('\n') || data.isEmpty()) {
+    if (!frontend.isAbsolute() || !frontend.isFile() || !frontend.isExecutable() || executable.isEmpty() || executable.contains('\r') ||
+        executable.contains('\n') || data.isEmpty()) {
         error = tr("Could not locate the Sheep Launcher executable or its data directory.");
         return {};
     }
@@ -513,8 +523,9 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
         return {};
     }
     QIcon artwork = builtIn ? QIcon(bundled.filePath(iconKey + ".png")) : APPLICATION->icons()->getIcon(iconKey);
-    if (artwork.isNull())
+    if (artwork.isNull()) {
         artwork = QIcon(bundled.filePath("grass.png"));
+    }
 
     QStringList args;
     if (params.contains("quickPlay")) {
@@ -523,18 +534,17 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
         const auto value = quickPlay.value("value").toString();
         if (type == "world" && shortcutText(quickPlay.value("value"), 255)) {
             const auto worlds = shortcutWorlds(instance, error);
-            if (!error.isEmpty())
+            if (!error.isEmpty()) {
                 return {};
-            if (std::none_of(worlds.begin(), worlds.end(), [&value](const QJsonValue& world) {
-                    return world.toObject().value("folder").toString() == value;
-                })) {
+            }
+            if (std::ranges::none_of(worlds,
+                                     [&value](const QJsonValue& world) { return world.toObject().value("folder").toString() == value; })) {
                 error = tr("Choose a world supported by this instance's version of Minecraft.");
                 return {};
             }
             args << "--world" << value;
-        } else if (type == "server" && shortcutText(quickPlay.value("value"), 255) &&
-                   !value.contains('/') && !value.contains('\\') && !value.contains('@') &&
-                   std::none_of(value.begin(), value.end(), [](QChar character) { return character.isSpace(); }) &&
+        } else if (type == "server" && shortcutText(quickPlay.value("value"), 255) && !value.contains('/') && !value.contains('\\') &&
+                   !value.contains('@') && std::ranges::none_of(value, [](QChar character) { return character.isSpace(); }) &&
                    !MinecraftTarget::parse(value, false).address.isEmpty()) {
             args << "--server" << value;
         } else {
@@ -544,11 +554,10 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
     }
     if (params.contains("profileId")) {
         const auto profileId = params.value("profileId").toString();
-        static const QRegularExpression idPattern(QStringLiteral("\\A[0-9a-f]{32}\\z"));
+        static const QRegularExpression s_idPattern(QStringLiteral("\\A[0-9a-f]{32}\\z"));
         const auto* accounts = APPLICATION->accounts();
-        const int index = accounts && idPattern.match(profileId).hasMatch()
-                              ? accounts->findAccountByProfileId(profileId, Qt::CaseInsensitive)
-                              : -1;
+        const int index =
+            accounts && s_idPattern.match(profileId).hasMatch() ? accounts->findAccountByProfileId(profileId, Qt::CaseInsensitive) : -1;
         if (index < 0 || accounts->at(index)->accountType() != AccountType::MSA) {
             error = tr("Choose a saved Microsoft account for the shortcut.");
             return {};
@@ -557,18 +566,18 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
     }
     args << "--data" << data;
 
-    if (target == ShortcutTarget::Applications &&
-        (!QDir().mkpath(directory) || shortcutDirectory(directory, false) != directory)) {
+    if (target == ShortcutTarget::Applications && (!QDir().mkpath(directory) || shortcutDirectory(directory, false) != directory)) {
         error = tr("Could not create the Sheep Launcher Instances folder in Applications.");
         return {};
     }
     const auto path = ShortcutUtils::createMacInstanceShortcut(
-        {.instance = instance, .name = name, .extraArgs = args, .iconKey = iconKey, .target = target},
+        { .instance = instance, .name = name, .extraArgs = args, .iconKey = iconKey, .target = target },
         FS::PathCombine(directory, fileName), executable, error,
         "local.sheeplauncher.SheepLauncher.shortcut." + QUuid::createUuid().toString(QUuid::WithoutBraces), artwork);
-    if (path.isEmpty())
+    if (path.isEmpty()) {
         return {};
-    return {{ "path", path }};
+    }
+    return { { "path", path } };
 #else
     Q_UNUSED(id);
     Q_UNUSED(params);
@@ -577,38 +586,42 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
 #endif
 }
 
-static bool validLabel(const QJsonValue& value, bool allowEmpty = false)
+namespace {
+bool validLabel(const QJsonValue& value, bool allowEmpty = false)
 {
     const auto text = value.toString().trimmed();
-    static const QRegularExpression controls(QStringLiteral("[\\x00-\\x1f]"));
-    return value.isString() && (allowEmpty || !text.isEmpty()) && text.size() <= 128 && !text.contains(controls);
+    static const QRegularExpression s_controls(QStringLiteral("[\\x00-\\x1f]"));
+    return value.isString() && (allowEmpty || !text.isEmpty()) && text.size() <= 128 && !text.contains(s_controls);
 }
 
-static bool isBuiltInIcon(const QString& key)
+bool isBuiltInIcon(const QString& key)
 {
     const auto* icon = APPLICATION->icons()->icon(key);
     // The pane library also ships these legacy MultiMC icons.
-    return (icon && icon->has(IconType::Builtin)) || key == "ftb_glow" || key == "infinity";
+    return ((icon != nullptr) && icon->has(IconType::Builtin)) || key == "ftb_glow" || key == "infinity";
 }
 
-QJsonArray Library::groups() const
+}  // namespace
+
+QJsonArray Library::groups()
 {
     return QJsonArray::fromStringList(APPLICATION->instances()->getGroups());
 }
 
-QJsonObject Library::groupIcons() const
+QJsonObject Library::groupIcons()
 {
     auto* list = APPLICATION->instances();
     QJsonObject icons;
     for (const auto& group : list->getGroups()) {
         const auto icon = list->getGroupIconKey(group);
-        if (!group.isEmpty() && !icon.isEmpty())
+        if (!group.isEmpty() && !icon.isEmpty()) {
             icons.insert(group, icon);
+        }
     }
     return icons;
 }
 
-QJsonObject Library::details(const QString& id, QString& error) const
+QJsonObject Library::details(const QString& id, QString& error)
 {
     const auto* instance = APPLICATION->instances()->getInstanceById(id);
     const auto gamePath = instance && instance->id() == id ? ownedGamePath(*instance) : QString{};
@@ -623,9 +636,10 @@ QJsonObject Library::details(const QString& id, QString& error) const
         const bool enabled = entry.suffix() != "disabled";
         const auto extension = QFileInfo(enabled ? name : entry.completeBaseName()).suffix().toLower();
         if (extension == "jar" || extension == "zip" || extension == "litemod") {
-            mods.append(QJsonObject{{"name", name}, {"enabled", enabled}});
-            if (mods.size() == maxDetailEntries)
+            mods.append(QJsonObject{ { "name", name }, { "enabled", enabled } });
+            if (mods.size() == g_maxDetailEntries) {
                 break;
+            }
         }
     }
 
@@ -634,8 +648,9 @@ QJsonObject Library::details(const QString& id, QString& error) const
         const QFileInfo level(FS::PathCombine(entry.absoluteFilePath(), "level.dat"));
         if (level.isFile() && !level.isSymLink()) {
             worlds.append(entry.fileName());
-            if (worlds.size() == maxDetailEntries)
+            if (worlds.size() == g_maxDetailEntries) {
                 break;
+            }
         }
     }
 
@@ -644,8 +659,9 @@ QJsonObject Library::details(const QString& id, QString& error) const
         const auto extension = entry.suffix().toLower();
         if (extension == "png" || extension == "jpg" || extension == "jpeg" || extension == "gif" || extension == "webp") {
             screenshots.append(entry.fileName());
-            if (screenshots.size() == maxDetailEntries)
+            if (screenshots.size() == g_maxDetailEntries) {
                 break;
+            }
         }
     }
 
@@ -657,15 +673,15 @@ QJsonObject Library::details(const QString& id, QString& error) const
     }
     const auto notes = config.get("notes", QString{}).toString();
     const auto noteBytes = notes.toUtf8();
-    const auto notesComplete = noteBytes.size() <= maxNoteReadBytes;
+    const auto notesComplete = noteBytes.size() <= g_maxNoteReadBytes;
     return {
-        {"notes", notesComplete ? notes : QString{}},
-        {"notesComplete", notesComplete},
-        {"notesRevision", notesComplete ? noteRevision(noteBytes) : QString{}},
-        {"mods", mods},
-        {"worlds", worlds},
-        {"screenshots", screenshots},
-        {"latestLog", latestLog(gamePath)},
+        { "notes", notesComplete ? notes : QString{} },
+        { "notesComplete", notesComplete },
+        { "notesRevision", notesComplete ? noteRevision(noteBytes) : QString{} },
+        { "mods", mods },
+        { "worlds", worlds },
+        { "screenshots", screenshots },
+        { "latestLog", latestLog(gamePath) },
     };
 }
 
@@ -673,58 +689,87 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
 {
     const auto id = params.value("instanceId").toString();
     if (method == "instances.versions.downloadStatus" || method == "instances.versions.cancelDownload") {
-        const auto operation = versionDownloads.value(id);
-        if (!operation)
-            return reply({}, {});
+        const auto operation = m_versionDownloads.value(id);
+        if (!operation) {
+            reply({}, {});
+            return;
+        }
         if (method == "instances.versions.cancelDownload") {
             operation->cancelRequested = true;
             const auto task = operation->task;
-            if (!operation->resolving && task && task->isRunning() && task->canAbort())
+            if (!operation->resolving && task && task->isRunning() && task->canAbort()) {
                 task->abort();
-            return reply({}, {});
+            }
+            reply({}, {});
+            return;
         }
-        const auto message = operation->cancelRequested ? tr("Canceling download…")
-            : operation->resolving ? tr("Resolving components…")
-            : tr("Downloading Minecraft files (%1 of %2)…").arg(operation->totalSteps - operation->steps.size()).arg(operation->totalSteps);
-        return reply({{"message", message}}, {});
+        QString message;
+        if (operation->cancelRequested) {
+            message = tr("Canceling download…");
+        } else if (operation->resolving) {
+            message = tr("Resolving components…");
+        } else {
+            message = tr("Downloading Minecraft files (%1 of %2)…")
+                          .arg(operation->totalSteps - operation->steps.size())
+                          .arg(operation->totalSteps);
+        }
+        reply({ { "message", message } }, {});
+        return;
     }
     auto* instance = APPLICATION->instances()->getInstanceById(id);
     const auto gamePath = instance && instance->id() == id ? ownedGamePath(*instance) : QString{};
-    if (gamePath.isEmpty())
-        return reply({}, tr("Unknown instance or unsafe game directory."));
+    if (!instance || gamePath.isEmpty()) {
+        reply({}, tr("Unknown instance or unsafe game directory."));
+        return;
+    }
 
-    if (method == "instances.versions.downloadAll")
-        return startVersionDownload(instance, std::move(reply));
+    if (method == "instances.versions.downloadAll") {
+        startVersionDownload(instance, std::move(reply));
+        return;
+    }
 
     if (method == "instances.versions.openFolder") {
         const auto folder = params.value("folder").toString();
         QString path;
-        if (folder == "minecraft")
+        if (folder == "minecraft") {
             path = gamePath;
-        else if (folder == "libraries")
+        } else if (folder == "libraries") {
             path = instance->getLocalLibraryPath();
-        else
-            return reply({}, tr("Choose Minecraft or local libraries."));
+        } else {
+            reply({}, tr("Choose Minecraft or local libraries."));
+            return;
+        }
 
         const auto root = ownedInstancePath(*instance);
         QFileInfo directory(path);
-        if (root.isEmpty() || directory.absoluteDir().canonicalPath() != root || directory.isSymLink())
-            return reply({}, tr("The selected folder is a link or is outside this instance."));
+        if (root.isEmpty() || directory.absoluteDir().canonicalPath() != root || directory.isSymLink()) {
+            reply({}, tr("The selected folder is a link or is outside this instance."));
+            return;
+        }
         if (!directory.exists()) {
             QDir(root).mkdir(directory.fileName());
             directory.refresh();
         }
-        if (!directory.isDir() || directory.isSymLink() || directory.canonicalFilePath() != FS::PathCombine(root, directory.fileName()))
-            return reply({}, tr("Could not access the selected instance folder."));
-        return reply({{"path", directory.canonicalFilePath()}}, {});
+        if (!directory.isDir() || directory.isSymLink() || directory.canonicalFilePath() != FS::PathCombine(root, directory.fileName())) {
+            reply({}, tr("Could not access the selected instance folder."));
+            return;
+        }
+        reply({ { "path", directory.canonicalFilePath() } }, {});
+        return;
     }
 
-    if (method == "java.test")
-        return testInstanceJava(instance, params, this, std::move(reply));
-    if (method == "instances.servers.status")
-        return pingInstanceServers(instance, this, std::move(reply));
-    if (method == "instances.content.uploadOptions" || method == "instances.content.upload")
-        return instanceUpload(instance, params, method == "instances.content.upload", this, std::move(reply));
+    if (method == "java.test") {
+        testInstanceJava(instance, params, this, std::move(reply));
+        return;
+    }
+    if (method == "instances.servers.status") {
+        pingInstanceServers(instance, this, std::move(reply));
+        return;
+    }
+    if (method == "instances.content.uploadOptions" || method == "instances.content.upload") {
+        instanceUpload(instance, params, method == "instances.content.upload", this, std::move(reply));
+        return;
+    }
     if (method == "instances.java.catalog") {
         catalog.javaCatalog(params, instance, std::move(reply));
         return;
@@ -733,36 +778,43 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
     const bool write = method.endsWith(".update");
     const bool settings = method.startsWith("instances.settings");
     if (params.contains(settings ? "changes" : "action") != write ||
-        (write && (settings ? !params.value("changes").isObject() : params.value("action").toString().isEmpty())))
-        return reply({}, tr("Invalid instance editor request."));
+        (write && (settings ? !params.value("changes").isObject() : params.value("action").toString().isEmpty()))) {
+        reply({}, tr("Invalid instance editor request."));
+        return;
+    }
 
-    if (method == "instances.versions.catalog")
-        return loadInstanceVersionCatalog(instance, params, std::move(reply));
+    if (method == "instances.versions.catalog") {
+        loadInstanceVersionCatalog(instance, params, std::move(reply));
+        return;
+    }
 
     QString error;
     std::shared_ptr<InstanceLock> lock;
     if (write) {
         lock = lockInstance(id, error);
-        if (!lock)
-            return reply({}, error);
+        if (!lock) {
+            reply({}, error);
+            return;
+        }
     }
     if (method.startsWith("instances.downloads")) {
         // Network requests outlive this dispatch. Retain the exclusive instance
         // lock through publication, then release it before the client refreshes.
-        ++pendingEdits;
-        return instanceDownloads(instance, params, this,
-                                 [this, reply = std::move(reply), lock = std::move(lock)](QJsonObject result, QString failure) mutable {
-                                     --pendingEdits;
-                                     lock.reset();
-                                     reply(result, failure);
-                                 });
+        ++m_pendingEdits;
+        instanceDownloads(instance, params, this,
+                          [this, reply = std::move(reply), lock = std::move(lock)](QJsonObject result, QString failure) mutable {
+                              --m_pendingEdits;
+                              lock.reset();
+                              reply(std::move(result), std::move(failure));
+                          });
+        return;
     }
     QJsonObject result;
-    if (settings)
+    if (settings) {
         result = instanceSettings(instance, params, error);
-    else if (method.startsWith("instances.content"))
+    } else if (method.startsWith("instances.content")) {
         result = instanceContent(instance, params, error);
-    else {
+    } else {
         result = instanceVersions(instance, params, error);
         const auto action = params.value("action").toString();
         const bool reload = action == "reload";
@@ -771,24 +823,28 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
         if (error.isEmpty() && write && (reload || action == "set")) {
             const auto task = instance->getPackProfile()->getCurrentTask();
             if (task && !task->isFinished()) {
-                ++pendingEdits;
-                connect(task.get(), &Task::finished, this,
-                        [this, task, reload, guard = QPointer<MinecraftInstance>(instance), lock = std::move(lock),
-                         reply = std::move(reply)]() mutable {
-                            --pendingEdits;
-                            if (!guard)
-                                return reply({}, tr("The instance was removed while resolving versions."));
-                            guard->saveNow();
-                            QString error;
-                            auto snapshot = instanceVersions(guard, {}, error);
-                            if (!task->wasSuccessful()) {
-                                const auto failure = reload ? tr("Could not resolve the reloaded components. %1")
-                                                            : tr("Version saved. Prism could not resolve its dependencies. %1");
-                                snapshot.insert("warning", failure.arg(task->failReason()));
-                            }
-                            lock.reset();
-                            reply(snapshot, error);
-                        }, Qt::SingleShotConnection);
+                ++m_pendingEdits;
+                connect(
+                    task.get(), &Task::finished, this,
+                    [this, task, reload, guard = QPointer<MinecraftInstance>(instance), lock = std::move(lock),
+                     reply = std::move(reply)] mutable {
+                        --m_pendingEdits;
+                        if (!guard) {
+                            reply({}, tr("The instance was removed while resolving versions."));
+                            return;
+                        }
+                        guard->saveNow();
+                        QString error;
+                        auto snapshot = instanceVersions(guard, {}, error);
+                        if (!task->wasSuccessful()) {
+                            const auto failure = reload ? tr("Could not resolve the reloaded components. %1")
+                                                        : tr("Version saved. Prism could not resolve its dependencies. %1");
+                            snapshot.insert("warning", failure.arg(task->failReason()));
+                        }
+                        lock.reset();
+                        reply(snapshot, error);
+                    },
+                    Qt::SingleShotConnection);
                 return;
             }
         }
@@ -798,94 +854,119 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
 
 void Library::startVersionDownload(MinecraftInstance* instance, Reply reply)
 {
-    if (!APPLICATION->accounts()->anyAccountIsValid())
-        return reply({}, tr("Add a Microsoft account that owns Minecraft to download its files."));
+    if (!APPLICATION->accounts()->anyAccountIsValid()) {
+        reply({}, tr("Add a Microsoft account that owns Minecraft to download its files."));
+        return;
+    }
     QString error;
     const auto id = instance->id();
-    if (versionDownloads.contains(id))
-        return reply({}, tr("Minecraft files are already downloading for this instance."));
+    if (m_versionDownloads.contains(id)) {
+        reply({}, tr("Minecraft files are already downloading for this instance."));
+        return;
+    }
     auto lock = lockInstance(id, error);
-    if (!lock)
-        return reply({}, error);
-    auto operation = std::make_shared<VersionDownload>();
+    if (!lock) {
+        reply({}, error);
+        return;
+    }
+    const auto operation = std::make_shared<VersionDownload>();
     operation->instance = instance;
     operation->lock = std::move(lock);
     operation->reply = std::move(reply);
     APPLICATION->instances()->retainForDownload(id);
-    versionDownloads.insert(id, operation);
-    ++pendingEdits;
+    m_versionDownloads.insert(id, operation);
+    ++m_pendingEdits;
 
     instance->updateRuntimeContext();
     auto* profile = instance->getPackProfile();
-    if (!profile->reload(Net::Mode::Online, &operation->task))
-        return finishVersionDownload(id, tr("Could not reload the instance’s component profile."));
+    if (!profile->reload(Net::Mode::Online, &operation->task)) {
+        finishVersionDownload(id, tr("Could not reload the instance’s component profile."));
+        return;
+    }
 
     if (operation->task && !operation->task->isFinished()) {
-        connect(operation->task.get(), &Task::finished, this, [this, id] {
-            nextVersionDownloadStep(id);
-        }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+        waitForVersionTask(operation->task.get(), id);
         return;
     }
     nextVersionDownloadStep(id);
 }
 
+void Library::waitForVersionTask(Task* task, const QString& id)
+{
+    // Advance only once, after the finished task has returned to the event loop.
+    connect(
+        task, &Task::finished, this,
+        [this, id] { QMetaObject::invokeMethod(this, [this, id] { nextVersionDownloadStep(id); }, Qt::QueuedConnection); },
+        Qt::SingleShotConnection);
+}
+
 void Library::nextVersionDownloadStep(const QString& id)
 {
-    const auto operation = versionDownloads.value(id);
-    if (!operation)
+    const auto operation = m_versionDownloads.value(id);
+    if (!operation) {
         return;
-    if (operation->cancelRequested &&
-        (!operation->task || operation->resolving || operation->task->getState() != Task::State::Failed))
-        return finishVersionDownload(id);
-    if (!operation->instance || !operation->lock->matches(ownedInstancePath(*operation->instance)))
-        return finishVersionDownload(id, tr("The instance was removed while downloading."));
+    }
+    if (operation->cancelRequested && (!operation->task || operation->resolving || operation->task->getState() != Task::State::Failed)) {
+        finishVersionDownload(id);
+        return;
+    }
+    if (!operation->instance || !operation->lock->matches(ownedInstancePath(*operation->instance))) {
+        finishVersionDownload(id, tr("The instance was removed while downloading."));
+        return;
+    }
     if (operation->task && !operation->task->wasSuccessful()) {
         const auto failure = operation->task->failReason();
-        return finishVersionDownload(id, failure.isEmpty() ? tr("Could not download the Minecraft files.") : failure);
+        finishVersionDownload(id, failure.isEmpty() ? tr("Could not download the Minecraft files.") : failure);
+        return;
     }
     if (operation->resolving) {
         const auto profile = operation->instance->getPackProfile()->getProfile();
-        if (!profile || !profile->getMainJar() || profile->getProblemSeverity() == ProblemSeverity::Error)
-            return finishVersionDownload(id, tr("Could not resolve the components needed to download Minecraft."));
+        if (!profile || !profile->getMainJar() || profile->getProblemSeverity() == ProblemSeverity::Error) {
+            finishVersionDownload(id, tr("Could not resolve the components needed to download Minecraft."));
+            return;
+        }
         operation->steps = operation->instance->createUpdateTask();
         operation->totalSteps = operation->steps.size();
         operation->resolving = false;
     }
-    if (operation->steps.isEmpty())
-        return finishVersionDownload(id);
+    if (operation->steps.isEmpty()) {
+        finishVersionDownload(id);
+        return;
+    }
 
     operation->task = operation->steps.takeFirst();
-    connect(operation->task.get(), &Task::finished, this, [this, id] {
-        nextVersionDownloadStep(id);
-    }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+    waitForVersionTask(operation->task.get(), id);
     operation->task->start();
 }
 
 void Library::finishVersionDownload(const QString& id, const QString& error)
 {
-    auto operation = versionDownloads.take(id);
-    if (!operation)
+    const auto operation = m_versionDownloads.take(id);
+    if (!operation) {
         return;
-    --pendingEdits;
-    if (operation->instance && operation->lock->matches(ownedInstancePath(*operation->instance)))
+    }
+    --m_pendingEdits;
+    if (operation->instance && operation->lock->matches(ownedInstancePath(*operation->instance))) {
         operation->instance->saveNow();
+    }
     operation->steps.clear();
     operation->task.reset();
     operation->lock.reset();
     APPLICATION->instances()->releaseAfterDownload(id);
-    operation->reply({{"cancelled", operation->cancelRequested}}, error);
+    operation->reply({ { "cancelled", operation->cancelRequested } }, error);
 }
 
 QJsonObject Library::saveNotes(const QString& id, const QJsonObject& params, QString& error)
 {
     const auto lock = lockInstance(id, error);
-    if (!lock)
+    if (!lock) {
         return {};
+    }
     auto* instance = APPLICATION->instances()->getInstanceById(id);
     const auto value = params.value("notes");
     const auto notes = value.toString();
     const auto noteBytes = notes.toUtf8();
-    if (!value.isString() || notes.contains(QChar::Null) || noteBytes.size() > maxNoteWriteBytes) {
+    if (!value.isString() || notes.contains(QChar::Null) || noteBytes.size() > g_maxNoteWriteBytes) {
         error = tr("The notes contain unsupported characters or exceed the save size limit.");
         return {};
     }
@@ -903,7 +984,7 @@ QJsonObject Library::saveNotes(const QString& id, const QJsonObject& params, QSt
         return {};
     }
     const auto saved = config.get("notes", QString{}).toString().toUtf8();
-    if (saved.size() > maxNoteReadBytes) {
+    if (saved.size() > g_maxNoteReadBytes) {
         error = tr("These notes are too large to edit safely.");
         return {};
     }
@@ -924,16 +1005,17 @@ QJsonObject Library::saveNotes(const QString& id, const QJsonObject& params, QSt
         return {};
     }
     settings->reloadFromSnapshot(config);
-    return {{"revision", noteRevision(noteBytes)}};
+    return { { "revision", noteRevision(noteBytes) } };
 }
 
 QJsonObject Library::remove(const QString& id, const QJsonObject& params, QString& error)
 {
     const auto token = params.value("permanentToken");
-    const auto pending = std::exchange(trashFailure, {});
+    const auto pending = std::exchange(m_trashFailure, {});
     const auto lock = lockInstance(id, error);
-    if (!lock)
+    if (!lock) {
         return {};
+    }
     auto* list = APPLICATION->instances();
     auto* instance = list->getInstanceById(id);
     if (!list->getLinkedInstancesById(id).isEmpty()) {
@@ -948,7 +1030,7 @@ QJsonObject Library::remove(const QString& id, const QJsonObject& params, QStrin
     }
 
     const auto path = ownedInstancePath(*instance);
-    struct stat info {};
+    struct stat info = {};
     if (!lock->matches(path) || !lock->identity(info)) {
         error = tr("The instance directory is no longer available.");
         return {};
@@ -957,19 +1039,19 @@ QJsonObject Library::remove(const QString& id, const QJsonObject& params, QStrin
     const auto configHash = [&path] {
         INIFile config;
         QByteArray bytes;
-        if (!readInstanceConfig(path, config, bytes))
+        if (!readInstanceConfig(path, config, bytes)) {
             return QByteArray{};
+        }
         return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     };
     if (!token.isUndefined()) {
-        if (pending.token.isEmpty() || token.toString() != pending.token || pending.instance != id ||
-            pending.uuid != instance->uuid() || pending.path != path ||
-            pending.device != info.st_dev || pending.inode != info.st_ino) {
+        if (pending.token.isEmpty() || token.toString() != pending.token || pending.instance != id || pending.uuid != instance->uuid() ||
+            pending.path != path || pending.device != info.st_dev || pending.inode != info.st_ino) {
             error = tr("The instance changed or this confirmation expired. Try moving it to the Trash again.");
             return {};
         }
         if (!QFileInfo(QFileInfo(path).absolutePath()).isWritable()) {
-            trashFailure = pending;
+            m_trashFailure = pending;
             error = tr("The instance folder cannot be removed because its parent folder is not writable.");
             return {};
         }
@@ -984,8 +1066,9 @@ QJsonObject Library::remove(const QString& id, const QJsonObject& params, QStrin
             return {};
         }
         list->loadList();
-        if (!shortcutsRemoved)
-            return {{ "warning", tr("The instance was deleted, but some registered shortcuts could not be removed.") }};
+        if (!shortcutsRemoved) {
+            return { { "warning", tr("The instance was deleted, but some registered shortcuts could not be removed.") } };
+        }
         return {};
     }
 
@@ -1008,8 +1091,16 @@ QJsonObject Library::remove(const QString& id, const QJsonObject& params, QStrin
         error = tr("The instance configuration could not be verified.");
         return {};
     }
-    trashFailure = { id, instance->uuid(), path, approval, info.st_dev, info.st_ino, hash };
-    return {{ "permanentToken", approval }};
+    m_trashFailure = {
+        .instance = id,
+        .uuid = instance->uuid(),
+        .path = path,
+        .token = approval,
+        .device = info.st_dev,
+        .inode = info.st_ino,
+        .configHash = hash,
+    };
+    return { { "permanentToken", approval } };
 }
 
 QString Library::edit(const QString& id, const QJsonObject& params, const QString& method)
@@ -1063,7 +1154,7 @@ QString Library::edit(const QString& id, const QJsonObject& params, const QStrin
     return {};
 }
 
-QJsonObject Library::rename(const QString& id, const QJsonObject& params, QString& error)
+QJsonObject Library::rename(const QString& id, const QJsonObject& params, QString& error) const
 {
     const auto label = params.value("name");
     const auto physical = params.value("renameFolder");
@@ -1071,13 +1162,14 @@ QJsonObject Library::rename(const QString& id, const QJsonObject& params, QStrin
         error = tr("Invalid instance name or folder rename option.");
         return {};
     }
-    if (physical.toBool() && creating) {
+    if (physical.toBool() && m_creating) {
         error = tr("Wait for the new instance to finish staging before renaming a folder.");
         return {};
     }
     const auto lock = lockInstance(id, error);
-    if (!lock)
+    if (!lock) {
         return {};
+    }
     auto* list = APPLICATION->instances();
     auto* instance = list->getInstanceById(id);
     const auto oldName = instance->name();
@@ -1098,9 +1190,8 @@ QJsonObject Library::rename(const QString& id, const QJsonObject& params, QStrin
     const auto folder = ownedInstancePath(*instance);
     const auto newId = FS::DirNameFromString(name, list->instanceDirs());
     const auto destination = QFileInfo(folder).absoluteDir().filePath(newId);
-    if (folder.isEmpty() || newId.isEmpty() || basename == "." || basename == ".." ||
-        basename.compare(".tmp", Qt::CaseInsensitive) == 0 || list->getInstanceById(newId) ||
-        QFileInfo(destination).isSymLink() || QFileInfo::exists(destination)) {
+    if (folder.isEmpty() || newId.isEmpty() || basename == "." || basename == ".." || basename.compare(".tmp", Qt::CaseInsensitive) == 0 ||
+        list->getInstanceById(newId) || QFileInfo(destination).isSymLink() || QFileInfo::exists(destination)) {
         error = tr("Choose a name that can be used for the instance folder.");
         return {};
     }
@@ -1116,17 +1207,19 @@ QJsonObject Library::rename(const QString& id, const QJsonObject& params, QStrin
         return {};
     }
 
-    if (!group.isNull())
+    if (!group.isNull()) {
         list->setInstanceGroup(id, {});
+    }
     list->loadList();
-    if (!group.isNull())
+    if (!group.isNull()) {
         list->setInstanceGroup(newId, group);
+    }
     return { { "id", newId } };
 }
 
-QString Library::editGroup(const QJsonObject& params, const QString& method)
+QString Library::editGroup(const QJsonObject& params, const QString& method) const
 {
-    if (creating) {
+    if (m_creating) {
         return tr("Wait for the new instance to finish staging before editing groups.");
     }
     const auto name = params.value("name");
@@ -1152,8 +1245,9 @@ QString Library::editGroup(const QJsonObject& params, const QString& method)
     if (method == "groups.icon") {
         const auto icon = params.value("icon");
         const auto key = icon.toString();
-        if (!icon.isString() || (!key.isEmpty() && !isBuiltInIcon(key) && !isCustomInstanceIcon(key)))
+        if (!icon.isString() || (!key.isEmpty() && !isBuiltInIcon(key) && !isCustomInstanceIcon(key))) {
             return tr("Choose a built-in or installed custom group icon.");
+        }
         return list->setGroupIconKey(group, key) ? QString() : tr("Could not save the group icon.");
     }
 
@@ -1171,16 +1265,18 @@ QString Library::editGroup(const QJsonObject& params, const QString& method)
     return {};
 }
 
-static QString parseCopyPreferences(const QJsonValue& value, InstanceCopyPrefs& preferences)
+namespace {
+QString parseCopyPreferences(const QJsonValue& value, InstanceCopyPrefs& preferences)
 {
     if (value.isUndefined()) {
         preferences.keepPlaytime = false;
         return {};
     }
-    if (!value.isObject())
+    if (!value.isObject()) {
         return QObject::tr("Copy options must be an object.");
+    }
 
-    static const QHash<QString, bool InstanceCopyPrefs::*> fields{
+    static const QHash<QString, bool InstanceCopyPrefs::*> s_fields{
         { "copySaves", &InstanceCopyPrefs::copySaves },
         { "keepPlaytime", &InstanceCopyPrefs::keepPlaytime },
         { "copyGameOptions", &InstanceCopyPrefs::copyGameOptions },
@@ -1197,125 +1293,168 @@ static QString parseCopyPreferences(const QJsonValue& value, InstanceCopyPrefs& 
     };
     const auto options = value.toObject();
     for (auto it = options.constBegin(); it != options.constEnd(); ++it) {
-        auto field = fields.constFind(it.key());
-        if (field == fields.constEnd() || !it.value().isBool())
+        const auto field = s_fields.constFind(it.key());
+        if (field == s_fields.constEnd() || !it.value().isBool()) {
             return QObject::tr("Invalid copy option: %1.").arg(it.key());
+        }
         preferences.*field.value() = it.value().toBool();
     }
 
     const bool links = preferences.useSymLinks || preferences.useHardLinks;
-    if ((preferences.useSymLinks && preferences.useHardLinks) || (preferences.useClone && links))
+    if ((preferences.useSymLinks && preferences.useHardLinks) || (preferences.useClone && links)) {
         return QObject::tr("Choose only one copy mode.");
-    if (!links && (preferences.linkRecursively || preferences.dontLinkSaves))
+    }
+    if (!links && (preferences.linkRecursively || preferences.dontLinkSaves)) {
         return QObject::tr("Choose symbolic links or hard links to use link options.");
-    if (preferences.dontLinkSaves && !preferences.copySaves)
+    }
+    if (preferences.dontLinkSaves && !preferences.copySaves) {
         return QObject::tr("Include saves to copy them separately.");
+    }
     const bool excludesContent = !preferences.getSelectedFiltersAsRegex().isEmpty();
     if ((preferences.useHardLinks || preferences.dontLinkSaves || (preferences.useSymLinks && excludesContent)) &&
-        !preferences.linkRecursively)
+        !preferences.linkRecursively) {
         return QObject::tr("Enable recursive links to use hard links, omit content, or copy saves separately.");
+    }
     return {};
 }
 
+}  // namespace
+
 void Library::copy(const QString& id, const QJsonObject& params, Reply reply)
 {
-    if (creating) {
-        return reply({}, tr("Another instance is being created."));
+    if (m_creating) {
+        reply({}, tr("Another instance is being created."));
+        return;
     }
     const auto name = params.value("name").toString().trimmed();
     const auto basename = FS::RemoveInvalidFilenameChars(name, '-');
     if (!validLabel(params.value("name")) || basename == "." || basename == ".." || basename.compare(".tmp", Qt::CaseInsensitive) == 0 ||
         (params.contains("group") && !validLabel(params.value("group"), true))) {
-        return reply({}, tr("Choose a valid instance name and group."));
+        reply({}, tr("Choose a valid instance name and group."));
+        return;
     }
     const auto icon = params.value("icon");
-    if (!icon.isUndefined() && (!validLabel(icon) || !isBuiltInIcon(icon.toString())))
-        return reply({}, tr("Choose a built-in instance icon."));
+    if (!icon.isUndefined() && (!validLabel(icon) || !isBuiltInIcon(icon.toString()))) {
+        reply({}, tr("Choose a built-in instance icon."));
+        return;
+    }
 
     InstanceCopyPrefs preferences;
-    if (const auto error = parseCopyPreferences(params.value("options"), preferences); !error.isEmpty())
-        return reply({}, error);
+    if (const auto error = parseCopyPreferences(params.value("options"), preferences); !error.isEmpty()) {
+        reply({}, error);
+        return;
+    }
 
     QString error;
     auto lock = lockInstance(id, error);
-    if (!lock)
-        return reply({}, error);
-    auto* list = APPLICATION->instances();
+    if (!lock) {
+        reply({}, error);
+        return;
+    }
+    const auto* list = APPLICATION->instances();
     auto* original = list->getInstanceById(id);
     const auto path = ownedInstancePath(*original);
     const auto gameRoot = ownedGamePath(*original);
-    if (path.isEmpty() || gameRoot.isEmpty() || containsSymlink(path))
-        return reply({}, tr("Instances containing symbolic links cannot be copied."));
+    if (path.isEmpty() || gameRoot.isEmpty() || containsSymlink(path)) {
+        reply({}, tr("Instances containing symbolic links cannot be copied."));
+        return;
+    }
 
     const auto target = list->primaryDir();
     const QFileInfo targetRoot(target);
     const QFileInfo staging(FS::PathCombine(target, ".tmp"));
     const auto dataRoot = QDir::current().canonicalPath();
-    if (dataRoot.isEmpty() || !targetRoot.canonicalFilePath().startsWith(dataRoot + "/") || !targetRoot.isDir() ||
-        targetRoot.isSymLink() || staging.isSymLink() || (staging.exists() && !staging.isDir())) {
-        return reply({}, tr("The copy destination must be a regular directory inside the SheepLauncher library."));
+    if (dataRoot.isEmpty() || !targetRoot.canonicalFilePath().startsWith(dataRoot + "/") || !targetRoot.isDir() || targetRoot.isSymLink() ||
+        staging.isSymLink() || (staging.exists() && !staging.isDir())) {
+        reply({}, tr("The copy destination must be a regular directory inside the SheepLauncher library."));
+        return;
     }
     const auto newId = FS::DirNameFromString(name, list->instanceDirs());
-    if (newId.isEmpty() || QFileInfo(FS::PathCombine(target, newId)).isSymLink())
-        return reply({}, tr("Choose a name that can be used for the instance folder."));
+    if (newId.isEmpty() || QFileInfo(FS::PathCombine(target, newId)).isSymLink()) {
+        reply({}, tr("Choose a name that can be used for the instance folder."));
+        return;
+    }
 
     const auto destination = staging.absoluteFilePath();
-    if (preferences.useClone && !FS::canClone(path, destination))
-        return reply({}, tr("Reflinks are unavailable between these instance directories."));
-    if ((preferences.useSymLinks || preferences.useHardLinks) && !FS::canLink(path, destination))
-        return reply({}, tr("Links are unavailable between these instance directories."));
-    if (preferences.useHardLinks && FS::statFS(path).rootPath != FS::statFS(destination).rootPath)
-        return reply({}, tr("Hard links require the source and destination to be on the same filesystem."));
+    if (preferences.useClone && !FS::canClone(path, destination)) {
+        reply({}, tr("Reflinks are unavailable between these instance directories."));
+        return;
+    }
+    if ((preferences.useSymLinks || preferences.useHardLinks) && !FS::canLink(path, destination)) {
+        reply({}, tr("Links are unavailable between these instance directories."));
+        return;
+    }
+    if (preferences.useHardLinks && FS::statFS(path).rootPath != FS::statFS(destination).rootPath) {
+        reply({}, tr("Hard links require the source and destination to be on the same filesystem."));
+        return;
+    }
 
     original->saveNow();
     // Hold an independent snapshot for the worker if the original is removed while the copy is in flight.
-    auto source = std::make_shared<CopySource>(path, gameRoot);
+    const auto source = std::make_shared<CopySource>(path, gameRoot);
     const auto group = params.contains("group") ? params.value("group").toString().trimmed() : list->getInstanceGroup(id);
     const auto iconKey = icon.toString(original->iconKey());
-    creating = true;
-    stage(new InstanceCopyTask(source.get(), preferences), name, group,
-          [source, lock = std::move(lock), reply = std::move(reply)](QJsonObject result, QString error) mutable {
-              if (error.isEmpty()) {
-                  auto* copy = APPLICATION->instances()->getInstanceById(result.value("id").toString());
-                  if (copy)
-                      copy->setLastLaunch(0);
-              }
-              lock.reset();
-              reply(std::move(result), std::move(error));
-          },
-          iconKey);
+    m_creating = true;
+    stage(
+        new InstanceCopyTask(source.get(), preferences), name, group,
+        [source, lock = std::move(lock), reply = std::move(reply)](QJsonObject result, QString error) mutable {
+            if (error.isEmpty()) {
+                auto* copy = APPLICATION->instances()->getInstanceById(result.value("id").toString());
+                if (copy) {
+                    copy->setLastLaunch(0);
+                }
+            }
+            lock.reset();
+            reply(std::move(result), std::move(error));
+        },
+        iconKey);
 }
 
 void Library::managedPack(const QString& method, const QJsonObject& params, Reply reply)
 {
-#if !defined(Q_OS_MACOS)
-    return reply({}, tr("Managed modpack updates are unavailable on this platform."));
+#ifndef Q_OS_MACOS
+    reply({}, tr("Managed modpack updates are unavailable on this platform."));
 #else
-    if (creating)
-        return reply({}, tr("Another instance operation is in progress."));
+    if (m_creating) {
+        reply({}, tr("Another instance operation is in progress."));
+        return;
+    }
 
     const QFileInfo archive(params.value("path").toString());
-    if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() || archive.suffix().compare("mrpack", Qt::CaseInsensitive) != 0)
-        return reply({}, tr("Choose a readable local .mrpack file."));
+    if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() ||
+        archive.suffix().compare("mrpack", Qt::CaseInsensitive) != 0) {
+        reply({}, tr("Choose a readable local .mrpack file."));
+        return;
+    }
 
     const auto id = params.value("instanceId").toString();
     QString error;
     const auto lock = lockInstance(id, error);
-    if (!lock)
-        return reply({}, error);
-    auto* list = APPLICATION->instances();
-    auto* instance = list->getInstanceById(id);
-    if (!instance->isManagedPack() || instance->getManagedPackType() != "modrinth")
-        return reply({}, tr("Choose a managed Modrinth instance."));
-    if (auto task = instance->getPackProfile()->getCurrentTask(); task && task->isRunning())
-        return reply({}, tr("Wait for the current instance operation to finish."));
+    if (!lock) {
+        reply({}, error);
+        return;
+    }
+    const auto* list = APPLICATION->instances();
+    const auto* instance = list->getInstanceById(id);
+    if (!instance->isManagedPack() || instance->getManagedPackType() != "modrinth") {
+        reply({}, tr("Choose a managed Modrinth instance."));
+        return;
+    }
+    if (const auto task = instance->getPackProfile()->getCurrentTask(); task && task->isRunning()) {
+        reply({}, tr("Wait for the current instance operation to finish."));
+        return;
+    }
 
     const auto bytes = MMCZip::ArchiveReader(archive.absoluteFilePath()).readFile("modrinth.index.json");
-    if (!bytes)
-        return reply({}, tr("The selected archive does not contain a Modrinth pack index."));
+    if (!bytes) {
+        reply({}, tr("The selected archive does not contain a Modrinth pack index."));
+        return;
+    }
     const auto manifest = Json::requireObject(*bytes).and_then(ModrinthCreationTask::manifestHeader);
-    if (!manifest || manifest->name.trimmed().isEmpty() || manifest->versionId.trimmed().isEmpty())
-        return reply({}, tr("The selected archive has an invalid Modrinth pack index."));
+    if (!manifest || manifest->name.trimmed().isEmpty() || manifest->versionId.trimmed().isEmpty()) {
+        reply({}, tr("The selected archive has an invalid Modrinth pack index."));
+        return;
+    }
     const auto packName = manifest->name.trimmed();
     const auto version = manifest->versionId;
 
@@ -1324,228 +1463,302 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
     QString installedName;
     if (oldIndexFolder.isDir() && !oldIndexFolder.isSymLink() && !containsSymlink(oldIndexFolder.absoluteFilePath())) {
         const auto oldIndex = FS::PathCombine(oldIndexFolder.absoluteFilePath(), "modrinth.index.json");
-        if (auto installed = Json::requireObject(oldIndex).and_then(ModrinthCreationTask::manifestHeader))
+        if (auto installed = Json::requireObject(oldIndex).and_then(ModrinthCreationTask::manifestHeader)) {
             installedName = installed->name.trimmed();
+        }
     }
     const auto hash = QString::fromLatin1(QCryptographicHash::hash(*bytes, QCryptographicHash::Sha256).toHex());
 
     // Local Modrinth archives do not include a project ID. Compare the names in the two manifests.
     if (method == "instances.modpack.preview") {
-        return reply({ { "matches", !installedName.isEmpty() && packName == installedName },
-                       { "version", version },
-                       { "manifestHash", hash },
-                       { "skipConfirmation", APPLICATION->settings()->get("SkipModpackUpdatePrompt").toBool() } }, {});
+        reply(
+            {
+                { "matches", !installedName.isEmpty() && packName == installedName },
+                { "version", version },
+                { "manifestHash", hash },
+                { "skipConfirmation", APPLICATION->settings()->get("SkipModpackUpdatePrompt").toBool() },
+            },
+            {});
+        return;
     }
-    if (installedName.isEmpty() || packName != installedName)
-        return reply({}, tr("The archive does not match the installed Modrinth pack."));
-    if (hash != params.value("manifestHash").toString())
-        return reply({}, tr("The selected pack changed. Choose it again."));
-    if (containsSymlink(path))
-        return reply({}, tr("Instances containing symbolic links cannot be updated."));
+    if (installedName.isEmpty() || packName != installedName) {
+        reply({}, tr("The archive does not match the installed Modrinth pack."));
+        return;
+    }
+    if (hash != params.value("manifestHash").toString()) {
+        reply({}, tr("The selected pack changed. Choose it again."));
+        return;
+    }
+    if (containsSymlink(path)) {
+        reply({}, tr("Instances containing symbolic links cannot be updated."));
+        return;
+    }
 
-    QMap<QString, QString> info{ { "pack_id", instance->getManagedPackID() },
-                                 { "original_instance_id", id },
-                                 { "update_manifest_sha256", hash } };
+    QMap<QString, QString> info{
+        { "pack_id", instance->getManagedPackID() },
+        { "original_instance_id", id },
+        { "update_manifest_sha256", hash },
+    };
     auto* task = new InstanceImportTask(QUrl::fromLocalFile(archive.absoluteFilePath()), false, nullptr, std::move(info));
     task->setTargetDir(QFileInfo(path).absolutePath());
     task->setConfirmUpdate(false);
     const auto icon = instance->iconKey();
-    creating = true;
-    stage(task, instance->name(), {}, [lock, reply = std::move(reply)](QJsonObject result, QString error) {
-        reply(std::move(result), std::move(error));
-    }, icon);
+    m_creating = true;
+    stage(
+        task, instance->name(), {},
+        [lock, reply = std::move(reply)](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); }, icon);
 #endif
 }
 
-static void requestPack(const QJsonObject& params, QObject* context, PackReply reply)
+namespace {
+void requestPack(const QJsonObject& params, QObject* context, PackReply reply)
 {
     const auto provider = params.value("provider").toString();
-    if (provider == "modrinth")
-        return modrinthCatalog(params, context, std::move(reply));
-    if (provider == "atlauncher")
-        return atlCatalog(params, context, std::move(reply));
-    if (provider == "ftb")
-        return ftbCatalog(params, context, std::move(reply));
-    if (provider == "technic")
-        return technicCatalog(params, context, std::move(reply));
-    reply({}, nullptr, provider == "curseforge" || provider == "flame"
-                           ? QObject::tr("CurseForge is not available in Sheep Launcher yet.")
-                           : QObject::tr("Unknown modpack source."));
+    if (provider == "modrinth") {
+        modrinthCatalog(params, context, std::move(reply));
+        return;
+    }
+    if (provider == "atlauncher") {
+        atlCatalog(params, context, reply);
+        return;
+    }
+    if (provider == "ftb") {
+        ftbCatalog(params, context, std::move(reply));
+        return;
+    }
+    if (provider == "technic") {
+        technicCatalog(params, context, reply);
+        return;
+    }
+    reply({}, nullptr,
+          provider == "curseforge" || provider == "flame" ? QObject::tr("CurseForge is not available in Sheep Launcher yet.")
+                                                          : QObject::tr("Unknown modpack source."));
 }
 
-void Library::packs(const QJsonObject& params, Reply reply)
+}  // namespace
+
+void Library::packs(const QJsonObject& params, const Reply& reply)
 {
     const auto offset = params.value("offset");
     const auto query = params.value("query");
     if (params.contains("versionId") || (params.contains("projectId") && !validLabel(params.value("projectId"))) ||
         (!offset.isUndefined() && (offset.toInt(-1) < 0 || offset.toInt() > 10000)) ||
-        (!query.isUndefined() && (!query.isString() || query.toString().size() > 256)))
-        return reply({}, tr("Invalid modpack search or project."));
+        (!query.isUndefined() && (!query.isString() || query.toString().size() > 256))) {
+        reply({}, tr("Invalid modpack search or project."));
+        return;
+    }
     requestPack(params, this, [reply](QJsonObject result, InstanceTask* task, QString error) {
         if (task) {
             task->deleteLater();
-            return reply({}, QObject::tr("Unexpected modpack installation request."));
+            reply({}, QObject::tr("Unexpected modpack installation request."));
+            return;
         }
-        reply(result, error);
+        reply(std::move(result), std::move(error));
     });
 }
 
-static bool isCreationIcon(const QString& key)
+namespace {
+bool isCreationIcon(const QString& key)
 {
     return key == "default" || isBuiltInIcon(key) || isCustomInstanceIcon(key);
 }
 
-QString Library::templateRevision() const
+}  // namespace
+
+QString Library::templateRevision()
 {
     const auto configured = APPLICATION->settings()->get("TemplateDir").toString();
     const QFileInfo folder(configured);
     const auto path = folder.canonicalFilePath();
-    struct stat info {};
+    struct stat info = {};
     if (configured.isEmpty() || folder.isSymLink() || !folder.isDir() || !folder.isReadable() || path.isEmpty() ||
-        ::lstat(QFile::encodeName(path).constData(), &info) != 0 || !S_ISDIR(info.st_mode))
+        ::lstat(QFile::encodeName(path).constData(), &info) != 0 || !S_ISDIR(info.st_mode)) {
         return {};
+    }
     const auto prefix = path.endsWith('/') ? path : path + '/';
     for (const auto& root : APPLICATION->instances()->instanceDirs()) {
         const auto directory = QFileInfo(root).canonicalFilePath();
         const QFileInfo staging(QDir(directory).filePath(".tmp"));
         const auto temp = staging.canonicalFilePath();
         if (directory.isEmpty() || directory == path || directory.startsWith(prefix) || staging.isSymLink() ||
-            (!temp.isEmpty() && (temp == path || temp.startsWith(prefix) || path.startsWith(temp + '/'))))
+            (!temp.isEmpty() && (temp == path || temp.startsWith(prefix) || path.startsWith(temp + '/')))) {
             return {};
+        }
     }
-    const auto identity = path.toUtf8() + ':' + QByteArray::number(qulonglong(info.st_dev)) + ':' + QByteArray::number(qulonglong(info.st_ino));
+    const auto identity = path.toUtf8() + ':' + QByteArray::number(static_cast<qulonglong>(info.st_dev)) + ':' +
+                          QByteArray::number(static_cast<qulonglong>(info.st_ino));
     return QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex());
 }
 
-static bool safeTemplateTree(const QString& path, bool destination)
+namespace {
+bool safeTemplateTree(const QString& path, bool destination)
 {
     const QFileInfo root(path);
-    if (root.isSymLink() || !root.isDir())
+    if (root.isSymLink() || !root.isDir()) {
         return false;
+    }
     QDirIterator entries(path, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
     while (entries.hasNext()) {
         const auto file = entries.nextFileInfo();
-        struct stat info {};
+        struct stat info = {};
         if (file.isSymLink() || ::lstat(QFile::encodeName(file.filePath()).constData(), &info) != 0 ||
-            (!S_ISDIR(info.st_mode) && (!S_ISREG(info.st_mode) || (destination && info.st_nlink != 1))))
+            (!S_ISDIR(info.st_mode) && (!S_ISREG(info.st_mode) || (destination && info.st_nlink != 1)))) {
             return false;
+        }
     }
     return true;
 }
 
-static bool usableCreationRoot(const QString& path)
+bool usableCreationRoot(const QString& path)
 {
     const auto data = QDir::current().canonicalPath();
     const QFileInfo root(path);
     const QFileInfo staging(FS::PathCombine(path, ".tmp"));
-    return !data.isEmpty() && path.startsWith(data + '/') && root.isDir() && root.isWritable() &&
-           root.canonicalFilePath() == path && !staging.isSymLink() &&
-           (!staging.exists() || (staging.isDir() && staging.isWritable()));
+    return !data.isEmpty() && path.startsWith(data + '/') && root.isDir() && root.isWritable() && root.canonicalFilePath() == path &&
+           !staging.isSymLink() && (!staging.exists() || (staging.isDir() && staging.isWritable()));
 }
 
-QJsonObject Library::creationRoots() const
+}  // namespace
+
+QJsonObject Library::creationRoots()
 {
     QJsonArray roots;
     const auto* list = APPLICATION->instances();
     for (const auto& root : list->instanceDirs()) {
-        if (usableCreationRoot(root))
-            roots.append(QJsonObject{{ "path", root }, { "primary", root == list->primaryDir() }});
+        if (usableCreationRoot(root)) {
+            roots.append(QJsonObject{ { "path", root }, { "primary", root == list->primaryDir() } });
+        }
     }
-    return {{ "roots", roots },
-            { "lastUsed", APPLICATION->settings()->get("LastUsedInstDirForNewInstance").toString() }};
+    return {
+        { "roots", roots },
+        { "lastUsed", APPLICATION->settings()->get("LastUsedInstDirForNewInstance").toString() },
+    };
 }
 
-void Library::createPack(const QJsonObject& params, const QString& name, const QString& group,
-                         const QString& icon, const QString& templateId, const QString& root, Reply reply)
+void Library::createPack(const QJsonObject& params,
+                         const QString& name,
+                         const QString& group,
+                         const QString& icon,
+                         const QString& templateId,
+                         const QString& root,
+                         const Reply& reply)
 {
-    if (!validLabel(params.value("projectId")) || !validLabel(params.value("versionId")))
-        return reply({}, tr("Choose a modpack and a version."));
-    creating = true;
-    requestPack(params, this, [this, name, group, icon, templateId, root, reply](QJsonObject, InstanceTask* task, QString error) {
-        if (!task || !error.isEmpty()) {
-            creating = false;
-            if (task)
-                task->deleteLater();
-            return reply({}, error.isEmpty() ? tr("Could not prepare the selected modpack.") : error);
-        }
-        if (!isCreationIcon(icon)) {
-            creating = false;
-            task->deleteLater();
-            return reply({}, tr("Choose a built-in or installed custom instance icon."));
-        }
-        task->setCopyTemplateDir(!templateId.isEmpty());
-        task->setProperty("templateId", templateId);
-        stage(task, name, group, reply, icon, root);
-    });
+    if (!validLabel(params.value("projectId")) || !validLabel(params.value("versionId"))) {
+        reply({}, tr("Choose a modpack and a version."));
+        return;
+    }
+    m_creating = true;
+    requestPack(params, this,
+                [this, name, group, icon, templateId, root, reply](const QJsonObject&, InstanceTask* task, const QString& error) {
+                    if (!task || !error.isEmpty()) {
+                        m_creating = false;
+                        if (task) {
+                            task->deleteLater();
+                        }
+                        reply({}, error.isEmpty() ? tr("Could not prepare the selected modpack.") : error);
+                        return;
+                    }
+                    if (!isCreationIcon(icon)) {
+                        m_creating = false;
+                        task->deleteLater();
+                        reply({}, tr("Choose a built-in or installed custom instance icon."));
+                        return;
+                    }
+                    task->setCopyTemplateDir(!templateId.isEmpty());
+                    task->setProperty("templateId", templateId);
+                    stage(task, name, group, reply, icon, root);
+                });
 }
 
-void Library::create(const QJsonObject& params, bool importPack, Reply reply)
+void Library::create(const QJsonObject& params, bool importPack, const Reply& reply)
 {
-    if (creating)
-        return reply({}, tr("Another instance is being created."));
+    if (m_creating) {
+        reply({}, tr("Another instance is being created."));
+        return;
+    }
     const auto name = params.value("name").toString().trimmed();
     const auto group = params.value("group").toString().trimmed();
     if (!validLabel(params.value("name")) || name == "." || name == ".." ||
-        (params.contains("group") && !validLabel(params.value("group"), true)))
-        return reply({}, tr("Choose a valid instance name and group."));
+        (params.contains("group") && !validLabel(params.value("group"), true))) {
+        reply({}, tr("Choose a valid instance name and group."));
+        return;
+    }
 
     const auto requestedIcon = params.value("icon");
     const auto icon = requestedIcon.toString("default");
-    if (!requestedIcon.isUndefined() && (!requestedIcon.isString() || !isCreationIcon(icon)))
-        return reply({}, tr("Choose a built-in or installed custom instance icon."));
+    if (!requestedIcon.isUndefined() && (!requestedIcon.isString() || !isCreationIcon(icon))) {
+        reply({}, tr("Choose a built-in or installed custom instance icon."));
+        return;
+    }
 
     const auto rootOption = params.value("creationRoot");
     const auto root = rootOption.toString();
-    if (!rootOption.isUndefined() && (!rootOption.isString() ||
-        !APPLICATION->instances()->instanceDirs().contains(root) || !usableCreationRoot(root)))
-        return reply({}, tr("The selected instance folder is no longer available."));
+    if (!rootOption.isUndefined() &&
+        (!rootOption.isString() || !APPLICATION->instances()->instanceDirs().contains(root) || !usableCreationRoot(root))) {
+        reply({}, tr("The selected instance folder is no longer available."));
+        return;
+    }
 
     const auto templateOption = params.value("useTemplate");
-    if (!templateOption.isUndefined() && !templateOption.isBool())
-        return reply({}, tr("Choose whether to use the instance template."));
+    if (!templateOption.isUndefined() && !templateOption.isBool()) {
+        reply({}, tr("Choose whether to use the instance template."));
+        return;
+    }
     const bool useTemplate = templateOption.toBool();
     const auto templateId = useTemplate ? params.value("templateId").toString() : QString{};
-    if (useTemplate && (templateId.isEmpty() || templateId != templateRevision()))
-        return reply({}, tr("The configured instance template is unavailable."));
+    if (useTemplate && (templateId.isEmpty() || templateId != templateRevision())) {
+        reply({}, tr("The configured instance template is unavailable."));
+        return;
+    }
 
     if (params.contains("provider")) {
-        if (importPack || params.contains("version") || params.contains("loader") || params.contains("loaderVersion"))
-            return reply({}, tr("Choose either a modpack or a custom instance."));
-        return createPack(params, name, group, icon, templateId, root, std::move(reply));
+        if (importPack || params.contains("version") || params.contains("loader") || params.contains("loaderVersion")) {
+            reply({}, tr("Choose either a modpack or a custom instance."));
+            return;
+        }
+        createPack(params, name, group, icon, templateId, root, reply);
+        return;
     }
     if (importPack) {
         const QFileInfo archive(params.value("path").toString());
-        if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() || archive.suffix().toLower() != "mrpack")
-            return reply({}, tr("Choose a readable local .mrpack file."));
-        creating = true;
+        if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() || archive.suffix().toLower() != "mrpack") {
+            reply({}, tr("Choose a readable local .mrpack file."));
+            return;
+        }
+        m_creating = true;
         auto* task = new InstanceImportTask(QUrl::fromLocalFile(archive.absoluteFilePath()), false);
         task->setCopyTemplateDir(!templateId.isEmpty());
         task->setProperty("templateId", templateId);
-        stage(task, name, group, std::move(reply), icon, root);
+        stage(task, name, group, reply, icon, root);
         return;
     }
 
     const auto version = params.value("version").toString();
-    if (version.isEmpty())
-        return reply({}, tr("Choose a Minecraft version."));
-    creating = true;
-    catalog.versions([this, version, name, group, icon, params, templateId, root, reply](QJsonObject, QString error) {
+    if (version.isEmpty()) {
+        reply({}, tr("Choose a Minecraft version."));
+        return;
+    }
+    m_creating = true;
+    catalog.versions([this, version, name, group, icon, params, templateId, root, reply](const QJsonObject&, const QString& error) {
         const auto list = APPLICATION->metadataIndex()->get("net.minecraft");
         if (!error.isEmpty() || !list->hasVersion(version)) {
-            creating = false;
-            return reply({}, error.isEmpty() ? tr("Unknown Minecraft version.") : error);
+            m_creating = false;
+            reply({}, error.isEmpty() ? tr("Unknown Minecraft version.") : error);
+            return;
         }
         if (!isCreationIcon(icon)) {
-            creating = false;
-            return reply({}, tr("Choose a built-in or installed custom instance icon."));
+            m_creating = false;
+            reply({}, tr("Choose a built-in or installed custom instance icon."));
+            return;
         }
-        VanillaCreationTask* task;
+        VanillaCreationTask* task = nullptr;
         if (params.contains("loader") || params.contains("loaderVersion")) {
             const auto uid = params.value("loader").toString();
             const auto loader = selectedLoaderVersion(uid, params.value("loaderVersion").toString(), version);
             if (!loader) {
-                creating = false;
-                return reply({}, tr("Choose a compatible mod loader version from the catalog."));
+                m_creating = false;
+                reply({}, tr("Choose a compatible mod loader version from the catalog."));
+                return;
             }
             task = new VanillaCreationTask(list->getVersion(version), uid, loader);
         } else {
@@ -1557,26 +1770,32 @@ void Library::create(const QJsonObject& params, bool importPack, Reply reply)
     });
 }
 
-void Library::stage(InstanceTask* task, const QString& name, const QString& group, Reply reply,
-                    const QString& icon, const QString& creationRoot)
+void Library::stage(InstanceTask* task,
+                    const QString& name,
+                    const QString& group,
+                    const Reply& reply,
+                    const QString& icon,
+                    const QString& creationRoot)
 {
     auto* list = APPLICATION->instances();
     if (!creationRoot.isEmpty()) {
         if (!list->instanceDirs().contains(creationRoot) || !usableCreationRoot(creationRoot)) {
-            creating = false;
+            m_creating = false;
             task->deleteLater();
-            return reply({}, tr("The selected instance folder is no longer available."));
+            reply({}, tr("The selected instance folder is no longer available."));
+            return;
         }
         task->setTargetDir(creationRoot);
     }
     const auto templateId = task->property("templateId").toString();
     if (task->shouldCopyTemplateDir() && (templateId.isEmpty() || templateId != templateRevision())) {
-        creating = false;
+        m_creating = false;
         task->deleteLater();
-        return reply({}, tr("The configured instance template is unavailable."));
+        reply({}, tr("The configured instance template is unavailable."));
+        return;
     }
     if (task->shouldCopyTemplateDir()) {
-        task->validateTemplate = [this, templateId](const QString& staging) {
+        task->validateTemplate = [templateId](const QString& staging) {
             const auto source = QFileInfo(APPLICATION->settings()->get("TemplateDir").toString()).canonicalFilePath();
             const auto destination = QFileInfo(staging).canonicalFilePath();
             return templateId == templateRevision() && !destination.isEmpty() && !destination.startsWith(source + '/') &&
@@ -1588,26 +1807,31 @@ void Library::stage(InstanceTask* task, const QString& name, const QString& grou
     auto* staging = list->wrapInstanceTask(task);
     staging->setParent(this);
     // Prism generates a unique directory ID at commit, including for identical names.
-    connect(list, &InstanceList::instanceSelectRequest, staging, [staging](const QString& id) {
-        staging->setProperty("createdId", id);
-    });
+    connect(list, &InstanceList::instanceSelectRequest, staging, [staging](const QString& id) { staging->setProperty("createdId", id); });
     connect(staging, &Task::finished, this, [this, staging, group, creationRoot, reply] {
-        creating = false;
+        m_creating = false;
         staging->deleteLater();
         const auto id = staging->property("createdId").toString();
-        if (!staging->wasSuccessful())
-            return reply({}, staging->failReason());
-        if (id.isEmpty())
-            return reply({}, tr("Prism did not return an instance ID."));
+        if (!staging->wasSuccessful()) {
+            reply({}, staging->failReason());
+            return;
+        }
+        if (id.isEmpty()) {
+            reply({}, tr("Prism did not return an instance ID."));
+            return;
+        }
         // A first commit can trigger lazy loading of the existing group file.
         // Assign the group after that reload, once the new ID is registered.
-        if (!group.isEmpty())
+        if (!group.isEmpty()) {
             APPLICATION->instances()->setInstanceGroup(id, group);
-        if (!creationRoot.isEmpty())
+        }
+        if (!creationRoot.isEmpty()) {
             APPLICATION->settings()->set("LastUsedInstDirForNewInstance", creationRoot);
+        }
         QJsonObject result{ { "id", id } };
-        if (!staging->warnings().isEmpty())
+        if (!staging->warnings().isEmpty()) {
             result.insert("warning", staging->warnings().join('\n'));
+        }
         reply(result, {});
     });
     staging->start();

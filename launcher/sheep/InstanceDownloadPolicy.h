@@ -5,6 +5,8 @@
 #include <QHash>
 #include <QSet>
 #include <algorithm>
+#include <cstdint>
+
 #include <expected>
 #include <span>
 
@@ -28,7 +30,7 @@ struct DependencySelection {
     bool installed;
 };
 
-enum class DependencyError { InstalledConflict, Unavailable };
+enum class DependencyError : std::uint8_t { InstalledConflict, Unavailable };
 
 inline std::expected<DependencySelection, DependencyError> selectDependency(const QList<ModPlatform::IndexedVersion>& versions,
                                                                             const QString& versionId,
@@ -42,25 +44,28 @@ inline std::expected<DependencySelection, DependencyError> selectDependency(cons
         const bool matches = versionId.isEmpty() || item.fileId.toString() == versionId;
         const auto hash = item.hash.toLower();
         const auto copies = hashes.enabled.value(hash);
-        if (hashes.disabled.contains(hash) || copies > 1 ||
-            (copies && !installedHash.isEmpty() && hash != installedHash)) {
+        if (hashes.disabled.contains(hash) || copies > 1 || ((copies != 0) && !installedHash.isEmpty() && hash != installedHash)) {
             return std::unexpected(DependencyError::InstalledConflict);
         }
-        if (copies) {
+        if (copies != 0) {
             installedHash = hash;
-            if (matches && !installed)
+            if (matches && !installed) {
                 installed = &item;
+            }
         } else if (matches && !download && (!versionId.isEmpty() || allowedRelease(releaseTypes, item))) {
             download = &item;
         }
     }
-    if (installed)
-        return DependencySelection{installed, true};
-    if (!installedHash.isEmpty())
+    if (installed) {
+        return DependencySelection{ .version = installed, .installed = true };
+    }
+    if (!installedHash.isEmpty()) {
         return std::unexpected(DependencyError::InstalledConflict);
-    if (download)
-        return DependencySelection{download, false};
+    }
+    if (download) {
+        return DependencySelection{ .version = download, .installed = false };
+    }
     return std::unexpected(DependencyError::Unavailable);
 }
 
-}
+}  // namespace Sheep::InstanceDownloadPolicy

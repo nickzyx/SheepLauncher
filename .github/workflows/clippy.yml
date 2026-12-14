@@ -1,0 +1,35 @@
+name: Clippy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clippy:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare Clippy and Metal
+        run: |
+          if ! xcrun -sdk macosx metal -v; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk macosx metal -v
+          rustup default stable
+          rustup component add clippy
+
+      - name: Lint the GPUI client
+        run: cargo clippy --locked --manifest-path launcher/minecraft-workspace/Cargo.toml -- -D warnings

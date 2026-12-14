@@ -29,8 +29,7 @@ impl Workspace {
         let icon = copy.icon.as_ref().unwrap_or(&copy.source.icon_key);
         let group_trigger = copy_disclosure(
             "copy-group",
-            "Group",
-            group.clone(),
+            ("Group", group.clone()),
             copy.choosing_group,
             enabled,
             cx,
@@ -39,8 +38,7 @@ impl Workspace {
         );
         let icon_trigger = copy_disclosure(
             "copy-icon",
-            "Icon",
-            "Choose an instance icon".into(),
+            ("Icon", "Choose an instance icon".into()),
             copy.choosing_icon,
             enabled,
             cx,
@@ -107,7 +105,7 @@ impl Workspace {
                                 },
                             )),
                     )
-                    .children(CONTENT.chunks_exact(2).enumerate().map(|(row, pair)| {
+                    .children(CONTENT.chunks(2).enumerate().map(|(row, pair)| {
                         let options = pair.iter().enumerate().map(|(column, &(key, label))| {
                             let index = row * 2 + column;
                             copy_option(
@@ -197,7 +195,7 @@ impl Workspace {
 }
 
 fn copy_method(copy: &CopyDialog, enabled: bool, cx: &Context<Workspace>) -> Div {
-    let mode_rows = MODES.chunks_exact(2).map(|pair| {
+    let mode_rows = MODES.chunks(2).map(|pair| {
         let options = pair.iter().map(|&(mode, id, label)| {
             copy_option(
                 id,
@@ -300,8 +298,7 @@ fn copy_caption(text: impl Into<SharedString>) -> Div {
 
 fn copy_disclosure(
     id: &'static str,
-    label: &'static str,
-    description: SharedString,
+    (label, description): (&'static str, SharedString),
     expanded: bool,
     enabled: bool,
     cx: &Context<Workspace>,
