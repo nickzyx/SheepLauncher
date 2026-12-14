@@ -1556,7 +1556,6 @@ void MainWindow::on_actionViewInstanceScreenshotsFolder_triggered()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    // Save the window state and geometry.
     APPLICATION->settings()->set("MainWindowGeometry", QString::fromUtf8(saveGeometry().toBase64()));
     event->accept();
     emit isClosing();
