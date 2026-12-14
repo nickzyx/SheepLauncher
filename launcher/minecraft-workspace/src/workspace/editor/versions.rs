@@ -884,6 +884,7 @@ impl Editor {
         };
         params["instanceId"] = json!(self.instance.id);
         let uid = params["uid"].as_str().map(str::to_owned);
+        let installed_loader = params["action"] == "set" && params["resolutions"].is_object();
         self.versions.reload_state = None;
         self.versions.download = None;
         self.versions.busy = true;
@@ -907,6 +908,9 @@ impl Editor {
                         editor.versions.notice = profile.warning.clone();
                         editor.versions.set_profile(profile);
                         editor.rediscover(cx);
+                        if installed_loader {
+                            editor.resume_mod_downloads_after_loader(cx);
+                        }
                     }
                     Err(error) => editor.versions.notice = Some(error),
                 }

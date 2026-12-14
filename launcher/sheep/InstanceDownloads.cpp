@@ -998,6 +998,10 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             if (provider().supportsModLoader(loader) && loader != ModLoaderType::DataPack)
                 catalog.loaders.insert(loader);
         }
+        if (!identify && !verify && !selecting && project.isUndefined() && profile->getModLoaders().isEmpty()) {
+            reply({{"projects", QJsonArray{}}, {"missingLoader", true}}, {});
+            return;
+        }
         if (catalog.loaders.isEmpty() && !identify) {
             reply({}, tr("Select a supported mod loader before browsing Modrinth mods."));
             return;

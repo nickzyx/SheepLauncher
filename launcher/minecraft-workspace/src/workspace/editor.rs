@@ -635,6 +635,9 @@ impl Editor {
     fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         let previous = self.page;
         let changed = previous != page;
+        if changed && previous == Page::Version {
+            self.downloads.resume_after_loader = false;
+        }
         if changed {
             self.cancel_upload_confirmation(cx);
         }

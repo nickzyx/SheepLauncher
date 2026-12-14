@@ -22,6 +22,8 @@ struct Project {
 struct Projects {
     projects: Vec<Project>,
     next_offset: Option<i32>,
+    #[serde(default)]
+    missing_loader: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -145,6 +147,8 @@ pub(super) struct Downloads {
     projects: Vec<Project>,
     query: String,
     sort: &'static str,
+    missing_loader: bool,
+    pub(super) resume_after_loader: bool,
     filters: SearchFilters,
     offset: i32,
     next_offset: Option<i32>,
@@ -177,6 +181,8 @@ impl Downloads {
             projects: Vec::new(),
             query: String::new(),
             sort: "relevance",
+            missing_loader: false,
+            resume_after_loader: false,
             filters: SearchFilters::new(cx),
             offset: 0,
             next_offset: None,
@@ -228,6 +234,8 @@ impl Editor {
         self.downloads.section = section;
         self.downloads.world = world;
         self.downloads.sort = "relevance";
+        self.downloads.missing_loader = false;
+        self.downloads.resume_after_loader = false;
         self.downloads.filters.visible = false;
         self.downloads.filters.reset(cx);
         self.downloads
@@ -255,6 +263,7 @@ impl Editor {
         self.downloads.curseforge = false;
         self.downloads.section = section;
         self.downloads.world = None;
+        self.downloads.missing_loader = false;
         self.downloads.generation = self.downloads.generation.wrapping_add(1);
         let generation = self.downloads.generation;
         self.downloads.selected = None;
@@ -305,6 +314,12 @@ impl Editor {
             });
         })
         .detach();
+    }
+
+    pub(super) fn resume_mod_downloads_after_loader(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.downloads.resume_after_loader) && self.page == Page::Version {
+            self.browse_downloads("mods", None, cx);
+        }
     }
 
     fn apply_search_filters(&mut self, reset: bool, cx: &mut Context<Self>) {
@@ -394,6 +409,7 @@ impl Editor {
                 match result {
                     Ok(data) => {
                         downloads.projects = data.projects;
+                        downloads.missing_loader = data.missing_loader;
                         downloads.offset = offset;
                         downloads.next_offset = data.next_offset;
                         downloads.query = query;
@@ -659,6 +675,38 @@ impl Editor {
         );
         if state.curseforge {
             return body.child(download_hint(crate::workspace::creation::CURSEFORGE_NOTICE));
+        }
+        if state.missing_loader {
+            return body
+                .child(
+                    download_hint("Install a compatible mod loader to browse Modrinth mods.")
+                        .id("download-missing-loader")
+                        .accessibility_id("download-missing-loader")
+                        .role(Role::Status)
+                        .aria_label("A compatible mod loader is required"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(download_control(
+                            primary("download-install-loader", "Go to Version", self.editable()),
+                            "download-install-loader",
+                            self.editable(),
+                            cx,
+                            |editor, _, cx| {
+                                editor.downloads.resume_after_loader = true;
+                                editor.select(Page::Version, cx);
+                            },
+                        ))
+                        .child(download_control(
+                            button("download-cancel-loader", "Cancel", true),
+                            "download-cancel-loader",
+                            true,
+                            cx,
+                            |editor, _, cx| editor.select(Page::Files(Section::Mods), cx),
+                        )),
+                );
         }
         let can_search = !state.busy && self.available && self.backend.is_some();
         let toolbar =
