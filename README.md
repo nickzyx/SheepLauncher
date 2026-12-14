@@ -59,13 +59,21 @@ JDK 17 builds the launcher’s Java helpers. Minecraft may need a different Java
 
 ## GitHub Actions
 
-Three workflows run on pull requests and pushes to `main`. Each can also be started manually.
+Agents opening a pull request can request a full build by applying the `full-build` label. Adding it starts a run immediately. Leave it on for subsequent updates. Removing it restores automatic selection. Each workflow cancels superseded runs on the same ref.
 
-- **macOS** checks the diff for local identifiers, whitespace errors, conflict markers and workspace comments. It runs rustfmt on changed Rust files and clang-format on changed C++ lines. The macOS job builds the backend, Java helpers and GPUI client and verifies the app bundle.
+These checks run on pull requests, pushes to `main` and manual dispatches.
+
+- **macOS** checks the diff for local identifiers, whitespace errors, conflict markers and workspace comments. It runs rustfmt on changed Rust files and clang-format on changed C++ lines.
 - **Clippy** checks the entire GPUI client with the locked Cargo dependencies and treats warnings as errors.
 - **Clang-Tidy** checks the entire Sheep backend, including its headers, and changed lines in the remaining C++ code. Warnings fail the check.
 
-No local Git hook setup is required. Review sensitive material before pushing because Actions runs after the commits reach GitHub. Tests stay local. The inherited workflows are archived in `.github/disabled-workflows`. Signing, publishing and releases are disabled.
+The **macOS build** job compiles the backend, Java helpers and GPUI client and verifies the development app bundle. It runs on every push to `main` and manual macOS dispatch. On PRs it runs for `full-build` or changes to [high-risk paths](.github/scripts/build_risk.py), including build configuration, CI scripts, native dependencies, C++ sources, Rust integration code, Metal, macOS and packaging. The comparison covers the entire PR against the merge commit's first parent, including deletions and both sides of moves.
+
+For branch protection, require the source check, `clippy`, `clang-tidy` and `macOS build` together. GitHub accepts the skipped build job on low-risk PRs. Create the `full-build` label and grant opening agents permission to apply it.
+
+**CodeQL** scans Actions, C/C++, Java, Python and Rust on pushes to `main`, Mondays at 06:23 UTC and manual dispatch. Disable GitHub's CodeQL default setup when enabling this workflow to avoid conflicting uploads. Keep CodeQL out of required PR checks.
+
+Review sensitive material before pushing because Actions runs after commits reach GitHub. Application tests stay local. Release packaging, signing and publishing remain disabled in CI. Inherited workflows are archived in `.github/disabled-workflows`.
 
 ## How it works
 
