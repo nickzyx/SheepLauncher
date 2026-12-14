@@ -3,6 +3,22 @@ name = "minecraft-workspace"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+linux-lint = [
+    "dep:accesskit",
+    "dep:async-channel",
+    "dep:base64",
+    "dep:block2",
+    "dep:image",
+    "dep:libc",
+    "dep:raw-window-handle",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:tempfile",
+    "dep:url",
+    "dep:zip",
+]
+
 [dependencies]
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit"] }
@@ -20,6 +36,20 @@ serde_json = "1"
 tempfile = "3"
 url = "2"
 zip = { version = "4.6", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+accesskit = { version = "0.24", optional = true }
+async-channel = { version = "2", optional = true }
+base64 = { version = "0.23", optional = true }
+block2 = { version = "0.6", features = ["compiler-rt"], optional = true }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"], optional = true }
+libc = { version = "0.2", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+tempfile = { version = "3", optional = true }
+url = { version = "2", optional = true }
+zip = { version = "4.6", default-features = false, features = ["deflate"], optional = true }
 
 [build-dependencies]
 cc = "1"

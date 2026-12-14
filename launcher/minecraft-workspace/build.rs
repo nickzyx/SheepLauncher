@@ -6,7 +6,12 @@ fn main() {
     println!("cargo:rerun-if-changed=src/game_gl_preview.h");
     println!("cargo:rerun-if-changed=src/live_pane.h");
     println!("cargo:rerun-if-changed=src/shortcut_keys.h");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+    println!("cargo:rustc-check-cfg=cfg(workspace_linux_lint)");
+    let target = env::var("CARGO_CFG_TARGET_OS");
+    if target.as_deref() == Ok("linux") && env::var_os("CARGO_FEATURE_LINUX_LINT").is_some() {
+        println!("cargo:rustc-cfg=workspace_linux_lint");
+    }
+    if target.as_deref() != Ok("macos") {
         return;
     }
 

@@ -80,6 +80,22 @@ class BuildRiskTest(unittest.TestCase):
         self.assertFalse(build_risk.diff_contains_risky_paths(b"notes\nCargo.toml\0"))
         self.assertFalse(build_risk.diff_contains_risky_paths(b""))
 
+    def test_lint_runners(self):
+        for event in ("pull_request", "push", "workflow_dispatch"):
+            for label in (False, True):
+                for path in (b"README.md", b"launcher/sheep/main.cpp", b".github/workflows/clippy.yml",
+                             b".clang-tidy", b"launcher/minecraft-workspace/Cargo.toml"):
+                    with self.subTest(event=event, label=label, path=path):
+                        runners = build_risk.lint_runners(event, label, build_risk.risky_path(path), [path])
+                        if event != "pull_request":
+                            self.assertEqual(runners, ["macos-26"])
+                        elif path == b"README.md" and not label:
+                            self.assertEqual(runners, ["ubuntu-26.04"])
+                        elif path in (b"README.md", b"launcher/sheep/main.cpp"):
+                            self.assertEqual(runners, ["macos-26"])
+                        else:
+                            self.assertEqual(runners, ["macos-26", "ubuntu-26.04"])
+
     def test_command_compares_first_parent_with_head(self):
         stdout = StringIO()
         with patch.object(build_risk.subprocess, "run") as run, redirect_stdout(stdout):

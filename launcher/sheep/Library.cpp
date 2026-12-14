@@ -31,23 +31,26 @@
 #include "InstanceSort.h"
 #include "InstanceUpload.h"
 #include "InstanceVersions.h"
-#include "Json.h"
 #include "MMCTime.h"
 #include "NullInstance.h"
 #include "PackCatalog.h"
-#include "archive/ArchiveReader.h"
 #include "icons/IconList.h"
 #include "meta/Index.h"
 #include "minecraft/ModLoaderType.h"
 #include "minecraft/PackProfile.h"
-#include "minecraft/ShortcutUtils.h"
 #include "minecraft/VanillaInstanceCreationTask.h"
 #include "minecraft/auth/AccountList.h"
-#include "minecraft/launch/MinecraftTarget.h"
-#include "modplatform/modrinth/ModrinthInstanceCreationTask.h"
 #include "net/MetaCacheSink.h"
 #include "net/NetJob.h"
 #include "settings/INISettingsObject.h"
+
+#ifdef Q_OS_MACOS
+#include "Json.h"
+#include "archive/ArchiveReader.h"
+#include "minecraft/ShortcutUtils.h"
+#include "minecraft/launch/MinecraftTarget.h"
+#include "modplatform/modrinth/ModrinthInstanceCreationTask.h"
+#endif
 
 namespace Sheep {
 
@@ -124,7 +127,7 @@ bool ownsShortcut(const MinecraftInstance& instance, const ShortcutData& shortcu
     if (path.suffix() != "desktop") {
         return false;
     }
-    const auto script = path;
+    const auto& script = path;
     const auto arguments = QString("--launch %1").arg(instance.uuid());
 #endif
     constexpr qint64 maxScriptBytes = qint64{ 64 } * 1024;
@@ -1413,11 +1416,9 @@ void Library::copy(const QString& id, const QJsonObject& params, Reply reply)
         iconKey);
 }
 
+#ifdef Q_OS_MACOS
 void Library::managedPack(const QString& method, const QJsonObject& params, Reply reply)
 {
-#ifndef Q_OS_MACOS
-    reply({}, tr("Managed modpack updates are unavailable on this platform."));
-#else
     if (m_creating) {
         reply({}, tr("Another instance operation is in progress."));
         return;
@@ -1544,8 +1545,8 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
     stage(
         task, instance->name(), {},
         [lock, reply = std::move(reply)](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); }, icon);
-#endif
 }
+#endif
 
 namespace {
 constexpr qsizetype g_maxLogoBytes = 8LL * 1024 * 1024;

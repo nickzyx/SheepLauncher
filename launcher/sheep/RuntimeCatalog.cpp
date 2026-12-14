@@ -642,7 +642,7 @@ void RuntimeCatalog::downloadJava(const QJsonObject& params, Reply reply)
 #ifdef Q_OS_MACOS
                   afterLoad(makeShared<Java::SymlinkTask>(finalPath), this, std::move(finish));
 #else
-        finish({});
+                  afterLoad(Task::Ptr{}, this, std::move(finish));
 #endif
               });
 }
