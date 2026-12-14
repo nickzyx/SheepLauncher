@@ -236,15 +236,21 @@ impl Workspace {
                                         .accessible_label(label)
                                 }),
                             )),
-                            Field::Text(key @ "JProfilerPath", label, ..) => Some((
-                                key,
-                                cx.new(|cx| {
-                                    TextInput::new(values[key].as_str(), "", cx)
-                                        .inset()
-                                        .accessible_label(label)
-                                        .accessible_id("jprofiler-path")
-                                }),
-                            )),
+                            Field::Text(key @ ("JProfilerPath" | "JVisualVMPath"), label, ..) => {
+                                Some((
+                                    key,
+                                    cx.new(|cx| {
+                                        TextInput::new(values[key].as_str(), "", cx)
+                                            .inset()
+                                            .accessible_label(label)
+                                            .accessible_id(if key == "JProfilerPath" {
+                                                "jprofiler-path"
+                                            } else {
+                                                "visualvm-path"
+                                            })
+                                    }),
+                                ))
+                            }
                             Field::Folder(key, label, ..)
                             | Field::Text(key, label, ..)
                             | Field::Number(key, label, ..) => {

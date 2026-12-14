@@ -75,35 +75,8 @@ impl ToolPath {
     fn profiler(self) -> Option<&'static str> {
         match self {
             Self::JProfiler => Some("jprofiler"),
+            Self::VisualVM => Some("visualvm"),
             _ => None,
-        }
-    }
-
-    fn check_local(self, path: &Path) -> Result<(), &'static str> {
-        if path.as_os_str().is_empty() {
-            return Err("Enter a path first.");
-        }
-        match self {
-            Self::VisualVM => {
-                if executable(path)
-                    && path
-                        .file_name()
-                        .and_then(|file| file.to_str())
-                        .is_some_and(|name| name.contains("visualvm"))
-                {
-                    Ok(())
-                } else {
-                    Err("Choose the VisualVM executable.")
-                }
-            }
-            Self::JProfiler => unreachable!(),
-            Self::Editor | Self::WorldTool(_) => {
-                if executable(path) {
-                    Ok(())
-                } else {
-                    Err("The selected file must be executable.")
-                }
-            }
         }
     }
 }
@@ -312,21 +285,6 @@ impl Preferences {
                             row.child(editor::button((key, 0u32), "Browse", true).on_click(
                                 cx.listener(move |this, _, _, cx| this.browse_tool(tool, cx)),
                             ))
-                            .when(link.is_some(), |row| {
-                                row.child(editor::button((key, 1u32), "Check", true).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.notice = Some(
-                                            match tool.check_local(Path::new(&this.get(key, cx))) {
-                                                Ok(()) => {
-                                                    format!("{} setup is valid.", translate(label))
-                                                }
-                                                Err(error) => translate(error).to_string(),
-                                            },
-                                        );
-                                        cx.notify();
-                                    }),
-                                ))
-                            })
                         }),
                 ),
             )
@@ -381,7 +339,7 @@ impl Preferences {
         let key = tool.setting().unwrap();
         let original = self.get(key, cx);
         let params = serde_json::json!({
-            "profiler": id,
+            "profiler": if id == "visualvm" { "jvisualvm" } else { id },
             "path": selected.as_ref().unwrap_or(&original),
             "browse": selected.is_some(),
         });
@@ -498,8 +456,8 @@ impl Preferences {
             self.check_profiler(tool, id, Some(value.to_owned()), cx);
             return;
         }
-        if let Err(error) = tool.check_local(&path) {
-            self.notice = Some(translate(error).to_string());
+        if !executable(&path) {
+            self.notice = Some(translate("The selected file must be executable.").to_string());
             cx.notify();
             return;
         }
