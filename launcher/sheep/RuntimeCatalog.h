@@ -25,7 +25,8 @@ class RuntimeCatalog : public QObject {
     void detectJava(bool managed, Reply reply);
     void removeJava(const QString& id, Reply reply);
     void javaDownloads(const QJsonObject& params, Reply reply);
-    void javaRecommendations(MinecraftInstance* instance, Reply reply);
+    void pinnableJava(Reply reply);
+    void javaCatalog(const QJsonObject& params, MinecraftInstance* instance, Reply reply);
     void downloadJava(const QJsonObject& params, Reply reply);
     void cancelJavaDownload(const QString& operationId, Reply reply);
     bool managingJava() const { return m_javaDownload; }

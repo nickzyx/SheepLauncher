@@ -203,6 +203,10 @@ class Server final : public QObject {
             return library.catalog.testJava(params, reply);
         } else if (method == "settings.java.detect" || method == "settings.java.installed") {
             return library.catalog.detectJava(method.endsWith("installed"), reply);
+        } else if (method == "settings.java.pinnable") {
+            return library.catalog.pinnableJava(reply);
+        } else if (method == "settings.java.catalog") {
+            return library.catalog.javaCatalog(params, nullptr, reply);
         } else if (method == "settings.java.downloads") {
             return library.catalog.javaDownloads(params, reply);
         } else if (method == "settings.java.download.cancel") {
@@ -258,7 +262,7 @@ class Server final : public QObject {
                    method == "instances.versions.catalog" || method == "instances.versions.openFolder" ||
                    method == "instances.versions.downloadAll" || method == "instances.versions.downloadStatus" ||
                    method == "instances.versions.cancelDownload" ||
-                   method == "instances.java.recommended" || method == "java.test") {
+                   method == "instances.java.catalog" || method == "java.test") {
             if ((method.endsWith(".update") || method == "instances.versions.downloadAll") &&
                 active.contains(params.value("instanceId").toString()))
                 return error(id, -32002, "Stop the instance before editing it");

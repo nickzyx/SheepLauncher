@@ -11,7 +11,7 @@ use crate::{
     macos,
 };
 
-use crate::workspace::java_catalog::{self, Catalog, CatalogAction, InstallOperation, MOJANG};
+use crate::workspace::java_catalog::{self, Catalog, CatalogAction, InstallOperation};
 
 use super::{
     Edits, Field, Group, PageSpec, Preferences, TextInput, color, editor, shell, translate,
@@ -208,6 +208,7 @@ pub(super) struct RuntimePreferences {
     variable_editing: Option<String>,
     pinned_path: Entity<TextInput>,
     pinned_editing: Option<u32>,
+    pinnable: Vec<u32>,
     pub(super) pending_pin: Option<u32>,
     pub(super) pin_results: BTreeMap<String, bool>,
     detected: Option<(PathTarget, Vec<JavaInstallation>)>,
@@ -231,6 +232,7 @@ impl RuntimePreferences {
                     .accessible_id("java-pin-path")
             }),
             pinned_editing: None,
+            pinnable: Vec::new(),
             pending_pin: None,
             pin_results: BTreeMap::new(),
             detected: None,
@@ -630,16 +632,24 @@ impl Preferences {
             Ok(paths) => paths,
             Err(error) => return div().child(pin_notice("java-pin-error", error, true)),
         };
-        let mut majors = vec![8, 17, 21, 25];
-        majors.extend(paths.keys().filter_map(|major| major.parse::<u32>().ok()));
-        majors.sort_unstable();
-        majors.dedup();
+        if self.runtime.pinnable.is_empty() || self.sheep.is_none() {
+            return div().child(if self.java_busy {
+                pin_notice("java-pin-loading", "Loading Java versions…", false)
+            } else {
+                pin_notice("java-pin-error", "Could not load Java versions.", true)
+            });
+        }
+        let editing = self
+            .runtime
+            .pinned_editing
+            .filter(|major| !self.runtime.pinnable.contains(major));
+        let rows = self.runtime.pinnable.iter().copied().chain(editing);
         div()
             .flex()
             .flex_col()
             .py_2()
             .gap_2()
-            .children(majors.into_iter().map(|major| {
+            .children(rows.map(|major| {
                 let path = paths.get(&major.to_string()).cloned().unwrap_or_default();
                 let target = PathTarget::Pinned(major);
                 let editing = self.runtime.pinned_editing == Some(major);
@@ -978,17 +988,17 @@ impl Preferences {
         }
         if matches!(action, CatalogAction::Open) && self.runtime.catalog.is_none() {
             self.runtime.catalog = Some(Catalog::default());
-            self.load_download_catalog(MOJANG, None, false, cx);
+            self.load_download_catalog(None, None, false, cx);
             return;
         }
         let Some(catalog) = self.runtime.catalog.as_mut() else {
             return;
         };
-        let (provider, major) = (catalog.provider, catalog.major);
+        let (provider, major) = (catalog.provider(), catalog.major);
         match action {
             CatalogAction::Open | CatalogAction::Abort => {}
             CatalogAction::Provider(provider) => {
-                self.load_download_catalog(provider, None, false, cx)
+                self.load_download_catalog(Some(provider), None, false, cx)
             }
             CatalogAction::Major(major) => {
                 self.load_download_catalog(provider, Some(major), false, cx)
@@ -999,7 +1009,7 @@ impl Preferences {
                 cx.notify();
             }
             CatalogAction::Install(id) => {
-                if let Some(major) = major {
+                if let (Some(provider), Some(major)) = (provider, major) {
                     self.install_managed_java(provider, major, &id, cx);
                 }
             }
@@ -1067,7 +1077,7 @@ impl Preferences {
 
     fn load_download_catalog(
         &mut self,
-        provider: &'static str,
+        provider: Option<String>,
         major: Option<u32>,
         refresh: bool,
         cx: &mut Context<Self>,
@@ -1096,6 +1106,11 @@ impl Preferences {
                     return;
                 }
                 this.runtime.busy = false;
+                if let Ok(data) = &result
+                    && let Some(majors) = &data.pinnable
+                {
+                    this.runtime.pinnable.clone_from(majors);
+                }
                 if let Some(catalog) = this.runtime.catalog.as_mut() {
                     catalog.complete(result);
                 }
@@ -1107,7 +1122,7 @@ impl Preferences {
 
     fn install_managed_java(
         &mut self,
-        provider: &'static str,
+        provider: String,
         major: u32,
         id: &str,
         cx: &mut Context<Self>,
@@ -1322,6 +1337,9 @@ impl Preferences {
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = backend.java().await;
+            let needs_metadata = result
+                .as_ref()
+                .is_ok_and(|runtimes| !runtimes.metadata_loaded);
             let _ = view.update(cx, |view, cx| {
                 if !view
                     .sheep
@@ -1332,7 +1350,8 @@ impl Preferences {
                 }
                 view.java_busy = false;
                 view.notice = match result {
-                    Ok(runtimes) => {
+                    Ok(mut runtimes) => {
+                        view.runtime.pinnable = std::mem::take(&mut runtimes.pinnable);
                         view.java_runtimes = Some(runtimes);
                         None
                     }
@@ -1340,6 +1359,23 @@ impl Preferences {
                 };
                 cx.notify();
             });
+            // Prism provides defaults and saved pins immediately. Metadata can
+            // add rows later without rewriting an in-progress path edit.
+            if needs_metadata
+                && let Ok(data) = backend.request("settings.java.pinnable", json!({})).await
+                && let Ok(majors) = decode::<Vec<u32>>(data["pinnable"].clone())
+            {
+                let _ = view.update(cx, |view, cx| {
+                    if view
+                        .sheep
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, &backend))
+                    {
+                        view.runtime.pinnable = majors;
+                        cx.notify();
+                    }
+                });
+            }
         })
         .detach();
     }

@@ -410,6 +410,8 @@ set(SETTINGS_SOURCES
 )
 
 set(JAVA_SOURCES
+    java/JavaCatalog.h
+    java/JavaCatalog.cpp
     java/JavaChecker.h
     java/JavaChecker.cpp
     java/JavaInstall.h
