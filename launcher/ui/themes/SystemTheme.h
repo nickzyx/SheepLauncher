@@ -48,8 +48,6 @@ class SystemTheme : public ITheme {
     QString name() override;
     QString tooltip() override;
     QString qtTheme() override;
-    bool hasStyleSheet() override;
-    QString appStyleSheet() override;
     QPalette colorScheme() override;
     double fadeAmount() override;
     QColor fadeColor() override;

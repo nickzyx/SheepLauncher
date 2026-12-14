@@ -28,26 +28,6 @@
      <layout class="QVBoxLayout" name="verticalLayout_2">
       <item>
        <layout class="QGridLayout" name="gridLayout">
-        <item row="0" column="3">
-         <widget class="QPushButton" name="widgetStyleFolder">
-          <property name="toolTip">
-           <string>View widget themes folder.</string>
-          </property>
-          <property name="text">
-           <string>Open Folder</string>
-          </property>
-         </widget>
-        </item>
-        <item row="1" column="3">
-         <widget class="QPushButton" name="iconsFolder">
-          <property name="toolTip">
-           <string>View icon themes folder.</string>
-          </property>
-          <property name="text">
-           <string>Open Folder</string>
-          </property>
-         </widget>
-        </item>
         <item row="1" column="2">
          <widget class="QComboBox" name="iconsComboBox">
           <property name="sizePolicy">
@@ -71,19 +51,6 @@
           </property>
           <property name="focusPolicy">
            <enum>Qt::FocusPolicy::StrongFocus</enum>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="2">
-         <widget class="QPushButton" name="reloadThemesButton">
-          <property name="sizePolicy">
-           <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
-            <horstretch>0</horstretch>
-            <verstretch>0</verstretch>
-           </sizepolicy>
-          </property>
-          <property name="text">
-           <string>Reload All</string>
           </property>
          </widget>
         </item>
@@ -368,10 +335,7 @@
  </widget>
  <tabstops>
   <tabstop>widgetStyleComboBox</tabstop>
-  <tabstop>widgetStyleFolder</tabstop>
   <tabstop>iconsComboBox</tabstop>
-  <tabstop>iconsFolder</tabstop>
-  <tabstop>reloadThemesButton</tabstop>
   <tabstop>consoleFont</tabstop>
   <tabstop>fontSizeBox</tabstop>
   <tabstop>consolePreview</tabstop>

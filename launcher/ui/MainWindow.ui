@@ -164,9 +164,6 @@
     <addaction name="actionViewCentralModsFolder"/>
     <addaction name="actionViewSkinsFolder"/>
     <addaction name="actionViewJavaFolder"/>
-    <addaction name="separator"/>
-    <addaction name="actionViewWidgetThemeFolder"/>
-    <addaction name="actionViewIconThemeFolder"/>
    </widget>
    <widget class="QMenu" name="accountsMenu">
     <property name="title">
@@ -604,28 +601,6 @@
    </property>
    <property name="text">
     <string>Accounts</string>
-   </property>
-  </action>
-  <action name="actionViewWidgetThemeFolder">
-   <property name="icon">
-    <iconset theme="viewfolder"/>
-   </property>
-   <property name="text">
-    <string>&amp;Widget Themes</string>
-   </property>
-   <property name="toolTip">
-    <string>Open the widget themes folder in a file browser.</string>
-   </property>
-  </action>
-  <action name="actionViewIconThemeFolder">
-   <property name="icon">
-    <iconset theme="viewfolder"/>
-   </property>
-   <property name="text">
-    <string>I&amp;con Themes</string>
-   </property>
-   <property name="toolTip">
-    <string>Open the icon theme folder in a file browser.</string>
    </property>
   </action>
   <action name="actionViewJavaFolder">

@@ -69,9 +69,7 @@ class ExternalUpdater;
 class BaseProfilerFactory;
 class BaseDetachedToolFactory;
 class TranslationsModel;
-class ITheme;
 class ThemeManager;
-class IconTheme;
 class BaseInstance;
 class MinecraftInstance;
 

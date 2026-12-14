@@ -18,9 +18,9 @@
  */
 #pragma once
 
-#include <QDir>
 #include <QLoggingCategory>
 #include <QString>
+#include <map>
 #include <memory>
 
 #include "IconTheme.h"
@@ -42,29 +42,20 @@ class ThemeManager {
     QList<ITheme*> getValidApplicationThemes();
     bool isValidIconTheme(const QString& id);
     bool isValidApplicationTheme(const QString& id);
-    QDir getIconThemesFolder();
-    QDir getApplicationThemesFolder();
     void applyCurrentlySelectedTheme(bool initial = false);
     void setIconTheme(const QString& name);
     void setApplicationTheme(const QString& name, bool initial = false);
 
     const LogColors& getLogColors() { return m_logColors; }
 
-    void refresh();
-
    private:
     std::map<QString, std::unique_ptr<ITheme>> m_themes;
     std::map<QString, IconTheme> m_icons;
-    QDir m_iconThemeFolder{"iconthemes"};
-    QDir m_applicationThemeFolder{"themes"};
     QPalette m_defaultPalette;
     QString m_defaultStyle;
     LogColors m_logColors;
 
-    void initializeThemes();
     QString addTheme(std::unique_ptr<ITheme> theme);
-    ITheme* getTheme(const QString& themeId);
-    QString addIconTheme(IconTheme theme);
     void initializeIcons();
     void initializeWidgets();
 
