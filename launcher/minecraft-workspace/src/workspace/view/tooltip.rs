@@ -224,13 +224,18 @@ impl InstanceTooltip {
                 )
             })
             .when_some(self.play_time.as_ref(), |tooltip, duration| {
+                let label = format!("{duration} played");
                 tooltip.child(
                     div()
+                        .id("tooltip-playtime")
+                        .accessibility_id("tooltip-playtime")
+                        .role(gpui::Role::Status)
+                        .aria_label(label.clone())
                         .text_xs()
                         .text_color(
                             role_color("ToolTipText").unwrap_or_else(|| color("window.mutedText")),
                         )
-                        .child(format!("{duration} played")),
+                        .child(label),
                 )
             })
     }

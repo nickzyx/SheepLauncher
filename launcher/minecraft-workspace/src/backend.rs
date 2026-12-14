@@ -522,8 +522,8 @@ pub struct Library {
     #[serde(default, rename = "canUndoTrash")]
     pub can_undo_trash: bool,
     pub instances: Vec<InstanceRecord>,
-    #[serde(rename = "globalPlaytimeSeconds")]
-    pub global_playtime_seconds: Option<u64>,
+    #[serde(rename = "globalPlaytime")]
+    pub global_playtime: Option<String>,
     #[serde(default)]
     pub groups: Vec<String>,
     #[serde(default, rename = "groupIcons")]
@@ -586,6 +586,7 @@ pub struct InstanceRecord {
     pub min_mib: Option<u64>,
     #[serde(default)]
     pub playtime_seconds: u64,
+    pub playtime_label: String,
     pub show_game_time: Option<bool>,
     #[cfg(test)]
     pub count_game_time: Option<bool>,

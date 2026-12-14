@@ -28,6 +28,7 @@ pub struct Instance {
     pub max_mib: Option<u64>,
     pub min_mib: Option<u64>,
     pub play_time: u64,
+    pub play_time_label: String,
     pub show_time: bool,
     pub last_launch: u64,
     pub console: Option<[bool; 3]>,
@@ -234,17 +235,4 @@ fn encode(value: &str) -> String {
         .replace('#', "\\#")
         .replace('\n', "\\n")
         .replace('\t', "\\t")
-}
-
-pub(crate) fn format_duration(seconds: u64, without_days: bool) -> String {
-    let hours = seconds / 3600;
-    let minutes = seconds / 60 % 60;
-    match (hours, minutes) {
-        (0, 0) => format!("{seconds}s"),
-        (0, minutes) => format!("{minutes}m {}s", seconds % 60),
-        (hours, minutes) if hours >= 24 && !without_days => {
-            format!("{}d {}h {minutes}m", hours / 24, hours % 24)
-        }
-        (hours, minutes) => format!("{hours}h {minutes}m"),
-    }
 }

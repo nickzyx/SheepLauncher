@@ -17,6 +17,7 @@ use super::{
     Edits, Field, Group, PageSpec, Preferences, TextInput, color, editor, shell, translate,
 };
 
+const PLAYTIME_HOURS: &str = "Always show durations in hours";
 const SHOW_TOTAL: &str = "Show total time played across instances";
 const ENVIRONMENT: &str = "Environment Variables";
 const JAVA_EXECUTABLE: &str = "Java Executable";
@@ -82,11 +83,7 @@ pub(super) static MINECRAFT_PAGE: PageSpec = PageSpec {
                     true,
                 ),
                 Field::Toggle("ShowGlobalGameTime", SHOW_TOTAL, true),
-                Field::Toggle(
-                    "ShowGameTimeWithoutDays",
-                    "Always show durations in hours",
-                    false,
-                ),
+                Field::Toggle("ShowGameTimeWithoutDays", PLAYTIME_HOURS, false),
             ],
         },
         Group {
@@ -341,6 +338,9 @@ impl Preferences {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let control = match label {
+            PLAYTIME_HOURS => {
+                self.playtime_toggle("ShowGameTimeWithoutDays", "playtime-hours", label, cx)
+            }
             SHOW_TOTAL => {
                 self.playtime_toggle("ShowGlobalGameTime", "playtime-show-total", label, cx)
             }
