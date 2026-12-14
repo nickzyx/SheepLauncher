@@ -55,7 +55,6 @@ fn mirror(key: &str) -> bool {
             | "ShowConsoleOnError"
             | "ConsoleMaxLines"
             | "ConsoleOverflowStop"
-            | "InstSortMode"
             | "EditInstanceOnDoubleClick"
             | "InstRenamingMode"
             | "IconsDir"

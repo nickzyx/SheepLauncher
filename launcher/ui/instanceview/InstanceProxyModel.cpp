@@ -28,10 +28,6 @@
 
 InstanceProxyModel::InstanceProxyModel(QObject* parent) : QSortFilterProxyModel(parent)
 {
-    m_naturalSort.setNumericMode(true);
-    m_naturalSort.setCaseSensitivity(Qt::CaseSensitivity::CaseInsensitive);
-    // FIXME: use loaded translation as source of locale instead, hook this up to translation changes
-    m_naturalSort.setLocale(QLocale::system());
 }
 void InstanceProxyModel::filterBy(QStringList mcVersions, QSet<ModLoaderType> loader)
 {
@@ -77,17 +73,7 @@ bool InstanceProxyModel::subSortLessThan(const QModelIndex& left, const QModelIn
 {
     auto* pdataLeft = static_cast<BaseInstance*>(left.internalPointer());
     auto* pdataRight = static_cast<BaseInstance*>(right.internalPointer());
-    QString sortMode = APPLICATION->settings()->get("InstSortMode").toString();
-    if (sortMode == "LastLaunch") {
-        return pdataLeft->lastLaunch() > pdataRight->lastLaunch();
-    }
-    if (sortMode == "Playtime") {
-        if (pdataLeft->totalTimePlayed() == pdataRight->totalTimePlayed()) {
-            return m_naturalSort.compare(pdataLeft->name(), pdataRight->name()) < 0;
-        }
-        return pdataLeft->totalTimePlayed() > pdataRight->totalTimePlayed();
-    }
-    return m_naturalSort.compare(pdataLeft->name(), pdataRight->name()) < 0;
+    return m_instanceSort.lessThan(*pdataLeft, *pdataRight, APPLICATION->settings()->get("InstSortMode").toString());
 }
 
 bool InstanceProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const

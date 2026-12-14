@@ -10,6 +10,7 @@ set(CORE_SOURCES
     BaseVersionList.cpp
     InstanceList.h
     InstanceList.cpp
+    InstanceSort.h
     InstanceTask.h
     InstanceTask.cpp
     LoggedProcess.h

@@ -2,7 +2,7 @@ use std::{
     cell::Cell,
     collections::BTreeMap,
     fs::{self, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
@@ -16,22 +16,22 @@ use serde_json::{Map, Value};
 
 use super::{
     Preferences,
-    custom_theme::{self, Kind, hex_color},
+    custom_theme::{self, COLOR_FORMAT, DEFINITION, Kind, PALETTE_BYTES, hex_color, read_document},
     translate,
 };
 use crate::{
     CloseAuxiliaryWindow,
     client::existing_directory,
-    workspace::{CloseTab, editor::button, input::TextInput, scrollbar::with_scrollbar, theme},
+    workspace::{
+        CloseTab, editor::button, input::TextInput, preferences::shell, scrollbar::with_scrollbar,
+        theme,
+    },
 };
 
 use super::custom_theme::rename_new;
 
 #[path = "theme_editor/native.rs"]
 mod native;
-
-const DEFINITION: &str = "theme.json";
-const MAX_BYTES: u64 = 1 << 20;
 
 thread_local! {
     static PREVIEW_OWNER: Cell<Option<EntityId>> = const { Cell::new(None) };
@@ -232,12 +232,13 @@ impl ThemeDocument {
             return Err(invalid("Enter a theme name without control characters."));
         }
         let mut result = self.edited(edits, launcher_edits)?;
+        result["format"] = COLOR_FORMAT.into();
         if self.built_in || name != self.name.trim() {
             result["name"] = Value::String(name.to_owned());
         }
         let mut encoded = serde_json::to_vec_pretty(&result)?;
         encoded.push(b'\n');
-        if encoded.len() as u64 > MAX_BYTES {
+        if encoded.len() as u64 > PALETTE_BYTES {
             return Err(invalid("The theme definition is too large."));
         }
         if self.built_in {
@@ -267,29 +268,6 @@ impl ThemeDocument {
         }
         Ok(self.id.clone())
     }
-}
-
-fn read_document(path: &Path) -> io::Result<Value> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > MAX_BYTES {
-        return Err(invalid(
-            "The theme definition is too large or is not a regular file.",
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(invalid("The theme definition is too large."));
-    }
-    let document: Value = serde_json::from_slice(&bytes)?;
-    if !document.is_object() {
-        return Err(invalid("The theme definition must contain a JSON object."));
-    }
-    Ok(document)
 }
 
 fn save_copy(root: &Path, name: &str, bytes: &[u8]) -> io::Result<String> {
@@ -461,8 +439,8 @@ struct ThemeEditor {
 
 impl ThemeEditor {
     fn new(doc: ThemeDocument, owner: WeakEntity<Preferences>, cx: &mut Context<Self>) -> Self {
-        let name = input(&doc.name, "Theme name", cx);
-        let entry = input("", "Hex color", cx);
+        let name = input(&doc.name, "Theme name", "theme-name", cx);
+        let entry = input("", "Hex color", "theme-hex-color", cx);
         let native = native::NativeEditor::new(&doc.original, cx);
         let entity_id = cx.entity_id();
         cx.on_release(move |_, cx| stop_preview(entity_id, cx))
@@ -555,7 +533,7 @@ impl ThemeEditor {
                 String::new()
             }
         });
-        self.entry = input(&self.staged_entry, "Hex color", cx);
+        self.entry = input(&self.staged_entry, "Hex color", "theme-hex-color", cx);
         cx.notify();
     }
 
@@ -747,11 +725,17 @@ fn stop_preview(id: EntityId, cx: &mut App) {
     }
 }
 
-fn input(value: &str, label: &'static str, cx: &mut Context<ThemeEditor>) -> Entity<TextInput> {
+fn input(
+    value: &str,
+    label: &'static str,
+    id: &'static str,
+    cx: &mut Context<ThemeEditor>,
+) -> Entity<TextInput> {
     let input = cx.new(|cx| {
         TextInput::new(value, translate(label), cx)
             .inset()
             .accessible_label(translate(label))
+            .accessible_id(id)
     });
     cx.observe(&input, |this, _, cx| this.changed(cx)).detach();
     input
@@ -1031,8 +1015,17 @@ impl Render for ThemeEditor {
                 }
             }));
         let Some(doc) = self.document.as_ref() else {
-            return view.child(translate("Saving theme…"));
+            let label = translate("Saving theme…");
+            return view.child(
+                div()
+                    .id("theme-saving")
+                    .accessibility_id("theme-saving")
+                    .role(Role::Status)
+                    .aria_label(label.clone())
+                    .child(label),
+            );
         };
+        let can_save = !self.name.read(cx).value().trim().is_empty();
         let save = if doc.built_in { "Save Copy…" } else { "Save" };
         let launcher = self.group == Group::Launcher;
         let previewing = owns_preview(cx.entity_id());
@@ -1141,23 +1134,34 @@ impl Render for ThemeEditor {
                     div()
                         .flex_1()
                         .text_color(theme::color("window.danger"))
-                        .children(self.error.clone()),
+                        .when_some(self.error.clone(), |view, error| {
+                            view.child(
+                                div()
+                                    .id("theme-editor-error")
+                                    .accessibility_id("theme-editor-error")
+                                    .role(Role::Alert)
+                                    .aria_label(error.clone())
+                                    .child(error),
+                            )
+                        }),
                 )
-                .child(button("cancel-theme", "Cancel", true).on_click(cx.listener(
-                    |_, _, window, cx| {
+                .child(shell::action(
+                    button("cancel-theme", "Cancel", true),
+                    "cancel-theme",
+                    true,
+                    cx,
+                    |_, window, cx| {
                         stop_preview(cx.entity_id(), cx);
                         window.remove_window();
                     },
-                )))
-                .child(
-                    button(
-                        "save-theme",
-                        save,
-                        !self.name.read(cx).value().trim().is_empty(),
-                    )
-                    .bg(theme::color("window.selection"))
-                    .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                ),
+                ))
+                .child(shell::action(
+                    button("save-theme", save, can_save).bg(theme::color("window.selection")),
+                    "save-theme",
+                    can_save,
+                    cx,
+                    Self::save,
+                )),
         )
     }
 }

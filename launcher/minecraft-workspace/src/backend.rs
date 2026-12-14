@@ -532,6 +532,8 @@ pub struct Library {
     pub mods_directory: Option<PathBuf>,
     #[serde(rename = "skinsDirectory")]
     pub skins_directory: Option<PathBuf>,
+    #[serde(default, rename = "refreshAfterLaunch")]
+    pub refresh_after_launch: bool,
     #[serde(default, rename = "customIcons")]
     pub custom_icons: Vec<CustomIcon>,
     #[serde(default, rename = "showModIssues")]

@@ -13,6 +13,26 @@ use crate::{
     },
 };
 
+pub(super) fn action<T: 'static>(
+    control: Stateful<Div>,
+    id: impl Into<SharedString>,
+    enabled: bool,
+    cx: &Context<T>,
+    activate: impl Fn(&mut T, &mut Window, &mut Context<T>) + Clone + 'static,
+) -> Stateful<Div> {
+    let control = control.accessibility_id(id);
+    if !enabled {
+        return crate::workspace::view::disabled_control(control.tab_stop(false));
+    }
+    let click = activate.clone();
+    let owner = cx.weak_entity();
+    control
+        .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)))
+        .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+            let _ = owner.update(cx, |this, cx| activate(this, window, cx));
+        })
+}
+
 pub(in crate::workspace) fn options(
     title: impl Into<SharedString>,
     bounds: Bounds<Pixels>,

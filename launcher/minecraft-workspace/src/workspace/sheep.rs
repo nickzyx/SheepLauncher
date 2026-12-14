@@ -23,6 +23,7 @@ pub(super) struct Connection {
     pub(super) pending_shortcuts: VecDeque<backend::ShortcutLaunch>,
     pub(super) mods_directory: Option<PathBuf>,
     pub(super) skins_directory: Option<PathBuf>,
+    pub(super) refresh_after_launch: bool,
     pub(super) show_mod_issues: bool,
     backend: Option<Arc<Backend>>,
     profiles: Vec<backend::Account>,
@@ -364,13 +365,14 @@ impl Workspace {
     fn set_sheep_instances(
         &mut self,
         Library {
-            instances: mut records,
+            instances: records,
             global_playtime,
             can_undo_trash,
             groups,
             group_icons,
             mods_directory,
             skins_directory,
+            refresh_after_launch,
             custom_icons,
             show_mod_issues,
         }: Library,
@@ -393,8 +395,8 @@ impl Workspace {
                         .is_some_and(|store| store.root.join("skins").is_dir())
             })
         });
+        self.sheep.refresh_after_launch = refresh_after_launch;
         self.sheep.show_mod_issues = show_mod_issues;
-        let sort_mode = setting(&defaults, "InstSortMode");
         let enabled = |key| {
             setting(&defaults, key)
                 .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
@@ -402,17 +404,6 @@ impl Workspace {
         self.library_background =
             enabled("TheCat").then(|| super::view::LibraryBackground::load(&defaults));
         self.edit_instance_on_double_click = enabled("EditInstanceOnDoubleClick");
-        records.sort_by_cached_key(|record| {
-            (
-                std::cmp::Reverse(match sort_mode.as_deref() {
-                    Some("LastLaunch") => record.last_launch,
-                    Some("Playtime") => record.playtime_seconds,
-                    _ => 0,
-                }),
-                record.name.to_lowercase(),
-                record.id.clone(),
-            )
-        });
         let state = &mut self.sheep;
         let mut ids = HashSet::new();
         self.instances = records

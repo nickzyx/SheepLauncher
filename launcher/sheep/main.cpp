@@ -246,6 +246,7 @@ class Server final : public QObject {
             result.insert("modsDirectory", QDir(settings->get("CentralModsDir").toString()).absolutePath());
             result.insert("skinsDirectory", QDir(settings->get("SkinsDir").toString()).absolutePath());
             result.insert("showModIssues", settings->get("ShowModIncompat").toBool() && !settings->get("ModMetadataDisabled").toBool());
+            result.insert("refreshAfterLaunch", settings->get("InstSortMode").toString() == "LastLaunch");
             result.insert("customIcons", Sheep::customInstanceIcons());
         } else if (method == "instances.icons.list" || method == "instances.icons.import" || method == "instances.icons.remove") {
             QString failure;

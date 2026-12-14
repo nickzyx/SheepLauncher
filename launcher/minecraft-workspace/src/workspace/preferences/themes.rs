@@ -3,8 +3,8 @@ use crate::workspace::{preferences::shell, scrollbar};
 use std::{collections::BTreeMap, path::PathBuf};
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, PathPromptOptions, PromptLevel, Role,
-    ScrollHandle, SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, Context, Div, FontWeight, PathPromptOptions, PromptLevel, Role, ScrollHandle,
+    SharedString, Stateful, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -90,7 +90,6 @@ enum ThemeAction {
     Edit,
     Duplicate,
     Export,
-    ExportPortable,
     Remove,
     Reload,
     ResetColors,
@@ -106,7 +105,6 @@ impl ThemeAction {
             Self::Edit => "Edit Theme…",
             Self::Duplicate => "Duplicate Theme",
             Self::Export => "Export Theme…",
-            Self::ExportPortable => "Export for Prism and MultiMC…",
             Self::Remove => "Remove Theme…",
             Self::Reload => "Reload Theme",
             Self::ResetColors => "Reset Color Theme and Accent",
@@ -261,7 +259,7 @@ impl Preferences {
                         .child(translate("— Active")),
                 )
             })
-            .child(
+            .child(shell::action(
                 div()
                     .id(("new-theme", light as usize))
                     .role(Role::Button)
@@ -293,13 +291,25 @@ impl Preferences {
                             .text_size(px(11.))
                             .child("+"),
                     )
-                    .child(translate("New"))
-                    .on_click(
-                        cx.listener(move |p, _, _, cx| p.open_theme_editor(default.to_owned(), cx)),
-                    ),
-            );
+                    .child(translate("New")),
+                if light {
+                    "new-light-theme"
+                } else {
+                    "new-dark-theme"
+                },
+                true,
+                cx,
+                move |p, _, cx| p.open_theme_editor(default.to_owned(), cx),
+            ));
         let cards = div()
             .id(("theme-strip", light as usize))
+            .accessibility_id(if light {
+                "light-theme-options"
+            } else {
+                "dark-theme-options"
+            })
+            .role(Role::ListBox)
+            .aria_label(translate(mode))
             .w_full()
             .min_w_0()
             .overflow_x_scroll()
@@ -373,9 +383,10 @@ impl Preferences {
         let colors = &sample.colors;
         let ring = colors.color("window.accent");
         let divider = !group.is_empty() && group != "Default";
-        div()
-            .id(SharedString::from(format!("theme-card/{id}")))
-            .role(Role::Button)
+        let card_id = SharedString::from(format!("theme-card/{id}"));
+        let card = div()
+            .id(card_id.clone())
+            .role(Role::ListBoxOption)
             .aria_label(name.clone())
             .aria_selected(selected)
             .focusable()
@@ -438,8 +449,10 @@ impl Preferences {
                     }))
                     .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(name),
-            )
-            .on_click(cx.listener(move |p, _, _, cx| p.choose_theme(light, &id, cx)))
+            );
+        shell::action(card, card_id, true, cx, move |p, _, cx| {
+            p.choose_theme(light, &id, cx)
+        })
     }
 
     pub(in crate::workspace::preferences) fn theme_tools(&self, cx: &Context<Self>) -> AnyElement {
@@ -466,7 +479,13 @@ impl Preferences {
                             .text_color(theme::color("controls.secondary"))
                             .child(translate("Drop a theme ZIP here or choose a file.")),
                     )
-                    .child(self.theme_button(ThemeKind::Colors, ThemeAction::Import, true, cx)),
+                    .child(self.theme_button(
+                        "import-theme",
+                        ThemeKind::Colors,
+                        ThemeAction::Import,
+                        true,
+                        cx,
+                    )),
             )
             .child(
                 shell::card_row(true).child(
@@ -475,6 +494,7 @@ impl Preferences {
                             .flex()
                             .gap_2()
                             .child(self.theme_button(
+                                "edit-theme",
                                 ThemeKind::Colors,
                                 ThemeAction::Edit,
                                 has_custom || has_built_in,
@@ -485,7 +505,6 @@ impl Preferences {
                                 vec![
                                     (ThemeAction::Duplicate, has_custom || has_built_in),
                                     (ThemeAction::Export, has_custom),
-                                    (ThemeAction::ExportPortable, has_custom),
                                     (ThemeAction::Remove, has_custom),
                                     (ThemeAction::OpenFolder, true),
                                     (ThemeAction::OpenSelected, has_custom),
@@ -507,7 +526,7 @@ impl Preferences {
             .gap_1()
             .flex_wrap()
             .child(
-                self.theme_button(kind, ThemeAction::Import, true, cx)
+                self.theme_button("import-icon-theme", kind, ThemeAction::Import, true, cx)
                     .px_2(),
             )
             .child(
@@ -529,21 +548,19 @@ impl Preferences {
 
     fn theme_button(
         &self,
+        id: &'static str,
         kind: ThemeKind,
         action: ThemeAction,
         enabled: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        editor::button(
-            format!("{}/{}", kind.key(), action.label()),
-            action.label(),
+        shell::action(
+            editor::button(id, action.label(), enabled),
+            id,
             enabled,
+            cx,
+            move |this, window, cx| this.theme_action(kind, action, window, cx),
         )
-        .when(enabled, |button| {
-            button.on_click(
-                cx.listener(move |this, _, window, cx| this.theme_action(kind, action, window, cx)),
-            )
-        })
     }
 
     fn theme_menu(
@@ -552,8 +569,17 @@ impl Preferences {
         actions: Vec<(ThemeAction, bool)>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        editor::button(format!("{}/more", kind.key()), "More", true).on_click(cx.listener(
-            move |_, event: &ClickEvent, window, cx| {
+        let id = if kind == ThemeKind::Colors {
+            "theme-more"
+        } else {
+            "icon-theme-more"
+        };
+        shell::action(
+            editor::button(id, "More", true),
+            id,
+            true,
+            cx,
+            move |_, window, cx| {
                 let labels = actions
                     .iter()
                     .map(|(action, enabled)| (translate(action.label()), *enabled))
@@ -562,7 +588,9 @@ impl Preferences {
                     .iter()
                     .map(|(label, enabled)| (label.as_ref(), *enabled))
                     .collect::<Vec<_>>();
-                if let Some(reply) = macos::show_context_menu(window, event.position(), &menu) {
+                if let Some(reply) =
+                    macos::show_context_menu(window, window.mouse_position(), &menu)
+                {
                     let actions = actions.clone();
                     cx.spawn_in(window, async move |weak, cx| {
                         if let Ok(index) = reply.recv().await
@@ -576,7 +604,7 @@ impl Preferences {
                     .detach();
                 }
             },
-        ))
+        )
     }
 
     pub(in crate::workspace::preferences) fn drop_theme(
@@ -687,13 +715,8 @@ impl Preferences {
                 })
                 .detach();
             }
-            ThemeAction::Export | ThemeAction::ExportPortable => {
-                let portable = matches!(action, ThemeAction::ExportPortable);
-                let name = if portable {
-                    format!("{id}-portable.zip")
-                } else {
-                    format!("{id}.zip")
-                };
+            ThemeAction::Export => {
+                let name = format!("{id}.zip");
                 let reply = cx.prompt_for_new_path(&root, Some(&name));
                 cx.spawn(async move |weak, cx| {
                     let Ok(Ok(Some(path))) = reply.await else {
@@ -701,13 +724,7 @@ impl Preferences {
                     };
                     let result = cx
                         .background_executor()
-                        .spawn(async move {
-                            if portable {
-                                custom_theme::export_portable(&root, &id, &path)
-                            } else {
-                                custom_theme::export(&root, &id, &path, kind)
-                            }
-                        })
+                        .spawn(async move { custom_theme::export(&root, &id, &path, kind) })
                         .await;
                     let _ = weak.update(cx, |this, cx| {
                         this.notice = Some(match result {

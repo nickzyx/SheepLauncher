@@ -690,23 +690,36 @@ impl Preferences {
                     .map(|(_, label)| *label)
                     .unwrap_or(&value)
                     .to_owned();
-                editor::button(key, translate(&title), true)
+                let open = move |w: &Window, position, cx: &mut Context<Self>| {
+                    let labels: Vec<_> =
+                        options.iter().map(|(_, title)| translate(title)).collect();
+                    let items: Vec<_> = labels.iter().map(|label| (label.as_ref(), true)).collect();
+                    if let Some(reply) = macos::show_context_menu(w, position, &items) {
+                        cx.spawn(async move |this, cx| {
+                            if let Ok(i) = reply.recv().await
+                                && let Some((value, _)) = options.get(i)
+                            {
+                                let _ = this.update(cx, |this, cx| this.set(key, value, cx));
+                            }
+                        })
+                        .detach();
+                    }
+                };
+                let title = translate(&title);
+                editor::button(key, title.clone(), true)
                     .on_click(cx.listener(move |_, event: &gpui::ClickEvent, w, cx| {
-                        let labels: Vec<_> =
-                            options.iter().map(|(_, title)| translate(title)).collect();
-                        let items: Vec<_> =
-                            labels.iter().map(|label| (label.as_ref(), true)).collect();
-                        if let Some(reply) = macos::show_context_menu(w, event.position(), &items) {
-                            cx.spawn(async move |this, cx| {
-                                if let Ok(i) = reply.recv().await
-                                    && let Some((value, _)) = options.get(i)
-                                {
-                                    let _ = this.update(cx, |this, cx| this.set(key, value, cx));
-                                }
-                            })
-                            .detach();
-                        }
+                        open(w, event.position(), cx)
                     }))
+                    .when(key == "InstSortMode", |control| {
+                        let owner = cx.weak_entity();
+                        control
+                            .accessibility_id("preferences-instance-sort")
+                            .aria_label(format!("{} · {title}", translate(label)))
+                            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                                let _ = owner
+                                    .update(cx, |_, cx| open(window, window.mouse_position(), cx));
+                            })
+                    })
                     .into_any_element()
             }
         };
@@ -813,6 +826,14 @@ impl Render for Preferences {
                     |view, text| {
                         view.child(
                             div()
+                                .id("preferences-status")
+                                .accessibility_id("preferences-status")
+                                .role(if self.save_error.is_some() {
+                                    gpui::Role::Alert
+                                } else {
+                                    gpui::Role::Status
+                                })
+                                .aria_label(text.clone())
                                 .flex_none()
                                 .px_4()
                                 .py_2()

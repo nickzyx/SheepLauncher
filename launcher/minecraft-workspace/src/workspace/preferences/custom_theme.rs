@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{self, Read},
+    os::unix::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
 };
 
@@ -10,8 +11,10 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::{client::existing_directory, icons::IconLayer};
 
-const DEFINITION: &str = "theme.json";
-const PALETTE_BYTES: u64 = 1 << 20;
+pub(super) const DEFINITION: &str = "theme.json";
+pub(super) const COLOR_FORMAT: &str = "sheep-theme-v1";
+const ICON_DEFINITION: &str = "sheep-icons.json";
+pub(super) const PALETTE_BYTES: u64 = 1 << 20;
 const ARCHIVE_BYTES: u64 = 16 << 20;
 const ARCHIVE_FILES: usize = 256;
 const ICON_ARCHIVE_BYTES: u64 = 64 << 20;
@@ -49,7 +52,7 @@ impl Kind {
     fn definition(self) -> &'static str {
         match self {
             Self::Colors => DEFINITION,
-            Self::Icons => "index.theme",
+            Self::Icons => ICON_DEFINITION,
         }
     }
 
@@ -90,74 +93,47 @@ fn builtin_theme(id: &str) -> Option<&'static str> {
         .find(|name| name.eq_ignore_ascii_case(id))
 }
 
+#[derive(Deserialize)]
 struct IconIndex {
     name: Option<String>,
     directories: Vec<String>,
+    #[serde(default)]
     inherits: Vec<String>,
 }
 
 impl IconIndex {
     fn load(theme: &Path) -> io::Result<Self> {
-        let mut input = String::new();
-        theme_definition(&theme.join(Kind::Icons.definition()))?.read_to_string(&mut input)?;
-        let mut sections = BTreeMap::<_, BTreeMap<_, _>>::new();
-        let mut section = "";
-        for line in input.trim_start_matches('\u{feff}').lines().map(str::trim) {
-            if let Some(heading) = line
-                .strip_prefix('[')
-                .and_then(|line| line.strip_suffix(']'))
-            {
-                section = heading;
-            } else if !line.starts_with(['#', ';'])
-                && let Some((key, value)) = line.split_once('=')
-            {
-                sections
-                    .entry(section)
-                    .or_default()
-                    .insert(key.trim(), value.trim());
-            }
+        let mut index: Self =
+            serde_json::from_slice(&definition_bytes(&theme.join(ICON_DEFINITION))?)?;
+        if index.directories.is_empty()
+            || index.directories.len() > ICON_ARCHIVE_FILES
+            || index.directories.iter().any(|directory| {
+                directory.is_empty()
+                    || directory.contains(['\\', '\0'])
+                    || (directory != "."
+                        && Path::new(directory)
+                            .components()
+                            .any(|part| !matches!(part, Component::Normal(_))))
+            })
+        {
+            return Err(invalid(
+                "Choose relative icon directories inside the Sheep icon pack.",
+            ));
         }
-        let index = sections
-            .get("Icon Theme")
-            .ok_or_else(|| invalid("The icon theme index needs an [Icon Theme] section."))?;
-        if !index.contains_key("Directories") && !index.contains_key("ScaledDirectories") {
-            return Err(invalid("The icon theme index needs a Directories entry."));
+        if index.inherits.len() > ICON_PARENT_LIMIT
+            || index
+                .inherits
+                .iter()
+                .any(|id| !Kind::Icons.valid_id(id) && builtin_theme(id).is_none())
+        {
+            return Err(invalid("The Sheep icon pack has invalid parent themes."));
         }
-        let list = |key| {
-            index
-                .get(key)
-                .into_iter()
-                .flat_map(|paths| paths.split([',', ';']))
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        };
-        let mut directories = list("Directories")
-            .chain(list("ScaledDirectories"))
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        directories.sort_by_key(|directory| {
-            let properties = sections.get(directory.as_str());
-            let scalable = directory.split('/').next() == Some("scalable")
-                || properties.and_then(|section| section.get("Type")).copied() == Some("Scalable");
-            let size = properties
-                .and_then(|section| section.get("Size"))
-                .and_then(|size| size.parse::<u32>().ok())
-                .or_else(|| directory.split_once('x')?.0.parse().ok());
-            (!scalable, size.map_or(u32::MAX, |size| size.abs_diff(32)))
-        });
+        // Directory order sets precedence, including when an icon is available in multiple sizes.
         let mut seen = BTreeSet::new();
-        directories.retain(|directory| seen.insert(directory.clone()));
-        if directories.len() > ICON_ARCHIVE_FILES {
-            return Err(invalid("The icon theme index lists too many directories."));
-        }
-        Ok(Self {
-            name: index.get("Name").map(|name| (*name).to_owned()),
-            directories,
-            inherits: list("Inherits")
-                .take(ICON_PARENT_LIMIT)
-                .map(str::to_owned)
-                .collect(),
-        })
+        index
+            .directories
+            .retain(|directory| seen.insert(directory.clone()));
+        Ok(index)
     }
 }
 
@@ -200,14 +176,6 @@ fn read_icon_directories(theme: &Path, index: &IconIndex) -> io::Result<BTreeMap
     let mut entries = 0;
     for directory in &index.directories {
         let path = Path::new(directory);
-        if path != Path::new(".")
-            && (directory.contains('\\')
-                || path
-                    .components()
-                    .any(|part| !matches!(part, Component::Normal(_))))
-        {
-            continue;
-        }
         let instances = path
             .components()
             .any(|part| part.as_os_str() == "instances");
@@ -331,19 +299,41 @@ pub(super) fn installed_colors(root: &Path) -> BTreeMap<String, Definition> {
         .collect()
 }
 
-fn theme_definition(path: &Path) -> io::Result<io::Take<File>> {
-    let metadata = fs::symlink_metadata(path)?;
+fn definition_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.len() > PALETTE_BYTES {
         return Err(invalid(
             "The theme definition is too large or is not a regular file.",
         ));
     }
-    Ok(File::open(path)?.take(PALETTE_BYTES + 1))
+    let mut bytes = Vec::new();
+    file.take(PALETTE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > PALETTE_BYTES {
+        return Err(invalid("The theme definition is too large."));
+    }
+    Ok(bytes)
+}
+
+pub(super) fn read_document(path: &Path) -> io::Result<serde_json::Value> {
+    let document: serde_json::Value = serde_json::from_slice(&definition_bytes(path)?)?;
+    // Earlier Sheep editors marked component overrides with launcher.version.
+    let supported = match document.get("format") {
+        Some(format) => format == COLOR_FORMAT,
+        None => document["launcher"]["version"] == 1,
+    };
+    if !supported || document.get("widgets").is_some() || document.get("qssFilePath").is_some() {
+        return Err(invalid("Choose a Sheep color theme."));
+    }
+    Ok(document)
 }
 
 pub(super) fn load(root: &Path, id: &str) -> io::Result<Definition> {
     let folder = folder(root, id, Kind::Colors)?;
-    Ok(serde_json::from_reader(theme_definition(
+    Ok(serde_json::from_value(read_document(
         &folder.join(DEFINITION),
     )?)?)
 }
@@ -402,10 +392,10 @@ fn archive_type<R: io::Read + io::Seek>(archive: &ZipArchive<R>) -> io::Result<(
             }
             let depth = path.components().count();
             let kind = match path.file_name()?.to_str()? {
-                "theme.json" if depth <= 2 || (depth == 3 && path.starts_with("themes")) => {
+                DEFINITION if depth <= 2 || (depth == 3 && path.starts_with("themes")) => {
                     Kind::Colors
                 }
-                "index.theme" => Kind::Icons,
+                ICON_DEFINITION => Kind::Icons,
                 _ => return None,
             };
             Some((kind, name, depth))
@@ -418,7 +408,7 @@ fn archive_type<R: io::Read + io::Seek>(archive: &ZipArchive<R>) -> io::Result<(
     match (definitions.next(), definitions.next()) {
         (Some((kind, name, _)), None) => Ok((kind, name.to_owned())),
         _ => Err(invalid(
-            "The archive needs one theme.json or index.theme in the theme folder.",
+            "The archive needs one Sheep theme.json or sheep-icons.json in the theme folder.",
         )),
     }
 }
@@ -521,64 +511,8 @@ pub(super) fn import(root: &Path, source: &Path, kind: Kind) -> io::Result<Strin
     unreachable!()
 }
 
-pub(super) fn export_portable(root: &Path, id: &str, destination: &Path) -> io::Result<()> {
-    use crate::workspace::theme;
-    let file = folder(root, id, Kind::Colors)?.join(DEFINITION);
-    let mut document: serde_json::Value = serde_json::from_reader(theme_definition(&file)?)?;
-    let definition: Definition = serde_json::from_value(document.clone())?;
-    let palette = definition.palette();
-    let light = matches!(
-        theme::appearance(&palette, &definition.launcher),
-        gpui::WindowAppearance::Light
-    );
-    let resolved = theme::resolve(&palette, &definition.launcher, light);
-    let map = document
-        .as_object_mut()
-        .ok_or_else(|| invalid("Expected a theme object."))?;
-    map.remove("launcher");
-    let colors = map
-        .entry("colors")
-        .or_insert_with(|| serde_json::json!({}))
-        .as_object_mut()
-        .ok_or_else(|| invalid("Expected a colors object."))?;
-    for (role, path) in [
-        ("Window", "window.background"),
-        ("WindowText", "window.text"),
-        ("Base", "window.surface"),
-        ("AlternateBase", "sidebar.background"),
-        ("Text", "window.text"),
-        ("Button", "window.control"),
-        ("ButtonText", "window.text"),
-        ("BrightText", "window.danger"),
-        ("Highlight", "commandPalette.selection"),
-        ("HighlightedText", "commandPalette.selectedText"),
-        ("Link", "window.accent"),
-        ("ToolTipBase", "window.surface"),
-        ("ToolTipText", "window.text"),
-    ] {
-        if resolved.is_overridden(path) || !palette.contains_key(role) {
-            let rgb = u32::from(resolved.color(path)) >> 8;
-            colors.insert(role.to_owned(), format!("#{rgb:06X}").into());
-        }
-    }
-    let json = serde_json::to_vec_pretty(&document)?;
-    if json.len() as u64 > PALETTE_BYTES {
-        return Err(invalid("The exported theme definition is too large."));
-    }
-    write_archive(root, id, destination, Kind::Colors, Some(&json))
-}
-
 pub(super) fn export(root: &Path, id: &str, destination: &Path, kind: Kind) -> io::Result<()> {
-    write_archive(root, id, destination, kind, None)
-}
-
-fn write_archive(
-    root: &Path,
-    id: &str,
-    destination: &Path,
-    kind: Kind,
-    replacement: Option<&[u8]>,
-) -> io::Result<()> {
+    kind.read_name(root, id)?;
     let theme = folder(root, id, kind)?;
     let parent = destination
         .parent()
@@ -610,12 +544,7 @@ fn write_archive(
                 let name = Path::new(id).join(relative);
                 zip.start_file(name.to_string_lossy(), SimpleFileOptions::default())?;
                 let available = byte_limit - total;
-                let bytes = match replacement {
-                    Some(mut bytes) if relative == Path::new(DEFINITION) => {
-                        io::copy(&mut bytes, &mut zip)?
-                    }
-                    _ => io::copy(&mut File::open(path)?.take(available + 1), &mut zip)?,
-                };
+                let bytes = io::copy(&mut File::open(path)?.take(available + 1), &mut zip)?;
                 if bytes > available {
                     return Err(invalid("The exported theme is too large."));
                 }
@@ -641,10 +570,8 @@ pub(super) fn duplicate(root: &Path, id: &str, system_light: bool) -> io::Result
     let staged = import(staging.path(), &archive, Kind::Colors)?;
     let source = staging.path().join(staged);
     let file = source.join(DEFINITION);
-    let mut definition: serde_json::Value = serde_json::from_reader(theme_definition(&file)?)?;
-    if !definition.is_object() {
-        return Err(invalid("Expected a theme object."));
-    }
+    let mut definition = read_document(&file)?;
+    definition["format"] = COLOR_FORMAT.into();
     let label = original
         .name
         .as_deref()
@@ -696,5 +623,76 @@ pub(super) fn rename_new(source: &Path, destination: &Path) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sheep_colors_round_trip_through_the_editor_and_archive() -> io::Result<()> {
+        let data = tempfile::tempdir()?;
+        let root = data.path().join("themes");
+        let id = duplicate(&root, "dark", false)?;
+        let document = read_document(&root.join(&id).join(DEFINITION))?;
+        assert_eq!(document["format"], COLOR_FORMAT);
+        let archive = data.path().join("theme.zip");
+        export(&root, &id, &archive, Kind::Colors)?;
+        let copy = import(&root, &archive, Kind::Colors)?;
+        assert_ne!(id, copy);
+        assert_eq!(load(&root, &copy)?.palette(), load(&root, &id)?.palette());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_sheep_overrides_are_kept_but_qt_themes_are_excluded() -> io::Result<()> {
+        let data = tempfile::tempdir()?;
+        let root = data.path();
+        let pack = root.join("example");
+        fs::create_dir(&pack)?;
+        let path = pack.join(DEFINITION);
+        fs::write(&path, r#"{"launcher":{"version":1}}"#)?;
+        assert!(load(root, "example").is_ok());
+        for unsupported in [
+            r##"{"name":"Unmarked","colors":{"Window":"#222"}}"##,
+            r#"{"name":"Qt","widgets":"Fusion","launcher":{"version":1}}"#,
+            r#"{"format":"unknown","launcher":{"version":1}}"#,
+        ] {
+            fs::write(&path, unsupported)?;
+            assert!(installed_colors(root).is_empty());
+            assert!(read_document(&path).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn icon_packs_use_ordered_sheep_directories_and_safe_inheritance() -> io::Result<()> {
+        let data = tempfile::tempdir()?;
+        let root = data.path();
+        let pack = root.join("example");
+        fs::create_dir(&pack)?;
+        fs::write(
+            pack.join("index.theme"),
+            "[Icon Theme]\nName=Qt\nDirectories=first",
+        )?;
+        assert!(installed(root, Kind::Icons).is_empty());
+        for directory in ["first", "second"] {
+            fs::create_dir(pack.join(directory))?;
+            fs::write(pack.join(directory).join("settings.svg"), "<svg/>")?;
+        }
+        let path = pack.join(ICON_DEFINITION);
+        fs::write(
+            &path,
+            r#"{"directories":["second","first"],"inherits":["example","workspace"]}"#,
+        )?;
+        let layers = icon_sources_with_fallbacks(root, "example")?;
+        let [IconLayer::Custom(files), IconLayer::Builtin("workspace")] = layers.as_slice() else {
+            panic!("expected one custom layer and the workspace fallback");
+        };
+        assert!(files["settings"].ends_with("second/settings.svg"));
+        fs::write(path, r#"{"directories":["../outside"]}"#)?;
+        assert!(installed(root, Kind::Icons).is_empty());
+        Ok(())
     }
 }
