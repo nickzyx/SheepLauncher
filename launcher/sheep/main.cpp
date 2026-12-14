@@ -197,9 +197,9 @@ class Server final : public QObject {
         } else if (method == "settings.update") {
             if (!params.value("changes").isObject())
                 return error(id, -32602, "Expected a changes object");
-            const auto failure = Sheep::updateGlobalSettings(params.value("changes").toObject(),
-                !active.isEmpty() || library.staging() || library.catalog.managingJava());
-            return reply(failure.isEmpty() ? Sheep::globalSettings() : QJsonObject{}, failure);
+            const auto changes = params.value("changes").toObject();
+            const auto failure = Sheep::updateGlobalSettings(changes, !active.isEmpty() || library.staging() || library.catalog.managingJava());
+            return reply(failure.isEmpty() ? Sheep::globalSettings(changes.contains("PinnedJavaPaths")) : QJsonObject{}, failure);
         } else if (method == "settings.java.test") {
             return library.catalog.testJava(params, reply);
         } else if (method == "settings.java.detect" || method == "settings.java.installed") {

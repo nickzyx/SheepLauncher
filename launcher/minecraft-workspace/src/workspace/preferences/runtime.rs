@@ -1,6 +1,9 @@
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use gpui::{AnyElement, Context, Div, Entity, Window, div, prelude::*, px};
+use gpui::{
+    AccessibleAction, AnyElement, Context, Div, Entity, Role, SharedString, Stateful, Window, div,
+    prelude::*, px,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -205,6 +208,8 @@ pub(super) struct RuntimePreferences {
     variable_editing: Option<String>,
     pinned_path: Entity<TextInput>,
     pinned_editing: Option<u32>,
+    pub(super) pending_pin: Option<u32>,
+    pub(super) pin_results: BTreeMap<String, bool>,
     detected: Option<(PathTarget, Vec<JavaInstallation>)>,
     managed: Option<Vec<JavaInstallation>>,
     catalog: Option<Catalog>,
@@ -219,8 +224,15 @@ impl RuntimePreferences {
             variable_name: super::input("", "Variable name", cx),
             variable_value: super::input("", "Variable value", cx),
             variable_editing: None,
-            pinned_path: super::input("", "Pinned Java executable", cx),
+            pinned_path: cx.new(|cx| {
+                TextInput::new("", "", cx)
+                    .inset()
+                    .accessible_label("Pinned Java executable")
+                    .accessible_id("java-pin-path")
+            }),
             pinned_editing: None,
+            pending_pin: None,
+            pin_results: BTreeMap::new(),
             detected: None,
             managed: None,
             catalog: None,
@@ -409,20 +421,23 @@ impl Preferences {
     ) -> Div {
         let on = self.runtime_flag(key, cx);
         let control = shell::toggle(key, translate(label), on);
+        let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            if on && key == "AutomaticJavaSwitch" {
+                this.update_value("AutomaticJavaDownload", "false", cx);
+                this.runtime.detected = None;
+                this.runtime.pinned_editing = None;
+            }
+            if on && matches!(key, "AutomaticJavaSwitch" | "AutomaticJavaDownload") {
+                this.update_value("AutomaticJavaUpdate", "false", cx);
+            }
+            this.set(key, if on { "false" } else { "true" }, cx);
+        };
         shell::setting_row()
             .child(translate(label))
-            .child(if enabled {
-                control.on_click(cx.listener(move |this, _, _, cx| {
-                    if on && key == "AutomaticJavaSwitch" {
-                        this.update_value("AutomaticJavaDownload", "false", cx);
-                        this.runtime.detected = None;
-                        this.runtime.pinned_editing = None;
-                    }
-                    if on && matches!(key, "AutomaticJavaSwitch" | "AutomaticJavaDownload") {
-                        this.update_value("AutomaticJavaUpdate", "false", cx);
-                    }
-                    this.set(key, if on { "false" } else { "true" }, cx);
-                }))
+            .child(if key == "AutomaticJavaSwitch" {
+                pin_action(control, "java-pin-auto-detect", enabled, toggle, cx)
+            } else if enabled {
+                control.on_click(cx.listener(move |this, _, window, cx| toggle(this, window, cx)))
             } else {
                 control.opacity(0.4).tab_stop(false).cursor_default()
             })
@@ -603,29 +618,17 @@ impl Preferences {
         }
     }
 
-    fn java_path_actions(&self, target: PathTarget, cx: &Context<Self>) -> Div {
-        div()
-            .flex()
-            .gap_2()
-            .child(
-                editor::button("browse-prism-java", "Browse…", !self.runtime.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| this.browse_java(target, cx))),
-            )
-            .child(
-                editor::button("detect-prism-java", "Detect", self.runtime_ready())
-                    .on_click(cx.listener(move |this, _, _, cx| this.detect_java(target, cx))),
-            )
-    }
-
     fn pinned_java_control(&self, cx: &Context<Self>) -> Div {
         if !self.runtime_flag("AutomaticJavaSwitch", cx) {
-            return runtime_notice(
+            return div().child(pin_notice(
+                "java-pin-disabled",
                 "Enable Java auto-detection to pin installations by major version.",
-            );
+                false,
+            ));
         }
         let paths = match parse_map(&self.get("PinnedJavaPaths", cx)) {
             Ok(paths) => paths,
-            Err(error) => return runtime_notice(error),
+            Err(error) => return div().child(pin_notice("java-pin-error", error, true)),
         };
         let mut majors = vec![8, 17, 21, 25];
         majors.extend(paths.keys().filter_map(|major| major.parse::<u32>().ok()));
@@ -638,7 +641,6 @@ impl Preferences {
             .gap_2()
             .children(majors.into_iter().map(|major| {
                 let path = paths.get(&major.to_string()).cloned().unwrap_or_default();
-                let edit_path = path.clone();
                 let target = PathTarget::Pinned(major);
                 let editing = self.runtime.pinned_editing == Some(major);
                 div()
@@ -649,54 +651,105 @@ impl Preferences {
                     .child(shell::setting_row().child(format!("Java {major}")).when(
                         !editing,
                         |row| {
-                            row.child(div().min_w_0().flex_1().child(runtime_notice(
-                                if path.is_empty() {
-                                    "Automatic".into()
-                                } else {
-                                    path
-                                },
-                            )))
+                            row.child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(self.pin_status(major, &path)),
+                            )
                             .child(
-                                editor::button("edit-pinned-java", "Edit", true).on_click(
-                                    cx.listener(move |this, _, window, cx| {
+                                pin_button(
+                                    format!("java-pin-edit/{major}"),
+                                    "Edit",
+                                    true,
+                                    move |this, window, cx| {
                                         this.runtime.pinned_editing = Some(major);
                                         this.runtime.detected = None;
                                         this.runtime.pinned_path.update(cx, |input, cx| {
-                                            input.set_value(edit_path.clone(), cx)
+                                            input.set_value(path.clone(), cx)
                                         });
                                         window.focus(
                                             &this.runtime.pinned_path.read(cx).focus_handle(),
                                             cx,
                                         );
                                         cx.notify();
-                                    }),
-                                ),
+                                    },
+                                    cx,
+                                )
+                                .aria_label(format!("Edit Java {major} pin")),
                             )
                         },
                     ))
                     .when(editing, |row| {
                         row.child(self.runtime.pinned_path.clone())
                             .child(
-                                self.java_path_actions(target, cx)
-                                    .child(
-                                        editor::button("save-pinned-java", "Save", true).on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.save_pinned_java(major, cx)
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        editor::button("cancel-pinned-java", "Cancel", true)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.runtime.pinned_editing = None;
-                                                this.runtime.detected = None;
-                                                cx.notify();
-                                            })),
-                                    ),
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(pin_button(
+                                        "java-pin-browse",
+                                        "Browse…",
+                                        !self.runtime.busy,
+                                        move |this, _, cx| this.browse_java(target, cx),
+                                        cx,
+                                    ))
+                                    .child(pin_button(
+                                        "java-pin-detect",
+                                        "Detect",
+                                        self.runtime_ready(),
+                                        move |this, _, cx| this.detect_java(target, cx),
+                                        cx,
+                                    ))
+                                    .child(pin_button(
+                                        "java-pin-save",
+                                        "Save",
+                                        true,
+                                        move |this, _, cx| this.save_pinned_java(major, cx),
+                                        cx,
+                                    ))
+                                    .child(pin_button(
+                                        "java-pin-cancel",
+                                        "Cancel",
+                                        true,
+                                        |this, _, cx| {
+                                            this.runtime.pinned_editing = None;
+                                            this.runtime.detected = None;
+                                            cx.notify();
+                                        },
+                                        cx,
+                                    )),
                             )
                             .child(self.detected_java_control(target, cx))
                     })
             }))
+    }
+
+    fn pin_status(&self, major: u32, path: &str) -> Stateful<Div> {
+        if self.runtime.pending_pin == Some(major) {
+            if self.global.pin_save_failed {
+                return pin_notice(
+                    "java-pin-error",
+                    format!("Could not confirm the Java {major} pin was saved. Retry saving."),
+                    true,
+                );
+            }
+            return pin_notice(format!("java-pin-saving/{major}"), "Saving…", false);
+        }
+        if path.is_empty() {
+            return pin_notice(format!("java-pin-automatic/{major}"), "Automatic", false);
+        }
+        match self.runtime.pin_results.get(&major.to_string()) {
+            Some(false) => pin_notice(
+                format!("java-pin-missing/{major}"),
+                format!(
+                    "Java {major} could not be found at {path}. The pin was saved. Instances can use automatic detection."
+                ),
+                true,
+            ),
+            Some(true) => pin_notice(format!("java-pin-resolved/{major}"), path.to_owned(), false)
+                .aria_label(format!("Java {major} executable found at {path}")),
+            None => pin_notice(format!("java-pin-value/{major}"), path.to_owned(), false),
+        }
     }
 
     fn save_pinned_java(&mut self, major: u32, cx: &mut Context<Self>) {
@@ -704,15 +757,9 @@ impl Preferences {
             return;
         };
         let value = self.runtime.pinned_path.read(cx).value().trim().to_owned();
-        let mut warning = None;
         if value.is_empty() {
             paths.remove(&major.to_string());
         } else {
-            if !self.pinned_executable_exists(Path::new(&value)) {
-                warning = Some(format!(
-                    "Java {major} could not be found at {value}. Instances can use automatic detection."
-                ));
-            }
             paths.insert(major.to_string(), value);
         }
         let encoded = map_text(&paths);
@@ -726,29 +773,9 @@ impl Preferences {
         }
         self.runtime.pinned_editing = None;
         self.runtime.detected = None;
+        self.runtime.pending_pin = Some(major);
+        self.runtime.pin_results.clear();
         self.set("PinnedJavaPaths", &encoded, cx);
-        if warning.is_some() {
-            self.notice = warning;
-            cx.notify();
-        }
-    }
-
-    fn pinned_executable_exists(&self, path: &Path) -> bool {
-        if path.is_absolute() {
-            return executable_path(path).is_ok();
-        }
-        if self
-            .sheep
-            .as_ref()
-            .is_some_and(|backend| executable_path(&backend.data_directory().join(path)).is_ok())
-        {
-            return true;
-        }
-        path.components().count() == 1
-            && std::env::var_os("PATH").is_some_and(|search| {
-                std::env::split_paths(&search)
-                    .any(|directory| executable_path(&directory.join(path)).is_ok())
-            })
     }
 
     fn browse_java(&self, target: PathTarget, cx: &mut Context<Self>) {
@@ -1402,6 +1429,65 @@ impl Preferences {
         })
         .detach();
     }
+}
+
+fn pin_action(
+    control: Stateful<Div>,
+    id: impl Into<SharedString>,
+    enabled: bool,
+    action: impl Fn(&mut Preferences, &mut Window, &mut Context<Preferences>) + Clone + 'static,
+    cx: &Context<Preferences>,
+) -> Stateful<Div> {
+    let control = control.accessibility_id(id.into());
+    if !enabled {
+        return crate::workspace::view::disabled_control(control);
+    }
+    let click = action.clone();
+    let view = cx.weak_entity();
+    control
+        .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)))
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+            let _ = view.update(cx, |this, cx| action(this, window, cx));
+        })
+}
+
+fn pin_button(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    enabled: bool,
+    action: impl Fn(&mut Preferences, &mut Window, &mut Context<Preferences>) + Clone + 'static,
+    cx: &Context<Preferences>,
+) -> Stateful<Div> {
+    let id = id.into();
+    pin_action(
+        editor::button(id.clone(), label, enabled),
+        id,
+        enabled,
+        action,
+        cx,
+    )
+}
+
+fn pin_notice(
+    id: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    warning: bool,
+) -> Stateful<Div> {
+    let id = id.into();
+    let text = text.into();
+    runtime_notice(text.clone())
+        .id(id.clone())
+        .accessibility_id(id)
+        .role(if warning { Role::Alert } else { Role::Status })
+        .aria_label(text)
+        .when(warning, |notice| notice.text_color(color("window.warning")))
+        .a11y_synthetic_children(move |tree| {
+            tree.parent_node().set_live(if warning {
+                accesskit::Live::Assertive
+            } else {
+                accesskit::Live::Polite
+            })
+        })
 }
 
 fn executable_path(path: &Path) -> Result<String, String> {
