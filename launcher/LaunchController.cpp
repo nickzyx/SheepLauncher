@@ -72,8 +72,9 @@ bool hasCurrentMinecraftToken(const Token& token)
 
 LaunchController::LaunchController() = default;
 
-void LaunchController::setHeadlessAccount(MinecraftAccountPtr account, bool pinned)
+void LaunchController::setHeadlessAccount(MinecraftAccountPtr account, MinecraftAccountPtr owner, bool pinned)
 {
+    m_headlessOwner = std::move(owner);
     m_headlessAccountPinned = pinned;
     m_headlessAccountId = account ? account->profileId().toLower() : QString();
     m_accountToUse = std::move(account);
@@ -108,6 +109,12 @@ void LaunchController::executeTask()
 bool LaunchController::headlessAccountMatches() const
 {
     const auto* accounts = APPLICATION->accounts();
+    if (m_headlessOwner && m_headlessOwner != m_accountToUse) {
+        const auto index = accounts ? accounts->findAccountByProfileId(m_headlessOwner->profileId()) : -1;
+        if (index < 0 || accounts->at(index) != m_headlessOwner) {
+            return false;
+        }
+    }
     if (m_headlessAccountPinned) {
         // A pinned launch is bound to a saved profile, even if the default changes during refresh.
         const int index = accounts && m_accountToUse ? accounts->findAccountByProfileId(m_headlessAccountId, Qt::CaseInsensitive) : -1;
@@ -131,16 +138,20 @@ void LaunchController::loginHeadless()
         return;
     }
 
+    if (!m_headlessOwner || m_headlessOwner->accountType() != AccountType::MSA) {
+        emitFailed(tr("Choose a Microsoft account that owns Minecraft: Java Edition."));
+        return;
+    }
     const auto clientId = APPLICATION->getMSAClientID();
     if (clientId.trimmed().isEmpty()) {
         emitFailed(tr("Microsoft sign-in is unavailable. Configure a Microsoft application client ID for SheepLauncher."));
         return;
     }
-    auto refresh = m_accountToUse->currentTask();
+    auto refresh = m_headlessOwner->currentTask();
     if (!refresh) {
-        const auto state = m_accountToUse->accountState();
-        if (state == AccountState::Online && m_accountToUse->accountData()->msaClientID == clientId && !m_accountToUse->shouldRefresh() &&
-            hasCurrentMinecraftToken(m_accountToUse->accountData()->yggdrasilToken)) {
+        const auto state = m_headlessOwner->accountState();
+        if (state == AccountState::Online && m_headlessOwner->accountData()->msaClientID == clientId && !m_headlessOwner->shouldRefresh() &&
+            hasCurrentMinecraftToken(m_headlessOwner->accountData()->yggdrasilToken)) {
             completeHeadlessLogin(true);
             return;
         }
@@ -148,11 +159,11 @@ void LaunchController::loginHeadless()
             completeHeadlessLogin(false);
             return;
         }
-        if (m_accountToUse->isInUse()) {
+        if (m_headlessOwner->isInUse()) {
             emitFailed(tr("Close the games using this Microsoft account before refreshing its Minecraft session."));
             return;
         }
-        refresh = m_accountToUse->refresh();
+        refresh = m_headlessOwner->refresh();
     }
 
     setStatus(tr("Refreshing the Microsoft account"));
@@ -182,8 +193,12 @@ void LaunchController::completeHeadlessLogin(bool authenticated)
         emitFailed(tr("The requested Minecraft instance is unavailable or already running."));
         return;
     }
-    const auto state = m_accountToUse->accountState();
-    if (!authenticated || state != AccountState::Online) {
+    const auto state = m_headlessOwner->accountState();
+    const bool offline = m_accountToUse->accountType() == AccountType::Offline;
+    // As in decideLaunchMode, a network outage can use the saved owner's entitlement.
+    // Never copy the owner's session into the offline player's game.
+    const bool cachedOwner = offline && state == AccountState::Offline && m_headlessOwner->ownsMinecraft();
+    if (!cachedOwner && (!authenticated || state != AccountState::Online)) {
         switch (state) {
             case AccountState::Disabled:
             case AccountState::Expired:
@@ -200,22 +215,23 @@ void LaunchController::completeHeadlessLogin(bool authenticated)
         return;
     }
 
-    const auto* data = m_accountToUse->accountData();
-    if (!m_accountToUse->ownsMinecraft() || data->minecraftEntitlement.validity != Validity::Certain) {
+    const auto* data = m_headlessOwner->accountData();
+    if (!m_headlessOwner->ownsMinecraft() || (!cachedOwner && data->minecraftEntitlement.validity != Validity::Certain)) {
         emitFailed(tr("The active Microsoft account does not own Minecraft: Java Edition."));
         return;
     }
     static const QRegularExpression profileNamePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
-    if (data->minecraftProfile.validity != Validity::Certain || !profileNamePattern.match(data->minecraftProfile.name).hasMatch()) {
+    if ((!cachedOwner && data->minecraftProfile.validity != Validity::Certain) ||
+        !profileNamePattern.match(data->minecraftProfile.name).hasMatch()) {
         emitFailed(tr("The Microsoft account is missing a valid Minecraft Java profile."));
         return;
     }
-    if (!hasCurrentMinecraftToken(data->yggdrasilToken)) {
+    if (!cachedOwner && !hasCurrentMinecraftToken(data->yggdrasilToken)) {
         emitFailed(tr("The Microsoft account returned an invalid Minecraft session. Sign in again and retry."));
         return;
     }
 
-    m_actualLaunchMode = LaunchMode::Normal;
+    m_actualLaunchMode = cachedOwner ? LaunchMode::Offline : LaunchMode::Normal;
     m_session = std::make_shared<AuthSession>();
     m_session->launchMode = m_actualLaunchMode;
     m_accountToUse->fillSession(m_session);

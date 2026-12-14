@@ -24,4 +24,6 @@ Net::Request::Ptr makeSkinDeleteRequest(const QString& token);
 
 Net::Request::Ptr makeSkinUploadRequest(const QString& token, const QString& path, const QString& variant);
 
+Net::Request::Ptr makeSkinUploadRequest(const QString& token, const QByteArray& png, const QString& variant);
+
 Net::Request::Ptr makeCapeChangeRequest(const QString& token, const QString& capeId);

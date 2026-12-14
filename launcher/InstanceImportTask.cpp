@@ -38,6 +38,7 @@
 
 #include "Application.h"
 #include "FileSystem.h"
+#include "Json.h"
 #include "NullInstance.h"
 
 #include "QObjectPtr.h"
@@ -198,6 +199,26 @@ void InstanceImportTask::processZipPack()
     if (m_modpackType == ModpackType::Unknown) {
         emitFailed(tr("Archive does not contain a recognized modpack type."));
         return;
+    }
+    if (APPLICATION->isHeadless() && !m_sourceUrl.isLocalFile() && m_extraInfo.contains("original_instance_id")) {
+        // A remote replacement must pass the catalog checksum before entering the same staged update path as a local file.
+        const auto bytes = MMCZip::ArchiveReader(m_archivePath).readFile("modrinth.index.json");
+        if (m_archiveHash.isEmpty() || !bytes) {
+            emitFailed(tr("The downloaded modpack has no verified Modrinth index."));
+            return;
+        }
+        const auto header = Json::requireObject(*bytes).and_then(ModrinthCreationTask::manifestHeader);
+        if (!header || header->name.trimmed().isEmpty() || header->versionId.trimmed().isEmpty()) {
+            emitFailed(tr("The downloaded modpack has an invalid Modrinth index."));
+            return;
+        }
+        const auto expectedName = m_extraInfo.value("expected_pack_name");
+        if (!expectedName.isEmpty() && header->name.trimmed() != expectedName) {
+            emitFailed(tr("The download does not match the installed local modpack."));
+            return;
+        }
+        m_extraInfo.insert("update_manifest_sha256",
+                           QString::fromLatin1(QCryptographicHash::hash(*bytes, QCryptographicHash::Sha256).toHex()));
     }
     setStatus(tr("Extracting modpack"));
 

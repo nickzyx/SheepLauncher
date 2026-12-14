@@ -558,8 +558,8 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
         const auto* accounts = APPLICATION->accounts();
         const int index =
             accounts && s_idPattern.match(profileId).hasMatch() ? accounts->findAccountByProfileId(profileId, Qt::CaseInsensitive) : -1;
-        if (index < 0 || accounts->at(index)->accountType() != AccountType::MSA) {
-            error = tr("Choose a saved Microsoft account for the shortcut.");
+        if (index < 0) {
+            error = tr("Choose a saved Minecraft account for the shortcut.");
             return {};
         }
         args << "--profile" << profileId;
@@ -1420,13 +1420,6 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
         return;
     }
 
-    const QFileInfo archive(params.value("path").toString());
-    if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() ||
-        archive.suffix().compare("mrpack", Qt::CaseInsensitive) != 0) {
-        reply({}, tr("Choose a readable local .mrpack file."));
-        return;
-    }
-
     const auto id = params.value("instanceId").toString();
     QString error;
     const auto lock = lockInstance(id, error);
@@ -1442,6 +1435,47 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
     }
     if (const auto task = instance->getPackProfile()->getCurrentTask(); task && task->isRunning()) {
         reply({}, tr("Wait for the current instance operation to finish."));
+        return;
+    }
+
+    if (method == "instances.modpack.versions" || method == "instances.modpack.apply") {
+        const bool apply = method == "instances.modpack.apply";
+        if (apply) {
+            m_creating = true;
+        }
+        modrinthUpdates(*instance, params, apply, this,
+                        [this, lock, id, apply, reply = std::move(reply)](QJsonObject result, InstanceTask* task, QString error) {
+                            if (!task) {
+                                if (apply) {
+                                    m_creating = false;
+                                } else if (error.isEmpty()) {
+                                    result.insert("skipConfirmation", APPLICATION->settings()->get("SkipModpackUpdatePrompt").toBool());
+                                }
+                                reply(std::move(result), std::move(error));
+                                return;
+                            }
+                            const auto* target = APPLICATION->instances()->getInstanceById(id);
+                            const auto path = target ? ownedInstancePath(*target) : QString{};
+                            if (!target || target->isRunning() || !lock->matches(path) || containsSymlink(path)) {
+                                m_creating = false;
+                                task->deleteLater();
+                                reply({}, tr("The instance is unavailable, running or contains symbolic links."));
+                                return;
+                            }
+                            task->setTargetDir(QFileInfo(path).absolutePath());
+                            task->setConfirmUpdate(false);
+                            stage(
+                                task, target->name(), {},
+                                [lock, reply](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); },
+                                target->iconKey());
+                        });
+        return;
+    }
+
+    const QFileInfo archive(params.value("path").toString());
+    if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() ||
+        archive.suffix().compare("mrpack", Qt::CaseInsensitive) != 0) {
+        reply({}, tr("Choose a readable local .mrpack file."));
         return;
     }
 

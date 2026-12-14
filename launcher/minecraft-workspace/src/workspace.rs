@@ -1652,3 +1652,13 @@ fn open_folder_in_finder(path: &Path) -> Result<(), String> {
         Err(error) => Err(format!("Couldn’t open {}: {error}", path.display())),
     }
 }
+
+impl crate::backend::Account {
+    fn display_name(&self) -> String {
+        if self.offline {
+            format!("{} ({})", self.name, preferences::translate("Offline"))
+        } else {
+            self.name.clone()
+        }
+    }
+}

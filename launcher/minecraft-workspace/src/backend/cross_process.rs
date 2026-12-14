@@ -652,6 +652,8 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
         ("accounts.cancel", json!({"loginId": "unknown"})),
         ("accounts.select", json!({"accountId": "unknown"})),
         ("accounts.remove", json!({"accountId": ""})),
+        ("accounts.addOffline", json!({"name": "ab"})),
+        ("accounts.addOffline", json!({"name": "NoOwner"})),
     ] {
         assert!(complete(backend.accounts(method, params)).is_err());
     }
@@ -678,8 +680,8 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
     assert!(
         public["accounts"]
             == json!([
-                {"id": OWNER, "name": "FixtureOwner", "ownsMinecraft": true, "capes": [{"id":"test","name":"Test Cape","active":true}], "status": "Expired", "skinVariant": "CLASSIC"},
-                {"id": GUEST, "name": "FixtureGuest", "ownsMinecraft": false, "capes": [], "status": "Expired", "skinVariant": "CLASSIC"}
+                {"id": OWNER, "name": "FixtureOwner", "ownsMinecraft": true, "capes": [{"id":"test","name":"Test Cape","active":true}], "status": "Expired", "launchEligible": false, "offline": false, "skinVariant": "CLASSIC"},
+                {"id": GUEST, "name": "FixtureGuest", "ownsMinecraft": false, "capes": [], "status": "Expired", "launchEligible": false, "offline": false, "skinVariant": "CLASSIC"}
             ]),
         "account RPC returned an unexpected profile snapshot"
     );

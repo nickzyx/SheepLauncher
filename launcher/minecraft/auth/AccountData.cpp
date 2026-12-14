@@ -35,6 +35,8 @@
 
 #include "AccountData.h"
 #include <QDebug>
+#include "Application.h"
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -312,12 +314,12 @@ bool AccountData::resumeStateFromV3(QJsonObject data)
         yggdrasilToken.token = "0";
 
     minecraftProfile = profileFromJSONV3(data, "profile");
-    if (!entitlementFromJSONV3(data, minecraftEntitlement)) {
-        if (minecraftProfile.validity != Validity::None) {
-            minecraftEntitlement.canPlayMinecraft = true;
-            minecraftEntitlement.ownsMinecraft = true;
-            minecraftEntitlement.validity = Validity::Assumed;
-        }
+    // Sheep requires an explicit saved entitlement or a successful Microsoft refresh.
+    if (!entitlementFromJSONV3(data, minecraftEntitlement) && minecraftProfile.validity != Validity::None && APPLICATION &&
+        !APPLICATION->isHeadless()) {
+        minecraftEntitlement.canPlayMinecraft = true;
+        minecraftEntitlement.ownsMinecraft = true;
+        minecraftEntitlement.validity = Validity::Assumed;
     }
 
     validity_ = minecraftProfile.validity;

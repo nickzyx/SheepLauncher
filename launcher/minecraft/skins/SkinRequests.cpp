@@ -22,6 +22,7 @@
 #include <QNetworkRequest>
 #include <QUrl>
 #include <memory>
+#include <variant>
 
 #include "SkinRequests.h"
 #include "net/DummySink.h"
@@ -42,27 +43,36 @@ Net::Request::Ptr makeSkinDeleteRequest(const QString& token)
     return req;
 }
 
-Net::Request::Ptr makeSkinUploadRequest(const QString& token, const QString& path, const QString& variant)
+namespace {
+Net::Request::Ptr uploadSkin(const QString& token, const std::variant<QString, QByteArray>& source, const QString& variant)
 {
-    auto getPayload = [path, variant] -> std::expected<QHttpMultiPart*, QString> {
-        auto* file = new QFile(path);
-        if (!file->open(QFile::ReadOnly)) {
-            qWarning() << "Could not open file" << path << "for reading:" << file->errorString();
-            file->deleteLater();
-            return std::unexpected(QObject::tr("Could not open file %1 for reading: %2").arg(path, file->errorString()));
+    auto getPayload = [source, variant] -> std::expected<QHttpMultiPart*, QString> {
+        QFile* file = nullptr;
+        if (const auto* path = std::get_if<QString>(&source)) {
+            file = new QFile(*path);
+            if (!file->open(QFile::ReadOnly)) {
+                qWarning() << "Could not open file" << *path << "for reading:" << file->errorString();
+                file->deleteLater();
+                return std::unexpected(QObject::tr("Could not open file %1 for reading: %2").arg(*path, file->errorString()));
+            }
         }
-
         QHttpPart skin;
         skin.setHeader(QNetworkRequest::ContentTypeHeader, QVariant("image/png"));
         skin.setHeader(QNetworkRequest::ContentDispositionHeader, QVariant(R"(form-data; name="file"; filename="skin.png")"));
-        skin.setBodyDevice(file);
+        if (file) {
+            skin.setBodyDevice(file);
+        } else {
+            skin.setBody(std::get<QByteArray>(source));
+        }
 
         QHttpPart model;
         model.setHeader(QNetworkRequest::ContentDispositionHeader, QVariant("form-data; name=\"variant\""));
         model.setBody(variant.toUtf8());
 
         auto* multiPart = new QHttpMultiPart(QHttpMultiPart::FormDataType);
-        file->setParent(multiPart);
+        if (file) {
+            file->setParent(multiPart);
+        }
         multiPart->append(skin);
         multiPart->append(model);
         return multiPart;
@@ -76,6 +86,18 @@ Net::Request::Ptr makeSkinUploadRequest(const QString& token, const QString& pat
     }));
     return req;
 }
+}  // namespace
+
+Net::Request::Ptr makeSkinUploadRequest(const QString& token, const QString& path, const QString& variant)
+{
+    return uploadSkin(token, path, variant);
+}
+
+Net::Request::Ptr makeSkinUploadRequest(const QString& token, const QByteArray& png, const QString& variant)
+{
+    return uploadSkin(token, png, variant);
+}
+
 Net::Request::Ptr makeCapeChangeRequest(const QString& token, const QString& capeId)
 {
     auto req = Net::Request::makeCustomRequest({

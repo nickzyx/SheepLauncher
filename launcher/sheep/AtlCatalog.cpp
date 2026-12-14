@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "PackCatalog.h"
+#include "PackCatalogModel.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -15,6 +16,7 @@
 #include "modplatform/atlauncher/ATLPackIndex.h"
 #include "modplatform/atlauncher/ATLPackInstallTask.h"
 #include "net/ApiRequest.h"
+#include "ui/pages/modplatform/atlauncher/AtlFilterModel.h"
 
 namespace Sheep {
 namespace {
@@ -79,6 +81,7 @@ bool validAtlVersion(const QString& version)
 
 void readAtlCatalog(const QByteArray& response,
                     const QString& query,
+                    Atl::FilterModel::Sorting sort,
                     int offset,
                     const QString& projectId,
                     const QString& versionId,
@@ -105,9 +108,7 @@ void readAtlCatalog(const QByteArray& response,
 
         const auto id = QString::number(pack.id);
         if (projectId.isEmpty()) {
-            if (query.startsWith('#') ? id == query.mid(1) : pack.name.contains(query, Qt::CaseInsensitive)) {
-                matches.append(std::move(pack));
-            }
+            matches.append(std::move(pack));
             continue;
         }
         if (id != projectId) {
@@ -129,42 +130,36 @@ void readAtlCatalog(const QByteArray& response,
         for (const auto& version : pack.versions) {
             versions.append(QJsonObject{
                 { "id", version.version },
-                { "name", version.version },
+                { "name", version.minecraft.isEmpty() ? version.version : version.version + " · " + version.minecraft },
                 { "recommended", versions.isEmpty() },
             });
         }
-        reply({ { "versions", versions } }, nullptr, {});
+        reply({ { "versions", versions }, { "description", pack.description } }, nullptr, {});
         return;
     }
+
     if (!projectId.isEmpty()) {
         reply({}, nullptr, QObject::tr("Unknown ATLauncher pack."));
         return;
     }
 
-    // ATLauncher's bundled catalog has no server-side search or pagination.
-    std::ranges::stable_sort(matches, [](const auto& left, const auto& right) { return left.position < right.position; });
-    constexpr qsizetype pageSize = 30;
-    const auto end = std::min(matches.size(), static_cast<qsizetype>(offset) + pageSize);
-    QJsonArray projects;
-    for (qsizetype i = offset; i < end; ++i) {
-        const auto& pack = matches.at(i);
-        projects.append(QJsonObject{
-            { "id", QString::number(pack.id) },
-            { "name", pack.name },
-            { "description", pack.description },
-        });
-    }
-    QJsonObject result{ { "projects", projects } };
-    if (end < matches.size()) {
-        result.insert("nextOffset", end);
-    }
-    reply(result, nullptr, {});
+    reply(PackCatalogModel(matches).page<Atl::FilterModel>(query, sort, offset, 30), nullptr, {});
 }
 
 }  // namespace
 
 void atlCatalog(const QJsonObject& params, QObject* context, const PackReply& reply)
 {
+    static const QMap<QString, Atl::FilterModel::Sorting> s_sorts{
+        { "popularity", Atl::FilterModel::ByPopularity },
+        { "name", Atl::FilterModel::ByName },
+        { "game-version", Atl::FilterModel::ByGameVersion },
+    };
+    const auto sort = s_sorts.constFind(params.value("sort").toString("popularity"));
+    if (sort == s_sorts.cend()) {
+        reply({}, nullptr, QObject::tr("Choose a supported ATLauncher sort."));
+        return;
+    }
     const auto query = params.value("query").toString().trimmed();
     const auto offset = params.contains("offset") ? params.value("offset").toInt(-1) : 0;
     const auto projectId = params.value("projectId").toString();
@@ -183,9 +178,9 @@ void atlCatalog(const QJsonObject& params, QObject* context, const PackReply& re
     job->setAskRetry(false);
     auto [action, response] = Net::ApiRequest::makeByteArray(QUrl(BuildConfig.ATL_DOWNLOAD_SERVER_URL + "launcher/json/packsnew.json"));
     job->addNetAction(action);
-    QObject::connect(job, &NetJob::succeeded, job, [job, response, query, offset, projectId, versionId, reply] {
+    QObject::connect(job, &NetJob::succeeded, job, [job, response, query, sort = *sort, offset, projectId, versionId, reply] {
         job->deleteLater();
-        readAtlCatalog(*response, query, offset, projectId, versionId, reply);
+        readAtlCatalog(*response, query, sort, offset, projectId, versionId, reply);
     });
     QObject::connect(job, &NetJob::failed, job, [job, reply](const QString& reason) {
         job->deleteLater();

@@ -15,6 +15,7 @@
 
 #include "minecraft/auth/AccountList.h"
 #include "minecraft/auth/MinecraftAccount.h"
+#include "net/Request.h"
 
 namespace Sheep {
 class Accounts final : public QObject {
@@ -28,12 +29,15 @@ class Accounts final : public QObject {
     bool demoSelected() const;
     bool canChooseForLaunch(const MinecraftAccountPtr& account) const;
     QString loadError() const { return m_storageError; }
+    MinecraftAccountPtr offlineOwner() const;
+    QString addOffline(const QString& name);
     QString login(const QString& id);
     QString cancel(const QString& id);
     QString select(const QString& id, bool demo = false);
     QString move(const QString& id, const QString& targetId);
     QString remove(const QString& id);
     void refresh(const QString& id, Reply reply);
+    void changeSkin(const QJsonObject& params, bool reset, const Reply& reply);
     void cape(const QString& accountId, const QString& capeId, Reply reply);
     void disconnectFrontend();
 
@@ -53,6 +57,7 @@ class Accounts final : public QObject {
     QString m_storageError;
     QHash<AuthFlow*, QList<Reply>> m_refreshReplies;
     QSet<QString> m_unsavedRefreshes;
+    QHash<QString, Net::Request::Ptr> m_skinChanges;
     QCache<QUrl, QByteArray> m_capeCache{ qsizetype{ 4 } * 1024 * 1024 };
     QHash<QNetworkReply*, QByteArray> m_capeDownloads;
 

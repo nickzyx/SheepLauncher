@@ -320,6 +320,7 @@ Result<> parseMinecraftProfileMojang(const QByteArray& data, MinecraftProfile& o
                 TRY_INTO(skinOut.url, Json::requireString(skin, "url"))
                 skinOut.url.replace("http://textures.minecraft.net", "https://textures.minecraft.net");
 
+                skinOut.variant = "CLASSIC";
                 auto maybeMeta = skin.find("metadata");
                 if (maybeMeta != skin.end() && maybeMeta->isObject()) {
                     auto meta = maybeMeta->toObject();

@@ -67,7 +67,7 @@ QString LaunchSession::start()
         if (!chosen.isUndefined() && !m_accounts.canChooseForLaunch(account)) {
             return tr("The chosen Minecraft account is unavailable. Choose a signed-in account and retry.");
         }
-        if (!account || account->accountType() != AccountType::MSA) {
+        if (!account) {
             return shortcutAccount ? tr("The shortcut account is unavailable. Sign in to that account and retry.")
                                    : tr("The account selected for this instance is unavailable. Choose a saved account in instance "
                                         "settings or use the launcher account.");
@@ -79,12 +79,11 @@ QString LaunchSession::start()
     QString demoUsername;
     if (account) {
         static const QRegularExpression s_profileIdPattern(QStringLiteral("\\A[0-9a-f]{32}\\z"));
-        if (account->accountType() != AccountType::MSA || !s_profileIdPattern.match(account->profileId().toLower()).hasMatch() ||
-            account->profileId() == QString(32, '0')) {
+        if (!s_profileIdPattern.match(account->profileId().toLower()).hasMatch() || account->profileId() == QString(32, '0')) {
             return tr("The active account has no valid Microsoft Minecraft profile. Sign in again and retry.");
         }
         if (m_options.contains("username")) {
-            return tr("The active Microsoft account supplies the Minecraft username.");
+            return tr("The active account supplies the Minecraft username.");
         }
     } else {
         if (!m_accounts.demoSelected()) {
@@ -180,6 +179,14 @@ QString LaunchSession::start()
         quickPlay = std::make_shared<MinecraftTarget>(MinecraftTarget::parse(value, type == "world"));
     }
 
+    auto owner = account;
+    if (account && account->accountType() == AccountType::Offline) {
+        owner = m_accounts.offlineOwner();
+        if (!owner) {
+            return tr("Offline profiles require a signed-in Microsoft account that owns Minecraft: Java Edition.");
+        }
+    }
+
     if (remember.toBool() && pinnedAccount) {
         if (const auto error = m_accounts.select(*pinnedAccount); !error.isEmpty()) {
             return error;
@@ -189,7 +196,7 @@ QString LaunchSession::start()
     m_controller = new LaunchController;
     m_controller->setParent(this);
     m_controller->setInstance(m_instance);
-    m_controller->setHeadlessAccount(account, pinnedAccount.has_value());
+    m_controller->setHeadlessAccount(account, owner, pinnedAccount.has_value());
     m_controller->setOfflineName(demoUsername);
     m_controller->setLaunchOptions(std::move(options));
     m_controller->setTargetToJoin(std::move(quickPlay));

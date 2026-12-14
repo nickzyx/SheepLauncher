@@ -82,6 +82,8 @@ struct TechnicPack {
     QString slug;
     QString minecraftVersion;
     QString currentVersion;
+    QString description;
+    QString website;
     QUrl download;
     bool solder;
 };
@@ -118,7 +120,8 @@ void replyWithVersions(const TechnicPack& pack,
     for (const auto& version : versions) {
         result.append(QJsonObject{ { "id", version }, { "name", version }, { "recommended", version == preferred } });
     }
-    reply({ { "versions", result } }, nullptr, {});
+    reply({ { "versions", result }, { "description", pack.description }, { "links", QJsonObject{ { "project", pack.website } } } }, nullptr,
+          {});
 }
 
 void readTechnicPack(const QJsonObject& object, const QString& slug, const QString& versionId, QObject* context, const PackReply& reply)
@@ -128,6 +131,8 @@ void readTechnicPack(const QJsonObject& object, const QString& slug, const QStri
         .slug = slug,
         .minecraftVersion = object.value("minecraft").toString(),
         .currentVersion = object.value("version").toString(),
+        .description = object.value("description").toString(),
+        .website = object.value("platformUrl").toString(),
         .download = QUrl(object.value("url").toString()),
         .solder = false,
     };

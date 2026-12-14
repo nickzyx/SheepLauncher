@@ -39,6 +39,7 @@ impl Model {
 pub(super) struct Skin {
     pub(super) name: Cow<'static, str>,
     pub(super) model: Model,
+    pub(super) filename: Option<String>,
     source: Source,
 }
 
@@ -64,6 +65,7 @@ impl Skin {
         preview::valid_skin(&png).then(|| Self {
             name: name.into(),
             model,
+            filename: None,
             source: Source::Png(png.into()),
         })
     }
@@ -74,6 +76,7 @@ macro_rules! skin {
         Skin {
             name: Cow::Borrowed($name),
             model: Model::$model,
+            filename: None,
             source: Source::Bundled {
                 classic: include_bytes!(concat!(
                     "../../../resources/skins/textures/",
@@ -104,6 +107,7 @@ pub(super) const BUNDLED: [Skin; 9] = [
 
 #[derive(Deserialize)]
 struct LocalSkin {
+    filename: String,
     name: String,
     model: String,
     png: String,
@@ -114,11 +118,13 @@ impl LocalSkin {
         if self.png.len() > preview::MAX_SKIN_BYTES.div_ceil(3) * 4 {
             return None;
         }
-        Skin::from_png(
+        let mut skin = Skin::from_png(
             self.name,
             Model::from_variant(Some(&self.model)),
             STANDARD.decode(self.png).ok()?,
-        )
+        )?;
+        skin.filename = Some(self.filename);
+        Some(skin)
     }
 }
 
@@ -155,14 +161,20 @@ pub(super) async fn local_skins(backend: &Backend) -> Result<(PathBuf, Vec<Skin>
     }
 }
 
-pub(super) async fn import(backend: &Backend, path: &Path) -> Result<Skin, String> {
-    let response = backend
-        .request("skins.import", json!({"path": path}))
-        .await?;
+pub(super) async fn edit(
+    backend: &Backend,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<Option<Skin>, String> {
+    let response = backend.request(method, params).await?;
+    if method == "skins.delete" {
+        return Ok(None);
+    }
     serde_json::from_value::<LocalSkin>(response)
         .ok()
         .and_then(LocalSkin::decode)
-        .ok_or_else(|| "Couldn’t read the imported skin.".to_owned())
+        .map(Some)
+        .ok_or_else(|| "Couldn’t read the saved skin.".to_owned())
 }
 
 pub(super) async fn export(
