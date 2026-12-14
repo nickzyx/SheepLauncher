@@ -397,11 +397,8 @@ impl Workspace {
         });
         self.sheep.refresh_after_launch = refresh_after_launch;
         self.sheep.show_mod_issues = show_mod_issues;
-        let enabled = |key| {
-            setting(&defaults, key)
-                .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-        };
-        self.edit_instance_on_double_click = enabled("EditInstanceOnDoubleClick");
+        self.edit_instance_on_double_click = setting(&defaults, "EditInstanceOnDoubleClick")
+            .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
         let state = &mut self.sheep;
         let mut ids = HashSet::new();
         self.instances = records
@@ -538,11 +535,13 @@ impl Workspace {
                         .or_else(|| request.server.clone().map(super::QuickPlay::Server));
                     workspace.launch_with_options(
                         &id,
-                        target,
                         None,
                         window.viewport_size(),
-                        Some(&request),
-                        None,
+                        super::LaunchOptions {
+                            target,
+                            shortcut: Some(&request),
+                            account_choice: None,
+                        },
                         cx,
                     );
                 });
@@ -590,9 +589,7 @@ impl Workspace {
         instance: &str,
         key: &Path,
         tab: &TabTarget,
-        target: Option<super::QuickPlay>,
-        shortcut: Option<&backend::ShortcutLaunch>,
-        account_choice: Option<&super::launch_account::LaunchAccountChoice>,
+        options: super::LaunchOptions<'_>,
         cx: &mut Context<Self>,
     ) {
         let state = &mut self.sheep;
@@ -618,18 +615,18 @@ impl Workspace {
         launch::console::set_limits(key, &console_defaults);
         let mut parameters = backend::launch_parameters(launch_id, instance, tab, &agent);
         parameters["accountId"] = json!(self.active_account().map_or("", |a| a.id.as_str()));
-        if let Some(request) = shortcut {
+        if let Some(request) = options.shortcut {
             parameters["instanceUuid"] = json!(request.uuid);
             if let Some(profile) = &request.profile {
                 parameters["profileId"] = json!(profile);
             }
         }
-        if let Some(choice) = account_choice {
+        if let Some(choice) = options.account_choice {
             parameters["instanceUuid"] = json!(choice.instance_uuid);
             parameters["chosenProfileId"] = json!(choice.profile_id);
             parameters["rememberAccount"] = json!(choice.remember);
         }
-        if let Some(target) = target {
+        if let Some(target) = options.target {
             let (kind, value) = match target {
                 super::QuickPlay::World(name) => ("world", name),
                 super::QuickPlay::Server(address) => ("server", address),

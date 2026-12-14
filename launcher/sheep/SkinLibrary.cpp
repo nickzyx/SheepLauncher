@@ -9,24 +9,25 @@
 #include <QJsonDocument>
 #include <QUuid>
 
-#include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <cerrno>
 #include <utility>
 
 #include "Application.h"
+#include "FileDescriptor.h"
 #include "minecraft/skins/SkinList.h"
 #include "settings/SettingsObject.h"
 
 namespace Sheep {
 namespace {
 
-constexpr int directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-constexpr int readFlags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
-constexpr int createFlags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
-constexpr qsizetype maxIndexBytes = 1024 * 1024;
-constexpr qsizetype pageSize = 24;
+constexpr int g_directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+constexpr int g_readFlags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+constexpr int g_createFlags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
+constexpr qsizetype g_maxIndexBytes = qsizetype{ 1024 } * 1024;
+constexpr qsizetype g_pageSize = 24;
 
 QString tr(const char* message)
 {
@@ -44,8 +45,9 @@ class Descriptor {
     explicit operator bool() const { return m_fd != -1; }
     void reset(int fd)
     {
-        if (m_fd != -1)
+        if (m_fd != -1) {
             ::close(m_fd);
+        }
         m_fd = fd;
     }
 
@@ -55,31 +57,36 @@ class Descriptor {
 
 QString absolutePath(QString path)
 {
-    if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null) || path.split('/').contains(".."))
+    if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null) || path.split('/').contains("..")) {
         return {};
+    }
     path = QDir::cleanPath(path);
 #ifdef Q_OS_MACOS
-    if (path.startsWith("/tmp/") || path == "/tmp" || path.startsWith("/var/") || path == "/var")
+    if (path.startsWith("/tmp/") || path == "/tmp" || path.startsWith("/var/") || path == "/var") {
         path.prepend("/private");
+    }
 #endif
     return path;
 }
 
 Descriptor openDirectory(const QString& path, bool create = false)
 {
-    if (path.isEmpty())
+    if (path.isEmpty()) {
         return Descriptor();
-    Descriptor directory(::open("/", directoryFlags));
+    }
+    Descriptor directory(openFile("/", g_directoryFlags));
     for (const auto& part : path.split('/', Qt::SkipEmptyParts)) {
         const auto name = QFile::encodeName(part);
-        int child = ::openat(directory.get(), name.constData(), directoryFlags);
+        int child = openFileAt(directory.get(), name.constData(), g_directoryFlags);
         if (child == -1 && errno == ENOENT && create) {
-            if (::mkdirat(directory.get(), name.constData(), 0700) == 0 || errno == EEXIST)
-                child = ::openat(directory.get(), name.constData(), directoryFlags);
+            if (::mkdirat(directory.get(), name.constData(), 0700) == 0 || errno == EEXIST) {
+                child = openFileAt(directory.get(), name.constData(), g_directoryFlags);
+            }
         }
         directory.reset(child);
-        if (!directory)
+        if (!directory) {
             break;
+        }
     }
     return directory;
 }
@@ -87,23 +94,26 @@ Descriptor openDirectory(const QString& path, bool create = false)
 QString skinName(const QString& filename)
 {
     const QFileInfo info(filename);
-    const auto name = info.completeBaseName();
-    if (info.fileName() != filename || info.suffix().compare("png", Qt::CaseInsensitive) != 0 ||
-        name.trimmed().isEmpty() || name.toUtf8().size() > 200 || name.contains('\\') || name.contains(':'))
+    auto name = info.completeBaseName();
+    if (info.fileName() != filename || info.suffix().compare("png", Qt::CaseInsensitive) != 0 || name.trimmed().isEmpty() ||
+        name.toUtf8().size() > 200 || name.contains('\\') || name.contains(':')) {
         return {};
+    }
     for (const auto character : name) {
-        if (character.category() == QChar::Other_Control)
+        if (character.category() == QChar::Other_Control) {
             return {};
+        }
     }
     return name;
 }
 
 Descriptor openRegular(int directory, const QString& filename)
 {
-    Descriptor file(::openat(directory, QFile::encodeName(filename).constData(), readFlags));
-    struct stat info {};
-    if (!file || ::fstat(file.get(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_nlink != 1)
+    Descriptor file(openFileAt(directory, QFile::encodeName(filename).constData(), g_readFlags));
+    struct stat info = {};
+    if (!file || ::fstat(file.get(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_nlink != 1) {
         return Descriptor();
+    }
     return file;
 }
 
@@ -118,18 +128,21 @@ QHash<QString, QString> modelIndex(int directory)
 {
     const auto descriptor = openRegular(directory, "index.json");
     QFile file;
-    if (!descriptor || !file.open(descriptor.get(), QIODevice::ReadOnly))
+    if (!descriptor || !file.open(descriptor.get(), QIODevice::ReadOnly)) {
         return {};
-    const auto bytes = file.read(maxIndexBytes + 1);
-    if (bytes.size() > maxIndexBytes)
+    }
+    const auto bytes = file.read(g_maxIndexBytes + 1);
+    if (bytes.size() > g_maxIndexBytes) {
         return {};
+    }
     QHash<QString, QString> models;
     const auto entries = QJsonDocument::fromJson(bytes).object().value("skins").toArray();
     for (const auto& entry : entries) {
         const auto skin = entry.toObject();
         const auto model = skin.value("model").toString();
-        if (model == "SLIM" || model == "CLASSIC")
+        if (model == "SLIM" || model == "CLASSIC") {
             models.insert(skin.value("name").toString(), model);
+        }
     }
     return models;
 }
@@ -138,15 +151,16 @@ QJsonObject skinItem(const QString& filename, const QByteArray& png, const QHash
 {
     const auto name = skinName(filename);
     const auto model = models.value(name, SkinList::inferredModel(filename) == SkinModel::SLIM ? "SLIM" : "CLASSIC");
-    return {{"name", name}, {"model", model}, {"png", QString::fromLatin1(png.toBase64())}};
+    return { { "name", name }, { "model", model }, { "png", QString::fromLatin1(png.toBase64()) } };
 }
 
 bool publishSkin(int directory, const QString& filename, const QByteArray& png)
 {
     const auto temporary = ".sheep-skin-" + QUuid::createUuid().toByteArray(QUuid::Id128);
-    const Descriptor descriptor(::openat(directory, temporary.constData(), createFlags, 0600));
-    if (!descriptor)
+    const Descriptor descriptor(openFileAt(directory, temporary.constData(), g_createFlags, 0600));
+    if (!descriptor) {
         return false;
+    }
     QFile file;
     const auto destination = QFile::encodeName(filename);
     const bool published = file.open(descriptor.get(), QIODevice::WriteOnly) && file.write(png) == png.size() && file.flush() &&
@@ -172,8 +186,9 @@ QJsonObject exportSkin(const QJsonObject& params, QString& error)
     source.open(QIODevice::ReadOnly);
     const auto png = SkinList::readSkinPng(source);
     const auto parent = openDirectory(selection.absolutePath());
-    if (png.isEmpty() || !parent || !publishSkin(parent.get(), selection.fileName(), png))
+    if (png.isEmpty() || !parent || !publishSkin(parent.get(), selection.fileName(), png)) {
         error = tr("Could not save the skin. Choose a writable folder and a new filename.");
+    }
     return {};
 }
 
@@ -181,8 +196,9 @@ QJsonObject exportSkin(const QJsonObject& params, QString& error)
 
 QJsonObject skinLibrary(const QString& method, const QJsonObject& params, QString& error)
 {
-    if (method == "skins.export")
+    if (method == "skins.export") {
         return exportSkin(params, error);
+    }
 
     const auto directory = absolutePath(QDir(APPLICATION->settings()->get("SkinsDir").toString()).absolutePath());
     const auto parent = openDirectory(directory, true);
@@ -197,18 +213,20 @@ QJsonObject skinLibrary(const QString& method, const QJsonObject& params, QStrin
         QJsonArray items;
         QString next;
         for (const auto& filename : SkinList::skinFiles(QDir(directory))) {
-            if ((!after.isEmpty() && filename <= after) || skinName(filename).isEmpty())
+            if ((!after.isEmpty() && filename <= after) || skinName(filename).isEmpty()) {
                 continue;
+            }
             const auto png = readSkin(parent.get(), filename);
-            if (png.isEmpty())
+            if (png.isEmpty()) {
                 continue;
+            }
             items.append(skinItem(filename, png, models));
-            if (items.size() == pageSize) {
+            if (items.size() == g_pageSize) {
                 next = filename;
                 break;
             }
         }
-        return {{"directory", directory}, {"items", items}, {"next", next}};
+        return { { "directory", directory }, { "items", items }, { "next", next } };
     }
 
     const QFileInfo selection(absolutePath(params.value("path").toString()));

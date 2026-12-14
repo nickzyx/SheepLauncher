@@ -27,6 +27,14 @@ enum QuickPlay {
     World(String),
     Server(String),
 }
+
+#[derive(Default)]
+struct LaunchOptions<'a> {
+    target: Option<QuickPlay>,
+    shortcut: Option<&'a crate::backend::ShortcutLaunch>,
+    account_choice: Option<&'a launch_account::LaunchAccountChoice>,
+}
+
 mod view;
 
 pub use palette::{CloseTab, NewTab, NextTab, OpenCommandPalette, PreviousTab, RenameTab};
@@ -135,7 +143,7 @@ enum Dialog {
     Icon(Box<instance_icons::IconDialog>),
     GroupIcon(group_icon::GroupIconDialog),
     Edit {
-        instance: Instance,
+        instance: Box<Instance>,
         minimum: Entity<TextInput>,
         maximum: Entity<TextInput>,
         override_memory: bool,
@@ -876,17 +884,24 @@ impl Workspace {
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.launch_with_options(id, target, source_pane, viewport, None, None, cx);
+        self.launch_with_options(
+            id,
+            source_pane,
+            viewport,
+            LaunchOptions {
+                target,
+                ..Default::default()
+            },
+            cx,
+        );
     }
 
     fn launch_with_options(
         &mut self,
         id: &str,
-        target: Option<QuickPlay>,
         source_pane: Option<u64>,
         viewport: Size<Pixels>,
-        shortcut: Option<&crate::backend::ShortcutLaunch>,
-        account_choice: Option<&launch_account::LaunchAccountChoice>,
+        options: LaunchOptions<'_>,
         cx: &mut Context<Self>,
     ) {
         if self.busy {
@@ -902,6 +917,11 @@ impl Workspace {
         let Some(instance) = self.instances.iter().find(|instance| instance.id == id) else {
             return;
         };
+        let LaunchOptions {
+            shortcut,
+            account_choice,
+            ..
+        } = options;
         if let Some(choice) = account_choice
             && (instance.uuid != choice.instance_uuid
                 || instance.locked
@@ -940,7 +960,7 @@ impl Workspace {
             if self.dialog.is_none() && self.palette.is_none() {
                 let dialog = launch_account::LaunchAccountDialog::new(
                     instance,
-                    target,
+                    options.target,
                     source_pane,
                     shortcut.cloned(),
                     cx,
@@ -1064,16 +1084,7 @@ impl Workspace {
             .detach();
         }
 
-        self.start_sheep_game(
-            &backend_id,
-            &id,
-            &key,
-            &tab,
-            target,
-            shortcut,
-            account_choice,
-            cx,
-        );
+        self.start_sheep_game(&backend_id, &id, &key, &tab, options, cx);
     }
 
     fn finish_start(
@@ -1284,7 +1295,7 @@ impl Workspace {
         self.show_dialog(
             Dialog::Edit {
                 override_memory: instance.max_mib.is_some(),
-                instance,
+                instance: Box::new(instance),
                 minimum,
                 maximum,
             },

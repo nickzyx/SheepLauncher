@@ -12,24 +12,28 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 
-#include <cerrno>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <cerrno>
 
 #include "Application.h"
+#ifdef SHEEP_MSA_APP_NAME
 #include "BuildConfig.h"
+#endif
 #include "minecraft/auth/AccountList.h"
 
 namespace {
-enum class StoreState { Missing, PrivateFile, Unsafe };
+enum class StoreState : quint8 { Missing, PrivateFile, Unsafe };
 
 StoreState storeState(const QString& path)
 {
-    struct stat info {};
-    if (::lstat(QFile::encodeName(path).constData(), &info) != 0)
+    struct stat info = {};
+    if (::lstat(QFile::encodeName(path).constData(), &info) != 0) {
         return errno == ENOENT ? StoreState::Missing : StoreState::Unsafe;
-    if (S_ISREG(info.st_mode) && info.st_uid == ::geteuid() && !(info.st_mode & 0077) && info.st_nlink == 1)
+    }
+    if (S_ISREG(info.st_mode) && info.st_uid == ::geteuid() && ((info.st_mode & 0077U) == 0) && info.st_nlink == 1) {
         return StoreState::PrivateFile;
+    }
     return StoreState::Unsafe;
 }
 
@@ -40,11 +44,10 @@ QString accountId(const MinecraftAccountPtr& account)
 
 bool validProfile(const MinecraftAccountPtr& account)
 {
-    static const QRegularExpression id("\\A[0-9a-fA-F]{32}\\z");
-    static const QRegularExpression name("\\A[A-Za-z0-9_]{1,16}\\z");
-    return account->accountType() == AccountType::MSA && id.match(account->profileId()).hasMatch() &&
-           account->profileId() != QString(32, '0') &&
-           name.match(account->accountData()->minecraftProfile.name).hasMatch();
+    static const QRegularExpression s_id("\\A[0-9a-fA-F]{32}\\z");
+    static const QRegularExpression s_name("\\A[A-Za-z0-9_]{1,16}\\z");
+    return account->accountType() == AccountType::MSA && s_id.match(account->profileId()).hasMatch() &&
+           account->profileId() != QString(32, '0') && s_name.match(account->accountData()->minecraftProfile.name).hasMatch();
 }
 
 bool validAuth(const MinecraftAccountPtr& account)
@@ -57,29 +60,40 @@ bool validAuth(const MinecraftAccountPtr& account)
 
 bool validDeviceChallenge(const QString& url, const QString& code, int expiresIn)
 {
-    static const QSet<QString> urls{ "https://www.microsoft.com/link", "https://microsoft.com/link",
-                                    "https://www.microsoft.com/devicelogin", "https://microsoft.com/devicelogin" };
-    static const QRegularExpression userCode("\\A[A-Za-z0-9-]{1,32}\\z");
-    return urls.contains(url) && userCode.match(code).hasMatch() && expiresIn > 0 && expiresIn <= 3600;
+    static const QSet<QString> s_urls{
+        "https://www.microsoft.com/link",
+        "https://microsoft.com/link",
+        "https://www.microsoft.com/devicelogin",
+        "https://microsoft.com/devicelogin",
+    };
+    static const QRegularExpression s_userCode("\\A[A-Za-z0-9-]{1,32}\\z");
+    return s_urls.contains(url) && s_userCode.match(code).hasMatch() && expiresIn > 0 && expiresIn <= 3600;
 }
 
-constexpr auto saveError = "Could not save accounts.json in the SheepLauncher data directory. Check its permissions and available disk space.";
+constexpr auto g_saveError =
+    "Could not save accounts.json in the SheepLauncher data directory. Check its permissions and available disk space.";
 
 QString accountStatus(const MinecraftAccountPtr& account, const QString& clientId)
 {
-    if (clientId.trimmed().isEmpty())
+    if (clientId.trimmed().isEmpty()) {
         return "Sign In Unavailable";
-    if (account->isActive())
+    }
+    if (account->isActive()) {
         return "Refreshing";
+    }
     const auto* data = account->accountData();
-    if (data->accountState == AccountState::Expired || data->accountState == AccountState::Gone || data->msaToken.refresh_token.isEmpty())
+    if (data->accountState == AccountState::Expired || data->accountState == AccountState::Gone || data->msaToken.refresh_token.isEmpty()) {
         return "Expired";
-    if (data->accountState == AccountState::Disabled || data->msaClientID != clientId)
+    }
+    if (data->accountState == AccountState::Disabled || data->msaClientID != clientId) {
         return "Sign In Required";
-    if (data->accountState == AccountState::Offline)
+    }
+    if (data->accountState == AccountState::Offline) {
         return "Offline";
-    if (data->accountState == AccountState::Errored)
+    }
+    if (data->accountState == AccountState::Errored) {
         return "Refresh Failed";
+    }
     return "Signed In";
 }
 
@@ -88,25 +102,30 @@ QJsonArray accountCapes(const MinecraftProfile& profile)
     QJsonArray capes;
     for (const auto& cape : profile.capes) {
         if (!cape.id.isEmpty() && cape.id.size() <= 64 && cape.alias.size() <= 128) {
-            capes.append(QJsonObject{ { "id", cape.id }, { "name", cape.alias },
-                                      { "active", cape.id == profile.currentCape } });
+            capes.append(QJsonObject{
+                { "id", cape.id },
+                { "name", cape.alias },
+                { "active", cape.id == profile.currentCape },
+            });
         }
-        if (capes.size() >= 256)
+        if (capes.size() >= 256) {
             break;
+        }
     }
     return capes;
 }
 
-constexpr qsizetype maxTextureBytes = 256 * 1024;
+constexpr qsizetype g_maxTextureBytes = qsizetype{ 256 } * 1024;
 
 QSize boundedPngSize(const QByteArray& data, int maxDimension)
 {
-    if (data.size() > maxTextureBytes || !data.startsWith("\x89PNG\r\n\x1a\n"))
+    if (data.size() > g_maxTextureBytes || !data.startsWith("\x89PNG\r\n\x1a\n")) {
         return {};
+    }
     QBuffer buffer;
     buffer.setData(data);
     buffer.open(QIODevice::ReadOnly);
-    QImageReader reader(&buffer, "png");
+    const QImageReader reader(&buffer, "png");
     const auto size = reader.size();
     return size.width() <= maxDimension && size.height() <= maxDimension ? size : QSize();
 }
@@ -145,9 +164,10 @@ bool validCapePng(const QByteArray& data)
 
 QUrl capeTextureUrl(const QString& address)
 {
-    static const QRegularExpression pattern(QStringLiteral("\\Ahttps?://textures\\.minecraft\\.net/texture/[0-9a-fA-F]{1,64}\\z"));
-    if (!pattern.match(address).hasMatch())
+    static const QRegularExpression s_pattern(QStringLiteral("\\Ahttps?://textures\\.minecraft\\.net/texture/[0-9a-fA-F]{1,64}\\z"));
+    if (!s_pattern.match(address).hasMatch()) {
         return {};
+    }
     QUrl url(address);
     url.setScheme(QStringLiteral("https"));
     return url;
@@ -169,33 +189,37 @@ QString refreshError(AccountTaskState state)
 }  // namespace
 
 namespace Sheep {
-Accounts::Accounts(const QString& accountPath)
-    : list(APPLICATION->accounts()), path(accountPath), configured(!APPLICATION->getMSAClientID().trimmed().isEmpty())
+Accounts::Accounts(QString accountPath)
+    : m_list(APPLICATION->accounts()), m_path(std::move(accountPath)), m_configured(!APPLICATION->getMSAClientID().trimmed().isEmpty())
 {
-    loginTimer.setSingleShot(true);
-    connect(&loginTimer, &QTimer::timeout, this, [this] { stopLogin("Microsoft sign-in timed out. Start sign-in again."); });
+    m_loginTimer.setSingleShot(true);
+    connect(&m_loginTimer, &QTimer::timeout, this, [this] { stopLogin("Microsoft sign-in timed out. Start sign-in again."); });
 
-    const auto state = storeState(path);
+    const auto state = storeState(m_path);
     if (state == StoreState::Unsafe) {
-        storageError = "SheepLauncher requires accounts.json to be a private regular file owned by the current user.";
+        m_storageError = "SheepLauncher requires accounts.json to be a private regular file owned by the current user.";
         return;
     }
 
-    list->setListFilePath(path);
-    if (state == StoreState::Missing)
+    m_list->setListFilePath(m_path);
+    if (state == StoreState::Missing) {
         return;
+    }
 
     // AccountList::loadList may rename an unsupported file and silently skip broken rows.
     // Leave the existing store in place until the user can recover it.
-    constexpr auto invalid = "SheepLauncher's accounts.json is invalid. Restore a valid copy or move it aside and relaunch to sign in again.";
+    constexpr auto invalid =
+        "SheepLauncher's accounts.json is invalid. Restore a valid copy or move it aside and relaunch to sign in again.";
     qsizetype expected = 0;
     bool savedDemo = false;
-    if (!list->loadList([&expected, &savedDemo](const QJsonObject& root) {
-            if (root.value("formatVersion") != 3 || !root.value("accounts").isArray())
+    if (!m_list->loadList([&expected, &savedDemo](const QJsonObject& root) {
+            if (root.value("formatVersion") != 3 || !root.value("accounts").isArray()) {
                 return false;
+            }
             const auto marker = root.value("sheepDemoSelected");
-            if (!marker.isUndefined() && !marker.isBool())
+            if (!marker.isUndefined() && !marker.isBool()) {
                 return false;
+            }
             savedDemo = marker.toBool();
             const auto rows = root.value("accounts").toArray();
             expected = rows.size();
@@ -203,30 +227,34 @@ Accounts::Accounts(const QString& accountPath)
             for (const auto& row : rows) {
                 const auto object = row.toObject();
                 const auto active = object.value("active");
-                if (object.value("type") != "MSA" || (!active.isUndefined() && !active.isBool()) || (active.toBool() && ++defaults > 1))
+                if (object.value("type") != "MSA" || (!active.isUndefined() && !active.isBool()) || (active.toBool() && ++defaults > 1)) {
                     return false;
+                }
             }
             return true;
         })) {
-        storageError = invalid;
+        m_storageError = invalid;
         return;
     }
     QSet<QString> ids;
-    for (int i = 0; i < list->count(); ++i) {
-        const auto account = list->at(i);
-        if (!validProfile(account) || ids.contains(accountId(account)))
+    for (int i = 0; i < m_list->count(); ++i) {
+        const auto account = m_list->at(i);
+        if (!validProfile(account) || ids.contains(accountId(account))) {
             break;
+        }
         ids.insert(accountId(account));
     }
     if (ids.size() != expected) {
-        while (list->count())
-            list->removeAccount(list->index(list->count() - 1));
-        storageError = invalid;
+        while (m_list->count() != 0) {
+            m_list->removeAccount(m_list->index(m_list->count() - 1));
+        }
+        m_storageError = invalid;
         return;
     }
-    demo = savedDemo && !list->defaultAccount();
-    for (int i = 0; i < list->count(); ++i)
-        watch(list->at(i));
+    m_demo = savedDemo && !m_list->defaultAccount();
+    for (int i = 0; i < m_list->count(); ++i) {
+        watch(m_list->at(i));
+    }
 }
 
 Accounts::~Accounts()
@@ -236,9 +264,10 @@ Accounts::~Accounts()
 
 int Accounts::find(const QString& id) const
 {
-    for (int i = 0; i < list->count(); ++i) {
-        if (accountId(list->at(i)) == id)
+    for (int i = 0; i < m_list->count(); ++i) {
+        if (accountId(m_list->at(i)) == id) {
             return i;
+        }
     }
     return -1;
 }
@@ -246,26 +275,29 @@ int Accounts::find(const QString& id) const
 const Cape* Accounts::findCape(const QString& accountId, const QString& capeId) const
 {
     const auto index = find(accountId);
-    if (index < 0)
+    if (index < 0) {
         return nullptr;
-    const auto& capes = list->at(index)->accountData()->minecraftProfile.capes;
+    }
+    const auto& capes = m_list->at(index)->accountData()->minecraftProfile.capes;
     const auto cape = capes.constFind(capeId);
     return cape == capes.cend() ? nullptr : &cape.value();
 }
 
 bool Accounts::demoSelected() const
 {
-    return demo && !list->defaultAccount();
+    return m_demo && !m_list->defaultAccount();
 }
 
 bool Accounts::canChooseForLaunch(const MinecraftAccountPtr& account) const
 {
-    if (!account || !configured || !validProfile(account) || !account->ownsMinecraft())
+    if (!account || !m_configured || !validProfile(account) || !account->ownsMinecraft()) {
         return false;
+    }
     const auto clientId = APPLICATION->getMSAClientID();
     const auto* data = account->accountData();
-    if (data->msaClientID != clientId || data->msaToken.refresh_token.isEmpty())
+    if (data->msaClientID != clientId || data->msaToken.refresh_token.isEmpty()) {
         return false;
+    }
     const auto state = data->accountState;
     return state != AccountState::Disabled && state != AccountState::Expired && state != AccountState::Gone;
 }
@@ -275,24 +307,29 @@ QJsonObject Accounts::snapshot() const
     QJsonArray accounts;
     QList<MinecraftAccountPtr> visibleAccounts;
     const auto clientId = APPLICATION->getMSAClientID();
-    for (int i = 0; i < list->count(); ++i) {
-        const auto account = list->at(i);
-        if (!validProfile(account))
+    for (int i = 0; i < m_list->count(); ++i) {
+        const auto account = m_list->at(i);
+        if (!validProfile(account)) {
             continue;
+        }
         visibleAccounts.append(account);
-        accounts.append(QJsonObject{ { "id", accountId(account) }, { "name", account->profileName() },
-                                     { "ownsMinecraft", account->ownsMinecraft() }, { "status", accountStatus(account, clientId) },
-                                     { "launchEligible", canChooseForLaunch(account) },
-                                     { "capes", QJsonArray() } });
+        accounts.append(QJsonObject{
+            { "id", accountId(account) },
+            { "name", account->profileName() },
+            { "ownsMinecraft", account->ownsMinecraft() },
+            { "status", accountStatus(account, clientId) },
+            { "launchEligible", canChooseForLaunch(account) },
+            { "capes", QJsonArray() },
+        });
     }
     // Keep appearance data within the frontend's 16 MiB packet limit. Leave
     // space for the RPC envelope, login state, and the protocol newline.
-    constexpr qsizetype maxAccountsBytes = 16 * 1024 * 1024 - 8 * 1024;
+    constexpr qsizetype maxAccountsBytes = (16 * 1024 * 1024) - (8 * 1024);
     auto appearanceBudget = maxAccountsBytes - QJsonDocument(accounts).toJson(QJsonDocument::Compact).size();
     for (qsizetype i = 0; i < accounts.size() && appearanceBudget > 0; ++i) {
         auto entry = accounts.at(i).toObject();
         const auto& profile = visibleAccounts.at(i)->accountData()->minecraftProfile;
-        auto capes = accountCapes(profile);
+        const auto capes = accountCapes(profile);
         const auto capeBytes = QJsonDocument(capes).toJson(QJsonDocument::Compact).size() - 2;
         if (capeBytes <= appearanceBudget) {
             appearanceBudget -= capeBytes;
@@ -307,154 +344,171 @@ QJsonObject Accounts::snapshot() const
         appendSkin(entry, visibleAccounts.at(i), appearanceBudget);
         accounts.replace(i, entry);
     }
-    auto state = loginState;
+    auto state = m_loginState;
     if (state.contains("userCode")) {
-        const auto remaining = codeLifetime - codeTimer.elapsed() / 1000;
+        const auto remaining = m_codeLifetime - (m_codeTimer.elapsed() / 1000);
         state.insert("expiresIn", static_cast<int>(qMax<qint64>(remaining, 0)));
     }
-    QJsonObject result{ { "configured", configured }, { "accounts", accounts }, { "activeId", accountId(list->defaultAccount()) },
-                        { "demoSelected", demoSelected() },
-                        { "login", state.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(state) } };
+    QJsonObject result{
+        { "configured", m_configured },
+        { "accounts", accounts },
+        { "activeId", accountId(m_list->defaultAccount()) },
+        { "demoSelected", demoSelected() },
+        { "login", state.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(state) },
+    };
 #ifdef SHEEP_MSA_APP_NAME
-    if (configured && APPLICATION->getMSAClientID() == BuildConfig.MSA_CLIENT_ID)
+    if (m_configured && APPLICATION->getMSAClientID() == BuildConfig.MSA_CLIENT_ID) {
         result.insert("provider", QStringLiteral(SHEEP_MSA_APP_NAME));
+    }
 #endif
     return result;
 }
 
 QString Accounts::login(const QString& id)
 {
-    if (!configured)
+    if (!m_configured) {
         return "Microsoft sign-in is unavailable. Configure SheepLauncher with a Microsoft application client ID.";
-    if (task)
+    }
+    if (m_task) {
         return "A Microsoft sign-in is already in progress.";
-    if (usedLoginIds.contains(id))
+    }
+    if (m_usedLoginIds.contains(id)) {
         return "Use a new login ID for each sign-in attempt.";
+    }
 
-    usedLoginIds.insert(id);
-    loginState = { { "id", id }, { "state", "pending" }, { "status", "Requesting a sign-in code from Microsoft…" } };
-    candidate = MinecraftAccount::createBlankMSA();
-    task = candidate->login(true);
-    connect(task.get(), &AuthFlow::authorizeWithBrowserWithExtra, this, [this](const QString& url, const QString& code, int expiresIn) {
+    m_usedLoginIds.insert(id);
+    m_loginState = { { "id", id }, { "state", "pending" }, { "status", "Requesting a sign-in code from Microsoft…" } };
+    m_candidate = MinecraftAccount::createBlankMSA();
+    m_task = m_candidate->login(true);
+    connect(m_task.get(), &AuthFlow::authorizeWithBrowserWithExtra, this, [this](const QString& url, const QString& code, int expiresIn) {
         if (!validDeviceChallenge(url, code, expiresIn)) {
             // Let the current auth-step callback unwind before stopping its timers.
-            QTimer::singleShot(0, this, [this, currentId = loginState.value("id")] {
-                if (task && loginState.value("id") == currentId)
+            QTimer::singleShot(0, this, [this, currentId = m_loginState.value("id")] {
+                if (m_task && m_loginState.value("id") == currentId) {
                     stopLogin("Microsoft returned an invalid sign-in code. Start sign-in again.");
+                }
             });
             return;
         }
-        codeLifetime = expiresIn;
-        codeTimer.start();
-        loginTimer.start((expiresIn + 60) * 1000);
-        loginState.insert("status", "Enter the code on Microsoft's sign-in page.");
-        loginState.insert("url", url);
-        loginState.insert("userCode", code);
+        m_codeLifetime = expiresIn;
+        m_codeTimer.start();
+        m_loginTimer.start((expiresIn + 60) * 1000);
+        m_loginState.insert("status", "Enter the code on Microsoft's sign-in page.");
+        m_loginState.insert("url", url);
+        m_loginState.insert("userCode", code);
     });
-    connect(task.get(), &Task::status, this, [this](const QString&) {
-        if (loginState.contains("userCode")) {
-            loginState.remove("url");
-            loginState.remove("userCode");
-            loginState.insert("status", "Checking your Minecraft account…");
-            loginTimer.start(120000);
+    connect(m_task.get(), &Task::status, this, [this](const QString&) {
+        if (m_loginState.contains("userCode")) {
+            m_loginState.remove("url");
+            m_loginState.remove("userCode");
+            m_loginState.insert("status", "Checking your Minecraft account…");
+            m_loginTimer.start(120000);
         }
     });
-    connect(task.get(), &Task::succeeded, this, &Accounts::saveLogin);
-    connect(task.get(), &Task::failed, this, [this](const QString&) {
-        if (codeTimer.isValid() && codeTimer.elapsed() >= qint64(codeLifetime) * 1000)
+    connect(m_task.get(), &Task::succeeded, this, &Accounts::saveLogin);
+    connect(m_task.get(), &Task::failed, this, [this](const QString&) {
+        if (m_codeTimer.isValid() && m_codeTimer.elapsed() >= static_cast<qint64>(m_codeLifetime) * 1000) {
             finishLogin(false, "The Microsoft sign-in code expired. Start sign-in again.");
-        else if (task->taskState() == AccountTaskState::STATE_OFFLINE)
+        } else if (m_task->taskState() == AccountTaskState::STATE_OFFLINE) {
             finishLogin(false, "Could not reach a sign-in service. Check your connection and try again.");
-        else
+        } else {
             finishLogin(false, "Microsoft sign-in failed. Start sign-in again and check your Microsoft and Xbox account setup.");
+        }
     });
-    connect(task.get(), &Task::aborted, this, [this] { finishLogin(false, "Microsoft sign-in was cancelled."); });
-    loginTimer.start(120000);
-    task->start();
+    connect(m_task.get(), &Task::aborted, this, [this] { finishLogin(false, "Microsoft sign-in was cancelled."); });
+    m_loginTimer.start(120000);
+    m_task->start();
     return {};
 }
 
 QString Accounts::cancel(const QString& id)
 {
-    if (loginState.value("id") != id)
+    if (m_loginState.value("id") != id) {
         return "Unknown login ID.";
-    if (task)
+    }
+    if (m_task) {
         stopLogin("Microsoft sign-in was cancelled.");
+    }
     return {};
 }
 
 void Accounts::disconnectFrontend()
 {
-    refreshReplies.clear();
-    const auto downloads = capeDownloads.keys();
-    capeDownloads.clear();
+    m_refreshReplies.clear();
+    const auto downloads = m_capeDownloads.keys();
+    m_capeDownloads.clear();
     for (auto* download : downloads) {
         download->disconnect(this);
         download->abort();
         download->deleteLater();
     }
-    if (task)
+    if (m_task) {
         stopLogin("Microsoft sign-in was cancelled.");
+    }
 }
 
 void Accounts::stopLogin(const QString& status)
 {
-    task->disconnect(this);
-    if (task->isRunning())
-        task->abort();
+    m_task->disconnect(this);
+    if (m_task->isRunning()) {
+        m_task->abort();
+    }
     finishLogin(false, status);
 }
 
 void Accounts::finishLogin(bool succeeded, const QString& status)
 {
-    loginTimer.stop();
-    codeTimer.invalidate();
-    loginState = { { "id", loginState.value("id") }, { "state", succeeded ? "success" : "failed" }, { "status", status } };
-    task.reset();
-    candidate.reset();
+    m_loginTimer.stop();
+    m_codeTimer.invalidate();
+    m_loginState = { { "id", m_loginState.value("id") }, { "state", succeeded ? "success" : "failed" }, { "status", status } };
+    m_task.reset();
+    m_candidate.reset();
 }
 
 void Accounts::saveLogin()
 {
-    if (!candidate->hasProfile()) {
+    if (!m_candidate->hasProfile()) {
         finishLogin(false, "This Microsoft account has no Minecraft Java profile. Set up your profile, then sign in again.");
         return;
     }
-    if (!validAuth(candidate)) {
+    if (!validAuth(m_candidate)) {
         finishLogin(false, "Microsoft returned invalid Minecraft account data. Start sign-in again.");
         return;
     }
 
-    const auto index = find(accountId(candidate));
-    auto previous = index < 0 ? MinecraftAccountPtr() : list->at(index);
+    const auto index = find(accountId(m_candidate));
+    const auto previous = index < 0 ? MinecraftAccountPtr() : m_list->at(index);
     if (previous && (previous->isActive() || previous->isInUse())) {
         finishLogin(false, "Wait for the account refresh or game to finish, then sign in again.");
         return;
     }
 
-    const auto previousDefault = list->defaultAccount();
-    const bool previousDemo = demo;
+    const auto previousDefault = m_list->defaultAccount();
+    const bool previousDemo = m_demo;
     // AccountList replaces an existing account by exact profile ID. Canonicalize after matching our stable ID.
-    if (previous)
-        candidate->accountData()->minecraftProfile.id = previous->profileId();
-    list->addAccount(candidate);
-    list->setDefaultAccount(candidate);
-    demo = false;
+    if (previous) {
+        m_candidate->accountData()->minecraftProfile.id = previous->profileId();
+    }
+    m_list->addAccount(m_candidate);
+    m_list->setDefaultAccount(m_candidate);
+    m_demo = false;
     if (!save()) {
-        if (previous)
-            list->addAccount(previous);
-        else
-            list->removeAccount(list->index(list->count() - 1));
-        list->setDefaultAccount(previousDefault);
-        demo = previousDemo;
-        finishLogin(false, saveError);
+        if (previous) {
+            m_list->addAccount(previous);
+        } else {
+            m_list->removeAccount(m_list->index(m_list->count() - 1));
+        }
+        m_list->setDefaultAccount(previousDefault);
+        m_demo = previousDemo;
+        finishLogin(false, g_saveError);
         return;
     }
-    if (previous)
+    if (previous) {
         previous->disconnect(this);
-    watch(candidate);
-    finishLogin(true, candidate->ownsMinecraft() ? "Microsoft account signed in."
-                                                 : "Microsoft account signed in. Minecraft Java Edition ownership was not found.");
+    }
+    watch(m_candidate);
+    finishLogin(true, m_candidate->ownsMinecraft() ? "Microsoft account signed in."
+                                                   : "Microsoft account signed in. Minecraft Java Edition ownership was not found.");
 }
 
 QString Accounts::select(const QString& id, bool selectDemo)
@@ -462,21 +516,23 @@ QString Accounts::select(const QString& id, bool selectDemo)
     MinecraftAccountPtr account;
     if (!id.isEmpty()) {
         const auto index = find(id);
-        if (index < 0)
+        if (index < 0) {
             return "Unknown account ID.";
-        account = list->at(index);
+        }
+        account = m_list->at(index);
     }
-    const auto previous = list->defaultAccount();
-    const bool previousDemo = demo;
+    const auto previous = m_list->defaultAccount();
+    const bool previousDemo = m_demo;
     const bool nextDemo = !account && selectDemo;
-    if (account == previous && nextDemo == previousDemo)
+    if (account == previous && nextDemo == previousDemo) {
         return {};
-    list->setDefaultAccount(account);
-    demo = nextDemo;
+    }
+    m_list->setDefaultAccount(account);
+    m_demo = nextDemo;
     if (!save()) {
-        list->setDefaultAccount(previous);
-        demo = previousDemo;
-        return saveError;
+        m_list->setDefaultAccount(previous);
+        m_demo = previousDemo;
+        return g_saveError;
     }
     return {};
 }
@@ -485,18 +541,21 @@ QString Accounts::move(const QString& id, const QString& targetId)
 {
     const auto from = find(id);
     const auto to = find(targetId);
-    if (from < 0 || to < 0)
+    if (from < 0 || to < 0) {
         return "Unknown account ID.";
-    if (from == to)
+    }
+    if (from == to) {
         return {};
+    }
 
-    const auto account = list->at(from);
-    list->moveAccount(list->index(from), to - from);
-    if (list->at(to) != account)
+    const auto account = m_list->at(from);
+    m_list->moveAccount(m_list->index(from), to - from);
+    if (m_list->at(to) != account) {
         return "Could not reorder accounts.";
+    }
     if (!save()) {
-        list->moveAccount(list->index(to), from - to);
-        return saveError;
+        m_list->moveAccount(m_list->index(to), from - to);
+        return g_saveError;
     }
     return {};
 }
@@ -504,19 +563,21 @@ QString Accounts::move(const QString& id, const QString& targetId)
 QString Accounts::remove(const QString& id)
 {
     const auto index = find(id);
-    if (index < 0)
+    if (index < 0) {
         return "Unknown account ID.";
-    auto account = list->at(index);
-    if (account->isActive() || account->isInUse())
+    }
+    const auto account = m_list->at(index);
+    if (account->isActive() || account->isInUse()) {
         return "Wait for the account refresh or game to finish before removing this account.";
+    }
 
-    const auto previousDefault = list->defaultAccount();
-    list->removeAccount(list->index(index));
+    const auto previousDefault = m_list->defaultAccount();
+    m_list->removeAccount(m_list->index(index));
     if (!save()) {
-        list->addAccount(account);
-        list->moveAccount(list->index(list->count() - 1), index - list->count() + 1);
-        list->setDefaultAccount(previousDefault);
-        return saveError;
+        m_list->addAccount(account);
+        m_list->moveAccount(m_list->index(m_list->count() - 1), index - m_list->count() + 1);
+        m_list->setDefaultAccount(previousDefault);
+        return g_saveError;
     }
     account->disconnect(this);
     return {};
@@ -525,67 +586,87 @@ QString Accounts::remove(const QString& id)
 void Accounts::refresh(const QString& id, Reply reply)
 {
     const auto index = find(id);
-    if (index < 0)
-        return reply({}, "Unknown account ID.");
-    if (!configured)
-        return reply({}, "Microsoft sign-in is unavailable. Configure SheepLauncher with a Microsoft application client ID.");
+    if (index < 0) {
+        reply({}, "Unknown account ID.");
+        return;
+    }
+    if (!m_configured) {
+        reply({}, "Microsoft sign-in is unavailable. Configure SheepLauncher with a Microsoft application client ID.");
+        return;
+    }
 
-    const auto account = list->at(index);
+    const auto account = m_list->at(index);
     auto refreshTask = account->currentTask();
     if (!refreshTask) {
-        if (account->isInUse())
-            return reply({}, "Close the games using this Microsoft account before refreshing it.");
+        if (account->isInUse()) {
+            reply({}, "Close the games using this Microsoft account before refreshing it.");
+            return;
+        }
         const auto* data = account->accountData();
         if (data->msaClientID != APPLICATION->getMSAClientID() || data->msaToken.refresh_token.isEmpty() ||
             data->accountState == AccountState::Disabled || data->accountState == AccountState::Expired ||
             data->accountState == AccountState::Gone) {
-            return reply({}, "This Microsoft account needs to be signed in again.");
+            reply({}, "This Microsoft account needs to be signed in again.");
+            return;
         }
         refreshTask = account->refresh();
     }
 
     auto* flow = refreshTask.get();
-    if (refreshReplies.contains(flow)) {
-        refreshReplies[flow].append(std::move(reply));
+    if (m_refreshReplies.contains(flow)) {
+        m_refreshReplies[flow].append(std::move(reply));
         return;
     }
-    refreshReplies.insert(flow, { std::move(reply) });
+    m_refreshReplies.insert(flow, { std::move(reply) });
     connect(flow, &Task::finished, this, [this, flow, id] {
         // The shared refresh may finish after the frontend disconnects.
-        const auto replies = refreshReplies.take(flow);
-        if (replies.isEmpty())
+        const auto replies = m_refreshReplies.take(flow);
+        if (replies.isEmpty()) {
             return;
-        if (!flow->wasSuccessful() || unsavedRefreshes.contains(id)) {
-            const auto error = flow->wasSuccessful() ? QString(saveError) : refreshError(flow->taskState());
-            for (const auto& reply : replies)
+        }
+        if (!flow->wasSuccessful() || m_unsavedRefreshes.contains(id)) {
+            const auto error = flow->wasSuccessful() ? QString(g_saveError) : refreshError(flow->taskState());
+            for (const auto& reply : replies) {
                 reply({}, error);
+            }
             return;
         }
         const auto result = snapshot();
-        for (const auto& reply : replies)
+        for (const auto& reply : replies) {
             reply(result, {});
+        }
     });
-    if (flow->getState() == Task::State::Inactive)
+    if (flow->getState() == Task::State::Inactive) {
         flow->start();
+    }
 }
 
 void Accounts::cape(const QString& accountId, const QString& capeId, Reply reply)
 {
     constexpr auto unavailable = "The cape is unavailable for this Minecraft account.";
-    constexpr auto downloadError = "Could not load this cape from Minecraft's texture service.";
     const auto* ownedCape = findCape(accountId, capeId);
-    if (!ownedCape)
-        return reply({}, unavailable);
-    if (validCapePng(ownedCape->data))
-        return reply({ { "png", QString::fromLatin1(ownedCape->data.toBase64()) } }, {});
+    if (!ownedCape) {
+        reply({}, unavailable);
+        return;
+    }
+    if (validCapePng(ownedCape->data)) {
+        reply({ { "png", QString::fromLatin1(ownedCape->data.toBase64()) } }, {});
+        return;
+    }
 
     const auto url = capeTextureUrl(ownedCape->url);
-    if (url.isEmpty())
-        return reply({}, unavailable);
-    if (const auto* cached = capeCache.object(url))
-        return reply({ { "png", QString::fromLatin1(*cached) } }, {});
-    if (capeDownloads.size() >= 8)
-        return reply({}, "Wait for the other cape previews to finish loading and try again.");
+    if (url.isEmpty()) {
+        reply({}, unavailable);
+        return;
+    }
+    if (const auto* cached = m_capeCache.object(url)) {
+        reply({ { "png", QString::fromLatin1(*cached) } }, {});
+        return;
+    }
+    if (m_capeDownloads.size() >= 8) {
+        reply({}, "Wait for the other cape previews to finish loading and try again.");
+        return;
+    }
 
     QNetworkRequest request(url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
@@ -595,55 +676,67 @@ void Accounts::cape(const QString& accountId, const QString& capeId, Reply reply
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
     request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
     auto* download = APPLICATION->network()->get(request);
-    download->setReadBufferSize(maxTextureBytes + 1);
-    capeDownloads.insert(download, QByteArray());
+    download->setReadBufferSize(g_maxTextureBytes + 1);
+    m_capeDownloads.insert(download, QByteArray());
     connect(download, &QNetworkReply::readyRead, this, [this, download] {
-        auto& data = capeDownloads[download];
-        data.append(download->read(maxTextureBytes + 1 - data.size()));
-        if (data.size() > maxTextureBytes)
+        auto& data = m_capeDownloads[download];
+        data.append(download->read(g_maxTextureBytes + 1 - data.size()));
+        if (data.size() > g_maxTextureBytes) {
             download->abort();
+        }
     });
     connect(download, &QNetworkReply::finished, this, [this, download, accountId, capeId, url, reply = std::move(reply)] {
+        constexpr auto downloadError = "Could not load this cape from Minecraft's texture service.";
         download->deleteLater();
-        auto data = capeDownloads.take(download);
+        auto data = m_capeDownloads.take(download);
         if (download->error() != QNetworkReply::NoError || download->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200 ||
-            data.size() > maxTextureBytes)
-            return reply({}, downloadError);
-        data.append(download->read(maxTextureBytes + 1 - data.size()));
-        if (!validCapePng(data))
-            return reply({}, downloadError);
+            data.size() > g_maxTextureBytes) {
+            reply({}, downloadError);
+            return;
+        }
+        data.append(download->read(g_maxTextureBytes + 1 - data.size()));
+        if (!validCapePng(data)) {
+            reply({}, downloadError);
+            return;
+        }
         const auto* currentCape = findCape(accountId, capeId);
-        if (!currentCape || capeTextureUrl(currentCape->url) != url)
-            return reply({}, unavailable);
+        if (!currentCape || capeTextureUrl(currentCape->url) != url) {
+            reply({}, unavailable);
+            return;
+        }
         const auto png = data.toBase64();
-        capeCache.insert(url, new QByteArray(png), png.size());
+        m_capeCache.insert(url, new QByteArray(png), png.size());
         reply({ { "png", QString::fromLatin1(png) } }, {});
     });
     QTimer::singleShot(15000, download, [download] {
-        if (download->isRunning())
+        if (download->isRunning()) {
             download->abort();
+        }
     });
 }
 
 bool Accounts::save()
 {
     QJsonObject fields;
-    if (demoSelected())
+    if (demoSelected()) {
         fields.insert("sheepDemoSelected", true);
-    if (storeState(path) == StoreState::Unsafe || !list->saveList(false, std::move(fields)))
+    }
+    if (storeState(m_path) == StoreState::Unsafe || !m_list->saveList(false, std::move(fields))) {
         return false;
-    unsavedRefreshes.clear();
+    }
+    m_unsavedRefreshes.clear();
     return true;
 }
 
 void Accounts::watch(const MinecraftAccountPtr& account)
 {
     connect(account.get(), &MinecraftAccount::activityChanged, this, [this, raw = account.get()](bool active) {
-        if (active || raw->accountState() != AccountState::Online)
+        if (active || raw->accountState() != AccountState::Online) {
             return;
+        }
         const auto row = find(raw->profileId().toLower());
-        if (row >= 0 && list->at(row).get() == raw && validAuth(list->at(row)) && !save()) {
-            unsavedRefreshes.insert(raw->profileId().toLower());
+        if (row >= 0 && m_list->at(row).get() == raw && validAuth(m_list->at(row)) && !save()) {
+            m_unsavedRefreshes.insert(raw->profileId().toLower());
             qWarning("Could not save refreshed SheepLauncher accounts.");
         }
     });

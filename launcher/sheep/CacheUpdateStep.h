@@ -12,35 +12,36 @@ namespace Sheep {
 // rechecks its own requirements, including after a failed or cancelled download.
 class CacheUpdateStep final : public TaskStepWrapper {
    public:
-    CacheUpdateStep(LaunchTask* parent, const Task::Ptr& task) : TaskStepWrapper(parent, task), kind(task->metaObject()) {}
+    CacheUpdateStep(LaunchTask* parent, const Task::Ptr& task) : TaskStepWrapper(parent, task), m_kind(task->metaObject()) {}
 
     void executeTask() override
     {
-        static QHash<const QMetaObject*, QPointer<CacheUpdateStep>> writers;
-        auto* owner = writers.value(kind).data();
+        static QHash<const QMetaObject*, QPointer<CacheUpdateStep>> s_writers;
+        const auto* owner = s_writers.value(m_kind).data();
         if (owner && owner->isRunning()) {
             setStatus(tr("Waiting for shared game downloads"));
-            waiting = connect(owner, &Task::finished, this, &CacheUpdateStep::executeTask, Qt::SingleShotConnection);
+            m_waiting = connect(owner, &Task::finished, this, &CacheUpdateStep::executeTask, Qt::SingleShotConnection);
             return;
         }
-        writers.insert(kind, this);
+        s_writers.insert(m_kind, this);
         TaskStepWrapper::executeTask();
     }
 
-    bool canAbort() const override { return waiting || TaskStepWrapper::canAbort(); }
+    bool canAbort() const override { return static_cast<bool>(m_waiting) || TaskStepWrapper::canAbort(); }
 
     bool abort() override
     {
-        if (!waiting)
+        if (!m_waiting) {
             return TaskStepWrapper::abort();
-        disconnect(waiting);
+        }
+        disconnect(m_waiting);
         emitAborted();
         return true;
     }
 
    private:
-    const QMetaObject* kind;
-    QMetaObject::Connection waiting;
+    const QMetaObject* m_kind;
+    QMetaObject::Connection m_waiting;
 };
 
 }  // namespace Sheep

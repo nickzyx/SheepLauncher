@@ -9,7 +9,7 @@
 
 #include "tasks/Task.h"
 
-class MinecraftInstance;
+#include "minecraft/MinecraftInstance.h"
 
 namespace Sheep {
 
@@ -19,7 +19,7 @@ class RuntimeCatalog : public QObject {
     using Reply = std::function<void(QJsonObject result, QString error)>;
 
     void versions(Reply reply, bool refresh = false);
-    void javaList(Reply reply);
+    static void javaList(const Reply& reply);
     void selectJava(const QString& path, Reply reply, bool preserveAutomatic = false);
     void testJava(const QJsonObject& params, Reply reply);
     void detectJava(bool managed, Reply reply);
@@ -28,7 +28,7 @@ class RuntimeCatalog : public QObject {
     void pinnableJava(Reply reply);
     void javaCatalog(const QJsonObject& params, MinecraftInstance* instance, Reply reply);
     void downloadJava(const QJsonObject& params, Reply reply);
-    void cancelJavaDownload(const QString& operationId, Reply reply);
+    void cancelJavaDownload(const QString& operationId, const Reply& reply);
     bool managingJava() const { return m_javaDownload; }
 
    private:
@@ -41,4 +41,4 @@ class RuntimeCatalog : public QObject {
     Task::Ptr m_javaDownloadTask;
 };
 
-}
+}  // namespace Sheep

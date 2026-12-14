@@ -25,10 +25,7 @@ struct Destination {
     bool screenshots;
     bool loopback;
 
-    QUrl endpoint() const
-    {
-        return screenshots ? base.resolved(QUrl("image")) : paste.endpoint(base.toString(QUrl::StripTrailingSlash));
-    }
+    QUrl endpoint() const { return screenshots ? base.resolved(QUrl("image")) : paste.endpoint(base.toString(QUrl::StripTrailingSlash)); }
 };
 
 bool isLoopback(const QUrl& url)
@@ -56,16 +53,25 @@ Destination destination(bool screenshots)
     auto* settings = APPLICATION->settings();
     const PasteUpload::Type paste(settings->get("PastebinType").toInt());
     auto base = screenshots ? BuildConfig.IMGUR_BASE_URL : settings->get("PastebinCustomAPIBase").toString().trimmed();
-    if (!screenshots && base.isEmpty() && paste.toInt() != static_cast<int>(PasteUpload::Type::Invalid))
+    if (!screenshots && base.isEmpty() && paste.toInt() != static_cast<int>(PasteUpload::Type::Invalid)) {
         base = paste.defaultBase();
+    }
     auto url = QUrl(base, QUrl::StrictMode);
     const auto mock = QUrl(qEnvironmentVariable("SHEEP_UPLOAD_MOCK_BASE"), QUrl::StrictMode);
-    if (qEnvironmentVariableIsSet("SHEEP_UPLOAD_MOCK_BASE"))
+    if (qEnvironmentVariableIsSet("SHEEP_UPLOAD_MOCK_BASE")) {
         url = validDestination(mock) && isLoopback(mock) ? mock : QUrl{};
-    if (screenshots && !url.path().endsWith('/'))
+    }
+    if (screenshots && !url.path().endsWith('/')) {
         url.setPath(url.path() + '/');
+    }
     const auto loopback = isLoopback(url);
-    return {url, screenshots && !loopback ? BuildConfig.IMGUR_CLIENT_ID : QString{}, paste, screenshots, loopback};
+    return {
+        .base = url,
+        .clientId = screenshots && !loopback ? BuildConfig.IMGUR_CLIENT_ID : QString{},
+        .paste = paste,
+        .screenshots = screenshots,
+        .loopback = loopback,
+    };
 }
 
 QString planRevision(const Destination& target, const QList<QPair<QString, QByteArray>>& files)
@@ -85,7 +91,7 @@ QString planRevision(const Destination& target, const QList<QPair<QString, QByte
     return QString::fromLatin1(digest.result().toHex());
 }
 
-}
+}  // namespace
 
 void instanceUpload(MinecraftInstance* instance,
                     const QJsonObject& params,
@@ -94,24 +100,37 @@ void instanceUpload(MinecraftInstance* instance,
                     std::function<void(QJsonObject, QString)> reply)
 {
     const auto target = destination(params.value("section").toString() == "screenshots");
-    if (!validDestination(target.base) || !validDestination(target.endpoint()) || (target.screenshots && !target.loopback && target.clientId.isEmpty()) ||
-        (!target.screenshots && target.paste.toInt() == static_cast<int>(PasteUpload::Type::Invalid)))
-        return reply({}, QObject::tr("Configure a supported upload service before uploading."));
+    if (!validDestination(target.base) || !validDestination(target.endpoint()) ||
+        (target.screenshots && !target.loopback && target.clientId.isEmpty()) ||
+        (!target.screenshots && target.paste.toInt() == static_cast<int>(PasteUpload::Type::Invalid))) {
+        reply({}, QObject::tr("Configure a supported upload service before uploading."));
+        return;
+    }
     QString error;
     const auto files = instanceUploadPayload(instance, params, error);
-    if (files.isEmpty())
-        return reply({}, error.isEmpty() ? QObject::tr("No readable files were selected.") : error);
-    if (!target.screenshots && target.paste.value() == PasteUpload::Type::Mclogs && files.front().second.count('\n') > 25000)
-        return reply({}, QObject::tr("This log exceeds the configured paste service’s 25,000-line limit."));
+    if (files.isEmpty()) {
+        reply({}, error.isEmpty() ? QObject::tr("No readable files were selected.") : error);
+        return;
+    }
+    if (!target.screenshots && target.paste.value() == PasteUpload::Type::Mclogs && files.front().second.count('\n') > 25000) {
+        reply({}, QObject::tr("This log exceeds the configured paste service’s 25,000-line limit."));
+        return;
+    }
     const auto revision = planRevision(target, files);
-    if (!publish)
-        return reply({{"revision", revision}, {"host", target.endpoint().authority()}, {"count", files.size()}}, {});
-    if (revision != params.value("revision").toString())
-        return reply({}, QObject::tr("The selected files or upload service changed. Review the selection again."));
+    if (!publish) {
+        reply({ { "revision", revision }, { "host", target.endpoint().authority() }, { "count", files.size() } }, {});
+        return;
+    }
+    if (revision != params.value("revision").toString()) {
+        reply({}, QObject::tr("The selected files or upload service changed. Review the selection again."));
+        return;
+    }
 
     const auto jobName = QStringLiteral("Sheep content upload");
-    if (owner->findChild<SequentialTask*>(jobName, Qt::FindDirectChildrenOnly))
-        return reply({}, QObject::tr("An upload is already in progress."));
+    if (owner->findChild<SequentialTask*>(jobName, Qt::FindDirectChildrenOnly)) {
+        reply({}, QObject::tr("An upload is already in progress."));
+        return;
+    }
     auto* job = new SequentialTask(jobName);
     job->setParent(owner);
     auto* network = APPLICATION->network();
@@ -141,8 +160,8 @@ void instanceUpload(MinecraftInstance* instance,
             enqueue(request);
         }
     } else {
-        const auto [request, result] = target.paste.make(QString::fromUtf8(files.front().second),
-                                                         target.base.toString(QUrl::StripTrailingSlash));
+        const auto [request, result] =
+            target.paste.make(QString::fromUtf8(files.front().second), target.base.toString(QUrl::StripTrailingSlash));
         urls.append(result);
         enqueue(request);
     }
@@ -152,18 +171,23 @@ void instanceUpload(MinecraftInstance* instance,
         if (job->wasSuccessful() && album && QRegularExpression("^[A-Za-z0-9]{1,64}$").match(album->id).hasMatch()) {
             const auto link = target.loopback ? target.base.resolved(QUrl(QStringLiteral("/a/") + album->id)).toString()
                                               : QStringLiteral("https://imgur.com/a/") + album->id;
-            return reply({{"links", QJsonArray{link}}}, {});
+            reply({ { "links", QJsonArray{ link } } }, {});
+            return;
         }
         QJsonArray links;
         for (const auto* url : urls) {
-            if (validLink(*url, target))
+            if (validLink(*url, target)) {
                 links.append(*url);
+            }
         }
-        if (links.isEmpty())
-            return reply({}, QObject::tr("The upload service did not return a valid hosted link."));
-        return reply({{"links", links}, {"partial", !job->wasSuccessful() || album != nullptr}}, {});
+        if (links.isEmpty()) {
+            reply({}, QObject::tr("The upload service did not return a valid hosted link."));
+            return;
+        }
+        reply({ { "links", links }, { "partial", !job->wasSuccessful() || album != nullptr } }, {});
+        return;
     });
     job->start();
 }
 
-}
+}  // namespace Sheep

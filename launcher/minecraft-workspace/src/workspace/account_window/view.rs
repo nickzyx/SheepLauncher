@@ -122,26 +122,19 @@ impl AccountsWindow {
                             profile.name.clone().into(),
                             status,
                             avatar(profile),
-                            profile.id == self.session.active_id(),
                             cx,
                         );
                         self.reorderable_row(row, index, profile, cx)
                     }),
             )
-            .child(
-                self.sidebar_row(
-                    Page::Demo,
-                    "demo-account".into(),
-                    translate("Demo Mode"),
-                    "No account",
-                    icon("minecraft").size(px(36.)).flex_none(),
-                    self.session
-                        .accounts
-                        .as_ref()
-                        .is_some_and(|accounts| accounts.demo_selected),
-                    cx,
-                ),
-            );
+            .child(self.sidebar_row(
+                Page::Demo,
+                "demo-account".into(),
+                translate("Demo Mode"),
+                "No account",
+                icon("minecraft").size(px(36.)).flex_none(),
+                cx,
+            ));
         let add_label = translate("Add Account");
         let add_enabled = self.session.can_sign_in();
         theme::settings_sidebar()
@@ -211,12 +204,20 @@ impl AccountsWindow {
         name: SharedString,
         status: &str,
         avatar: Div,
-        is_default: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let id = match &page {
-            Page::Profile(id) => (ElementId::from("account"), id.clone()).into(),
-            _ => ElementId::from("demo-account"),
+        let (id, is_default) = match &page {
+            Page::Profile(id) => (
+                (ElementId::from("account"), id.clone()).into(),
+                id == self.session.active_id(),
+            ),
+            _ => (
+                ElementId::from("demo-account"),
+                self.session
+                    .accounts
+                    .as_ref()
+                    .is_some_and(|accounts| accounts.demo_selected),
+            ),
         };
         let selected = self.page == page;
         let hint = if matches!(page, Page::Profile(_)) && self.session.can_reorder() {

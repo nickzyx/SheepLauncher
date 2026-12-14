@@ -3,17 +3,17 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
-#include "BaseVersion.h"
 #include <QString>
 #include <functional>
+#include "BaseVersion.h"
 
-class MinecraftInstance;
+#include "minecraft/MinecraftInstance.h"
 
 namespace Sheep {
 QJsonArray installableLoaders();
 void loadLoaderVersions(const QJsonObject& params, std::function<void(QJsonObject, QString)> reply);
 BaseVersion::Ptr selectedLoaderVersion(const QString& uid, const QString& version, const QString& minecraftVersion);
-bool instanceHasTrait(MinecraftInstance* instance, const QString& trait);
+bool instanceHasTrait(const MinecraftInstance* instance, const QString& trait);
 QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& params, QString& error);
 void loadInstanceVersionCatalog(MinecraftInstance* instance, const QJsonObject& params, std::function<void(QJsonObject, QString)> reply);
-}
+}  // namespace Sheep

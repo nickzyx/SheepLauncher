@@ -11,21 +11,24 @@ template <typename T, typename Callback>
 void publicModrinthRequest(Net::RPC::Spec<T> spec, QObject* context, Callback callback)
 {
     spec.first.options = Net::Request::Option::NoOptions;
-    auto request = Net::Request::makeCustomRequest(spec.first);
+    const auto request = Net::Request::makeCustomRequest(spec.first);
     auto sink = std::make_unique<Net::RPC::Sink<T>>(std::move(spec.second));
-    auto* result = sink->result();
+    const auto* result = sink->result();
     request->setSink(std::move(sink));
-    auto task = makeShared<NetJob>(QObject::tr("Modrinth catalog"), APPLICATION->network());
+    const auto task = makeShared<NetJob>(QObject::tr("Modrinth catalog"), APPLICATION->network());
     task->setAskRetry(false);
     task->addNetAction(request);
-    QObject::connect(task.get(), &Task::finished, context, [task, result, callback = std::move(callback)]() mutable {
-        if (task->wasSuccessful()) {
-            callback(std::move(*result), {});
-        } else {
-            const auto reason = task->failReason();
-            callback(T{}, reason.isEmpty() ? QObject::tr("The Modrinth request did not complete.") : reason);
-        }
-    }, Qt::SingleShotConnection);
+    QObject::connect(
+        task.get(), &Task::finished, context,
+        [task, result, callback = std::move(callback)] mutable {
+            if (task->wasSuccessful()) {
+                callback(std::move(*result), {});
+            } else {
+                const auto reason = task->failReason();
+                callback(T{}, reason.isEmpty() ? QObject::tr("The Modrinth request did not complete.") : reason);
+            }
+        },
+        Qt::SingleShotConnection);
     task->start();
 }
 

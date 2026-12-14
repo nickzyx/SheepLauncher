@@ -1326,7 +1326,7 @@ endif()
 
 if(SHEEP_BACKEND)
     add_executable(sheep-backend
-        sheep/main.cpp
+        sheep/main.cpp sheep/FileDescriptor.h
         sheep/GlobalSettings.cpp sheep/GlobalSettings.h sheep/InstanceRoots.h
         sheep/Accounts.cpp sheep/Accounts.h
         sheep/Library.cpp sheep/Library.h

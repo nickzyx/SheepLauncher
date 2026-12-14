@@ -5,12 +5,15 @@
 #include <QJsonObject>
 #include <functional>
 
-class MinecraftInstance;
+#include "minecraft/MinecraftInstance.h"
+
 class QObject;
 
 namespace Sheep {
 
-void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, QObject* context,
+void instanceDownloads(MinecraftInstance* instance,
+                       const QJsonObject& params,
+                       QObject* context,
                        std::function<void(QJsonObject result, QString error)> reply);
 
-}
+}  // namespace Sheep

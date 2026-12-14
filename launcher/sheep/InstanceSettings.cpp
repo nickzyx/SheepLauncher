@@ -11,6 +11,9 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
+#include <array>
+#include <cstdint>
+
 #include <utility>
 
 #include "Application.h"
@@ -32,32 +35,47 @@
 namespace Sheep {
 namespace {
 
-constexpr auto quickPlaySingleplayer = "feature:is_quick_play_singleplayer";
+constexpr auto g_quickPlaySingleplayer = "feature:is_quick_play_singleplayer";
 
 QString tr(const char* text)
 {
     return QCoreApplication::translate("InstanceSettings", text);
 }
 
-enum class Kind { Flag, Text, JavaPath, JavaArguments, WindowDimension, Memory, Environment, Loaders, LatestType, Target, World, Account };
+enum class Kind : std::uint8_t {
+    Flag,
+    Text,
+    JavaPath,
+    JavaArguments,
+    WindowDimension,
+    Memory,
+    Environment,
+    Loaders,
+    LatestType,
+    Target,
+    World,
+    Account,
+};
 
 QString canonicalProfileId(const QString& id)
 {
-    static const QRegularExpression hexId(QStringLiteral("\\A[0-9a-fA-F]{32}\\z"));
-    return hexId.match(id).hasMatch() && id != QString(32, '0') ? id.toLower() : QStringLiteral("");
+    static const QRegularExpression s_hexId(QStringLiteral("\\A[0-9a-fA-F]{32}\\z"));
+    return s_hexId.match(id).hasMatch() && id != QString(32, '0') ? id.toLower() : QStringLiteral("");
 }
 
 QJsonArray savedProfiles()
 {
     QJsonArray profiles;
     const auto* accounts = APPLICATION->accounts();
-    if (!accounts)
+    if (!accounts) {
         return profiles;
+    }
     for (int row = 0; row < accounts->count(); ++row) {
         const auto account = accounts->at(row);
         const auto id = canonicalProfileId(account->profileId());
-        if (account->accountType() == AccountType::MSA && !id.isEmpty())
-            profiles.append(QJsonObject{{"id", id}, {"name", account->profileName()}});
+        if (account->accountType() == AccountType::MSA && !id.isEmpty()) {
+            profiles.append(QJsonObject{ { "id", id }, { "name", account->profileName() } });
+        }
     }
     return profiles;
 }
@@ -68,69 +86,69 @@ struct Field {
     const char* gate = nullptr;
 };
 
-constexpr Field fields[] = {
-    {"OverrideJavaLocation", Kind::Flag},
-    {"JavaPath", Kind::JavaPath},
-    {"IgnoreJavaCompatibility", Kind::Flag},
-    {"OverrideJavaArgs", Kind::Flag},
-    {"JvmArgs", Kind::JavaArguments},
-    {"OverrideMemory", Kind::Flag},
-    {"MinMemAlloc", Kind::Memory},
-    {"MaxMemAlloc", Kind::Memory},
-    {"LowMemWarning", Kind::Flag},
-    {"OverrideWindow", Kind::Flag},
-    {"LaunchMaximized", Kind::Flag},
-    {"MinecraftWinWidth", Kind::WindowDimension},
-    {"MinecraftWinHeight", Kind::WindowDimension},
-    {"CloseAfterLaunch", Kind::Flag},
-    {"QuitAfterGameStop", Kind::Flag},
-    {"OverrideConsole", Kind::Flag},
-    {"ShowConsole", Kind::Flag},
-    {"ShowConsoleOnError", Kind::Flag},
-    {"AutoCloseConsole", Kind::Flag},
-    {"LogPrePostOutput", Kind::Flag},
-    {"OverrideCommands", Kind::Flag},
-    {"PreLoadCommand", Kind::Text},
-    {"PreLaunchCommand", Kind::Text},
-    {"WrapperCommand", Kind::Text},
-    {"PostExitCommand", Kind::Text},
-    {"OverrideEnv", Kind::Flag},
-    {"Env", Kind::Environment},
-    {"OverrideNativeWorkarounds", Kind::Flag},
-    {"UseNativeOpenAL", Kind::Flag},
-    {"CustomOpenALPath", Kind::Text},
-    {"UseNativeGLFW", Kind::Flag},
-    {"CustomGLFWPath", Kind::Text},
-    {"UseNativeSDL", Kind::Flag},
-    {"CustomSDLPath", Kind::Text},
-    {"OverridePerformance", Kind::Flag},
-    {"EnableFeralGamemode", Kind::Flag},
-    {"EnableMangoHud", Kind::Flag},
-    {"UseDiscreteGpu", Kind::Flag},
-    {"UseZink", Kind::Flag},
-    {"OverrideGameTime", Kind::Flag},
-    {"ShowGameTime", Kind::Flag},
-    {"RecordGameTime", Kind::Flag},
-    {"CountGameTime", Kind::Flag, "OverrideGameTime"},
-    {"OverrideLegacySettings", Kind::Flag},
-    {"OnlineFixes", Kind::Flag},
-    {"JoinServerOnLaunch", Kind::Flag},
-    {"JoinServerOnLaunchAddress", Kind::Target, "JoinServerOnLaunch"},
-    {"JoinWorldOnLaunch", Kind::World, "JoinServerOnLaunch"},
-    {"GlobalDataPacksEnabled", Kind::Flag},
-    {"GlobalDataPacksPath", Kind::Text, "GlobalDataPacksEnabled"},
-    {"OverrideModDownloadLoaders", Kind::Flag},
-    {"ModDownloadLoaders", Kind::Loaders, "OverrideModDownloadLoaders"},
-    {"UseLatestMinecraftVersion", Kind::Flag},
-    {"UseLatestMinecraftVersionType", Kind::LatestType},
-    {"InstanceAccountId", Kind::Account, "UseAccountForInstance"},
-    {"UseAccountForInstance", Kind::Flag},
-};
+constexpr auto g_fields = std::to_array<Field>({
+    { .key = "OverrideJavaLocation", .kind = Kind::Flag },
+    { .key = "JavaPath", .kind = Kind::JavaPath },
+    { .key = "IgnoreJavaCompatibility", .kind = Kind::Flag },
+    { .key = "OverrideJavaArgs", .kind = Kind::Flag },
+    { .key = "JvmArgs", .kind = Kind::JavaArguments },
+    { .key = "OverrideMemory", .kind = Kind::Flag },
+    { .key = "MinMemAlloc", .kind = Kind::Memory },
+    { .key = "MaxMemAlloc", .kind = Kind::Memory },
+    { .key = "LowMemWarning", .kind = Kind::Flag },
+    { .key = "OverrideWindow", .kind = Kind::Flag },
+    { .key = "LaunchMaximized", .kind = Kind::Flag },
+    { .key = "MinecraftWinWidth", .kind = Kind::WindowDimension },
+    { .key = "MinecraftWinHeight", .kind = Kind::WindowDimension },
+    { .key = "CloseAfterLaunch", .kind = Kind::Flag },
+    { .key = "QuitAfterGameStop", .kind = Kind::Flag },
+    { .key = "OverrideConsole", .kind = Kind::Flag },
+    { .key = "ShowConsole", .kind = Kind::Flag },
+    { .key = "ShowConsoleOnError", .kind = Kind::Flag },
+    { .key = "AutoCloseConsole", .kind = Kind::Flag },
+    { .key = "LogPrePostOutput", .kind = Kind::Flag },
+    { .key = "OverrideCommands", .kind = Kind::Flag },
+    { .key = "PreLoadCommand", .kind = Kind::Text },
+    { .key = "PreLaunchCommand", .kind = Kind::Text },
+    { .key = "WrapperCommand", .kind = Kind::Text },
+    { .key = "PostExitCommand", .kind = Kind::Text },
+    { .key = "OverrideEnv", .kind = Kind::Flag },
+    { .key = "Env", .kind = Kind::Environment },
+    { .key = "OverrideNativeWorkarounds", .kind = Kind::Flag },
+    { .key = "UseNativeOpenAL", .kind = Kind::Flag },
+    { .key = "CustomOpenALPath", .kind = Kind::Text },
+    { .key = "UseNativeGLFW", .kind = Kind::Flag },
+    { .key = "CustomGLFWPath", .kind = Kind::Text },
+    { .key = "UseNativeSDL", .kind = Kind::Flag },
+    { .key = "CustomSDLPath", .kind = Kind::Text },
+    { .key = "OverridePerformance", .kind = Kind::Flag },
+    { .key = "EnableFeralGamemode", .kind = Kind::Flag },
+    { .key = "EnableMangoHud", .kind = Kind::Flag },
+    { .key = "UseDiscreteGpu", .kind = Kind::Flag },
+    { .key = "UseZink", .kind = Kind::Flag },
+    { .key = "OverrideGameTime", .kind = Kind::Flag },
+    { .key = "ShowGameTime", .kind = Kind::Flag },
+    { .key = "RecordGameTime", .kind = Kind::Flag },
+    { .key = "CountGameTime", .kind = Kind::Flag, .gate = "OverrideGameTime" },
+    { .key = "OverrideLegacySettings", .kind = Kind::Flag },
+    { .key = "OnlineFixes", .kind = Kind::Flag },
+    { .key = "JoinServerOnLaunch", .kind = Kind::Flag },
+    { .key = "JoinServerOnLaunchAddress", .kind = Kind::Target, .gate = "JoinServerOnLaunch" },
+    { .key = "JoinWorldOnLaunch", .kind = Kind::World, .gate = "JoinServerOnLaunch" },
+    { .key = "GlobalDataPacksEnabled", .kind = Kind::Flag },
+    { .key = "GlobalDataPacksPath", .kind = Kind::Text, .gate = "GlobalDataPacksEnabled" },
+    { .key = "OverrideModDownloadLoaders", .kind = Kind::Flag },
+    { .key = "ModDownloadLoaders", .kind = Kind::Loaders, .gate = "OverrideModDownloadLoaders" },
+    { .key = "UseLatestMinecraftVersion", .kind = Kind::Flag },
+    { .key = "UseLatestMinecraftVersionType", .kind = Kind::LatestType },
+    { .key = "InstanceAccountId", .kind = Kind::Account, .gate = "UseAccountForInstance" },
+    { .key = "UseAccountForInstance", .kind = Kind::Flag },
+});
 
 const Field* settingField(const QString& key)
 {
-    const auto it = std::ranges::find_if(fields, [&key](const Field& field) { return key == QLatin1StringView(field.key); });
-    return it == std::end(fields) ? nullptr : it;
+    const auto* const it = std::ranges::find_if(g_fields, [&key](const Field& field) { return key == QLatin1StringView(field.key); });
+    return it == g_fields.end() ? nullptr : it;
 }
 
 QJsonValue toJson(Kind kind, const QVariant& value)
@@ -162,14 +180,16 @@ QJsonValue toJson(Kind kind, const QVariant& value)
 
 QVariant toSetting(Kind kind, const QJsonValue& value)
 {
-    if (kind == Kind::Environment)
+    if (kind == Kind::Environment) {
         return QString::fromUtf8(QJsonDocument(value.toObject()).toJson(QJsonDocument::Compact));
-    if (kind == Kind::Loaders)
+    }
+    if (kind == Kind::Loaders) {
         return QString::fromUtf8(QJsonDocument(value.toArray()).toJson(QJsonDocument::Compact));
+    }
     return value.toVariant();
 }
 
-bool safeText(const QJsonValue& value, qsizetype maxBytes = 64 * 1024)
+bool safeText(const QJsonValue& value, qsizetype maxBytes = 64LL * 1024)
 {
     const auto text = value.toString();
     return value.isString() && !text.contains(QChar::Null) && text.toUtf8().size() <= maxBytes;
@@ -183,13 +203,15 @@ bool singleLine(const QString& value)
 QString resolveJava(const QString& path)
 {
     const QFileInfo file(FS::ResolveExecutable(path));
-    if (!file.isFile() || !file.isExecutable())
+    if (!file.isFile() || !file.isExecutable()) {
         return {};
+    }
 #ifdef Q_OS_MACOS
     const auto canonical = file.canonicalFilePath();
     // Apple’s compatibility stubs can open a system Java-installation dialog.
-    if (canonical == "/usr/bin/java" || canonical.startsWith("/System/Library/Frameworks/JavaVM.framework/"))
+    if (canonical == "/usr/bin/java" || canonical.startsWith("/System/Library/Frameworks/JavaVM.framework/")) {
         return {};
+    }
 #endif
     return file.absoluteFilePath();
 }
@@ -202,8 +224,9 @@ QString validate(Kind kind, QJsonValue& value)
         case Kind::Account: {
             const auto raw = value.toString();
             const auto id = canonicalProfileId(raw);
-            if (!value.isString() || (!raw.isEmpty() && id.isEmpty()))
+            if (!value.isString() || (!raw.isEmpty() && id.isEmpty())) {
                 return tr("Choose a saved Microsoft account.");
+            }
             value = id;
             return {};
         }
@@ -215,24 +238,28 @@ QString validate(Kind kind, QJsonValue& value)
             return value == "release" || value == "any" ? QString{} : tr("Choose releases or any Minecraft version.");
         case Kind::Environment: {
             const auto env = value.toObject();
-            if (!value.isObject() || env.size() > 256 || QJsonDocument(env).toJson(QJsonDocument::Compact).size() > 64 * 1024)
+            if (!value.isObject() || env.size() > 256 || QJsonDocument(env).toJson(QJsonDocument::Compact).size() > 64LL * 1024) {
                 return tr("Expected at most 256 environment variables in a 64 KiB object.");
+            }
             for (auto it = env.constBegin(); it != env.constEnd(); ++it) {
                 const auto key = it.key();
-                if (key.isEmpty() || key.contains(u'=') || key.contains(QChar::Null) || !singleLine(key) || !safeText(it.value()))
+                if (key.isEmpty() || key.contains(u'=') || key.contains(QChar::Null) || !singleLine(key) || !safeText(it.value())) {
                     return tr("Environment variable names must be nonempty and values must be text.");
+                }
             }
             return {};
         }
         case Kind::Loaders: {
-            if (!value.isArray() || value.toArray().size() > qsizetype(ModLoaderType::all().size()))
+            if (!value.isArray() || value.toArray().size() > static_cast<qsizetype>(ModLoaderType::all().size())) {
                 return tr("Expected an array of supported mod loader IDs.");
+            }
             QSet<QString> seen;
             for (const auto& entry : value.toArray()) {
                 const auto name = entry.toString();
                 const auto type = ModLoaderType::fromString(name);
-                if (!type.isValid() || type == ModLoaderType::DataPack || seen.contains(name))
+                if (!type.isValid() || type == ModLoaderType::DataPack || seen.contains(name)) {
                     return tr("Choose distinct supported mod loader IDs.");
+                }
                 seen.insert(name);
             }
             return {};
@@ -241,8 +268,9 @@ QString validate(Kind kind, QJsonValue& value)
             break;
     }
 
-    if (!safeText(value))
+    if (!safeText(value)) {
         return tr("Expected text of at most 64 KiB.");
+    }
     auto text = value.toString();
     if (kind == Kind::JavaArguments) {
         text = JavaCommon::normalizeJvmArgs(text);
@@ -250,16 +278,20 @@ QString validate(Kind kind, QJsonValue& value)
         return JavaCommon::jvmArgsError(text);
     }
     if (kind == Kind::Target || kind == Kind::World || kind == Kind::JavaPath) {
-        if (!singleLine(text))
+        if (!singleLine(text)) {
             return tr("Expected one line of text.");
-        if (kind != Kind::World)
+        }
+        if (kind != Kind::World) {
             text = text.trimmed();
+        }
         value = text;
     }
-    if (kind == Kind::World && (text == "." || text == ".." || text.contains(u'/') || text.contains(u'\\')))
+    if (kind == Kind::World && (text == "." || text == ".." || text.contains(u'/') || text.contains(u'\\'))) {
         return tr("Choose a world folder by name.");
-    if (kind == Kind::JavaPath && !text.isEmpty() && resolveJava(text).isEmpty())
+    }
+    if (kind == Kind::JavaPath && !text.isEmpty() && resolveJava(text).isEmpty()) {
         return tr("Choose an existing Java executable.");
+    }
     return {};
 }
 
@@ -282,11 +314,11 @@ State loadState(MinecraftInstance* instance)
 {
     State state;
     auto* settings = instance->settings();
-    for (const auto& field : fields) {
+    for (const auto& field : g_fields) {
         state.values.insert(field.key, toJson(field.kind, settings->get(field.key)));
         const auto setting = settings->getSetting(field.key);
         state.defaults.insert(field.key, toJson(field.kind, setting->defValue()));
-        if (auto inherited = std::dynamic_pointer_cast<OverrideSetting>(setting)) {
+        if (const auto inherited = std::dynamic_pointer_cast<OverrideSetting>(setting)) {
             // GPUI presents Prism's window and miscellaneous switches as one.
             const auto gate = inherited->gateId();
             state.gates.insert(field.key, gate == "OverrideMiscellaneous" ? "OverrideWindow" : gate);
@@ -302,15 +334,18 @@ State loadState(MinecraftInstance* instance)
     const auto detected = profile->getSupportedModLoaders();
     QJsonArray detectedLoaders;
     for (const auto loader : ModLoaderType::all()) {
-        if (loader == ModLoaderType::DataPack)
+        if (loader == ModLoaderType::DataPack) {
             continue;
-        state.loaders.append(QJsonObject{{"id", loader.toString()}, {"label", loader.displayName()}});
-        if (detected.contains(loader))
+        }
+        state.loaders.append(QJsonObject{ { "id", loader.toString() }, { "label", loader.displayName() } });
+        if (detected.contains(loader)) {
             detectedLoaders.append(loader.toString());
+        }
     }
     state.defaults.insert("ModDownloadLoaders", detectedLoaders);
-    if (!state.values.value("OverrideModDownloadLoaders").toBool())
+    if (!state.values.value("OverrideModDownloadLoaders").toBool()) {
         state.values.insert("ModDownloadLoaders", detectedLoaders);
+    }
 
     orderMemory(state.values);
     orderMemory(state.defaults);
@@ -319,8 +354,9 @@ State loadState(MinecraftInstance* instance)
 
 bool prepareChanges(MinecraftInstance* instance, State& state, const QJsonValue& changes, QString& error)
 {
-    if (changes.isUndefined())
+    if (changes.isUndefined()) {
         return true;
+    }
     if (!changes.isObject()) {
         error = tr("Expected an object of instance setting changes.");
         return false;
@@ -356,34 +392,37 @@ bool prepareChanges(MinecraftInstance* instance, State& state, const QJsonValue&
         error = tr("Choose a server or a world for Quick Play.");
         return false;
     }
-    if (server)
+    if (server) {
         state.changes.insert("JoinWorldOnLaunch", QString{});
-    if (world)
+    }
+    if (world) {
         state.changes.insert("JoinServerOnLaunchAddress", QString{});
+    }
 
     for (auto it = state.changes.constBegin(); it != state.changes.constEnd(); ++it) {
         state.values.insert(it.key(), it.value());
     }
-    for (const auto& field : fields) {
+    for (const auto& field : g_fields) {
         const auto gate = state.gates.value(field.key);
-        if (!gate.isEmpty() && !state.values.value(gate).toBool())
+        if (!gate.isEmpty() && !state.values.value(gate).toBool()) {
             state.values.insert(field.key, state.defaults.value(field.key));
+        }
     }
     if (state.values.value("JoinServerOnLaunch").toBool() &&
         (state.changes.contains("JoinServerOnLaunch") || state.changes.contains("JoinWorldOnLaunch") ||
          state.changes.contains("JoinServerOnLaunchAddress"))) {
         const auto world = state.values.value("JoinWorldOnLaunch").toString();
         if (state.values.value("JoinServerOnLaunchAddress").toString().isEmpty()) {
-            if (world.isEmpty() || !instanceHasTrait(instance, quickPlaySingleplayer)) {
+            if (world.isEmpty() || !instanceHasTrait(instance, g_quickPlaySingleplayer)) {
                 error = tr("Choose a saved world or enter a server address for Quick Play.");
                 return false;
             }
-            const auto worlds = instanceContent(instance, {{"section", "worlds"}}, error).value("items").toArray();
-            if (!error.isEmpty())
+            const auto worlds = instanceContent(instance, { { "section", "worlds" } }, error).value("items").toArray();
+            if (!error.isEmpty()) {
                 return false;
-            if (std::none_of(worlds.begin(), worlds.end(), [&world](const QJsonValue& entry) {
-                    return entry.toObject().value("id").toString() == world;
-                })) {
+            }
+            if (std::ranges::none_of(worlds,
+                                     [&world](const QJsonValue& entry) { return entry.toObject().value("id").toString() == world; })) {
                 error = tr("The Quick Play world is no longer available. Choose a saved world.");
                 return false;
             }
@@ -398,23 +437,25 @@ bool prepareChanges(MinecraftInstance* instance, State& state, const QJsonValue&
             error = tr("Choose a saved Microsoft account for this instance.");
             return false;
         }
-        if (state.changes.contains("InstanceAccountId"))
+        if (state.changes.contains("InstanceAccountId")) {
             state.changes.insert("InstanceAccountId", accounts->at(index)->profileId());
-    }
-
-    bool windowEdited = state.changes.contains("OverrideWindow");
-    for (auto it = state.changes.constBegin(); it != state.changes.constEnd(); ++it)
-        windowEdited |= state.gates.value(it.key()) == "OverrideWindow";
-    if (windowEdited && state.values.value("OverrideWindow").toBool()) {
-        state.changes.insert("OverrideWindow", true);
-        for (const auto& field : fields) {
-            if (state.gates.value(field.key) == "OverrideWindow")
-                state.changes.insert(field.key, state.values.value(field.key));
         }
     }
 
-    if (state.values.value("OverrideMemory").toBool() &&
-        (state.changes.contains("MinMemAlloc") || state.changes.contains("MaxMemAlloc"))) {
+    bool windowEdited = state.changes.contains("OverrideWindow");
+    for (auto it = state.changes.constBegin(); it != state.changes.constEnd(); ++it) {
+        windowEdited |= state.gates.value(it.key()) == "OverrideWindow";
+    }
+    if (windowEdited && state.values.value("OverrideWindow").toBool()) {
+        state.changes.insert("OverrideWindow", true);
+        for (const auto& field : g_fields) {
+            if (state.gates.value(field.key) == "OverrideWindow") {
+                state.changes.insert(field.key, state.values.value(field.key));
+            }
+        }
+    }
+
+    if (state.values.value("OverrideMemory").toBool() && (state.changes.contains("MinMemAlloc") || state.changes.contains("MaxMemAlloc"))) {
         orderMemory(state.values);
         state.changes.insert("MinMemAlloc", state.values.value("MinMemAlloc"));
         state.changes.insert("MaxMemAlloc", state.values.value("MaxMemAlloc"));
@@ -426,30 +467,35 @@ void saveChanges(MinecraftInstance* instance, const State& state)
 {
     auto* settings = instance->settings();
     const SettingsObject::Lock lock(settings);
-    if (state.changes.contains("OverrideWindow"))
+    if (state.changes.contains("OverrideWindow")) {
         settings->set("OverrideMiscellaneous", state.values.value("OverrideWindow").toBool());
-    for (const auto& field : fields) {
+    }
+    for (const auto& field : g_fields) {
         const auto value = state.changes.value(field.key);
         const auto gate = state.gates.value(field.key);
         if (!gate.isEmpty() && !state.values.value(gate).toBool()) {
-            if (state.changes.contains(gate))
+            if (state.changes.contains(gate)) {
                 settings->reset(field.key);
+            }
             continue;
         }
-        if (!value.isUndefined())
+        if (!value.isUndefined()) {
             settings->set(field.key, toSetting(field.kind, value));
+        }
     }
-    if (state.changes.contains("JavaPath") && state.values.value("OverrideJavaLocation").toBool())
+    if (state.changes.contains("JavaPath") && state.values.value("OverrideJavaLocation").toBool()) {
         settings->set("AutomaticJava", false);
+    }
 }
 
-}
+}  // namespace
 
 std::optional<QString> instanceAccountId(MinecraftInstance& instance)
 {
     auto* settings = instance.settings();
-    if (!settings->get("UseAccountForInstance").toBool())
+    if (!settings->get("UseAccountForInstance").toBool()) {
         return std::nullopt;
+    }
     return canonicalProfileId(settings->get("InstanceAccountId").toString());
 }
 
@@ -460,8 +506,9 @@ QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& par
         return {};
     }
     auto state = loadState(instance);
-    if (!prepareChanges(instance, state, params.value("changes"), error))
+    if (!prepareChanges(instance, state, params.value("changes"), error)) {
         return {};
+    }
     if (!state.changes.isEmpty()) {
         saveChanges(instance, state);
         state = loadState(instance);
@@ -475,26 +522,33 @@ QJsonObject instanceSettings(MinecraftInstance* instance, const QJsonObject& par
 #endif
     const auto capabilities = APPLICATION->capabilities();
     return {
-        {"values", state.values},
-        {"defaults", state.defaults},
-        {"modLoaders", state.loaders},
-        {"accounts", savedProfiles()},
-        {"systemMemoryMiB", double(HardwareInfo::totalRamMiB())},
-        {"capabilities", QJsonObject{
-            {"paneWindowManaged", true},
-            {"legacyWindowMaximize", instance->isLegacy() || instanceHasTrait(instance, "legacyLaunch") ||
-                                        instanceHasTrait(instance, "alphaLaunch")},
-            {"accountSelection", true},
-            {"quickPlaySingleplayer", instanceHasTrait(instance, quickPlaySingleplayer)},
-            {"performance", performance},
-            {"javaDownloader", BuildConfig.JAVA_DOWNLOADER_ENABLED},
-            {"gameMode", bool(capabilities & Application::SupportsGameMode)},
-            {"mangoHud", bool(capabilities & Application::SupportsMangoHud)},
-        }},
+        { "values", state.values },
+        { "defaults", state.defaults },
+        { "modLoaders", state.loaders },
+        { "accounts", savedProfiles() },
+        { "systemMemoryMiB", static_cast<double>(HardwareInfo::totalRamMiB()) },
+        {
+            "capabilities",
+            QJsonObject{
+                { "paneWindowManaged", true },
+                {
+                    "legacyWindowMaximize",
+                    instance->isLegacy() || instanceHasTrait(instance, "legacyLaunch") || instanceHasTrait(instance, "alphaLaunch"),
+                },
+                { "accountSelection", true },
+                { "quickPlaySingleplayer", instanceHasTrait(instance, g_quickPlaySingleplayer) },
+                { "performance", performance },
+                { "javaDownloader", BuildConfig.JAVA_DOWNLOADER_ENABLED },
+                { "gameMode", capabilities.testFlag(Application::SupportsGameMode) },
+                { "mangoHud", capabilities.testFlag(Application::SupportsMangoHud) },
+            },
+        },
     };
 }
 
-void testInstanceJava(MinecraftInstance* instance, const QJsonObject& params, QObject* context,
+void testInstanceJava(MinecraftInstance* instance,
+                      const QJsonObject& params,
+                      QObject* context,
                       std::function<void(QJsonObject, QString)> reply)
 {
     if (!instance) {
@@ -525,17 +579,26 @@ void testInstanceJava(MinecraftInstance* instance, const QJsonObject& params, QO
     auto* checker = new JavaChecker(path, args, state.values.value("MinMemAlloc").toInt(), state.values.value("MaxMemAlloc").toInt());
     checker->setParent(context);
     QObject::connect(checker, &Task::finished, checker, &QObject::deleteLater);
-    QObject::connect(checker, &JavaChecker::checkFinished, context, [reply = std::move(reply)](const JavaChecker::Result& result) {
-        const auto evidence = result.errorLog.left(4096).trimmed();
-        if (result.validity != JavaChecker::Result::Validity::Valid) {
-            const auto message = tr("The selected Java executable could not run with these settings.");
-            reply({}, evidence.isEmpty() ? message : message + u'\n' + evidence);
-            return;
-        }
-        reply({{"version", result.javaVersion.toString()}, {"architecture", result.realPlatform},
-               {"vendor", result.javaVendor}, {"warnings", evidence}}, {});
-    }, Qt::SingleShotConnection);
+    QObject::connect(
+        checker, &JavaChecker::checkFinished, context,
+        [reply = std::move(reply)](const JavaChecker::Result& result) {
+            const auto evidence = result.errorLog.left(4096).trimmed();
+            if (result.validity != JavaChecker::Result::Validity::Valid) {
+                const auto message = tr("The selected Java executable could not run with these settings.");
+                reply({}, evidence.isEmpty() ? message : message + u'\n' + evidence);
+                return;
+            }
+            reply(
+                {
+                    { "version", result.javaVersion.toString() },
+                    { "architecture", result.realPlatform },
+                    { "vendor", result.javaVendor },
+                    { "warnings", evidence },
+                },
+                {});
+        },
+        Qt::SingleShotConnection);
     checker->start();
 }
 
-}
+}  // namespace Sheep

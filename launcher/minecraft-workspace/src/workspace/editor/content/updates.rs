@@ -64,7 +64,7 @@ struct Replacement {
 enum Outcome {
     Current,
     Locked,
-    Available(Update),
+    Available(Box<Update>),
 }
 
 #[derive(Deserialize)]
@@ -174,7 +174,7 @@ impl Editor {
                             }) {
                             Ok((plan, details)) => review.rows.push(Replacement {
                                 file: file_name,
-                                update,
+                                update: *update,
                                 request,
                                 plan,
                                 details,

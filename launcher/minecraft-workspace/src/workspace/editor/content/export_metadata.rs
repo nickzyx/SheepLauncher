@@ -64,7 +64,7 @@ impl ModExport {
 
     fn preview(&self, cx: &Context<Editor>) -> Option<&str> {
         (!self.busy && !self.saving && self.preview_template == self.current_template(cx))
-            .then(|| self.result.as_deref())
+            .then_some(self.result.as_deref())
             .flatten()
     }
 }

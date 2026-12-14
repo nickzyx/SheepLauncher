@@ -5,18 +5,15 @@
 #include <QList>
 #include <functional>
 
-class MinecraftInstance;
+#include "minecraft/MinecraftInstance.h"
+
 class QObject;
 
 namespace Sheep {
 
 QJsonObject instanceResourceTarget(const QJsonObject& params, QString& error);
 QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& params, QString& error);
-QList<QPair<QString, QByteArray>> instanceUploadPayload(MinecraftInstance* instance,
-                                                         const QJsonObject& params,
-                                                         QString& error);
-void pingInstanceServers(MinecraftInstance* instance,
-                         QObject* owner,
-                         std::function<void(QJsonObject, QString)> reply);
+QList<QPair<QString, QByteArray>> instanceUploadPayload(MinecraftInstance* instance, const QJsonObject& params, QString& error);
+void pingInstanceServers(MinecraftInstance* instance, QObject* owner, std::function<void(QJsonObject, QString)> reply);
 
 }  // namespace Sheep

@@ -2,6 +2,9 @@
 
 #include "InstanceIcons.h"
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
@@ -13,11 +16,9 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <algorithm>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "Application.h"
+#include "FileDescriptor.h"
 #include "FileSystem.h"
 #include "icons/IconList.h"
 #include "icons/IconUtils.h"
@@ -30,39 +31,41 @@ QString tr(const char* text)
     return QCoreApplication::translate("InstanceIcons", text);
 }
 
-constexpr qint64 maxInputBytes = 16 * 1024 * 1024;
-constexpr int maxImageDimension = 4096;
-constexpr int iconSize = 512;
-constexpr qsizetype maxImportCount = 8;
+constexpr qint64 g_maxInputBytes = qint64{ 16 } * 1024 * 1024;
+constexpr int g_maxImageDimension = 4096;
+constexpr int g_iconSize = 512;
+constexpr qsizetype g_maxImportCount = 8;
 
 bool validKey(const QString& key)
 {
-    return !key.isEmpty() && key == key.trimmed() && !key.startsWith('.') &&
-           !key.contains('/') && !key.contains('\\') && !key.contains(':') && QFile::encodeName(key).size() <= 240 &&
-           std::none_of(key.begin(), key.end(), [](QChar character) { return character.category() == QChar::Other_Control; });
+    return !key.isEmpty() && key == key.trimmed() && !key.startsWith('.') && !key.contains('/') && !key.contains('\\') &&
+           !key.contains(':') && QFile::encodeName(key).size() <= 240 &&
+           std::ranges::none_of(key, [](QChar character) { return character.category() == QChar::Other_Control; });
 }
 
 QSet<QString> builtInKeys()
 {
-    auto* icons = APPLICATION->icons();
-    QSet<QString> reserved {"default", "ftb_glow", "infinity"};
+    const auto* icons = APPLICATION->icons();
+    QSet<QString> reserved{ "default", "ftb_glow", "infinity" };
     for (int row = 0; row < icons->rowCount(); ++row) {
         const auto key = icons->data(icons->index(row), Qt::UserRole).toString();
         const auto* icon = icons->icon(key);
-        if (icon && icon->has(IconType::Builtin))
+        if (icon && icon->has(IconType::Builtin)) {
             reserved.insert(key.toCaseFolded());
+        }
     }
     const QDir bundled(":/sheep/instances");
-    for (const auto& file : bundled.entryInfoList(QDir::Files))
+    for (const auto& file : bundled.entryInfoList(QDir::Files)) {
         reserved.insert(file.completeBaseName().toCaseFolded());
+    }
     return reserved;
 }
 
 bool regularIcon(const QFileInfo& file)
 {
-    struct stat info {};
-    return ::lstat(QFile::encodeName(file.absoluteFilePath()).constData(), &info) == 0 &&
-           S_ISREG(info.st_mode) && info.st_nlink == 1 && info.st_size > 0 && info.st_size <= maxInputBytes;
+    struct stat info = {};
+    return ::lstat(QFile::encodeName(file.absoluteFilePath()).constData(), &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1 &&
+           info.st_size > 0 && info.st_size <= g_maxInputBytes;
 }
 
 QFileInfoList customFiles(const QDir& directory)
@@ -71,15 +74,16 @@ QFileInfoList customFiles(const QDir& directory)
     const auto files = directory.entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name | QDir::IgnoreCase);
     QHash<QString, qsizetype> counts;
     for (const auto& file : files) {
-        if (IconUtils::isIconSuffix(file.suffix().toLower()))
+        if (IconUtils::isIconSuffix(file.suffix().toLower())) {
             ++counts[file.completeBaseName().toCaseFolded()];
+        }
     }
     QFileInfoList available;
     for (const auto& file : files) {
         const auto key = file.completeBaseName();
         const auto folded = key.toCaseFolded();
-        if (validKey(key) && !reserved.contains(folded) && counts.value(folded) == 1 &&
-            IconUtils::isIconSuffix(file.suffix()) && regularIcon(file)) {
+        if (validKey(key) && !reserved.contains(folded) && counts.value(folded) == 1 && IconUtils::isIconSuffix(file.suffix()) &&
+            regularIcon(file)) {
             available.append(file);
         }
     }
@@ -88,60 +92,67 @@ QFileInfoList customFiles(const QDir& directory)
 
 QFileInfo customFile(const QDir& directory, const QString& key)
 {
-    if (!validKey(key))
+    if (!validKey(key)) {
         return {};
+    }
     for (const auto& file : customFiles(directory)) {
-        if (file.completeBaseName() == key)
+        if (file.completeBaseName() == key) {
             return file;
+        }
     }
     return {};
 }
 
 QImage readIcon(const QFileInfo& source)
 {
-    const auto fd = ::open(QFile::encodeName(source.absoluteFilePath()).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0)
+    const auto fd = openFile(QFile::encodeName(source.absoluteFilePath()).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
         return {};
+    }
     QFile file;
     if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
         ::close(fd);
         return {};
     }
-    struct stat info {};
-    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0 || info.st_size > maxInputBytes)
+    struct stat info = {};
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0 || info.st_size > g_maxInputBytes) {
         return {};
-    auto bytes = file.read(maxInputBytes + 1);
-    if (bytes.isEmpty() || bytes.size() > maxInputBytes || file.error() != QFileDevice::NoError)
+    }
+    auto bytes = file.read(g_maxInputBytes + 1);
+    if (bytes.isEmpty() || bytes.size() > g_maxInputBytes || file.error() != QFileDevice::NoError) {
         return {};
+    }
     QBuffer buffer(&bytes);
     buffer.open(QIODevice::ReadOnly);
     QImageReader reader(&buffer);
     const auto size = reader.size();
-    if (size.isEmpty() || size.width() > maxImageDimension || size.height() > maxImageDimension)
+    if (size.isEmpty() || size.width() > g_maxImageDimension || size.height() > g_maxImageDimension) {
         return {};
-    if (size.width() > iconSize || size.height() > iconSize)
-        reader.setScaledSize(size.scaled(iconSize, iconSize, Qt::KeepAspectRatio));
+    }
+    if (size.width() > g_iconSize || size.height() > g_iconSize) {
+        reader.setScaledSize(size.scaled(g_iconSize, g_iconSize, Qt::KeepAspectRatio));
+    }
     return reader.read();
 }
 
 bool sameFile(int left, int right, const QByteArray& name)
 {
-    struct stat a {}, b {};
+    struct stat a = {};
+    struct stat b = {};
     return ::fstatat(left, name.constData(), &a, AT_SYMLINK_NOFOLLOW) == 0 &&
-           ::fstatat(right, name.constData(), &b, AT_SYMLINK_NOFOLLOW) == 0 &&
-           a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+           ::fstatat(right, name.constData(), &b, AT_SYMLINK_NOFOLLOW) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
 QStringList importIcons(const QDir& directory, const QJsonValue& input, QString& error)
 {
     const auto paths = input.toArray();
-    if (paths.isEmpty() || paths.size() > maxImportCount) {
+    if (paths.isEmpty() || paths.size() > g_maxImportCount) {
         error = tr("Choose one to eight local image files.");
         return {};
     }
 
     constexpr int directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-    const auto destination = ::open(QFile::encodeName(directory.absolutePath()).constData(), directoryFlags);
+    const auto destination = openFile(QFile::encodeName(directory.absolutePath()).constData(), directoryFlags);
     if (destination < 0) {
         error = tr("Could not open the icon directory for import.");
         return {};
@@ -149,8 +160,9 @@ QStringList importIcons(const QDir& directory, const QJsonValue& input, QString&
     const auto closeDestination = qScopeGuard([destination] { ::close(destination); });
 
     auto used = builtInKeys();
-    for (const auto& file : directory.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
+    for (const auto& file : directory.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
         used.insert(file.completeBaseName().toCaseFolded());
+    }
 
     const QTemporaryDir staging(directory.filePath(".sheep-icons-XXXXXX"));
     if (!staging.isValid()) {
@@ -162,8 +174,7 @@ QStringList importIcons(const QDir& directory, const QJsonValue& input, QString&
         const auto path = value.toString();
         const QFileInfo source(path);
         const auto key = source.completeBaseName();
-        if (!source.isAbsolute() || path.contains(QChar::Null) || !validKey(key) ||
-            !IconUtils::isIconSuffix(source.suffix().toLower())) {
+        if (!source.isAbsolute() || path.contains(QChar::Null) || !validKey(key) || !IconUtils::isIconSuffix(source.suffix().toLower())) {
             error = tr("Choose a supported local image with a usable filename.");
             return {};
         }
@@ -184,7 +195,7 @@ QStringList importIcons(const QDir& directory, const QJsonValue& input, QString&
         keys.append(key);
     }
 
-    const auto stageDirectory = ::open(QFile::encodeName(staging.path()).constData(), directoryFlags);
+    const auto stageDirectory = openFile(QFile::encodeName(staging.path()).constData(), directoryFlags);
     if (stageDirectory < 0) {
         error = tr("Could not open the prepared icons for import.");
         return {};
@@ -197,8 +208,9 @@ QStringList importIcons(const QDir& directory, const QJsonValue& input, QString&
         if (::linkat(stageDirectory, filename.constData(), destination, filename.constData(), 0) != 0) {
             error = tr("Could not install the icons. An icon may already exist or the directory may be unwritable.");
             for (const auto& name : installed) {
-                if (sameFile(stageDirectory, destination, name) && ::unlinkat(destination, name.constData(), 0) != 0)
+                if (sameFile(stageDirectory, destination, name) && ::unlinkat(destination, name.constData(), 0) != 0) {
                     error = tr("Could not finish importing the icons or undo every file added.");
+                }
             }
             return {};
         }
@@ -207,22 +219,24 @@ QStringList importIcons(const QDir& directory, const QJsonValue& input, QString&
     return keys;
 }
 
-}  // namespace
-
-static QString instanceIconsDirectory()
+QString instanceIconsDirectory()
 {
     const QFileInfo root(QDir::cleanPath(APPLICATION->icons()->getDirectory()));
     return root.isDir() && !root.isSymLink() && root.canonicalFilePath() == root.absoluteFilePath() ? root.absoluteFilePath() : QString();
 }
 
+}  // namespace
+
 QJsonArray customInstanceIcons()
 {
     const auto path = instanceIconsDirectory();
-    if (path.isEmpty())
+    if (path.isEmpty()) {
         return {};
+    }
     QJsonArray entries;
-    for (const auto& file : customFiles(QDir(path)))
-        entries.append(QJsonObject{{"key", file.completeBaseName()}, {"path", file.absoluteFilePath()}});
+    for (const auto& file : customFiles(QDir(path))) {
+        entries.append(QJsonObject{ { "key", file.completeBaseName() }, { "path", file.absoluteFilePath() } });
+    }
     return entries;
 }
 
@@ -245,8 +259,9 @@ QJsonObject instanceIcons(const QString& method, const QJsonObject& params, QStr
     if (method == "instances.icons.import") {
         imported = importIcons(directory, params.value("paths"), error);
         icons->directoryChanged(path);
-        if (!error.isEmpty())
+        if (!error.isEmpty()) {
             return {};
+        }
     } else if (method == "instances.icons.remove") {
         const auto key = params.value("icon").toString();
         const auto file = customFile(directory, key);
@@ -261,7 +276,10 @@ QJsonObject instanceIcons(const QString& method, const QJsonObject& params, QStr
         icons->directoryChanged(path);
     }
 
-    return {{"icons", customInstanceIcons()}, {"firstImported", imported.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(imported.first())}};
+    return {
+        { "icons", customInstanceIcons() },
+        { "firstImported", imported.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(imported.first()) },
+    };
 }
 
 }  // namespace Sheep
