@@ -1,6 +1,7 @@
 mod account_window;
 mod copy;
 mod creation;
+mod creation_window;
 mod editor;
 mod group_icon;
 mod input;
@@ -236,6 +237,7 @@ pub struct Workspace {
     game_only: Option<u32>,
     accounts_window: Option<WindowHandle<account_window::AccountsWindow>>,
     opening_accounts: bool,
+    creation_window: Option<creation_window::Draft>,
     preferences: Option<WindowHandle<preferences::Preferences>>,
     opening_preferences: bool,
     editors: std::collections::HashMap<String, Option<gpui::WindowHandle<editor::Editor>>>,
@@ -407,6 +409,7 @@ impl Workspace {
             game_only: None,
             accounts_window: None,
             opening_accounts: false,
+            creation_window: None,
             preferences: None,
             opening_preferences: false,
             editors: Default::default(),
@@ -1199,27 +1202,46 @@ impl Workspace {
     }
 
     fn open_add_to_group(&mut self, group: Option<String>, cx: &mut Context<Self>) {
-        if self.busy || self.sheep_backend().is_none() {
+        if self.activate_creation_window(cx)
+            || self.busy
+            || self.dialog.is_some()
+            || self.sheep_backend().is_none()
+        {
             return;
         }
+        let dialog = Self::creation_form(group, cx);
+        self.present_creation_window(dialog, cx);
+        self.load_creation_options(cx);
+    }
+
+    fn open_palette_add(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.sheep_backend().is_none() || self.creation_window.is_some() {
+            return;
+        }
+        let dialog = Self::creation_form(None, cx);
+        self.show_dialog(dialog, cx);
+        self.load_creation_options(cx);
+    }
+
+    fn creation_form(group: Option<String>, cx: &mut Context<Self>) -> Dialog {
         let name = cx.new(|cx| {
             TextInput::new("", "Instance name", cx)
                 .accessible_label("Instance name")
                 .accessible_id("creation-instance-name")
         });
         let creation = Box::new(creation::Creation::new(cx));
-        self.show_dialog(
-            Dialog::Add {
-                creation,
-                name,
-                from_group: group.is_some(),
-                group,
-                versions: Vec::new(),
-                version: None,
-                loading: false,
-            },
-            cx,
-        );
+        Dialog::Add {
+            creation,
+            name,
+            from_group: group.is_some(),
+            group,
+            versions: Vec::new(),
+            version: None,
+            loading: false,
+        }
+    }
+
+    fn load_creation_options(&mut self, cx: &mut Context<Self>) {
         self.load_instance_versions(false, cx);
         self.load_creation_template(cx);
         self.load_creation_roots(cx);
@@ -1227,25 +1249,28 @@ impl Workspace {
 
     fn load_instance_versions(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let Some(backend) = self.sheep_backend().cloned() else {
-            self.report_error("The Prism backend is unavailable.".into(), cx);
+            self.creation_error("The Sheep backend is unavailable.".into(), cx);
             return;
         };
+        if self.busy {
+            return;
+        }
         let Some(Dialog::Add {
             name,
             loading,
             creation,
             ..
-        }) = self.dialog.as_mut()
+        }) = self.creation_dialog_mut()
         else {
             return;
         };
-        if *loading || self.busy {
+        if *loading {
             return;
         }
         let name = name.clone();
         *loading = true;
         creation.catalog_refresh = None;
-        self.dialog_error = None;
+        self.clear_creation_error();
         cx.notify();
         cx.spawn(async move |workspace, cx| {
             let result = backend.versions(refresh).await;
@@ -1257,7 +1282,7 @@ impl Workspace {
                     name: current_name,
                     creation,
                     ..
-                }) = &mut this.dialog
+                }) = this.creation_dialog_mut()
                 else {
                     return;
                 };
@@ -1275,7 +1300,7 @@ impl Workspace {
                         }
                     }
                     Err(error) if refresh => creation.catalog_refresh = Some(Err(error)),
-                    Err(error) => this.dialog_error = Some(error),
+                    Err(error) => this.creation_error(error, cx),
                 }
                 this.update_creation_name(cx);
                 cx.notify();

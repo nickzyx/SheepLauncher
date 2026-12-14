@@ -1,4 +1,9 @@
+mod catalog;
+mod custom;
+mod identity;
+mod layout;
 use super::*;
+use crate::icons::monochrome_glyph;
 use crate::workspace::creation::{
     CURSEFORGE_NOTICE, Creation, FILTERS, Project, SOURCES, Template, pack_sorts,
 };
@@ -19,11 +24,10 @@ impl Workspace {
             .accessibility_id(id)
             .role(Role::CheckBox)
             .aria_label(super::super::preferences::translate(label))
-            .aria_toggled(if checked {
-                gpui::Toggled::True
-            } else {
-                gpui::Toggled::False
-            });
+            .aria_toggled(toggled(checked))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(gpui::transparent_black());
         if !enabled {
             let reason = match state.template {
                 Template::Loading => "Checking the configured template…",
@@ -33,7 +37,7 @@ impl Workspace {
             return disabled_control(checkbox.visual().aria_description(reason));
         }
         checkbox.on_workspace_action(cx, |workspace, _, cx| {
-            if let Some(Dialog::Add { creation, .. }) = &mut workspace.dialog
+            if let Some(Dialog::Add { creation, .. }) = workspace.creation_dialog_mut()
                 && let Template::Ready(checked) = &mut creation.template
             {
                 *checked = !*checked;
@@ -46,25 +50,27 @@ impl Workspace {
         &self,
         state: &Creation,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let id = "creation-root";
-        let title = super::super::preferences::translate("Instance folder");
-        let group = div()
-            .id(id)
-            .accessibility_id(id)
-            .role(Role::RadioGroup)
-            .aria_label(title.clone())
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(title);
-        let Some(roots) = state.roots.as_ref().filter(|roots| !roots.is_empty()) else {
-            let message = super::super::preferences::translate(if state.roots.is_some() {
+    ) -> Div {
+        use crate::workspace::preferences::translate;
+        let title = translate("Instance Folder");
+        let roots = state.roots.as_deref().unwrap_or_default();
+        let labels = roots
+            .iter()
+            .map(|root| {
+                if root.primary {
+                    format!("{} ({})", translate("Default"), root.path)
+                } else {
+                    root.path.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let Some(label) = labels.get(state.selected_root) else {
+            let message = translate(if state.roots.is_some() {
                 "No configured instance folder is available."
             } else {
                 "Loading instance folders…"
             });
-            return group.child(
+            return div().child(
                 div()
                     .id("creation-root-status")
                     .accessibility_id("creation-root-status")
@@ -73,131 +79,232 @@ impl Workspace {
                     .child(message),
             );
         };
-        group.children(roots.iter().enumerate().map(|(index, root)| {
-            let selected = index == state.selected_root;
-            let id = format!("creation-root/{index}");
-            let label = if root.primary {
-                format!(
-                    "{} ({})",
-                    super::super::preferences::translate("Default"),
-                    root.path
-                )
-            } else {
-                root.path.clone()
-            };
-            let row = pick(id.clone(), label, selected)
-                .accessibility_id(id)
-                .role(Role::RadioButton)
-                .aria_toggled(if selected {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                });
-            if self.busy {
-                return disabled_control(row);
-            }
-            workspace_button_action(row, cx, move |workspace, _, cx| {
-                if let Some(Dialog::Add { creation, .. }) = &mut workspace.dialog {
-                    creation.selected_root = index;
+        let trigger = dropdown_trigger(
+            "creation-root",
+            title,
+            label.clone().into(),
+            state.choosing_root,
+        )
+        .text_color(color("window.mutedText"));
+        let trigger = if self.busy {
+            disabled_control(trigger.opacity(0.52))
+        } else {
+            workspace_button_action(trigger, cx, |this, _, cx| {
+                if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
+                    creation.choosing_group = false;
+                    creation.choosing_root = !creation.choosing_root;
                     cx.notify();
                 }
             })
-        }))
-    }
-
-    pub(in crate::workspace) fn creation_body(&self, cx: &Context<Self>) -> Div {
-        let Some(Dialog::Add {
-            name,
-            creation: state,
-            group,
-            versions,
-            loading,
-            ..
-        }) = &self.dialog
-        else {
-            return div();
         };
-        let ready = !self.busy;
-        let top = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(field("Name", name.clone()))
-            .child(
-                control("reset-instance-name", "Reset", ready).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        if let Some(Dialog::Add { name, .. }) = &this.dialog {
-                            name.update(cx, |n, cx| n.set_value(String::new(), cx));
-                        }
-                    },
-                )),
-            )
-            .child(field(
-                "Group",
-                self.add_group_control(
-                    if state.editing_group {
-                        Some("New Group…")
-                    } else {
-                        group.as_deref()
-                    },
-                    ready,
-                    cx,
-                ),
-            ));
-        let visible = versions
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| state.includes(r).then_some(i))
-            .collect();
-        let panel = form()
-            .child(self.add_version_control(visible, *loading, &state.vanilla_scroll, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(FILTERS.iter().enumerate().map(|(i, (id, label))| {
-                        toggle(id, label, state.filters[i], ready).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                if let Some(Dialog::Add {
-                                    creation,
-                                    versions,
-                                    version,
-                                    ..
-                                }) = &mut this.dialog
-                                {
-                                    creation.filters[i] = !creation.filters[i];
-                                    creation
-                                        .vanilla_scroll
-                                        .0
-                                        .borrow()
-                                        .base_handle
-                                        .set_offset(Default::default());
-                                    creation.correct_version(versions, version);
-                                    this.update_creation_name(cx);
-                                    cx.notify();
-                                }
-                            },
-                        ))
-                    })),
-            );
-        form()
-            .relative()
-            .child(top)
-            .child(self.creation_icon_control(state, cx))
-            .child(self.creation_template_control(state, cx))
-            .child(self.creation_root_control(state, cx))
-            .when(state.editing_group, |form| {
-                form.child(field("New group", state.new_group.clone()))
-            })
-            .child(separator())
-            .child(self.creation_sources(state, cx))
-            .when(state.source == "custom", |v| v.child(panel))
-            .child(self.creation_picker(state, false, cx))
-            .when(!ready, |body| {
-                body.child(div().absolute().inset_0().occlude())
-            })
+        let menu = state.choosing_root.then(|| {
+            let rows = labels.into_iter().enumerate().map(|(index, label)| {
+                let row = menu_choice(
+                    format!("creation-root/{index}"),
+                    label.into(),
+                    index == state.selected_root,
+                )
+                .text_color(color("window.mutedText"));
+                workspace_button_action(row, cx, move |this, _, cx| {
+                    if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
+                        creation.selected_root = index;
+                        creation.choosing_root = false;
+                        this.clear_creation_error();
+                        cx.notify();
+                    }
+                })
+            });
+            let choices = div()
+                .id("creation-root-choices")
+                .accessibility_id("creation-root-choices")
+                .role(Role::RadioGroup)
+                .aria_label(translate("Instance Folder"))
+                .flex()
+                .flex_col()
+                .pr_3()
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .track_scroll(&state.root_scroll)
+                .children(rows);
+            with_scrollbar("creation-root-scrollbar", &state.root_scroll, choices).flex_none()
+        });
+        let width = if self.creation_window.is_some() {
+            self.creation_size()[0] - 280.
+        } else {
+            410.
+        };
+        dropdown_menu(trigger, menu, width, cx, |this, cx| {
+            if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
+                creation.choosing_root = false;
+                cx.notify();
+            }
+        })
     }
+}
+
+fn dropdown_trigger(
+    id: &'static str,
+    title: SharedString,
+    value: SharedString,
+    open: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .accessibility_id(id)
+        .role(Role::Button)
+        .aria_label(title)
+        .aria_description(value.clone())
+        .aria_expanded(open)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .h(px(30.))
+        .min_w_0()
+        .px_2()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(color(if open {
+            "controls.focus"
+        } else {
+            "window.border"
+        }))
+        .bg(color("window.control"))
+        .hover(|style| style.bg(color("controls.controlHover")))
+        .child(div().min_w_0().truncate().child(value))
+        .child(
+            glyph("chevron-down", color("window.mutedText").into())
+                .size(px(12.))
+                .flex_none(),
+        )
+}
+
+fn menu_choice(id: String, label: SharedString, selected: bool) -> Stateful<Div> {
+    div()
+        .id(id.clone())
+        .accessibility_id(id)
+        .role(Role::RadioButton)
+        .aria_label(label.clone())
+        .aria_toggled(toggled(selected))
+        .flex()
+        .items_center()
+        .flex_none()
+        .min_w_0()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .when(selected, |s| {
+            s.bg(color("sidebar.selection"))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!selected, |s| s.hover(|s| s.bg(color("window.hover"))))
+        .child(div().size(px(14.)).flex_none().when(selected, |d| {
+            d.child(glyph("check", color("window.text").into()).size_full())
+        }))
+        .child(div().min_w_0().truncate().child(label))
+}
+
+pub(super) fn dropdown_menu(
+    trigger: impl IntoElement,
+    menu: Option<Div>,
+    width: f32,
+    cx: &Context<Workspace>,
+    dismiss: fn(&mut Workspace, &mut Context<Workspace>),
+) -> Div {
+    div()
+        .relative()
+        .min_w_0()
+        .child(trigger)
+        .when_some(menu, |container, menu| {
+            let popup = div()
+                .w(px(width))
+                .flex()
+                .flex_col()
+                .p_1()
+                .rounded(px(10.))
+                .border_1()
+                .border_color(color("window.border"))
+                .bg(color("window.surface"))
+                .text_color(color("window.text"))
+                .when(theme::shadows(), |d| d.shadow_lg())
+                .occlude()
+                .on_mouse_down_out(cx.listener(move |this, _, window, cx| {
+                    dismiss(this, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }))
+                .child(menu);
+            container.child(
+                div().absolute().left_0().top(gpui::relative(1.)).child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .offset(point(px(0.), px(4.)))
+                            .snap_to_window_with_margin(px(8.))
+                            .child(popup),
+                    )
+                    .with_priority(2),
+                ),
+            )
+        })
+}
+
+fn card() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(color("controls.divider"))
+        .bg(color("controls.card"))
+}
+
+fn toggled(checked: bool) -> gpui::Toggled {
+    if checked {
+        gpui::Toggled::True
+    } else {
+        gpui::Toggled::False
+    }
+}
+
+fn radio(id: String, label: impl Into<SharedString>, checked: bool) -> Stateful<Div> {
+    pick(id.clone(), label, checked)
+        .accessibility_id(id)
+        .role(Role::RadioButton)
+        .aria_toggled(toggled(checked))
+}
+
+fn refresh_button(id: &'static str, loading: bool, enabled: bool) -> Button {
+    use crate::workspace::preferences::translate;
+
+    let label = translate(if loading { "Refreshing…" } else { "Refresh" });
+    let enabled = enabled && !loading;
+    let button = div()
+        .id(id)
+        .accessibility_id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(30.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_color(color("window.text"))
+        .child(monochrome_glyph("refresh"))
+        .when(enabled, |button| {
+            button.hover(|style| style.bg(color("window.hover")))
+        })
+        .when(!enabled, disabled_control);
+    Button::new(button, enabled)
 }
 
 fn pick(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool) -> Stateful<Div> {
@@ -214,17 +321,17 @@ fn pick(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool) 
         .py_1()
         .cursor_pointer()
         .border_1()
-        .border_color(color(if active {
-            "window.accent"
-        } else {
-            "window.border"
-        }))
+        .border_color(color("window.border"))
         .bg(color(if active {
-            "window.hover"
+            "window.selection"
         } else {
-            "window.surface"
+            "window.control"
         }))
-        .hover(|s| s.bg(color("window.hover")))
+        .when(active, |s| {
+            s.text_color(color("window.accentText"))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!active, |s| s.hover(|s| s.bg(color("window.hover"))))
         .child(div().min_w_0().truncate().child(label))
 }
 
@@ -234,7 +341,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(Dialog::Add { creation, .. }) = &self.dialog else {
+        let Some(Dialog::Add { creation, .. }) = self.creation_dialog() else {
             return false;
         };
         let Some(input) = creation.focused_pack_input(window, cx) else {
@@ -244,7 +351,7 @@ impl Workspace {
             return false;
         }
         if !input.read(cx).is_composing() {
-            self.search_packs(0, cx);
+            self.search_packs(cx);
         }
         true
     }
@@ -260,156 +367,9 @@ impl Workspace {
             .gap_1()
             .text_size(px(12.))
             .children(SOURCES.into_iter().map(|(id, label)| {
-                let button = pick(id, label, state.source == id)
-                    .accessibility_id(format!("creation-source/{id}"))
-                    .aria_selected(state.source == id)
-                    .when(state.source == id, |button| {
-                        button.aria_label(format!(
-                            "{label}, {}",
-                            super::super::preferences::translate("selected")
-                        ))
-                    });
-                if self.busy {
-                    return disabled_control(button);
-                }
-                workspace_button_action(button, cx, move |this, _, cx| this.set_source(id, cx))
+                let active = state.source == id;
+                self.creation_source_button(pick(id, label, active), id, label, active, cx)
             }))
-    }
-
-    fn pack_search_options(&self, state: &Creation, cx: &Context<Self>) -> Div {
-        let enabled = !self.busy && !state.fetching;
-        let choices = pack_sorts(state.source);
-        let mut options = div().flex().flex_col().gap_1().text_size(px(12.));
-        if !choices.is_empty() {
-            let sort = div()
-                .id("pack-sort")
-                .accessibility_id("pack-sort")
-                .role(Role::RadioGroup)
-                .aria_label("Sort modpacks by")
-                .flex()
-                .items_center()
-                .flex_wrap()
-                .gap_1()
-                .child(div().mr_1().child("Sort by"))
-                .children(choices.iter().map(|&(key, label)| {
-                    let id = format!("pack-sort/{key}");
-                    let checked = key == state.pack_sort;
-                    let chip = pick(id.clone(), label, checked)
-                        .accessibility_id(id)
-                        .role(Role::RadioButton)
-                        .aria_toggled(if checked {
-                            gpui::Toggled::True
-                        } else {
-                            gpui::Toggled::False
-                        });
-                    if !enabled {
-                        return disabled_control(chip.opacity(0.52));
-                    }
-                    workspace_button_action(chip, cx, move |this, _, cx| {
-                        if let Some(Dialog::Add { creation, .. }) = &mut this.dialog
-                            && !this.busy
-                            && !creation.fetching
-                            && creation.project.is_none()
-                            && pack_sorts(creation.source).iter().any(|&(id, _)| id == key)
-                        {
-                            creation.pack_sort = key;
-                            this.search_packs(0, cx);
-                        }
-                    })
-                }));
-            options = options.child(sort);
-        }
-        if state.source == "modrinth" {
-            options = options.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .children(
-                        state
-                            .pack_filters
-                            .iter()
-                            .map(|field| div().min_w_0().flex_1().child(field.clone())),
-                    )
-                    .child(
-                        control("pack-reset-filters", "Reset filters", enabled)
-                            .on_workspace_action(cx, |this, _, cx| {
-                                if let Some(Dialog::Add { creation, .. }) = &mut this.dialog
-                                    && !this.busy
-                                    && !creation.fetching
-                                    && creation.source == "modrinth"
-                                {
-                                    creation.clear_pack_filters(cx);
-                                    this.search_packs(0, cx);
-                                }
-                            }),
-                    ),
-            );
-        }
-        options
-    }
-
-    fn pack_details(
-        &self,
-        state: &Creation,
-        project: &Project,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> Div {
-        let mut details = div().flex().flex_col().gap_1();
-        let links = [
-            ("project", "Project"),
-            ("wiki", "Wiki"),
-            ("source", "Source"),
-            ("issues", "Issues"),
-            ("discord", "Discord"),
-        ];
-        let actions = links
-            .into_iter()
-            .filter_map(|(key, label)| {
-                let url = url::Url::parse(project.links.get(key)?).ok()?;
-                if url.scheme() != "https"
-                    || url.host().is_none()
-                    || !url.username().is_empty()
-                    || url.password().is_some()
-                {
-                    return None;
-                }
-                let id = format!("pack-link/{key}");
-                let link = pick(id.clone(), label, false)
-                    .accessibility_id(id)
-                    .role(Role::Link)
-                    .aria_description(url.to_string())
-                    .text_color(color("window.accent"));
-                Some(if self.busy {
-                    disabled_control(link)
-                } else {
-                    workspace_button_action(link, cx, move |_, _, cx| cx.open_url(url.as_str()))
-                })
-            })
-            .collect::<Vec<_>>();
-        if !actions.is_empty() {
-            details = details.child(div().flex().flex_wrap().gap_1().children(actions));
-        }
-        if !project.description.is_empty() {
-            let text = div()
-                .id("pack-description")
-                .accessibility_id("pack-description")
-                .role(Role::Label)
-                .aria_label(project.description.clone())
-                .text_color(color("window.mutedText"))
-                .max_h(px(if compact { 68. } else { 110. }))
-                .pr_3()
-                .overflow_y_scroll()
-                .track_scroll(&state.description_scroll)
-                .child(project.description.clone());
-            details = details.child(with_scrollbar(
-                "pack-details-scroll",
-                &state.description_scroll,
-                text,
-            ));
-        }
-        details
     }
 
     pub(in crate::workspace) fn creation_picker(
@@ -432,260 +392,149 @@ impl Workspace {
             );
         }
         let custom = state.source == "custom";
-        let can_search = !self.busy && !state.fetching;
-        if custom {
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_1()
-                    .child(
-                        div()
-                            .mr_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Mod loader"),
-                    )
-                    .child(
-                        pick("loader-none", "None", state.loader.is_none())
-                            .on_click(cx.listener(|this, _, _, cx| this.set_loader(None, cx))),
-                    )
-                    .children(state.loaders.iter().enumerate().map(|(i, loader)| {
-                        let selected = state
-                            .loader
-                            .as_ref()
-                            .is_some_and(|current| current.uid == loader.uid);
-                        let loader = loader.clone();
-                        pick(("loader", i), loader.name.clone(), selected).on_click(cx.listener(
-                            move |this, _, _, cx| this.set_loader(Some(loader.clone()), cx),
-                        ))
-                    })),
-            );
+        if custom && compact {
+            body = body.child(self.loader_choices(state, cx));
             if state.loader.is_none() {
                 return body;
             }
         } else if let Some(project) = &state.project {
-            body = body
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            control("back-to-projects", "Results", !self.busy)
-                                .on_workspace_action(cx, |this, _, cx| {
-                                    this.choose_project(None, cx)
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(project.name.clone()),
-                        ),
-                )
-                .child(self.pack_details(state, project, compact, cx));
-        } else {
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().min_w_0().flex_1().child(state.search.clone()))
-                    .child(
-                        control("search-packs", "Search", can_search)
-                            .on_workspace_action(cx, |this, _, cx| this.search_packs(0, cx)),
-                    )
-                    .when(!state.previous.is_empty() || state.next.is_some(), |bar| {
-                        bar.child(
-                            control(
-                                "previous-packs",
-                                "Previous",
-                                can_search && !state.previous.is_empty(),
-                            )
-                            .on_workspace_action(cx, |this, _, cx| this.search_packs(-1, cx)),
-                        )
-                        .child(
-                            control("next-packs", "Next", can_search && state.next.is_some())
-                                .on_workspace_action(cx, |this, _, cx| this.search_packs(1, cx)),
-                        )
-                    }),
-            );
-            if !pack_sorts(state.source).is_empty() {
-                body = body.child(self.pack_search_options(state, cx));
-            }
-            if !state.projects.is_empty() {
-                let rows = div()
-                    .id("pack-results")
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .pr_3()
-                    .overflow_y_scroll()
-                    .track_scroll(&state.results_scroll)
-                    .max_h(px(if compact { 172. } else { 300. }))
-                    .children(state.projects.iter().enumerate().map(|(index, project)| {
-                        let project = project.clone();
-                        let row = div()
-                            .id(("pack", index))
-                            .accessibility_id(format!("pack-result/{index}"))
-                            .role(Role::Button)
-                            .aria_label(project.name.clone())
-                            .flex()
-                            .flex_none()
-                            .flex_col()
-                            .gap_1()
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(6.))
-                            .hover(|s| s.bg(color("window.hover")))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(project.name.clone()),
-                            )
-                            .when(!project.description.is_empty(), |row| {
-                                row.child(
-                                    div()
-                                        .text_color(color("window.mutedText"))
-                                        .truncate()
-                                        .child(project.description.clone()),
-                                )
-                            });
-                        if self.busy {
-                            return disabled_control(row);
-                        }
-                        workspace_button_action(row, cx, move |this, _, cx| {
-                            this.choose_project(Some(project.clone()), cx)
-                        })
-                    }));
-                body = body.child(with_scrollbar("pack-scroll", &state.results_scroll, rows));
-            }
+            body = body.child(self.pack_details(state, project, compact, cx));
+        } else if !custom {
+            return body.child(self.pack_browser(state, compact, cx));
         }
-        if custom || state.project.is_some() {
-            let label = if custom {
-                "Loader version"
-            } else {
-                "Pack version"
-            };
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().min_w_0().truncate().child(match state.choice() {
-                        Some(v) => format!("{label} · {}", v.label()),
-                        None => label.to_owned(),
-                    }))
-                    .child({
-                        let refresh = control("refresh-choices", "Refresh", can_search);
-                        if custom {
-                            refresh.on_click(
-                                cx.listener(|this, _, _, cx| this.fetch_choices(true, cx)),
-                            )
-                        } else {
-                            refresh
-                                .on_workspace_action(cx, |this, _, cx| this.fetch_choices(true, cx))
-                        }
-                    }),
-            );
-            if !state.choices.is_empty() {
-                let count = state.choices.len();
-                let rows = gpui::uniform_list(
-                    "creation-choices",
-                    count,
-                    cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                        let Some(Dialog::Add { creation, .. }) = &this.dialog else {
-                            return Vec::new();
-                        };
-                        range
-                            .filter_map(|i| {
-                                let choice = creation.choices.get(i)?;
-                                let label = if choice.recommended {
-                                    format!("{}  ·  Recommended", choice.label())
-                                } else {
-                                    choice.label().to_owned()
-                                };
-                                let selected = creation.selected == Some(i);
-                                let row = pick(("creation-version", i), label, selected)
-                                    .w_full()
-                                    .h(px(29.));
-                                let choose =
-                                    move |this: &mut Workspace, cx: &mut Context<Workspace>| {
-                                        if !this.busy
-                                            && let Some(Dialog::Add { creation, .. }) =
-                                                &mut this.dialog
-                                            && i < creation.choices.len()
-                                        {
-                                            creation.selected = Some(i);
-                                            this.dialog_error = None;
-                                            cx.notify();
-                                        }
-                                    };
-                                if creation.source == "custom" {
-                                    return Some(row.on_click(
-                                        cx.listener(move |this, _, _, cx| choose(this, cx)),
-                                    ));
-                                }
-                                let row = row
-                                    .accessibility_id(format!("pack-version/{i}"))
-                                    .role(Role::RadioButton)
-                                    .aria_toggled(if selected {
-                                        gpui::Toggled::True
-                                    } else {
-                                        gpui::Toggled::False
-                                    });
-                                if this.busy {
-                                    return Some(disabled_control(row));
-                                }
-                                Some(workspace_button_action(row, cx, move |this, _, cx| {
-                                    choose(this, cx)
-                                }))
-                            })
-                            .collect()
-                    }),
-                )
-                .track_scroll(&state.choice_scroll)
-                .w_full()
-                .h(px(
-                    29. * count.min(if compact || custom { 4 } else { 9 }) as f32
-                ));
-                body = body.child(
-                    with_scrollbar(
-                        "choices-scroll",
-                        &state.choice_scroll.0.borrow().base_handle,
-                        rows,
+        let label = if custom {
+            "Loader Version"
+        } else {
+            "Pack Version"
+        };
+        let separate = !custom && !compact;
+        let has_game = matches!(
+            self.creation_dialog(),
+            Some(Dialog::Add {
+                version: Some(_),
+                ..
+            })
+        );
+        let header = div()
+            .flex()
+            .flex_none()
+            .min_h(pane_units(30.))
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(div().min_w_0().truncate().child(match state.choice() {
+                Some(v) if separate => v.label().to_owned(),
+                Some(v) => format!("{label} · {}", v.label()),
+                None if separate => String::new(),
+                None => label.to_owned(),
+            }))
+            .when(!custom || state.loader.is_some(), |bar| {
+                bar.child(
+                    refresh_button(
+                        "refresh-choices",
+                        state.fetching,
+                        !self.busy && (!custom || has_game),
                     )
-                    .flex_none(),
-                );
-            }
+                    .on_workspace_action(cx, |this, _, cx| this.fetch_choices(true, cx)),
+                )
+            });
+        let mut versions = if separate {
+            card()
+        } else {
+            div().flex().flex_col().gap_2().min_w_0()
+        }
+        .child(header);
+        if !state.choices.is_empty() {
+            let rows = if compact { 4 } else { 9 };
+            versions = versions.child(self.creation_choice_rows(state, rows, cx));
         }
         let status = if state.fetching {
             Some("Loading…")
+        } else if custom && state.loader.is_none() {
+            Some("No mod loader is selected.")
+        } else if custom && !has_game {
+            Some("Choose a Minecraft version.")
         } else {
             state.message.as_deref()
         };
-        body.when_some(status, |b, msg| {
-            if custom {
-                return b.child(
-                    div()
-                        .text_color(color("window.mutedText"))
-                        .child(msg.to_owned()),
-                );
-            }
-            b.child(
+        versions = versions.when_some(status, |panel, msg| {
+            let id = if custom {
+                "creation-loader-status"
+            } else {
+                "pack-status"
+            };
+            panel.child(
                 div()
-                    .id("pack-status")
-                    .accessibility_id("pack-status")
+                    .id(id)
+                    .accessibility_id(id)
                     .role(Role::Status)
                     .aria_label(msg.to_owned())
                     .text_color(color("window.mutedText"))
                     .child(msg.to_owned()),
             )
+        });
+        body.child(if separate {
+            layout::section(label, versions)
+        } else {
+            versions
         })
+    }
+
+    fn creation_choice_rows(&self, state: &Creation, visible: usize, cx: &Context<Self>) -> Div {
+        let count = state.choices.len();
+        let rows = gpui::uniform_list(
+            "creation-choices",
+            count,
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                let Some(Dialog::Add { creation, .. }) = this.creation_dialog() else {
+                    return Vec::new();
+                };
+                range
+                    .filter_map(|i| {
+                        let choice = creation.choices.get(i)?;
+                        let label = if choice.recommended {
+                            format!("{}  ·  Recommended", choice.label())
+                        } else {
+                            choice.label().to_owned()
+                        };
+                        let selected = creation.selected == Some(i);
+                        let prefix = if creation.source == "custom" {
+                            "creation-loader-version"
+                        } else {
+                            "pack-version"
+                        };
+                        let row = radio(format!("{prefix}/{i}"), label, selected)
+                            .w_full()
+                            .h(px(29.));
+                        if this.busy {
+                            return Some(disabled_control(row));
+                        }
+                        Some(workspace_button_action(row, cx, move |this, _, cx| {
+                            this.select_creation_choice(i, cx)
+                        }))
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&state.choice_scroll)
+        .w_full()
+        .h(px(29. * count.min(visible) as f32));
+        with_scrollbar(
+            "choices-scroll",
+            &state.choice_scroll.0.borrow().base_handle,
+            rows,
+        )
+        .flex_none()
+    }
+
+    fn select_creation_choice(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.busy
+            && let Some(Dialog::Add { creation, .. }) = self.creation_dialog_mut()
+            && index < creation.choices.len()
+        {
+            creation.selected = Some(index);
+            self.clear_creation_error();
+            cx.notify();
+        }
     }
 }

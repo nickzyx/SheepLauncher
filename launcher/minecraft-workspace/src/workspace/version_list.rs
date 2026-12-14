@@ -18,12 +18,30 @@ pub(super) fn table(
     scroll: Option<&UniformListScrollHandle>,
     rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<Stateful<Div>> + 'static,
 ) -> Div {
-    let list = uniform_list("minecraft-version-rows", count, rows)
+    table_with_ids(
+        "minecraft-version-rows",
+        "minecraft-version-scrollbar",
+        count,
+        height,
+        scroll,
+        rows,
+    )
+}
+
+pub(super) fn table_with_ids(
+    rows_id: &'static str,
+    scrollbar_id: &'static str,
+    count: usize,
+    height: Pixels,
+    scroll: Option<&UniformListScrollHandle>,
+    rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<Stateful<Div>> + 'static,
+) -> Div {
+    let list = uniform_list(rows_id, count, rows)
         .w_full()
         .h(height.min(px(ROW_HEIGHT * count as f32)));
     let list = match scroll {
         Some(scroll) => with_scrollbar(
-            "minecraft-version-scrollbar",
+            scrollbar_id,
             &scroll.0.borrow().base_handle,
             list.track_scroll(scroll),
         )
@@ -62,6 +80,36 @@ pub(super) fn row<T: 'static>(
     cx: &Context<T>,
     choose: impl Fn(&mut T, &mut Window, &mut Context<T>, &str) + Clone + 'static,
 ) -> Stateful<Div> {
+    let id = format!("minecraft-version/{}", release.version).into();
+    let row = table_row(id, release, selected, enabled);
+    if !enabled {
+        return row;
+    }
+    let version = release.version.clone();
+    let click = choose.clone();
+    let click_version = version.clone();
+    let owner = cx.entity().downgrade();
+    row.focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .focus_visible(|row| row.border_color(color("window.accent")))
+        .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx, &click_version)))
+        .on_key_down(|event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                cx.stop_propagation();
+            }
+        })
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+            let _ = owner.update(cx, |this, cx| choose(this, window, cx, &version));
+        })
+}
+
+pub(super) fn table_row(
+    id: SharedString,
+    release: &Release,
+    selected: bool,
+    enabled: bool,
+) -> Stateful<Div> {
     let label = release.version.clone();
     let date = release
         .release_time
@@ -83,8 +131,7 @@ pub(super) fn row<T: 'static>(
     } else {
         format!("{label}, {date}, {kind}")
     };
-    let id: SharedString = format!("minecraft-version/{}", release.version).into();
-    let row = columns(version_column(label, release.recommended), date, kind)
+    columns(version_column(label, release.recommended), date, kind)
         .id(id.clone())
         .accessibility_id(id)
         .role(Role::RadioButton)
@@ -106,29 +153,9 @@ pub(super) fn row<T: 'static>(
         } else {
             "window.text"
         }))
-        .text_size(px(13.0));
-    if !enabled {
-        return row;
-    }
-    let version = release.version.clone();
-    let click = choose.clone();
-    let click_version = version.clone();
-    let owner = cx.entity().downgrade();
-    row.focusable()
-        .tab_stop(true)
-        .cursor_pointer()
-        .when(!selected, |row| {
+        .text_size(px(13.0))
+        .when(enabled && !selected, |row| {
             row.hover(|row| row.bg(color("window.hover")))
-        })
-        .focus_visible(|row| row.border_color(color("window.accent")))
-        .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx, &click_version)))
-        .on_key_down(|event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
-                cx.stop_propagation();
-            }
-        })
-        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-            let _ = owner.update(cx, |this, cx| choose(this, window, cx, &version));
         })
 }
 

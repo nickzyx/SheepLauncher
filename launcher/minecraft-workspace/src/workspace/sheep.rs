@@ -273,8 +273,13 @@ impl Workspace {
         created: bool,
         cx: &mut Context<Self>,
     ) {
+        let creating_in_window = method == "instances.create" && self.creation_window.is_some();
         let Some(backend) = self.sheep_backend().cloned() else {
-            self.report_error("The Sheep backend is unavailable.".into(), cx);
+            if creating_in_window {
+                self.creation_error("The Sheep backend is unavailable.".into(), cx);
+            } else {
+                self.report_error("The Sheep backend is unavailable.".into(), cx);
+            }
             return;
         };
         if self.busy {
@@ -284,8 +289,13 @@ impl Workspace {
         if method == "instances.import" {
             self.notice = Some("Importing Modrinth pack…".into());
         }
-        self.dialog_error = None;
-        self.launcher_error = None;
+        if creating_in_window && let Some(draft) = &mut self.creation_window {
+            draft.error = None;
+            draft.submitting = true;
+        } else {
+            self.dialog_error = None;
+            self.launcher_error = None;
+        }
         cx.notify();
         cx.spawn(async move |workspace, cx| {
             let renamed = (method == "instances.rename")
@@ -305,7 +315,11 @@ impl Workspace {
                             cx.notify();
                             return;
                         }
-                        workspace.close_dialog(cx);
+                        if creating_in_window {
+                            workspace.creation_window = None;
+                        } else {
+                            workspace.close_dialog(cx);
+                        }
                         if method == "instances.remove" {
                             workspace.notice = result["warning"].as_str().map(str::to_owned);
                         }
@@ -345,6 +359,7 @@ impl Workspace {
                         }
                         workspace.discover_sheep(cx);
                     }
+                    Err(error) if creating_in_window => workspace.creation_error(error, cx),
                     Err(error) => workspace.report_error(error, cx),
                 }
                 cx.notify();

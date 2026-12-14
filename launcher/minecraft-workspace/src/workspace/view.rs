@@ -27,9 +27,8 @@ use crate::workspace::theme::{self, color, number};
 use gpui::{
     AccessibleAction, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId,
     FontWeight, ImageSource, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point,
-    Render, Role, ScrollHandle, SharedString, SpringAnimation, SpringConfig, Stateful,
-    UniformListScrollHandle, Window, WindowBackgroundAppearance, canvas, div, img, point,
-    prelude::*, px, rgba,
+    Render, Role, ScrollHandle, SharedString, SpringAnimation, SpringConfig, Stateful, Window,
+    WindowBackgroundAppearance, canvas, div, img, point, prelude::*, px, rgba,
 };
 
 use crate::{
@@ -212,7 +211,10 @@ impl Render for Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                if event.keystroke.key == "escape" && this.finish_creation_icon(false, cx) {
+                if event.keystroke.key == "escape"
+                    && matches!(this.dialog, Some(Dialog::Add { .. }))
+                    && this.finish_creation_icon(false, cx)
+                {
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -237,7 +239,6 @@ impl Render for Workspace {
                                     }
                             )
                         ) => {}
-                    "enter" if this.pack_search_enter(window, cx) => {}
                     "enter" => this.submit_dialog(cx),
                     _ => return,
                 }
@@ -1597,7 +1598,6 @@ impl Workspace {
 
     pub(super) fn dialog(&self, dialog: &Dialog, cx: &Context<Self>) -> AnyElement {
         let ready = !self.busy;
-        let creation_dialog = matches!(dialog, Dialog::Add { .. });
         let shortcut_dialog = matches!(dialog, Dialog::Shortcut(_));
         let resource_target_dialog = matches!(dialog, Dialog::ResourceTarget(_));
         let destructive_dialog = matches!(dialog, Dialog::Remove { .. } | Dialog::StopGame { .. });
@@ -1611,8 +1611,7 @@ impl Workspace {
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
-        let use_accessible_actions = creation_dialog
-            || shortcut_dialog
+        let use_accessible_actions = shortcut_dialog
             || destructive_dialog
             || account_dialog
             || icon_dialog
@@ -1620,10 +1619,7 @@ impl Workspace {
             || resource_target_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
-            Dialog::Add { creation, version, .. } => (
-                "New Instance", self.creation_body(cx).into_any_element(),
-                Some(("Create Instance", ready && creation.ready(version.as_deref(),cx), false)),
-            ),
+            Dialog::Add { .. } => unreachable!("creation uses its own window or the palette"),
             Dialog::GroupIcon(picker) => (
                 "Change Group Icon",
                 self.group_icon_body(picker, cx).into_any_element(),
@@ -1789,8 +1785,7 @@ impl Workspace {
             ),
         };
 
-        let (body_error, footer_error) = if creation_dialog
-            || shortcut_dialog
+        let (body_error, footer_error) = if shortcut_dialog
             || account_dialog
             || icon_dialog
             || group_icon_dialog
@@ -1822,7 +1817,6 @@ impl Workspace {
             _ => ("close-dialog", "confirm-dialog"),
         };
         let accessible_dialog = match dialog {
-            Dialog::Add { .. } => Some(("creation-dialog", title.to_owned())),
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::ResourceTarget(_) => Some(("resource-target-dialog", title.to_owned())),
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
@@ -1861,17 +1855,8 @@ impl Workspace {
             .py_3()
             .overflow_y_scroll()
             .child(body)
-            .when_some(body_error, |body, error| body.child(error_box(error)));
-        let body = if let Dialog::Add { creation, .. } = dialog {
-            with_scrollbar(
-                "creation-dialog-scrollbar",
-                &creation.body_scroll,
-                body.track_scroll(&creation.body_scroll),
-            )
-            .into_any_element()
-        } else {
-            body.into_any_element()
-        };
+            .when_some(body_error, |body, error| body.child(error_box(error)))
+            .into_any_element();
 
         div()
             .absolute()
@@ -1907,24 +1892,8 @@ impl Workspace {
                     .min_h_0()
                     .max_h_full()
                     .w_full()
-                    .map(|card| match dialog {
-                        Dialog::Add { creation, .. } => {
-                            let height = match creation.source {
-                                "custom" if creation.loader.is_some() => 774.,
-                                "curseforge" => 350.,
-                                "modrinth" | "atlauncher" | "ftb" | "technic" => 774.,
-                                _ => 610.,
-                            };
-                            card.h(px(height + if creation.editing_group { 64. } else { 0. }))
-                        }
-                        _ => card,
-                    })
-                    .max_w(px(if matches!(dialog, Dialog::Add { .. }) {
-                        780.
-                    } else {
-                        480.
-                    }))
-                    .rounded(px(9.0))
+                    .max_w(px(480.))
+                    .rounded(px(9.))
                     .border_1()
                     .border_color(color("window.border"))
                     .bg(color("window.surface"))
@@ -1942,8 +1911,6 @@ impl Workspace {
                     .when_some(footer_error, |card, error| {
                         let id = if fallback_dialog {
                             "delete-fallback-error"
-                        } else if creation_dialog {
-                            "creation-error"
                         } else if group_icon_dialog {
                             "group-icon-error"
                         } else if icon_dialog {
@@ -2047,207 +2014,6 @@ impl Workspace {
                     ),
             )
             .into_any_element()
-    }
-
-    fn add_version_control(
-        &self,
-        filtered: Vec<usize>,
-        loading: bool,
-        scroll: &UniformListScrollHandle,
-        cx: &Context<Self>,
-    ) -> Div {
-        let count = filtered.len();
-        let can_refresh = !self.busy && !loading;
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(section_title(super::preferences::translate(
-                        "Minecraft version",
-                    )))
-                    .child(
-                        control(
-                            "refresh-minecraft-versions",
-                            if loading { "Refreshing…" } else { "Refresh" },
-                            can_refresh,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.load_instance_versions(true, cx);
-                        })),
-                    ),
-            )
-            .when(count == 0, |section| {
-                section.child(
-                    div()
-                        .p_3()
-                        .rounded(px(5.0))
-                        .border_1()
-                        .border_color(color("window.border"))
-                        .text_color(color("window.mutedText"))
-                        .child(super::preferences::translate(if loading {
-                            "Loading Minecraft versions…"
-                        } else {
-                            "No versions match the selected filters."
-                        })),
-                )
-            })
-            .when(count > 0, |section| {
-                section.child(version_list::table(
-                    count,
-                    px(164.0),
-                    Some(scroll),
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        let Some(Dialog::Add {
-                            versions, version, ..
-                        }) = this.dialog.as_ref()
-                        else {
-                            return Vec::new();
-                        };
-                        range
-                            .filter_map(|index| versions.get(*filtered.get(index)?))
-                            .map(|release| {
-                                version_list::row(
-                                    release,
-                                    version.as_ref() == Some(&release.version),
-                                    !this.busy,
-                                    cx,
-                                    |this, _, cx, selected| {
-                                        if let Some(Dialog::Add { version, .. }) = &mut this.dialog
-                                        {
-                                            *version = Some(selected.to_owned());
-                                            this.update_creation_name(cx);
-                                            this.dialog_error = None;
-                                            cx.notify();
-                                        }
-                                    },
-                                )
-                            })
-                            .collect()
-                    }),
-                ))
-            })
-            .children(self.creation_catalog_feedback("creation-version-catalog-feedback"))
-    }
-
-    fn add_group_control(
-        &self,
-        group: Option<&str>,
-        ready: bool,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let label: SharedString = match group {
-            None => super::preferences::translate("Automatic"),
-            Some("") => super::preferences::translate("Ungrouped"),
-            Some(name) => name.to_owned().into(),
-        };
-        let button = div()
-            .id("add-instance-group")
-            .role(Role::Button)
-            .aria_label(super::preferences::translate("Group"))
-            .aria_description(label.clone())
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .min_h(px(30.0))
-            .px_2()
-            .border_1()
-            .border_color(color("window.border"))
-            .rounded(px(5.0))
-            .bg(color("window.control"))
-            .child(div().min_w_0().truncate().child(label))
-            .child(glyph("chevron-down", color("window.mutedText").into()).size(px(12.)));
-        if !ready {
-            return button.opacity(0.52);
-        }
-        let workspace = cx.weak_entity();
-        button
-            .focusable()
-            .tab_stop(true)
-            .cursor_pointer()
-            .hover(|row| row.bg(color("window.hover")))
-            .focus_visible(|row| row.border_color(color("window.accent")))
-            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                this.show_add_group_menu(event.position(), window, cx);
-            }))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    this.show_add_group_menu(window.mouse_position(), window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .on_a11y_action(AccessibleAction::Click, move |_, window, app| {
-                let _ = workspace.update(app, |this, cx| {
-                    this.show_add_group_menu(window.mouse_position(), window, cx);
-                });
-            })
-    }
-
-    fn show_add_group_menu(&self, at: Point<Pixels>, window: &Window, cx: &Context<Self>) {
-        let Some(Dialog::Add {
-            name, from_group, ..
-        }) = &self.dialog
-        else {
-            return;
-        };
-        if self.busy {
-            return;
-        }
-        let mut choices = Vec::new();
-        if !from_group {
-            choices.push((None, super::preferences::translate("Automatic")));
-        }
-        choices.push((
-            Some(String::new()),
-            super::preferences::translate("Ungrouped"),
-        ));
-        choices.extend(
-            self.groups
-                .keys()
-                .map(|name| (Some(name.clone()), name.clone().into())),
-        );
-        let new_group_index = choices.len();
-        choices.push((None, "New Group…".into()));
-        let items: Vec<_> = choices
-            .iter()
-            .map(|(_, label)| (label.as_ref(), true))
-            .collect();
-        let Some(selection) = macos::show_context_menu(window, at, &items) else {
-            return;
-        };
-        let name = name.clone();
-        cx.spawn(async move |workspace, cx| {
-            if let Ok(index) = selection.recv().await
-                && let Some((selected, _)) = choices.get(index)
-            {
-                let _ = workspace.update(cx, |this, cx| {
-                    if !this.busy
-                        && let Some(Dialog::Add {
-                            name: current_name,
-                            creation,
-                            group,
-                            ..
-                        }) = &mut this.dialog
-                        && *current_name == name
-                    {
-                        creation.editing_group = index == new_group_index;
-                        if !creation.editing_group {
-                            *group = selected.clone();
-                        }
-                        this.dialog_error = None;
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
     }
 }
 
@@ -2625,15 +2391,6 @@ fn field(label: &'static str, element: impl IntoElement) -> Div {
                 .child(super::preferences::translate(label)),
         )
         .child(element)
-}
-
-fn separator() -> Div {
-    div()
-        .w_full()
-        .flex_none()
-        .h(px(1.0))
-        .my_1()
-        .bg(color("window.border"))
 }
 
 fn error_box(error: &str) -> Div {

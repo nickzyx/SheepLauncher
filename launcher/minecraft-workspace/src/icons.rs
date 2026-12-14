@@ -194,6 +194,10 @@ pub(crate) fn inherited_glyph(key: &'static str) -> Div {
     })
 }
 
+pub(crate) fn monochrome_glyph(key: &'static str) -> Div {
+    div().flex_none().size(px(16.)).child(monochrome(key, None))
+}
+
 macro_rules! icons {
     ($($path:literal),+ $(,)?) => {
         const ICONS: &[(&str, &[u8])] = &[

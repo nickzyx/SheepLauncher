@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <optional>
 
+#include "BuildConfig.h"
+
 namespace Sheep {
 
 // Expose the validated catalog to Prism's provider filters without starting a second download.
@@ -45,7 +47,23 @@ class PackCatalogModel final : public QAbstractListModel {
                     description = pack.synopsis;
                 }
             }
-            projects.append(QJsonObject{ { "id", QString::number(pack.id) }, { "name", pack.name }, { "description", description } });
+            QString logoUrl;
+            if constexpr (requires { pack.art; }) {
+                for (const auto& art : pack.art) {
+                    if (art.type == "square" && !art.url.isEmpty()) {
+                        logoUrl = art.url;
+                        break;
+                    }
+                }
+            } else {
+                logoUrl = BuildConfig.ATL_DOWNLOAD_SERVER_URL + "launcher/images/" + pack.safeName;
+            }
+            projects.append(QJsonObject{
+                { "id", QString::number(pack.id) },
+                { "name", pack.name },
+                { "description", description },
+                { "logoUrl", logoUrl },
+            });
         }
         QJsonObject result{ { "projects", projects } };
         if (end < filter.rowCount()) {

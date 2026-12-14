@@ -4,8 +4,10 @@
 #include <sys/stat.h>
 #include <memory>
 
+#include <QCache>
 #include <QHash>
 #include <QPointer>
+#include <QUrl>
 
 #include "RuntimeCatalog.h"
 
@@ -42,6 +44,7 @@ class Library : public QObject {
     void editor(const QString& method, const QJsonObject& params, Reply reply);
     static std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error);
     void packs(const QJsonObject& params, const Reply& reply);
+    void packLogo(const QString& key, const Reply& reply);
     static QJsonObject creationRoots();
     void create(const QJsonObject& params, bool importPack, const Reply& reply);
     static QString templateRevision();
@@ -53,6 +56,15 @@ class Library : public QObject {
     QString editGroup(const QJsonObject& params, const QString& method) const;
 
    private:
+    struct PackLogo {
+        QString base;
+        QUrl url;
+    };
+    // Keep URL references for the scrollable catalog, including its last page.
+    static constexpr int MaxPackOffset = 10000;
+    QCache<QString, PackLogo> m_packLogos{ MaxPackOffset + 256 };
+    QHash<QString, QList<Reply>> m_packLogoReplies;
+
     struct VersionDownload {
         QPointer<MinecraftInstance> instance;
         std::shared_ptr<InstanceLock> lock;

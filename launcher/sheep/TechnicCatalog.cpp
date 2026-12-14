@@ -204,8 +204,12 @@ void readTechnicSearch(const QString& query, int offset, QObject* context, const
             QJsonArray projects;
             const auto name = response->value("displayName").toString();
             if (!response->contains("error") && response->value("name").toString() == slug && !name.isEmpty()) {
-                projects.append(
-                    QJsonObject{ { "id", slug }, { "name", name }, { "description", response->value("description").toString() } });
+                projects.append(QJsonObject{
+                    { "id", slug },
+                    { "name", name },
+                    { "description", response->value("description").toString() },
+                    { "logoUrl", response->value("icon").toObject().value("url").toString() },
+                });
             }
             reply({ { "projects", projects } }, nullptr, {});
         });
@@ -233,8 +237,12 @@ void readTechnicSearch(const QString& query, int offset, QObject* context, const
             if (validSlug(slug) && !name.isEmpty() && !seen.contains(slug)) {
                 seen.insert(slug);
                 if (seen.size() > offset) {
-                    projects.append(
-                        QJsonObject{ { "id", slug }, { "name", name }, { "description", pack.value("description").toString() } });
+                    projects.append(QJsonObject{
+                        { "id", slug },
+                        { "name", name },
+                        { "description", pack.value("description").toString() },
+                        { "logoUrl", pack.value("iconUrl").toString() },
+                    });
                 }
             }
         }
