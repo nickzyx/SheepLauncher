@@ -356,6 +356,8 @@ QString planName(const QString& name)
 
 struct InstallPlan {
     QList<PlannedResource> dependencies;
+    QJsonArray satisfiedDependencies;
+    QHash<QString, QStringList> requiredBy;
     QJsonArray manualDependencies;
     qsizetype manualCount = 0;
 
@@ -365,10 +367,12 @@ struct InstallPlan {
         for (const auto& dependency : dependencies) {
             const auto& item = dependency.version;
             files.append(QJsonObject{{"projectId", item.addonId.toString()}, {"versionId", item.fileId.toString()},
-                                     {"name", planName(item.version)}, {"filename", item.fileName}, {"hash", item.hash},
+                                     {"name", planName(dependency.pack->name)}, {"filename", item.fileName}, {"hash", item.hash},
+                                     {"requiredBy", QJsonArray::fromStringList(requiredBy.value(item.addonId.toString()))},
                                      {"hashType", item.hashType}});
         }
-        return {{"dependencies", files}, {"manualDependencies", manualDependencies}, {"manualCount", manualCount}};
+        return {{"dependencies", files}, {"satisfiedDependencies", satisfiedDependencies},
+                {"manualDependencies", manualDependencies}, {"manualCount", manualCount}};
     }
 };
 
@@ -418,6 +422,8 @@ Result<InstalledHashes> installedHashes(const Catalog& catalog, QMap<QString, QS
         if (enabled) {
             ++hashes.enabled[file->sha512];
             ++hashes.enabled[file->sha1];
+            hashes.filenames.insert(file->sha512, filename);
+            hashes.filenames.insert(file->sha1, filename);
         } else {
             hashes.disabled.insert(file->sha512);
             hashes.disabled.insert(file->sha1);
@@ -433,6 +439,7 @@ void resolveDependencies(const Catalog& catalog,
                          std::function<void(InstallPlan, QString)> complete)
 {
     using Resolver = GetModDependenciesTask;
+    const auto filenames = std::move(hashes.filenames);
     auto verify = [catalog, hashes = std::move(hashes)](const ModPlatform::Dependency& requirement, const QList<IndexedVersion>& candidates)
         -> Result<Resolver::VerifiedSelection> {
         const auto project = requirement.addonId.toString();
@@ -460,17 +467,33 @@ void resolveDependencies(const Catalog& catalog,
         }
         return Resolver::VerifiedSelection{*selection->version, selection->installed};
     };
+    const bool includeParents = selected.size() <= 12;
     auto task = makeShared<Resolver>(Version(catalog.gameVersion), catalog.loaders,
                                      std::move(selected), std::move(verify));
-    QObject::connect(task.get(), &Task::finished, context, [task, complete = std::move(complete)]() mutable {
+    QObject::connect(task.get(), &Task::finished, context, [task, includeParents, filenames, complete = std::move(complete)]() mutable {
         if (!task->wasSuccessful()) {
             const auto reason = task->failReason();
             complete({}, reason.isEmpty() ? tr("Could not resolve the required Modrinth dependencies.") : reason);
             return;
         }
         InstallPlan plan;
+        const auto info = includeParents ? task->getExtraInfo() : decltype(task->getExtraInfo()){};
+        for (auto it = info.cbegin(); it != info.cend(); ++it) {
+            auto parents = it.value().requiredByNames;
+            for (auto& parent : parents)
+                parent = planName(parent);
+            plan.requiredBy.insert(it.key(), parents);
+        }
         for (const auto& dependency : task->getDependecies()) {
-            if (!dependency->installed) {
+            const auto id = dependency->pack->addonId.toString();
+            if (dependency->installed) {
+                const auto& version = dependency->version;
+                plan.satisfiedDependencies.append(QJsonObject{
+                    {"projectId", id}, {"name", planName(dependency->pack->name)}, {"filename", filenames.value(version.hash.toLower())},
+                    {"versionId", version.fileId.toString()}, {"hash", version.hash}, {"hashType", version.hashType},
+                    {"requiredBy", QJsonArray::fromStringList(plan.requiredBy.value(id))},
+                });
+            } else {
                 plan.dependencies.append(*dependency);
             }
         }
@@ -920,7 +943,8 @@ void fetchInstallPlan(const Catalog& catalog, const QString& project, const QStr
                 currentPlan.insert("selectedVersionId", version.fileId.toString());
                 if (preview) {
                     reply(currentPlan, {});
-                } else if ((replacement || !plan.dependencies.isEmpty() || !plan.manualDependencies.isEmpty() || !confirmedPlan.isEmpty()) &&
+                } else if ((replacement || !plan.dependencies.isEmpty() || !plan.satisfiedDependencies.isEmpty() ||
+                            !plan.manualDependencies.isEmpty() || !confirmedPlan.isEmpty()) &&
                            confirmedPlan != currentPlan) {
                     reply({}, tr("Review the installation plan again. The files or dependency settings have changed."));
                 } else if (guardedContext) {
@@ -1007,6 +1031,7 @@ void reviewQueue(const Catalog& catalog, QueueEntries queue, bool preview, QJson
                 for (const auto& item : selected) {
                     const auto& version = item.version;
                     resources.append(QJsonObject{{"projectId", item.pack->addonId.toString()}, {"versionId", version.fileId.toString()},
+                        {"requiredBy", QJsonArray::fromStringList(plan.requiredBy.value(item.pack->addonId.toString()))},
                         {"name", planName(item.pack->name)}, {"filename", version.fileName}, {"hash", version.hash}, {"hashType", version.hashType}});
                 }
                 auto current = plan.toJson();

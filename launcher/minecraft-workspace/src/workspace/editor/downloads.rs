@@ -77,6 +77,7 @@ struct InstallPlan {
     #[serde(default)]
     queued: Vec<PlannedFile>,
     dependencies: Vec<PlannedFile>,
+    satisfied_dependencies: Vec<PlannedFile>,
     manual_dependencies: Vec<Dependency>,
     manual_count: usize,
 }
@@ -87,6 +88,18 @@ struct PlannedFile {
     project_id: String,
     name: String,
     filename: String,
+    #[serde(default)]
+    required_by: Vec<String>,
+}
+
+impl PlannedFile {
+    fn display(&self) -> String {
+        let mut text = format!("{} · {}", self.name, self.filename);
+        if !self.required_by.is_empty() {
+            text.push_str(&format!(" · Required by {}", self.required_by.join(", ")));
+        }
+        text
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -649,7 +662,11 @@ impl Editor {
                             return None;
                         }
                     };
-                    if !replacement && plan.dependencies.is_empty() && plan.manual_count == 0 {
+                    if !replacement
+                        && plan.dependencies.is_empty()
+                        && plan.satisfied_dependencies.is_empty()
+                        && plan.manual_count == 0
+                    {
                         editor.install_download(params.clone(), Some(value), cx);
                         return None;
                     }
@@ -819,10 +836,15 @@ impl Editor {
                                     .map(|file| planned_row("selected", None, file)),
                             )
                             .children(
-                                review.plan.dependencies.iter().map(|file| {
-                                    planned_row("required", Some("Required"), file)
-                                }),
+                                review
+                                    .plan
+                                    .dependencies
+                                    .iter()
+                                    .map(|file| planned_row("required", Some("Required"), file)),
                             )
+                            .children(review.plan.satisfied_dependencies.iter().map(|file| {
+                                planned_row("installed", Some("Already installed"), file)
+                            }))
                             .when(review.plan.manual_count > 0, |list| {
                                 let warning = format!(
                                     "Required dependencies to install manually: {}. Review these references before installing the queue: {references}",
@@ -1362,11 +1384,10 @@ fn queue_label(id: &str, label: String) -> Stateful<Div> {
 
 fn planned_row(kind: &str, prefix: Option<&str>, file: &PlannedFile) -> Stateful<Div> {
     let id = format!("download-plan-{kind}/{}", file.project_id);
-    let title = format!("{} · {}", file.name, file.filename);
     let label = if let Some(prefix) = prefix {
-        format!("{prefix} · {title}")
+        format!("{prefix} · {}", file.display())
     } else {
-        title
+        file.display()
     };
     download_hint(label.clone())
         .id(id.clone())
@@ -1442,9 +1463,20 @@ fn installation_prompt(
         let files = plan
             .dependencies
             .iter()
-            .map(|file| file.filename.as_str())
+            .map(PlannedFile::display)
             .collect::<Vec<_>>();
         details.push(format!("Required files to install:\n{}", files.join("\n")));
+    }
+    if !plan.satisfied_dependencies.is_empty() {
+        let files = plan
+            .satisfied_dependencies
+            .iter()
+            .map(PlannedFile::display)
+            .collect::<Vec<_>>();
+        details.push(format!(
+            "Required files already installed:\n{}",
+            files.join("\n")
+        ));
     }
     let (title, confirm) = if replacement {
         ("Replace the installed version?", "Replace Version")

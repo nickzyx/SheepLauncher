@@ -20,6 +20,7 @@ inline bool allowedRelease(std::span<const ModPlatform::IndexedVersionType> rele
 struct InstalledHashes {
     QHash<QString, int> enabled;
     QSet<QString> disabled;
+    QHash<QString, QString> filenames;
 };
 
 struct DependencySelection {
