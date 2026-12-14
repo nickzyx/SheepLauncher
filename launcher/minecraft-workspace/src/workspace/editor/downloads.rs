@@ -44,6 +44,18 @@ struct Dependency {
 #[derive(Deserialize)]
 struct Versions {
     versions: Vec<Version>,
+    project: ProjectDetails,
+}
+
+#[derive(Deserialize)]
+struct ProjectDetails {
+    body: String,
+    archived: bool,
+    homepage: String,
+    issues: String,
+    source: String,
+    wiki: String,
+    discord: String,
 }
 
 #[derive(Deserialize)]
@@ -137,6 +149,8 @@ pub(super) struct Downloads {
     offset: i32,
     next_offset: Option<i32>,
     selected: Option<Project>,
+    details: Option<ProjectDetails>,
+    show_description: bool,
     identified: Option<Identified>,
     versions_requested: bool,
     versions: Vec<Version>,
@@ -167,6 +181,8 @@ impl Downloads {
             offset: 0,
             next_offset: None,
             selected: None,
+            details: None,
+            show_description: false,
             identified: None,
             versions_requested: false,
             versions: Vec::new(),
@@ -242,6 +258,8 @@ impl Editor {
         self.downloads.generation = self.downloads.generation.wrapping_add(1);
         let generation = self.downloads.generation;
         self.downloads.selected = None;
+        self.downloads.details = None;
+        self.downloads.show_description = false;
         self.downloads.identified = None;
         self.downloads.versions_requested = false;
         self.downloads.versions.clear();
@@ -351,6 +369,8 @@ impl Editor {
         let generation = self.downloads.generation;
         self.downloads.busy = true;
         self.downloads.selected = None;
+        self.downloads.details = None;
+        self.downloads.show_description = false;
         self.downloads.identified = None;
         self.downloads.versions_requested = false;
         self.downloads.notice = None;
@@ -405,6 +425,8 @@ impl Editor {
         let project_id = project.id.clone();
         let generation = self.downloads.generation;
         self.downloads.selected = Some(project);
+        self.downloads.details = None;
+        self.downloads.show_description = false;
         self.downloads.versions_requested = true;
         self.downloads.versions.clear();
         self.downloads.scroll = ScrollHandle::new();
@@ -431,7 +453,10 @@ impl Editor {
                 }
                 downloads.busy = false;
                 match result {
-                    Ok(data) => downloads.versions = data.versions,
+                    Ok(data) => {
+                        downloads.details = Some(data.project);
+                        downloads.versions = data.versions;
+                    }
                     Err(error) => downloads.notice = Some(error),
                 }
                 cx.notify();
@@ -636,76 +661,78 @@ impl Editor {
             return body.child(download_hint(crate::workspace::creation::CURSEFORGE_NOTICE));
         }
         let can_search = !state.busy && self.available && self.backend.is_some();
-        let toolbar = if let (Some(project), Some(identified)) =
-            (&state.selected, &state.identified)
-        {
-            let project = project.clone();
-            let url = identified.homepage.clone();
-            let enabled = !state.busy;
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(download_control(
-                    primary("check-modrinth-versions", "Check Versions", enabled),
-                    "check-modrinth-versions",
-                    enabled,
+        let toolbar =
+            if let (Some(project), Some(identified)) = (&state.selected, &state.identified) {
+                let project = project.clone();
+                let url = identified.homepage.clone();
+                let enabled = !state.busy;
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(download_control(
+                        primary("check-modrinth-versions", "Check Versions", enabled),
+                        "check-modrinth-versions",
+                        enabled,
+                        cx,
+                        move |editor, _, cx| editor.select_download_project(project.clone(), cx),
+                    ))
+                    .when(state.details.is_none(), |bar| {
+                        let enabled = url.starts_with("https://modrinth.com/");
+                        bar.child(download_control(
+                            button("open-modrinth-project", "Modrinth Homepage", enabled)
+                                .role(Role::Link),
+                            "download-project-link/homepage",
+                            enabled,
+                            cx,
+                            move |_, _, cx| cx.open_url(&url),
+                        ))
+                    })
+            } else if state.selected.is_some() {
+                div().flex().items_center().gap_3().child(download_control(
+                    button("download-projects", "Search Results", !state.busy),
+                    "download-projects",
+                    !state.busy,
                     cx,
-                    move |editor, _, cx| editor.select_download_project(project.clone(), cx),
-                ))
-                .child(
-                    button(
-                        "open-modrinth-project",
-                        "Modrinth Homepage",
-                        url.starts_with("https://modrinth.com/"),
-                    )
-                    .when(url.starts_with("https://modrinth.com/"), |b| {
-                        b.on_click(move |_, _, cx| cx.open_url(&url))
-                    }),
-                )
-        } else if state.selected.is_some() {
-            div().flex().items_center().gap_3().child(
-                button("download-projects", "Search Results", !state.busy).when(!state.busy, |b| {
-                    b.on_click(cx.listener(|editor, _, _, cx| {
+                    |editor, _, cx| {
                         editor.downloads.selected = None;
                         editor.downloads.notice = None;
                         editor.downloads.scroll = ScrollHandle::new();
                         cx.notify();
-                    }))
-                }),
-            )
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().min_w_0().child(state.search.clone()))
-                .child(download_control(
-                    primary("download-search", "Search", can_search),
-                    "download-search",
-                    can_search,
-                    cx,
-                    |editor, _, cx| {
-                        let input = editor.downloads.search.read(cx);
-                        if !input.is_composing() {
-                            let query = input.value().trim().to_owned();
-                            editor.search_downloads(query, 0, cx);
-                        }
                     },
                 ))
-                .child(download_control(
-                    button("download-filters", "Filters", can_search)
-                        .when(state.filters.visible, |button| button.aria_label("Filters, expanded"))
-                        .aria_expanded(state.filters.visible),
-                    "download-filters",
-                    can_search,
-                    cx,
-                    |editor, _, cx| {
-                        editor.downloads.filters.visible = !editor.downloads.filters.visible;
-                        cx.notify();
-                    },
-                ))
-        };
+            } else {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(state.search.clone()))
+                    .child(download_control(
+                        primary("download-search", "Search", can_search),
+                        "download-search",
+                        can_search,
+                        cx,
+                        |editor, _, cx| {
+                            let input = editor.downloads.search.read(cx);
+                            if !input.is_composing() {
+                                let query = input.value().trim().to_owned();
+                                editor.search_downloads(query, 0, cx);
+                            }
+                        },
+                    ))
+                    .child(download_control(
+                        button("download-filters", "Filters", can_search)
+                            .when(state.filters.visible, |button| button.aria_label("Filters, expanded"))
+                            .aria_expanded(state.filters.visible),
+                        "download-filters",
+                        can_search,
+                        cx,
+                        |editor, _, cx| {
+                            editor.downloads.filters.visible = !editor.downloads.filters.visible;
+                            cx.notify();
+                        },
+                    ))
+            };
 
         let mut entries = div()
             .id("download-entries")
@@ -738,6 +765,77 @@ impl Editor {
                             .child(project.description.clone()),
                     ),
             );
+            if let Some(details) = &state.details {
+                let links = [
+                    ("homepage", "Modrinth Homepage", &details.homepage),
+                    ("issues", "Issues", &details.issues),
+                    ("source", "Source", &details.source),
+                    ("wiki", "Wiki", &details.wiki),
+                    ("discord", "Discord", &details.discord),
+                ];
+                entries = entries
+                    .when(details.archived, |entries| {
+                        let label = "This project is archived.";
+                        entries.child(
+                            download_hint(label)
+                                .id("download-project-archived")
+                                .accessibility_id("download-project-archived")
+                                .role(Role::Status)
+                                .aria_label(label),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(download_control(
+                                button(
+                                    "download-description-toggle",
+                                    if state.show_description {
+                                        "Hide Description"
+                                    } else {
+                                        "Read Description"
+                                    },
+                                    true,
+                                )
+                                .aria_expanded(state.show_description),
+                                "download-description-toggle",
+                                true,
+                                cx,
+                                |editor, _, cx| {
+                                    editor.downloads.show_description =
+                                        !editor.downloads.show_description;
+                                    cx.notify();
+                                },
+                            ))
+                            .children(
+                                links
+                                    .into_iter()
+                                    .filter(|(_, _, url)| url.starts_with("https://"))
+                                    .map(|(id, label, url)| {
+                                        let id = format!("download-project-link/{id}");
+                                        let url = url.clone();
+                                        download_control(
+                                            button(id.clone(), label, true).role(Role::Link),
+                                            id,
+                                            true,
+                                            cx,
+                                            move |_, _, cx| cx.open_url(&url),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .when(state.show_description, |entries| {
+                        entries.child(
+                            download_hint(details.body.clone())
+                                .id("download-project-description")
+                                .accessibility_id("download-project-description")
+                                .role(Role::Label)
+                                .aria_label(details.body.clone()),
+                        )
+                    });
+            }
             if let Some(identified) = &state.identified {
                 let references = dependency_references(&identified.dependencies);
                 if !references.is_empty() {

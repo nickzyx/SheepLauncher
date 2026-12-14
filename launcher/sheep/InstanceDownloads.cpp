@@ -1156,7 +1156,7 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
         return;
     }
 
-    fetchVersions(catalog, project.toString(), context, [catalog, reply = std::move(reply)](IndexedPack::Ptr, QList<IndexedVersion> versions, QString error) {
+    fetchVersions(catalog, project.toString(), context, [catalog, reply = std::move(reply)](IndexedPack::Ptr pack, QList<IndexedVersion> versions, QString error) {
         if (!error.isEmpty()) {
             reply({}, error);
             return;
@@ -1175,7 +1175,27 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             if (result.size() == maxVersions)
                 break;
         }
-        reply({{"versions", result}}, {});
+        const auto webLink = [](const QString& raw) {
+            if (raw.size() > 8192)
+                return QString{};
+            const QUrl url(raw, QUrl::StrictMode);
+            return url.isValid() && url.scheme() == "https" && !url.host().isEmpty() && !url.authority().contains('@')
+                ? url.toString(QUrl::FullyEncoded) : QString{};
+        };
+        const auto& details = pack->extraData;
+        auto body = (details.body.isEmpty() ? pack->description : details.body).left(32768);
+        if (!body.isEmpty() && body.at(body.size() - 1).isHighSurrogate())
+            body.chop(1);
+        const QJsonObject projectData{
+            {"body", body},
+            {"archived", details.status == "archived"},
+            {"homepage", homepage(catalog.type, pack->addonId.toString())},
+            {"issues", webLink(details.issuesUrl)},
+            {"source", webLink(details.sourceUrl)},
+            {"wiki", webLink(details.wikiUrl)},
+            {"discord", webLink(details.discordUrl)},
+        };
+        reply({{"versions", result}, {"project", projectData}}, {});
     });
 }
 
