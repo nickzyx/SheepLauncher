@@ -684,6 +684,9 @@ impl Editor {
     }
 
     fn add_files(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.editable() || self.content.saving || self.content.loading {
+            return;
+        }
         let section = self.content.section;
         let generation = self.content.generation;
         if section.is_mod()
@@ -1503,24 +1506,33 @@ impl Editor {
                 )
             })
             .when(section != Logs, |r| {
-                r.child(
-                    button(
-                        "add-file",
-                        match section {
-                            Worlds => "Import…",
-                            Servers => "Add Server",
-                            _ => "Add Local…",
-                        },
-                        change,
-                    )
-                    .on_click(cx.listener(move |e, _, window, cx| {
-                        if section == Servers {
-                            e.edit_file("add", window, cx);
-                        } else {
-                            e.add_files(window, cx);
-                        }
-                    })),
+                let editor = cx.weak_entity();
+                let add = button(
+                    "add-file",
+                    match section {
+                        Worlds => "Import…",
+                        Servers => "Add Server",
+                        _ => "Add Local…",
+                    },
+                    change,
                 )
+                .when(section.is_resource(), |add| {
+                    add.accessibility_id("installed-resource-add")
+                        .when(!change, disabled_control)
+                        .when(change, |add| {
+                            add.on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                                let _ =
+                                    editor.update(cx, |editor, cx| editor.add_files(window, cx));
+                            })
+                        })
+                });
+                r.child(add.on_click(cx.listener(move |e, _, window, cx| {
+                    if section == Servers {
+                        e.edit_file("add", window, cx);
+                    } else {
+                        e.add_files(window, cx);
+                    }
+                })))
             })
             .when(section == Screenshots, |r| {
                 r.child(self.upload_button(Screenshots, cx))
@@ -1568,7 +1580,19 @@ impl Editor {
             .border_color(color("controls.divider"))
             .rounded(px(9.))
             .bg(color("controls.card"))
-            .overflow_hidden();
+            .overflow_hidden()
+            .when(section.is_resource() && change, |body| {
+                body.drag_over(|style, _: &gpui::ExternalPaths, _, _| {
+                    style.border_color(color("window.accent"))
+                })
+                .on_drop(cx.listener(
+                    move |e, paths: &gpui::ExternalPaths, _, cx| {
+                        if e.content.section == section && !paths.paths().is_empty() {
+                            e.change_files(json!({"action":"add","paths":paths.paths()}), cx);
+                        }
+                    },
+                ))
+            });
         let body = if visible.is_empty() || c.loading || c.saving {
             let text = if c.saving {
                 "Saving changes…".into()
@@ -1576,6 +1600,8 @@ impl Editor {
                 "Loading…".into()
             } else if !c.listing.items.is_empty() {
                 "No matching items".into()
+            } else if section.is_resource() && change {
+                "Drop local files here or choose Add Local…".into()
             } else {
                 format!("No {}", section.info().0.to_lowercase())
             };
@@ -1613,12 +1639,19 @@ impl Editor {
             .size_full();
             body.child(rows)
         };
-        panel
-            .child(bar)
-            .when(section == Servers, |panel| {
-                panel.children(c.servers.summary())
-            })
-            .child(body)
-            .child(self.content_actions(section, visible_count, cx))
+        let panel = panel.child(bar).when(section == Servers, |panel| {
+            panel.children(c.servers.summary())
+        });
+        let panel = if section.is_resource() {
+            panel.child(
+                body.id("installed-resource-list")
+                    .accessibility_id("installed-resource-list")
+                    .role(Role::Group)
+                    .aria_label("Installed resources"),
+            )
+        } else {
+            panel.child(body)
+        };
+        panel.child(self.content_actions(section, visible_count, cx))
     }
 }

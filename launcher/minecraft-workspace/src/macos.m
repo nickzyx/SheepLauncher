@@ -75,14 +75,20 @@ void mw_set_backend_pid(pid_t pid) {
 @property (nonatomic) NSWindowLevel normalLevel;
 @end
 
+static BOOL mw_forwards_window_method(id delegate, SEL selector) {
+    Method method = class_getInstanceMethod(object_getClass(delegate), selector);
+    if (!method) return NO;
+    return ![delegate isKindOfClass:NSWindow.class] || method != class_getInstanceMethod(NSWindow.class, selector);
+}
+
 @implementation MWSettingsWindowDelegate
 - (BOOL)respondsToSelector:(SEL)selector {
-    return [super respondsToSelector:selector] || [self.gpuiDelegate respondsToSelector:selector];
+    return [super respondsToSelector:selector] || mw_forwards_window_method(self.gpuiDelegate, selector);
 }
 
 - (id)forwardingTargetForSelector:(SEL)selector {
     id delegate = self.gpuiDelegate;
-    return [delegate respondsToSelector:selector] ? delegate : [super forwardingTargetForSelector:selector];
+    return mw_forwards_window_method(delegate, selector) ? delegate : [super forwardingTargetForSelector:selector];
 }
 
 - (NSRect)windowWillUseStandardFrame:(NSWindow *)window defaultFrame:(NSRect)frame {
@@ -115,6 +121,7 @@ void mw_configure_settings_window(void *nativeView) {
     window.maxSize = NSMakeSize(1100.0, window.maxSize.height);
 
     static char delegateKey;
+    if (objc_getAssociatedObject(window, &delegateKey)) return;
     MWSettingsWindowDelegate *delegate = [[MWSettingsWindowDelegate alloc] init];
     delegate.gpuiDelegate = window.delegate;
     delegate.normalLevel = window.level;
