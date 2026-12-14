@@ -361,6 +361,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if event.keystroke.key == "escape" && self.dismiss_creation_menu(cx) {
+            return true;
+        }
         let Some(Dialog::Add {
             from_group,
             creation,
@@ -369,7 +372,7 @@ impl Workspace {
         else {
             return false;
         };
-        if creation.icon_picker.is_some() {
+        if creation.icon_picker.is_some() || creation.source == "curseforge" {
             return false;
         }
         let from_group = *from_group;
@@ -451,6 +454,20 @@ impl Workspace {
         else {
             return div().into_any_element();
         };
+        if creation.source == "curseforge" {
+            return div()
+                .flex()
+                .flex_col()
+                .pt(px(4.))
+                .child(self.palette_form_header("New Instance", div(), cx))
+                .child(
+                    palette_form_body()
+                        .gap_1()
+                        .child(self.creation_sources(creation, cx))
+                        .child(self.creation_picker(creation, true, cx)),
+                )
+                .into_any_element();
+        }
         let enabled = creation.ready(version.as_deref(), cx);
         let selected = self
             .palette

@@ -12,7 +12,7 @@ accesskit = "0.24"
 async-channel = "2"
 base64 = "0.23"
 block2 = "0.6"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 libc = "0.2"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }

@@ -1,6 +1,8 @@
 use super::*;
 use crate::{backend::Release, workspace::preferences::translate};
 
+const OPTIONS_WIDTH: f32 = 144.;
+
 fn filtered_versions(
     state: &Creation,
     versions: &[Release],
@@ -16,13 +18,21 @@ fn filtered_versions(
 }
 
 impl Workspace {
-    pub(in crate::workspace::view) fn creation_key(
+    fn creation_version_list_height(&self) -> Pixels {
+        if self.creation_size()[1] < 660. {
+            px(112.)
+        } else {
+            px(140.)
+        }
+    }
+
+    pub(in crate::workspace) fn creation_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.busy || self.palette.is_some() {
+        if self.busy || self.creation_window.is_none() {
             return false;
         }
         let Some(Dialog::Add {
@@ -30,7 +40,7 @@ impl Workspace {
             versions,
             name,
             ..
-        }) = &mut self.dialog
+        }) = self.creation_dialog_mut()
         else {
             return false;
         };
@@ -61,11 +71,11 @@ impl Workspace {
 
     fn choose_creation_version(&mut self, selected: &str, cx: &mut Context<Self>) {
         if !self.busy
-            && let Some(Dialog::Add { version, .. }) = &mut self.dialog
+            && let Some(Dialog::Add { version, .. }) = self.creation_dialog_mut()
         {
             *version = Some(selected.to_owned());
             self.update_creation_name(cx);
-            self.dialog_error = None;
+            self.clear_creation_error();
             cx.notify();
         }
     }
@@ -77,7 +87,7 @@ impl Workspace {
             loading,
             creation,
             ..
-        }) = &self.dialog
+        }) = self.creation_dialog()
         else {
             return div();
         };
@@ -102,10 +112,12 @@ impl Workspace {
         };
         let filters = div()
             .flex()
-            .items_center()
-            .flex_wrap()
+            .flex_col()
+            .flex_none()
             .gap_2()
-            .text_size(px(12.))
+            .w(px(OPTIONS_WIDTH))
+            .pt_1()
+            .text_size(px(13.))
             .children(FILTERS.iter().enumerate().map(|(i, &(kind, label))| {
                 let checked = creation.filters[i];
                 let mut checkbox = toggle(kind, label, checked, !self.busy);
@@ -128,7 +140,7 @@ impl Workspace {
                         versions,
                         version,
                         ..
-                    }) = &mut this.dialog
+                    }) = this.creation_dialog_mut()
                     {
                         creation.filters[i] = !creation.filters[i];
                         creation
@@ -143,58 +155,36 @@ impl Workspace {
                     }
                 })
             }));
-        let narrow = self.pane_size[0] < 530.;
         let header = div()
             .flex()
+            .items_center()
             .gap_2()
-            .when(narrow, |d| d.flex_col())
-            .when(!narrow, |d| d.items_center())
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(section_title(translate("Minecraft version"))),
+                    .child(creation.version_search.clone()),
             )
             .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .when(narrow, |d| d.flex_1())
-                            .when(!narrow, |d| d.w(px(164.)))
-                            .min_w_0()
-                            .child(creation.version_search.clone()),
-                    )
-                    .child(
-                        control(
-                            "refresh-minecraft-versions",
-                            if *loading { "Refreshing…" } else { "Refresh" },
-                            !self.busy && !loading,
-                        )
-                        .on_workspace_action(cx, |this, _, cx| {
-                            this.load_instance_versions(true, cx)
-                        }),
-                    ),
+                refresh_button("refresh-minecraft-versions", *loading, !self.busy)
+                    .on_workspace_action(cx, |this, _, cx| this.load_instance_versions(true, cx)),
             );
-        card()
-            .child(header)
-            .child(filters)
+        let height = self.creation_version_list_height();
+        let results = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .min_h(height + px(30.))
+            .when(count == 0, |d| d.items_center().justify_center())
             .when(count > 0, |panel| {
-                let height = if creation.loader.is_some() || self.pane_size[1] < 650. {
-                    112.
-                } else {
-                    168.
-                };
                 panel.child(version_list::table(
                     count,
-                    px(height),
+                    height,
                     Some(&creation.vanilla_scroll),
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                         let Some(Dialog::Add {
                             versions, version, ..
-                        }) = &this.dialog
+                        }) = this.creation_dialog()
                         else {
                             return Vec::new();
                         };
@@ -215,19 +205,147 @@ impl Workspace {
                             .collect()
                     }),
                 ))
+            });
+        let mut notice = status.map(|text| {
+            div()
+                .id("creation-versions-status")
+                .accessibility_id("creation-versions-status")
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .text_color(color("window.mutedText"))
+                .child(text)
+        });
+        let feedback = self.creation_catalog_feedback("creation-version-catalog-feedback");
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .min_w_0()
+            .flex_1()
+            .child(header)
+            .child(results.when(count == 0, |d| d.children(notice.take())))
+            .child(
+                div()
+                    .min_h(px(18.))
+                    .text_size(px(12.))
+                    .children(notice)
+                    .children(feedback),
+            );
+        layout::section(
+            "Minecraft Version",
+            card().child(div().flex().gap_4().child(list).child(filters)),
+        )
+    }
+
+    pub(super) fn creation_loaders_panel(&self, state: &Creation, cx: &Context<Self>) -> Div {
+        let has_game = matches!(
+            self.creation_dialog(),
+            Some(Dialog::Add {
+                version: Some(_),
+                ..
             })
-            .when_some(status, |panel, text| {
-                panel.child(
-                    div()
-                        .id("creation-versions-status")
-                        .accessibility_id("creation-versions-status")
-                        .role(Role::Status)
-                        .aria_label(text.clone())
-                        .text_color(color("window.mutedText"))
-                        .child(text),
+        );
+        let header = div().flex().h(px(30.)).items_center().justify_end().when(
+            state.loader.is_some(),
+            |bar| {
+                bar.child(
+                    refresh_button("refresh-choices", state.fetching, !self.busy && has_game)
+                        .on_workspace_action(cx, |this, _, cx| this.fetch_choices(true, cx)),
                 )
+            },
+        );
+        let status = if state.fetching {
+            Some(translate("Loading…"))
+        } else if state.loader.is_none() {
+            Some(translate("No mod loader is selected."))
+        } else if !has_game {
+            Some(translate("Choose a Minecraft version."))
+        } else {
+            state.message.clone().map(SharedString::from)
+        };
+        let mut notice = status.map(|label| {
+            div()
+                .id("creation-loader-status")
+                .accessibility_id("creation-loader-status")
+                .role(Role::Status)
+                .aria_label(label.clone())
+                .text_color(color("window.mutedText"))
+                .child(label)
+        });
+        let count = state.choices.len();
+        let height = self.creation_version_list_height();
+        let results = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .min_h(height + px(30.))
+            .when(count == 0, |panel| {
+                panel
+                    .items_center()
+                    .justify_center()
+                    .children(notice.take())
             })
-            .children(self.creation_catalog_feedback("creation-version-catalog-feedback"))
+            .when(count > 0, |panel| {
+                panel.child(version_list::table_with_ids(
+                    "creation-loader-version-rows",
+                    "creation-loader-version-scrollbar",
+                    count,
+                    height,
+                    Some(&state.choice_scroll),
+                    cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                        let Some(Dialog::Add { creation, .. }) = this.creation_dialog() else {
+                            return Vec::new();
+                        };
+                        range
+                            .filter_map(|i| {
+                                let choice = creation.choices.get(i)?;
+                                let release = Release {
+                                    version: choice.label().to_owned(),
+                                    release_time: if choice.release_time.is_empty() {
+                                        "—".to_owned()
+                                    } else {
+                                        choice.release_time.clone()
+                                    },
+                                    kind: choice.kind.clone(),
+                                    recommended: choice.recommended,
+                                };
+                                let row = version_list::table_row(
+                                    format!("creation-loader-version/{i}").into(),
+                                    &release,
+                                    creation.selected == Some(i),
+                                    !this.busy,
+                                );
+                                Some(if this.busy {
+                                    disabled_control(row)
+                                } else {
+                                    workspace_button_action(row, cx, move |this, _, cx| {
+                                        this.select_creation_choice(i, cx)
+                                    })
+                                })
+                            })
+                            .collect()
+                    }),
+                ))
+            });
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .min_w_0()
+            .flex_1()
+            .child(header)
+            .child(results)
+            .child(div().min_h(px(18.)).text_size(px(12.)).children(notice));
+        layout::section(
+            "Mod Loader",
+            card().child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .child(list)
+                    .child(self.loader_choices(state, cx)),
+            ),
+        )
     }
 
     pub(super) fn loader_choices(&self, state: &Creation, cx: &Context<Self>) -> Stateful<Div> {
@@ -246,21 +364,25 @@ impl Workspace {
                     this.set_loader(loader.clone(), cx)
                 })
             });
+        let compact = self.creation_window.is_none();
         div()
             .id("creation-loaders")
             .accessibility_id("creation-loaders")
             .role(Role::RadioGroup)
-            .aria_label(translate("Mod loader"))
+            .aria_label(translate("Mod Loader"))
             .flex()
             .flex_col()
             .gap_2()
-            .child(section_title(translate("Mod loader")))
+            .when(compact, |panel| {
+                panel.child(section_title(translate("Mod Loader")))
+            })
+            .when(!compact, |panel| panel.flex_none().w(px(OPTIONS_WIDTH)))
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .flex_wrap()
                     .gap_1()
+                    .when(compact, |rows| rows.items_center().flex_wrap())
+                    .when(!compact, |rows| rows.flex_col())
                     .children(choices),
             )
     }

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <utility>
 #include "Application.h"
+#include "BuildConfig.h"
 #include "FileDescriptor.h"
 #include "FileSystem.h"
 #include "InstanceContent.h"
@@ -44,6 +45,8 @@
 #include "minecraft/auth/AccountList.h"
 #include "minecraft/launch/MinecraftTarget.h"
 #include "modplatform/modrinth/ModrinthInstanceCreationTask.h"
+#include "net/MetaCacheSink.h"
+#include "net/NetJob.h"
 #include "settings/INISettingsObject.h"
 
 namespace Sheep {
@@ -1545,6 +1548,65 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
 }
 
 namespace {
+constexpr qsizetype g_maxLogoBytes = 8LL * 1024 * 1024;
+
+bool validLogoUrl(const QUrl& url)
+{
+    return url.isValid() && url.scheme() == "https" && url.userInfo().isEmpty() && url.port(443) == 443 && !url.path().isEmpty();
+}
+
+class PackLogoSink final : public Net::MetaCacheSink {
+   public:
+    PackLogoSink(const MetaEntryPtr& entry, QString host)
+        : MetaCacheSink(entry, new Net::ChecksumValidator(QCryptographicHash::Md5)), m_host(std::move(host))
+    {}
+
+    InitResult init(QNetworkRequest& request) override
+    {
+        // Prism reinitializes the sink on each redirect.
+        if (!validLogoUrl(request.url()) || request.url().host() != m_host) {
+            return std::unexpected("Unexpected modpack artwork redirect.");
+        }
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        m_remaining = g_maxLogoBytes;
+        return MetaCacheSink::init(request);
+    }
+
+    Result<> write(const QByteArray& data) override
+    {
+        if (data.size() > m_remaining) {
+            return std::unexpected("Modpack artwork exceeds the download limit.");
+        }
+        m_remaining -= data.size();
+        return MetaCacheSink::write(data);
+    }
+
+   private:
+    QString m_host;
+    qsizetype m_remaining = 0;
+};
+
+QString packLogoBase(const QString& provider, const QUrl& url)
+{
+    if (!validLogoUrl(url)) {
+        return {};
+    }
+    const auto host = url.host();
+    if (provider == "modrinth" && host == BuildConfig.MODRINTH_DOWNLOAD_HOST) {
+        return "ModrinthModpacks";
+    }
+    if (provider == "atlauncher" && host == QUrl(BuildConfig.ATL_DOWNLOAD_SERVER_URL).host()) {
+        return "ATLauncherPacks";
+    }
+    if (provider == "ftb" && host == "cdn.feed-the-beast.com") {
+        return "FTBPacks";
+    }
+    if (provider == "technic" && host == "cdn.technicpack.net") {
+        return "TechnicPacks";
+    }
+    return {};
+}
+
 void requestPack(const QJsonObject& params, QObject* context, PackReply reply)
 {
     const auto provider = params.value("provider").toString();
@@ -1576,19 +1638,72 @@ void Library::packs(const QJsonObject& params, const Reply& reply)
     const auto offset = params.value("offset");
     const auto query = params.value("query");
     if (params.contains("versionId") || (params.contains("projectId") && !validLabel(params.value("projectId"))) ||
-        (!offset.isUndefined() && (offset.toInt(-1) < 0 || offset.toInt() > 10000)) ||
+        (!offset.isUndefined() && (offset.toInt(-1) < 0 || offset.toInt() > MaxPackOffset)) ||
         (!query.isUndefined() && (!query.isString() || query.toString().size() > 256))) {
         reply({}, tr("Invalid modpack search or project."));
         return;
     }
-    requestPack(params, this, [reply](QJsonObject result, InstanceTask* task, QString error) {
+    const auto provider = params.value("provider").toString();
+    requestPack(params, this, [this, provider, reply](QJsonObject result, InstanceTask* task, QString error) {
         if (task) {
             task->deleteLater();
             reply({}, QObject::tr("Unexpected modpack installation request."));
             return;
         }
+        // Keep remote URLs inside the backend. Only recently advertised artwork can be requested.
+        auto projects = result.value("projects").toArray();
+        for (qsizetype i = 0; i < projects.size(); ++i) {
+            auto project = projects.at(i).toObject();
+            const auto raw = project.take("logoUrl").toString();
+            const auto url = raw.size() <= 4096 ? QUrl(raw, QUrl::StrictMode) : QUrl{};
+            const auto base = packLogoBase(provider, url);
+            if (!base.isEmpty()) {
+                const auto key = QString::fromLatin1(QCryptographicHash::hash(url.toEncoded(), QCryptographicHash::Sha256).toHex());
+                m_packLogos.insert(key, new PackLogo{ .base = base, .url = url });
+                project.insert("logoKey", key);
+            }
+            projects[i] = project;
+        }
+        if (!projects.isEmpty()) {
+            result.insert("projects", projects);
+        }
         reply(std::move(result), std::move(error));
     });
+}
+
+void Library::packLogo(const QString& key, const Reply& reply)
+{
+    const auto* logo = m_packLogos.object(key);
+    const auto pending = m_packLogoReplies.find(key);
+    if (pending != m_packLogoReplies.end() && pending->size() < 16) {
+        pending->append(reply);
+        return;
+    }
+    if (!logo || pending != m_packLogoReplies.end() || m_packLogoReplies.size() >= 32) {
+        reply({ { "path", QString{} } }, {});
+        return;
+    }
+    m_packLogoReplies.insert(key, { reply });
+
+    const auto entry = APPLICATION->metacache()->resolveEntry(logo->base, "logos/" + key);
+    auto* job = new NetJob("Modpack artwork", APPLICATION->network());
+    job->setParent(this);
+    job->setAskRetry(false);
+    const auto request = Net::Request::makeCustomRequest({ .url = logo->url });
+    request->setSink(std::make_unique<PackLogoSink>(entry, logo->url.host()));
+    job->addNetAction(request);
+    connect(job, &NetJob::finished, this, [this, key, job, path = entry->getFullPath()] {
+        job->deleteLater();
+        const QFileInfo file(path);
+        const bool available =
+            job->wasSuccessful() && file.isFile() && !file.isSymLink() && file.size() > 0 && file.size() <= g_maxLogoBytes;
+        const QJsonObject result{ { "path", available ? path : QString{} } };
+        const auto callbacks = m_packLogoReplies.take(key);
+        for (const auto& callback : callbacks) {
+            callback(result, {});
+        }
+    });
+    job->start();
 }
 
 namespace {

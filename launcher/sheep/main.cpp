@@ -31,6 +31,7 @@
 #include "LaunchSession.h"
 #include "Library.h"
 #include "MMCTime.h"
+#include "PackCatalog.h"
 #include "SkinLibrary.h"
 #include "settings/SettingsObject.h"
 #include "tools/BaseProfiler.h"
@@ -416,8 +417,21 @@ class Server final : public QObject {
         } else if (method == "versions.loader") {
             Sheep::loadLoaderVersions(params, reply);
             return;
+        } else if (method == "packs.filterOptions") {
+            if (params.value("provider").toString() != "modrinth") {
+                error(id, -32602, "Choose Modrinth for modpack filters.");
+                return;
+            }
+            Sheep::modrinthFilterOptions(this, reply);
+            return;
+        } else if (method == "packs.setDisclosureFilter") {
+            reply({}, Sheep::saveModrinthExclusions(params.value("excludeDisclosureTypes")));
+            return;
         } else if (method == "packs.catalog") {
             m_library.packs(params, reply);
+            return;
+        } else if (method == "packs.logo") {
+            m_library.packLogo(params.value("logoKey").toString(), reply);
             return;
         } else if (method == "java.list") {
             Sheep::RuntimeCatalog::javaList(reply);

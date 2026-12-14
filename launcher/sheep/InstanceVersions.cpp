@@ -472,6 +472,7 @@ QJsonObject catalogResult(const Meta::VersionList::Ptr& list, const QString& bas
         choices.append(QJsonObject{
             { "version", version->version() },
             { "type", version->type() },
+            { "releaseTime", version->rawTime() != 0 ? version->time().toUTC().toString(Qt::ISODate) : QString{} },
             { "recommended", version->isRecommended() },
         });
     }

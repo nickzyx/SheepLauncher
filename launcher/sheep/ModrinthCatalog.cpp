@@ -15,8 +15,10 @@
 #include "BaseInstance.h"
 #include "BuildConfig.h"
 #include "InstanceImportTask.h"
+#include "Json.h"
 #include "ModrinthRequest.h"
 #include "modplatform/modrinth/ModrinthAPI.h"
+#include "settings/SettingsObject.h"
 #include "ui/widgets/ModFilterWidget.h"
 
 namespace Sheep {
@@ -28,35 +30,108 @@ bool validId(const QString& id)
     return s_pattern.match(id).hasMatch();
 }
 
+QStringList savedExclusions()
+{
+    auto exclusions = Json::toStringList(APPLICATION->settings()->get("DisclosureFilter").toString());
+    exclusions.removeIf([](const QString& id) { return !ModPlatform::DisclosureType::fromString(id).isValid(); });
+    return exclusions;
+}
+
+bool validExclusions(const QJsonValue& values)
+{
+    if (!values.isArray() || values.toArray().size() > static_cast<qsizetype>(ModPlatform::DisclosureType::mapping().size())) {
+        return false;
+    }
+    const auto array = values.toArray();
+    return std::ranges::all_of(array,
+                               [](const QJsonValue& value) { return ModPlatform::DisclosureType::fromString(value.toString()).isValid(); });
+}
+
+bool supportsPackLoader(ModLoaderType loader)
+{
+    return loader != ModLoaderType::DataPack && ModrinthAPI::get().supportsModLoader(loader);
+}
+
 std::optional<ModFilterWidget::Filter> packFilters(const QJsonObject& params)
 {
     ModFilterWidget::Filter filter{};
     const auto options = params.value("filters").toObject();
-    const auto game = options.value("gameVersion").toString().trimmed();
-    const auto loader = options.value("loader").toString().trimmed().toLower();
-    const auto category = options.value("category").toString().trimmed().toLower();
-    static const QRegularExpression s_versionPattern(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_. -]{0,63}\\z"));
+    // Accept older clients' single selections alongside the multi-select controls.
+    const auto selections = [&options](const QString& key, const QString& legacy = {}) -> std::optional<QStringList> {
+        const auto values = options.value(key);
+        QStringList result;
+        if (values.isUndefined()) {
+            const auto single = options.value(legacy).toString().trimmed();
+            if (!legacy.isEmpty() && !single.isEmpty()) {
+                result.append(single);
+            }
+        } else if (!values.isArray() || values.toArray().size() > 256) {
+            return std::nullopt;
+        } else {
+            for (const auto& item : values.toArray()) {
+                if (item.toString().isEmpty()) {
+                    return std::nullopt;
+                }
+                result.append(item.toString());
+            }
+        }
+        return result;
+    };
+    const auto versions = selections("versions", "gameVersion");
+    const auto loaders = selections("loaders", "loader");
+    const auto categories = selections("categoryIds", "category");
+    const auto releases = selections("releases");
+    if (!versions || !loaders || !categories || !releases) {
+        return std::nullopt;
+    }
+    static const QRegularExpression s_versionPattern(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_. +\\-]{0,63}\\z"));
     static const QRegularExpression s_categoryPattern(QStringLiteral("\\A[a-z0-9][a-z0-9_ -]{0,63}\\z"));
-    if (!game.isEmpty()) {
-        if (!s_versionPattern.match(game).hasMatch()) {
+    for (const auto& version : *versions) {
+        if (!s_versionPattern.match(version).hasMatch()) {
             return std::nullopt;
         }
-        filter.versions.emplace_back(game);
+        filter.versions.emplace_back(version);
     }
-    if (!loader.isEmpty()) {
-        const auto type = ModLoaderType::fromString(loader);
-        if (type == ModLoaderType::DataPack || !ModrinthAPI::get().supportsModLoader(type)) {
+    for (const auto& loader : *loaders) {
+        const auto type = ModLoaderType::fromString(loader.toLower());
+        if (!supportsPackLoader(type)) {
             return std::nullopt;
         }
         filter.loaders.insert(type);
     }
-    if (!category.isEmpty()) {
-        if (!s_categoryPattern.match(category).hasMatch()) {
+    for (const auto& category : *categories) {
+        if (!s_categoryPattern.match(category.toLower()).hasMatch()) {
             return std::nullopt;
         }
-        filter.categoryIds.append(category);
+        filter.categoryIds.append(category.toLower());
+    }
+    for (const auto& release : *releases) {
+        const auto type = ModPlatform::IndexedVersionType::fromString(release);
+        if (!type.isValid() && release != "unknown") {
+            return std::nullopt;
+        }
+        filter.releases.push_back(type);
+    }
+    filter.openSource = options.value("openSource").toBool();
+    const auto excluded = options.value("excludeDisclosureTypes");
+    if (!excluded.isUndefined() && !validExclusions(excluded)) {
+        return std::nullopt;
+    }
+    const auto values = excluded.isUndefined() ? QJsonArray::fromStringList(savedExclusions()) : excluded.toArray();
+    for (const auto& value : values) {
+        filter.excludeDisclosureTypes.push_back(ModPlatform::DisclosureType::fromString(value.toString()));
     }
     return filter;
+}
+
+QJsonObject packSummary(const ModPlatform::IndexedPack& project)
+{
+    return {
+        { "id", project.addonId.toString() },
+        { "name", project.name },
+        { "description", project.description },
+        { "logoUrl", project.logoUrl },
+    };
 }
 
 QJsonObject packDetails(const ModPlatform::IndexedPack& project)
@@ -290,6 +365,73 @@ void modrinthUpdates(const BaseInstance& instance, const QJsonObject& params, bo
                  });
 }
 
+void modrinthFilterOptions(const QObject* context, std::function<void(QJsonObject, QString)> reply)
+{
+    auto [task, response] = ModrinthAPI::get().getModCategories();
+    if (auto* job = qobject_cast<NetJob*>(task.get())) {
+        job->setAskRetry(false);
+    }
+    QObject::connect(
+        task.get(), &Task::finished, context,
+        [task, response, reply = std::move(reply)] {
+            QJsonArray categories;
+            if (task->wasSuccessful()) {
+                for (const auto& category : ModrinthAPI::loadCategories(*response, "modpack")) {
+                    auto label = category.name;
+                    label.replace('-', ' ');
+                    for (qsizetype i = 0; i < label.size(); ++i) {
+                        if (!i || label.at(i - 1).isSpace()) {
+                            label[i] = label.at(i).toUpper();
+                        }
+                    }
+                    categories.append(QJsonObject{ { "id", category.id }, { "name", label } });
+                }
+            }
+            QJsonArray loaders;
+            for (const auto loader : ModLoaderType::all()) {
+                if (supportsPackLoader(loader)) {
+                    loaders.append(QJsonObject{
+                        { "id", loader.toString() },
+                        { "name", loader.displayName() },
+                        { "more", !loader.componentId().has_value() },
+                    });
+                }
+            }
+            QJsonArray disclosures;
+            for (const auto& [type, key] : ModPlatform::DisclosureType::mapping()) {
+                auto label = QString::fromLatin1(key).replace('_', ' ');
+                label[0] = label.at(0).toUpper();
+                label.replace("Ai content", "AI content");
+                label.replace("opt in", "opt-in");
+                label.replace("opt out", "opt-out");
+                disclosures.append(QJsonObject{ { "id", key }, { "name", label } });
+            }
+            reply(
+                {
+                    { "loaders", loaders },
+                    { "categories", categories },
+                    { "disclosureTypes", disclosures },
+                    { "excludeDisclosureTypes", QJsonArray::fromStringList(savedExclusions()) },
+                },
+                {});
+        },
+        Qt::SingleShotConnection);
+    task->start();
+}
+
+QString saveModrinthExclusions(const QJsonValue& values)
+{
+    if (!validExclusions(values)) {
+        return QObject::tr("Choose valid Modrinth exclusions.");
+    }
+    QStringList ids;
+    for (const auto& value : values.toArray()) {
+        ids.append(value.toString());
+    }
+    APPLICATION->settings()->set("DisclosureFilter", Json::fromStringList(ids));
+    return {};
+}
+
 void modrinthCatalog(const QJsonObject& params, QObject* context, PackReply reply)
 {
     auto filter = packFilters(params);
@@ -322,12 +464,7 @@ void modrinthCatalog(const QJsonObject& params, QObject* context, PackReply repl
                     return;
                 }
                 if (lookup) {
-                    const QJsonObject item{
-                        { "id", project.addonId.toString() },
-                        { "name", project.name },
-                        { "description", project.description },
-                    };
-                    reply({ { "projects", QJsonArray{ item } } }, nullptr, {});
+                    reply({ { "projects", QJsonArray{ packSummary(project) } } }, nullptr, {});
                     return;
                 }
                 if (context) {
@@ -361,6 +498,8 @@ void modrinthCatalog(const QJsonObject& params, QObject* context, PackReply repl
         .loaders = filter->loaders,
         .versions = filter->versions,
         .categoryIds = filter->categoryIds,
+        .openSource = filter->openSource,
+        .excludeDisclosureTypes = filter->excludeDisclosureTypes,
     };
     publicModrinthRequest<QList<ModPlatform::IndexedPack>>(
         api.searchProjects(args), context,
@@ -376,7 +515,7 @@ void modrinthCatalog(const QJsonObject& params, QObject* context, PackReply repl
                 if (project.resourceType != ModPlatform::ResourceType::Modpack || !validId(id)) {
                     continue;
                 }
-                items.append(QJsonObject{ { "id", id }, { "name", project.name }, { "description", project.description } });
+                items.append(packSummary(project));
                 if (items.size() == pageSize) {
                     break;
                 }

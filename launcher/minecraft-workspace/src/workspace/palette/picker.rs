@@ -241,7 +241,10 @@ impl Workspace {
             return;
         }
         match action {
-            InstanceAction::New => self.open_palette_form(window, cx, Self::open_add),
+            InstanceAction::New if self.activate_creation_window(cx) => {
+                self.dismiss_command_palette(window, cx)
+            }
+            InstanceAction::New => self.open_palette_form(window, cx, Self::open_palette_add),
             InstanceAction::Rename => {
                 self.open_library_picker(LibraryPicker::RenameInstance, window, cx)
             }

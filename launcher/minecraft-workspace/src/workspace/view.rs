@@ -211,12 +211,10 @@ impl Render for Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                if event.keystroke.key == "escape" && this.finish_creation_icon(false, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
-                if this.creation_key(event, window, cx) {
+                if event.keystroke.key == "escape"
+                    && matches!(this.dialog, Some(Dialog::Add { .. }))
+                    && this.finish_creation_icon(false, cx)
+                {
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -241,7 +239,6 @@ impl Render for Workspace {
                                     }
                             )
                         ) => {}
-                    "enter" if this.pack_search_enter(window, cx) => {}
                     "enter" => this.submit_dialog(cx),
                     _ => return,
                 }
@@ -1601,7 +1598,6 @@ impl Workspace {
 
     pub(super) fn dialog(&self, dialog: &Dialog, cx: &Context<Self>) -> AnyElement {
         let ready = !self.busy;
-        let creation_dialog = matches!(dialog, Dialog::Add { .. });
         let shortcut_dialog = matches!(dialog, Dialog::Shortcut(_));
         let resource_target_dialog = matches!(dialog, Dialog::ResourceTarget(_));
         let destructive_dialog = matches!(dialog, Dialog::Remove { .. } | Dialog::StopGame { .. });
@@ -1615,8 +1611,7 @@ impl Workspace {
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
-        let use_accessible_actions = creation_dialog
-            || shortcut_dialog
+        let use_accessible_actions = shortcut_dialog
             || destructive_dialog
             || account_dialog
             || icon_dialog
@@ -1624,10 +1619,7 @@ impl Workspace {
             || resource_target_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
-            Dialog::Add { creation, version, .. } => (
-                "Create Instance", self.creation_body(cx).into_any_element(),
-                Some(("Create Instance", ready && creation.ready(version.as_deref(),cx), false)),
-            ),
+            Dialog::Add { .. } => unreachable!("creation uses its own window or the palette"),
             Dialog::GroupIcon(picker) => (
                 "Change Group Icon",
                 self.group_icon_body(picker, cx).into_any_element(),
@@ -1793,8 +1785,7 @@ impl Workspace {
             ),
         };
 
-        let (body_error, footer_error) = if creation_dialog
-            || shortcut_dialog
+        let (body_error, footer_error) = if shortcut_dialog
             || account_dialog
             || icon_dialog
             || group_icon_dialog
@@ -1826,7 +1817,6 @@ impl Workspace {
             _ => ("close-dialog", "confirm-dialog"),
         };
         let accessible_dialog = match dialog {
-            Dialog::Add { .. } => Some(("creation-dialog", title.to_owned())),
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::ResourceTarget(_) => Some(("resource-target-dialog", title.to_owned())),
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
@@ -1857,20 +1847,16 @@ impl Workspace {
             )),
             _ => None,
         };
-        let body = if creation_dialog {
-            body
-        } else {
-            div()
-                .id("dialog-body")
-                .flex_1()
-                .min_h_0()
-                .px_4()
-                .py_3()
-                .overflow_y_scroll()
-                .child(body)
-                .when_some(body_error, |body, error| body.child(error_box(error)))
-                .into_any_element()
-        };
+        let body = div()
+            .id("dialog-body")
+            .flex_1()
+            .min_h_0()
+            .px_4()
+            .py_3()
+            .overflow_y_scroll()
+            .child(body)
+            .when_some(body_error, |body, error| body.child(error_box(error)))
+            .into_any_element();
 
         div()
             .absolute()
@@ -1906,9 +1892,8 @@ impl Workspace {
                     .min_h_0()
                     .max_h_full()
                     .w_full()
-                    .when(creation_dialog, |card| card.h(px(704.)).overflow_hidden())
-                    .max_w(px(if creation_dialog { 900. } else { 480. }))
-                    .rounded(px(if creation_dialog { 12. } else { 9. }))
+                    .max_w(px(480.))
+                    .rounded(px(9.))
                     .border_1()
                     .border_color(color("window.border"))
                     .bg(color("window.surface"))
@@ -1926,8 +1911,6 @@ impl Workspace {
                     .when_some(footer_error, |card, error| {
                         let id = if fallback_dialog {
                             "delete-fallback-error"
-                        } else if creation_dialog {
-                            "creation-error"
                         } else if group_icon_dialog {
                             "group-icon-error"
                         } else if icon_dialog {
@@ -1961,23 +1944,12 @@ impl Workspace {
                             .py_3()
                             .border_t_1()
                             .border_color(color("window.border"))
-                            .when(creation_dialog && ready, |footer| {
-                                footer.child(self.creation_summary(cx))
-                            })
                             .when(!ready, |footer| {
                                 footer.child(
                                     div()
                                         .mr_auto()
                                         .text_color(color("window.mutedText"))
                                         .id("dialog-working-status")
-                                        .when(creation_dialog, |status| {
-                                            status
-                                                .accessibility_id("creation-working")
-                                                .role(Role::Status)
-                                                .aria_label(super::preferences::translate(
-                                                    "Creating instance…",
-                                                ))
-                                        })
                                         .when(group_icon_dialog, |status| {
                                             status
                                                 .accessibility_id("group-icon-status")
@@ -2000,11 +1972,7 @@ impl Workspace {
                                                 .role(Role::Status)
                                                 .aria_label("Importing resource…")
                                         })
-                                        .child(super::preferences::translate(if creation_dialog {
-                                            "Creating instance…"
-                                        } else {
-                                            "Working…"
-                                        })),
+                                        .child(super::preferences::translate("Working…")),
                                 )
                             })
                             .child({
