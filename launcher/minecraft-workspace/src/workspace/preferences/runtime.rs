@@ -17,6 +17,7 @@ use super::{
     Edits, Field, Group, PageSpec, Preferences, TextInput, color, editor, shell, translate,
 };
 
+const SHOW_TOTAL: &str = "Show total time played across instances";
 const ENVIRONMENT: &str = "Environment Variables";
 const JAVA_EXECUTABLE: &str = "Java Executable";
 const PINNED_JAVA: &str = "Pinned Java Installations";
@@ -80,11 +81,7 @@ pub(super) static MINECRAFT_PAGE: PageSpec = PageSpec {
                     "Record time spent playing instances",
                     true,
                 ),
-                Field::Toggle(
-                    "ShowGlobalGameTime",
-                    "Show total time played across instances",
-                    true,
-                ),
+                Field::Toggle("ShowGlobalGameTime", SHOW_TOTAL, true),
                 Field::Toggle(
                     "ShowGameTimeWithoutDays",
                     "Always show durations in hours",
@@ -344,6 +341,9 @@ impl Preferences {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let control = match label {
+            SHOW_TOTAL => {
+                self.playtime_toggle("ShowGlobalGameTime", "playtime-show-total", label, cx)
+            }
             ENVIRONMENT => self.environment_control(cx),
             JAVA_EXECUTABLE => self.sheep_java_control(cx),
             PINNED_JAVA => self.pinned_java_control(cx),
@@ -385,6 +385,28 @@ impl Preferences {
             _ => return None,
         };
         Some(control.into_any_element())
+    }
+
+    fn playtime_toggle(
+        &self,
+        key: &'static str,
+        id: &'static str,
+        label: &'static str,
+        cx: &Context<Self>,
+    ) -> Div {
+        let on = self.runtime_flag(key, cx);
+        let toggle = move |this: &mut Self, cx: &mut Context<Self>| {
+            this.set(key, if on { "false" } else { "true" }, cx);
+        };
+        let view = cx.weak_entity();
+        shell::setting_row().child(translate(label)).child(
+            shell::toggle(key, translate(label), on)
+                .accessibility_id(id)
+                .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                    let _ = view.update(cx, toggle);
+                }),
+        )
     }
 
     fn runtime_flag(&self, key: &'static str, cx: &Context<Self>) -> bool {

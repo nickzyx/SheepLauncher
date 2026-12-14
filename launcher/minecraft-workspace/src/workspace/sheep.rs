@@ -365,6 +365,7 @@ impl Workspace {
         &mut self,
         Library {
             instances: mut records,
+            global_playtime_seconds,
             can_undo_trash,
             groups,
             group_icons,
@@ -443,7 +444,6 @@ impl Workspace {
                     last_launch: record.last_launch,
                     play_time: record.playtime_seconds,
                     show_time: record.show_game_time.unwrap_or(true),
-                    count_time: record.count_game_time.unwrap_or(true),
                     console: record.override_console.then_some([
                         record.show_console,
                         record.show_console_on_error,
@@ -472,17 +472,8 @@ impl Workspace {
                 (name, collapsed)
             })
             .collect();
-        let total = self
-            .instances
-            .iter()
-            .filter(|i| i.count_time)
-            .fold(0_u64, |acc, instance| {
-                acc.saturating_add(instance.play_time)
-            });
-        self.global_play_time = (total > 0
-            && (setting(&defaults, "ShowGlobalGameTime").is_none()
-                || enabled("ShowGlobalGameTime")))
-        .then(|| crate::client::format_duration(total, self.play_time_without_days));
+        self.global_play_time = global_playtime_seconds
+            .map(|seconds| crate::client::format_duration(seconds, self.play_time_without_days));
         self.selected_instances.retain(|_, id| ids.contains(id));
         self.launcher_error = None;
         for session in &mut self.sessions {

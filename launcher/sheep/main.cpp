@@ -236,6 +236,11 @@ class Server final : public QObject {
             result.insert("groupIcons", library.groupIcons());
             result.insert("canUndoTrash", APPLICATION->instances()->trashedSomething());
             const auto settings = APPLICATION->settings();
+            if (settings->get("ShowGlobalGameTime").toBool()) {
+                const auto seconds = APPLICATION->instances()->getTotalPlayTime();
+                if (seconds > 0)
+                    result.insert("globalPlaytimeSeconds", qint64(seconds));
+            }
             result.insert("modsDirectory", QDir(settings->get("CentralModsDir").toString()).absolutePath());
             result.insert("skinsDirectory", QDir(settings->get("SkinsDir").toString()).absolutePath());
             result.insert("showModIssues", settings->get("ShowModIncompat").toBool() && !settings->get("ModMetadataDisabled").toBool());

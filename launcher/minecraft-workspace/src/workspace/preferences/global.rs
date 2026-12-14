@@ -55,7 +55,6 @@ fn mirror(key: &str) -> bool {
             | "ShowConsoleOnError"
             | "ConsoleMaxLines"
             | "ConsoleOverflowStop"
-            | "ShowGlobalGameTime"
             | "ShowGameTimeWithoutDays"
             | "InstSortMode"
             | "EditInstanceOnDoubleClick"

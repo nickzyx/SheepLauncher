@@ -1036,11 +1036,22 @@ impl Workspace {
                     .child(self.account_label()),
             )
             .when_some(self.global_play_time.as_ref(), |library, duration| {
+                let label = format!("Total play time · {duration}");
                 library.child(
                     div()
+                        .id("library-total-playtime")
+                        .when(
+                            cx.is_some() && self.tabs.selected() == &Tab::Library(pane),
+                            |status| {
+                                status
+                                    .accessibility_id("library-total-playtime")
+                                    .role(Role::Status)
+                                    .aria_label(label.clone())
+                            },
+                        )
                         .text_xs()
                         .text_color(color("window.mutedText"))
-                        .child(format!("Total play time · {duration}")),
+                        .child(label),
                 )
             })
             .when_some(self.launcher_error.as_ref(), |list, error| {
