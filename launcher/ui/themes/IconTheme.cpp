@@ -23,7 +23,7 @@
 
 bool IconTheme::load()
 {
-    const QString path = m_path + "/index.theme";
+    const auto path = QString(":/icons/%1/index.theme").arg(m_id);
 
     if (!QFile::exists(path))
         return false;

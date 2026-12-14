@@ -37,7 +37,6 @@
 #include "AppearanceWidget.h"
 #include "ui_AppearanceWidget.h"
 
-#include <DesktopServices.h>
 #include "BuildConfig.h"
 #include "ui/themes/ITheme.h"
 #include "ui/themes/ThemeManager.h"
@@ -65,15 +64,6 @@ AppearanceWidget::AppearanceWidget(bool themesOnly, QWidget* parent) : QWidget(p
 
     connect(m_ui->iconsComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyIconTheme);
     connect(m_ui->widgetStyleComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyWidgetTheme);
-
-    connect(m_ui->iconsFolder, &QPushButton::clicked, this,
-            [] { DesktopServices::openPath(APPLICATION->themeManager()->getIconThemesFolder().path()); });
-    connect(m_ui->widgetStyleFolder, &QPushButton::clicked, this,
-            [] { DesktopServices::openPath(APPLICATION->themeManager()->getApplicationThemesFolder().path()); });
-    connect(m_ui->reloadThemesButton, &QPushButton::clicked, this, [this] {
-        m_themeSettingsLoaded = false;
-        loadThemeSettings();
-    });
 }
 
 AppearanceWidget::~AppearanceWidget()
@@ -139,8 +129,6 @@ void AppearanceWidget::loadThemeSettings()
         return;
     }
     m_themeSettingsLoaded = true;
-
-    APPLICATION->themeManager()->refresh();
 
     m_ui->iconsComboBox->blockSignals(true);
     m_ui->widgetStyleComboBox->blockSignals(true);

@@ -75,15 +75,6 @@ QColor BrightTheme::fadeColor()
     return QColor(255, 255, 255);
 }
 
-bool BrightTheme::hasStyleSheet()
-{
-    return false;
-}
-
-QString BrightTheme::appStyleSheet()
-{
-    return QString();
-}
 QString BrightTheme::tooltip()
 {
     return QString();

@@ -1187,16 +1187,6 @@ void MainWindow::on_actionViewSkinsFolder_triggered()
     DesktopServices::openPath(APPLICATION->settings()->get("SkinsDir").toString(), true);
 }
 
-void MainWindow::on_actionViewIconThemeFolder_triggered()
-{
-    DesktopServices::openPath(APPLICATION->themeManager()->getIconThemesFolder().path(), true);
-}
-
-void MainWindow::on_actionViewWidgetThemeFolder_triggered()
-{
-    DesktopServices::openPath(APPLICATION->themeManager()->getApplicationThemesFolder().path(), true);
-}
-
 void MainWindow::on_actionViewIconsFolder_triggered()
 {
     DesktopServices::openPath(APPLICATION->icons()->getDirectory(), true);

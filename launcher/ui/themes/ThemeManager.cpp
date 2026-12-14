@@ -19,14 +19,10 @@
 #include "ThemeManager.h"
 
 #include <QApplication>
-#include <QDir>
-#include <QDirListing>
 #include <QIcon>
 #include <QStyle>
 #include <QStyleFactory>
-#include "Result.h"
 #include "ui/themes/BrightTheme.h"
-#include "ui/themes/CustomTheme.h"
 #include "ui/themes/DarkTheme.h"
 #include "ui/themes/SystemTheme.h"
 
@@ -38,7 +34,6 @@ ThemeManager::ThemeManager()
     QIcon::setFallbackThemeName(QIcon::themeName());
     auto searchPaths = QIcon::themeSearchPaths();
     searchPaths.removeOne(":/icons");
-    searchPaths.prepend(m_iconThemeFolder.path());
     searchPaths.prepend(":/icons");
     QIcon::setThemeSearchPaths(searchPaths);
 
@@ -49,7 +44,8 @@ ThemeManager::ThemeManager()
 
     m_defaultPalette = QApplication::palette();
 
-    initializeThemes();
+    initializeIcons();
+    initializeWidgets();
 }
 
 ThemeManager::~ThemeManager()
@@ -71,66 +67,19 @@ QString ThemeManager::addTheme(std::unique_ptr<ITheme> theme)
     return id;
 }
 
-/// @brief Gets the Theme from the List via ID
-/// @param themeId Theme ID of theme to fetch
-/// @return Theme at themeId
-ITheme* ThemeManager::getTheme(const QString& themeId)
-{
-    return m_themes[themeId].get();
-}
-
-QString ThemeManager::addIconTheme(IconTheme theme)
-{
-    QString id = theme.id();
-    if (!m_icons.contains(id)) {
-        m_icons.emplace(id, std::move(theme));
-    } else {
-        themeWarningLog() << "IconTheme(" << id << ") not added to prevent id duplication";
-    }
-    return id;
-}
-
-void ThemeManager::initializeThemes()
-{
-    // Icon themes
-    initializeIcons();
-
-    // Initialize widget themes
-    initializeWidgets();
-}
-
 void ThemeManager::initializeIcons()
 {
-    // TODO: icon themes and instance icons do not mesh well together. Rearrange and fix discrepancies!
-    // set icon theme search path!
     themeDebugLog() << "<> Initializing Icon Themes";
 
     for (const QString& id : s_builtinIcons) {
-        IconTheme theme(id, QString(":/icons/%1").arg(id));
+        IconTheme theme(id);
         if (!theme.load()) {
             themeWarningLog() << "Couldn't load built-in icon theme" << id;
             continue;
         }
 
-        addIconTheme(std::move(theme));
+        m_icons.emplace(id, std::move(theme));
         themeDebugLog() << "Loaded Built-In Icon Theme" << id;
-    }
-
-    if (!m_iconThemeFolder.mkpath(".")) {
-        themeWarningLog() << "Couldn't create icon theme folder";
-    }
-    themeDebugLog() << "Icon Theme Folder Path:" << m_iconThemeFolder.absolutePath();
-
-    for (const auto& entry :
-         QDirListing(m_iconThemeFolder.path(), QDirListing::IteratorFlag::DirsOnly | QDirListing::IteratorFlag::ResolveSymlinks)) {
-        QDir dir(entry.filePath());
-        IconTheme theme(dir.dirName(), dir.path());
-        if (!theme.load()) {
-            continue;
-        }
-
-        addIconTheme(std::move(theme));
-        themeDebugLog() << "Loaded Custom Icon Theme from" << dir.path();
     }
 
     themeDebugLog() << "<> Icon themes initialized.";
@@ -140,8 +89,7 @@ void ThemeManager::initializeWidgets()
 {
     themeDebugLog() << "<> Initializing Widget Themes";
     themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<SystemTheme>(m_defaultStyle, m_defaultPalette, true));
-    auto darkThemeId = addTheme(std::make_unique<DarkTheme>());
-    themeDebugLog() << "Loading Built-in Theme:" << darkThemeId;
+    themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<DarkTheme>());
     themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<BrightTheme>());
 
     themeDebugLog() << "<> Initializing System Widget Themes";
@@ -153,35 +101,6 @@ void ThemeManager::initializeWidgets()
         }
 #endif
         themeDebugLog() << "Loading System Theme:" << addTheme(std::make_unique<SystemTheme>(st, m_defaultPalette, false));
-    }
-
-    // TODO: need some way to differentiate same name themes in different subdirectories
-    //  (maybe smaller grey text next to theme name in dropdown?)
-
-    if (!m_applicationThemeFolder.mkpath(".")) {
-        themeWarningLog() << "Couldn't create theme folder";
-    }
-    themeDebugLog() << "Theme Folder Path:" << m_applicationThemeFolder.absolutePath();
-
-    for (const auto& directoryEntry :
-         QDirListing(m_applicationThemeFolder.path(), QDirListing::IteratorFlag::DirsOnly | QDirListing::IteratorFlag::ResolveSymlinks)) {
-        QDir dir(directoryEntry.filePath());
-        QFileInfo themeJson(dir.absoluteFilePath("theme.json"));
-        if (themeJson.exists()) {
-            // Load "theme.json" based themes
-            themeDebugLog() << "Loading JSON Theme from:" << themeJson.absoluteFilePath();
-            addTheme(std::make_unique<CustomTheme>(getTheme(darkThemeId), themeJson, true));
-        } else {
-            // Load pure QSS Themes
-            for (const auto& stylesheetEntry :
-                 QDirListing(dir.absoluteFilePath(""), { "*.qss", "*.css" },
-                             QDirListing::IteratorFlag::FilesOnly | QDirListing::IteratorFlag::ResolveSymlinks)) {
-                QFile customThemeFile(stylesheetEntry.absoluteFilePath());
-                QFileInfo customThemeFileInfo(customThemeFile);
-                themeDebugLog() << "Loading QSS Theme from:" << customThemeFileInfo.absoluteFilePath();
-                addTheme(std::make_unique<CustomTheme>(getTheme(darkThemeId), customThemeFileInfo, false));
-            }
-        }
     }
 
     themeDebugLog() << "<> Widget themes initialized.";
@@ -223,16 +142,6 @@ bool ThemeManager::isValidApplicationTheme(const QString& id)
     return !id.isEmpty() && m_themes.contains(id);
 }
 
-QDir ThemeManager::getIconThemesFolder()
-{
-    return m_iconThemeFolder;
-}
-
-QDir ThemeManager::getApplicationThemesFolder()
-{
-    return m_applicationThemeFolder;
-}
-
 void ThemeManager::setIconTheme(const QString& name)
 {
     if (!m_icons.contains(name)) {
@@ -270,12 +179,4 @@ void ThemeManager::applyCurrentlySelectedTheme(bool initial)
     }
     setApplicationTheme(applicationTheme, initial);
     themeDebugLog() << "<> Application theme set.";
-}
-
-void ThemeManager::refresh()
-{
-    m_themes.clear();
-    m_icons.clear();
-
-    initializeThemes();
 }

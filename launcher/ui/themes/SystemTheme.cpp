@@ -116,11 +116,6 @@ QPalette SystemTheme::colorScheme()
     return m_colorPalette.value();
 }
 
-QString SystemTheme::appStyleSheet()
-{
-    return QString();
-}
-
 double SystemTheme::fadeAmount()
 {
     return 0.5;
@@ -129,9 +124,4 @@ double SystemTheme::fadeAmount()
 QColor SystemTheme::fadeColor()
 {
     return QColor(128, 128, 128);
-}
-
-bool SystemTheme::hasStyleSheet()
-{
-    return false;
 }

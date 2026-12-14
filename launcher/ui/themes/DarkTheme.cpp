@@ -77,16 +77,6 @@ QColor DarkTheme::fadeColor()
     return QColor(49, 49, 49);
 }
 
-bool DarkTheme::hasStyleSheet()
-{
-    return false;
-}
-
-QString DarkTheme::appStyleSheet()
-{
-    return "";
-}
-
 QString DarkTheme::tooltip()
 {
     return "";

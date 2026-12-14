@@ -2044,7 +2044,6 @@ bool Application::handleDataMigration(const QString& currentData, const QString&
         filters.append(startsWith("instances/"));
         filters.append(startsWith("libraries/"));
         filters.append(startsWith("mods/"));
-        filters.append(startsWith("themes/"));
 
         ProgressDialog diag;
         DataMigrationTask task(oldData, currentData, any(std::move(filters)));
