@@ -205,7 +205,7 @@ class Server final : public QObject {
             const auto key = params.value("profiler").toString();
             const auto path = params.value("path");
             const auto browse = params.value("browse");
-            if (key != "jprofiler" || !path.isString() || !browse.isBool() || path.toString().contains(QChar::Null))
+            if ((key != "jprofiler" && key != "jvisualvm") || !path.isString() || !browse.isBool() || path.toString().contains(QChar::Null))
                 return error(id, -32602, "Invalid profiler check");
             const auto factory = APPLICATION->profilers().value(key);
             if (!factory)
