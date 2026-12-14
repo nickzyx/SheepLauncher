@@ -149,7 +149,13 @@ pub(super) fn resolve_mode(
         } else {
             [0xff848e, 0x94daac, 0xf4c17b]
         };
-        for (key, rgb) in [("Error", error), ("Warning", warning), ("Fatal", error)] {
+        let launcher_foreground = if light { 0x800080 } else { 0xf77af7 };
+        for (key, rgb) in [
+            ("Launcher", launcher_foreground),
+            ("Error", error),
+            ("Warning", warning),
+            ("Fatal", error),
+        ] {
             logs.entry(key.to_owned()).or_insert(rgb);
         }
         if preset(id).is_some() {

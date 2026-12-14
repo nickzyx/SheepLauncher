@@ -635,6 +635,24 @@ pub struct LaunchEvent {
     pub state: LaunchState,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum LogLevel {
+    Launcher,
+    Trace,
+    Debug,
+    Info,
+    Message,
+    #[serde(alias = "WARN")]
+    Warning,
+    #[serde(alias = "CRITICAL")]
+    Error,
+    Fatal,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LaunchState {
@@ -645,6 +663,8 @@ pub enum LaunchState {
     },
     Log {
         message: String,
+        #[serde(default)]
+        level: LogLevel,
     },
     Started {
         pid: u32,

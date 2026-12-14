@@ -1,4 +1,4 @@
-use super::super::QuickPlay;
+use super::super::{QuickPlay, instance_actions::InstanceAction};
 use super::*;
 use settings::Tab;
 
@@ -224,7 +224,7 @@ impl Editor {
                 .when(
                     matches!(
                         page,
-                        Page::Version | Page::JAVA | Page::Notes | Page::Files(_)
+                        Page::Version | Page::JAVA | Page::Notes | Page::Logs | Page::Files(_)
                     ),
                     |row| {
                         let editor = cx.weak_entity();
@@ -257,6 +257,46 @@ impl Editor {
             );
         }
         shell::sidebar(self.search.clone(), &self.navigation, rows).child(self.instance_summary())
+    }
+
+    fn session_button(&self, action: InstanceAction, cx: &Context<Self>) -> Stateful<Div> {
+        let (key, label) = match action {
+            InstanceAction::Restart => ("editor-restart", "Restart"),
+            InstanceAction::Stop => ("editor-stop", "Stop"),
+            _ => unreachable!(),
+        };
+        let launch_id = self.home.read(cx).ok().and_then(|workspace| {
+            workspace
+                .session_for(&self.instance.id)
+                .filter(|_| {
+                    self.available && workspace.instance_action_enabled(&self.instance, action)
+                })
+                .map(|s| s.backend_id.clone())
+        });
+        let control = button(key, label, launch_id.is_some()).accessibility_id(key);
+        let Some(launch_id) = launch_id else {
+            return crate::workspace::view::disabled_control(control);
+        };
+        let home = self.home;
+        let id = self.instance.id.clone();
+        let activate = move |cx: &mut gpui::App| {
+            let id = id.clone();
+            let launch_id = launch_id.clone();
+            cx.defer(move |cx| {
+                let _ = home.update(cx, |workspace, window, cx| {
+                    if workspace
+                        .session_for(&id)
+                        .is_some_and(|s| s.backend_id == launch_id)
+                    {
+                        workspace.request_game_stop(&id, action, window, cx);
+                    }
+                });
+            });
+        };
+        let click = activate.clone();
+        control
+            .on_click(move |_, _, cx| click(cx))
+            .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| activate(cx))
     }
 
     pub(super) fn page_bar(&self, cx: &Context<Self>) -> Div {
@@ -316,31 +356,8 @@ impl Editor {
             },
         )
         .when(self.running, |bar| {
-            bar.child(
-                button("editor-stop", "Stop", self.available).on_click(cx.listener(
-                    |editor, _, window, cx| {
-                        let prompt = window.prompt(
-                            PromptLevel::Warning,
-                            "Stop this instance?",
-                            Some("Unsaved game progress may be lost."),
-                            &["Cancel", "Stop"],
-                            cx,
-                        );
-                        let home = editor.home;
-                        let id = editor.instance.id.clone();
-                        cx.spawn(async move |_, cx| {
-                            if prompt.await == Ok(1) {
-                                let _ = home.update(cx, |w, _, _| {
-                                    if let Some(session) = w.session_for(&id) {
-                                        w.cancel_sheep_launch(&session.backend_id);
-                                    }
-                                });
-                            }
-                        })
-                        .detach();
-                    },
-                )),
-            )
+            bar.child(self.session_button(InstanceAction::Restart, cx))
+                .child(self.session_button(InstanceAction::Stop, cx))
         })
         .child(
             button("editor-folder", "Folder", true)

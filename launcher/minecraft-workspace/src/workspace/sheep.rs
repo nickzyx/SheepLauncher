@@ -573,6 +573,7 @@ impl Workspace {
                         super::LaunchOptions {
                             target,
                             shortcut: Some(&request),
+                            restart_uuid: None,
                             account_choice: None,
                         },
                         cx,
@@ -648,6 +649,9 @@ impl Workspace {
         launch::console::set_limits(key, &console_defaults);
         let mut parameters = backend::launch_parameters(launch_id, instance, tab, &agent);
         parameters["accountId"] = json!(self.active_account().map_or("", |a| a.id.as_str()));
+        if let Some(uuid) = options.restart_uuid {
+            parameters["instanceUuid"] = json!(uuid);
+        }
         if let Some(request) = options.shortcut {
             parameters["instanceUuid"] = json!(request.uuid);
             if let Some(profile) = &request.profile {
@@ -756,7 +760,9 @@ impl Workspace {
             return;
         };
         match event.state {
-            LaunchState::Log { message } => launch::console::backend_line(&session.key, &message),
+            LaunchState::Log { message, level } => {
+                launch::console::backend_line(&session.key, &message, level)
+            }
             LaunchState::Progress {
                 message,
                 current,

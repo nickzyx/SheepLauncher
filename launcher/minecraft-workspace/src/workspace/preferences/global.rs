@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Default)]
 pub(super) struct GlobalState {
     loading: u64,
-    saving: bool,
+    pub(super) saving: bool,
     pub(super) pin_save_failed: bool,
     close_after_save: Option<AnyWindowHandle>,
 }

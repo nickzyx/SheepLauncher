@@ -406,7 +406,36 @@ pub(super) fn console_font() -> (SharedString, f32) {
     CONSOLE_FONT.with_borrow(|font| font.clone().unwrap_or_else(|| ("Menlo".into(), 12.)))
 }
 
+fn infer_log_level(line: &str) -> &'static str {
+    let mut text = line.trim_start();
+    while let Some((tag, rest)) = text.strip_prefix('[').and_then(|s| s.split_once(']')) {
+        text = rest.trim_start();
+        return match tag.rsplit('/').next().unwrap_or(tag) {
+            "FATAL" => "Fatal",
+            "ERROR" | "SEVERE" => "Error",
+            "WARN" | "WARNING" => "Warning",
+            "TRACE" | "DEBUG" => "Debug",
+            "Launcher" => "Launcher",
+            "INFO" => "Message",
+            _ => continue,
+        };
+    }
+    "Message"
+}
+
+pub(super) fn log_colors_available() -> bool {
+    current(|theme| theme.logs.as_ref().is_some_and(|colors| !colors.is_empty()))
+}
+
 pub(super) fn log_colors(line: &str) -> (Option<Rgba>, Option<Rgba>) {
+    live_log_colors(line, crate::backend::LogLevel::Unknown)
+}
+
+pub(super) fn live_log_colors(
+    line: &str,
+    severity: crate::backend::LogLevel,
+) -> (Option<Rgba>, Option<Rgba>) {
+    use crate::backend::LogLevel;
     current(|theme| {
         let Some(colors) = &theme.logs else {
             return (None, None);
@@ -414,28 +443,22 @@ pub(super) fn log_colors(line: &str) -> (Option<Rgba>, Option<Rgba>) {
         if colors.is_empty() {
             return (None, None);
         }
-        let mut text = line.trim_start();
-        let mut level = "Message";
-        while let Some((tag, rest)) = text.strip_prefix('[').and_then(|s| s.split_once(']')) {
-            text = rest.trim_start();
-            level = match tag.rsplit('/').next().unwrap_or(tag) {
-                "FATAL" => "Fatal",
-                "ERROR" | "SEVERE" => "Error",
-                "WARN" | "WARNING" => "Warning",
-                "TRACE" | "DEBUG" => "Debug",
-                "Launcher" => "Launcher",
-                "INFO" => "Message",
-                _ => continue,
-            };
-            break;
-        }
-        let foreground = colors.get(level).copied().map(gpui::rgb);
-        let background = if level == "Fatal" {
-            colors.get("FatalHighlight").copied().map(gpui::rgb)
-        } else {
-            None
+        let level = match severity {
+            LogLevel::Launcher => "Launcher",
+            LogLevel::Trace | LogLevel::Debug => "Debug",
+            LogLevel::Message | LogLevel::Info => "Message",
+            LogLevel::Warning => "Warning",
+            LogLevel::Error => "Error",
+            LogLevel::Fatal => "Fatal",
+            LogLevel::Unknown => infer_log_level(line),
         };
-        (foreground, background)
+        let foreground = colors.get(level).copied().map(gpui::rgb);
+        let highlight = match level {
+            "Launcher" => colors.get("LauncherHighlight"),
+            "Fatal" => colors.get("FatalHighlight"),
+            _ => None,
+        };
+        (foreground, highlight.copied().map(gpui::rgb))
     })
 }
 
