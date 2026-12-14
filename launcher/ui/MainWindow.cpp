@@ -64,13 +64,11 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QMenu>
-#include <QMenuBar>
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QShortcut>
 #include <QStatusBar>
 #include <QTextEdit>
-#include <QToolBar>
 #include <QToolButton>
 #include <QWidget>
 #include <QWidgetAction>
@@ -157,8 +155,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
     // instance toolbar stuff
     {
-        connect(ui->instanceToolBar, &QToolBar::orientationChanged, this, &MainWindow::updateInstanceToolBarOrientation);
-
         // FIXME: why doesn't this work when done in the UI file?
         ui->instanceToolBar->setMinimumWidth(120);
 
@@ -199,10 +195,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
         infoLayout->addWidget(m_nameLabel);
 
-        m_instanceInfoWidget = ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, infoWidget);
-        Q_ASSERT(m_instanceInfoWidget != nullptr);
-
-        m_instanceToolBarTopSeparator = ui->instanceToolBar->insertSeparator(ui->actionLaunchInstance);
+        ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, infoWidget);
+        ui->instanceToolBar->insertSeparator(ui->actionLaunchInstance);
     }
 
     // set action menus
@@ -266,11 +260,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         connect(ui->actionViewLog, &QAction::triggered, this, [] { APPLICATION->showLogWindow(); });
     }
 
-    // add the toolbar toggles to the view menu
-    ui->viewMenu->addAction(ui->instanceToolBar->toggleViewAction());
-
     updateThemeMenu();
-    updateMainToolBar();
     // OSX magic.
     setUnifiedTitleAndToolBarOnMac(true);
 
@@ -342,13 +332,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         setStatusBarVisibility(statusBarVisible);
     }
 
-    // Lock toolbars
-    {
-        bool toolbarsLocked = APPLICATION->settings()->get("ToolbarsLocked").toBool();
-        ui->actionLockToolbars->setChecked(toolbarsLocked);
-        connect(ui->actionLockToolbars, &QAction::toggled, this, &MainWindow::lockToolbars);
-        lockToolbars(toolbarsLocked);
-    }
     // start instance when double-clicked
     connect(view, &InstanceView::activated, this, &MainWindow::instanceActivated);
 
@@ -419,18 +402,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     retranslateUi();
 }
 
-// macOS always has a native menu bar, so these fixes are not applicable
-// Other systems may or may not have a native menu bar (most do not - it seems like only Ubuntu Unity does)
-#ifndef Q_OS_MACOS
-void MainWindow::keyReleaseEvent(QKeyEvent* event)
-{
-    if (event->key() == Qt::Key_Alt && !APPLICATION->settings()->get("MenuBarInsteadOfToolBar").toBool())
-        ui->menuBar->setVisible(!ui->menuBar->isVisible());
-    else
-        QMainWindow::keyReleaseEvent(event);
-}
-#endif
-
 void MainWindow::retranslateUi()
 {
     if (m_selectedInstance) {
@@ -466,26 +437,14 @@ MainWindow::~MainWindow() {}
 
 QMenu* MainWindow::createPopupMenu()
 {
-    QMenu* filteredMenu = QMainWindow::createPopupMenu();
-    filteredMenu->removeAction(ui->mainToolBar->toggleViewAction());
-
-    filteredMenu->addAction(ui->actionToggleStatusBar);
-    filteredMenu->addAction(ui->actionLockToolbars);
-
-    return filteredMenu;
+    return nullptr;
 }
+
 void MainWindow::setStatusBarVisibility(bool state)
 {
     statusBar()->setVisible(state);
     APPLICATION->settings()->set("StatusBarVisible", state);
 }
-void MainWindow::lockToolbars(bool state)
-{
-    ui->mainToolBar->setMovable(!state);
-    ui->instanceToolBar->setMovable(!state);
-    APPLICATION->settings()->set("ToolbarsLocked", state);
-}
-
 void MainWindow::konamiTriggered()
 {
     QString gradient =
@@ -575,12 +534,6 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
     }
     menu->addActions(actions);
     menu->popup(view->mapToGlobal(pos));
-}
-
-void MainWindow::updateMainToolBar()
-{
-    ui->menuBar->setVisible(APPLICATION->settings()->get("MenuBarInsteadOfToolBar").toBool());
-    ui->mainToolBar->setVisible(ui->menuBar->isNativeMenuBar() || !APPLICATION->settings()->get("MenuBarInsteadOfToolBar").toBool());
 }
 
 void MainWindow::updateLaunchButton()
@@ -1379,14 +1332,10 @@ void MainWindow::globalSettingsClosed()
 {
     proxymodel->invalidate();
     proxymodel->sort(0);
-    updateMainToolBar();
     updateLaunchButton();
     updateThemeMenu();
     updateStatusCenter();
     updateCatState();
-    // This needs to be done to prevent UI elements disappearing in the event the config is changed
-    // but Prism Launcher exits abnormally, causing the window state to never be saved:
-    APPLICATION->settings()->set("MainWindowState", QString::fromUtf8(saveState().toBase64()));
     update();
 }
 
@@ -1607,8 +1556,6 @@ void MainWindow::on_actionViewInstanceScreenshotsFolder_triggered()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    // Save the window state and geometry.
-    APPLICATION->settings()->set("MainWindowState", QString::fromUtf8(saveState().toBase64()));
     APPLICATION->settings()->set("MainWindowGeometry", QString::fromUtf8(saveGeometry().toBase64()));
     event->accept();
     emit isClosing();
@@ -1816,22 +1763,6 @@ void MainWindow::refreshCurrentInstance()
 {
     auto current = view->selectionModel()->currentIndex();
     instanceChanged(current, current);
-}
-
-void MainWindow::updateInstanceToolBarOrientation(Qt::Orientation orientation)
-{
-    ui->instanceToolBar->removeAction(ui->actionRenameInstance);
-    ui->instanceToolBar->removeAction(ui->actionChangeInstIcon);
-
-    if (orientation == Qt::Vertical) {
-        m_instanceInfoWidget->setVisible(true);
-    } else {
-        m_instanceInfoWidget->setVisible(false);
-        ui->instanceToolBar->insertActionBefore(m_instanceToolBarTopSeparator, ui->actionRenameInstance);
-        ui->instanceToolBar->insertActionBefore(m_instanceToolBarTopSeparator, ui->actionChangeInstIcon);
-    }
-    // HACK: sync size (no, I don't know why this works)
-    ui->instanceToolBar->resize(0, 0);
 }
 
 void MainWindow::handleInstanceRename(const QString& before, const QString& after)

@@ -665,8 +665,6 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
         // Remembered state
         m_settings->registerSetting("LastUsedGroupForNewInstance", QString());
 
-        m_settings->registerSetting("MenuBarInsteadOfToolBar", false);
-
         m_settings->registerSetting("NumberOfConcurrentTasks", 10);
         m_settings->registerSetting("NumberOfConcurrentDownloads", 6);
         m_settings->registerSetting("NetworkRetryLimit", 2);
@@ -829,8 +827,6 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
 
         m_settings->registerSetting("StatusBarVisible", true);
 
-        m_settings->registerSetting("ToolbarsLocked", false);
-
         // Instance
         m_settings->registerSetting("InstSortMode", "Name");
         m_settings->registerSetting("InstRenamingMode", "AskEverytime");
@@ -838,7 +834,6 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
         m_settings->registerSetting("SelectedInstance", QString());
 
         // Window state and geometry
-        m_settings->registerSetting("MainWindowState", "");
         m_settings->registerSetting("MainWindowGeometry", "");
 
         m_settings->registerSetting("ConsoleWindowState", "");
@@ -1733,7 +1728,6 @@ MainWindow* Application::showMainWindow(bool minimized)
         m_mainWindow->activateWindow();
     } else {
         m_mainWindow = new MainWindow();
-        m_mainWindow->restoreState(QByteArray::fromBase64(APPLICATION->settings()->get("MainWindowState").toString().toUtf8()));
         m_mainWindow->restoreGeometry(QByteArray::fromBase64(APPLICATION->settings()->get("MainWindowGeometry").toString().toUtf8()));
 
         if (minimized) {

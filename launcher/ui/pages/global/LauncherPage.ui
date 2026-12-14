@@ -163,16 +163,6 @@
            </spacer>
           </item>
           <item>
-           <widget class="QCheckBox" name="preferMenuBarCheckBox">
-            <property name="toolTip">
-             <string>The menubar is more friendly for keyboard-driven interaction.</string>
-            </property>
-            <property name="text">
-             <string>&amp;Replace toolbar with menubar</string>
-            </property>
-           </widget>
-          </item>
-          <item>
            <widget class="QCheckBox" name="editInstanceOnDoubleClick">
             <property name="toolTip">
              <string>Opens the edit instance window on double-clicking an instance instead of running the instance.</string>
@@ -814,7 +804,6 @@
   <tabstop>askToRenameDirBtn</tabstop>
   <tabstop>alwaysRenameDirBtn</tabstop>
   <tabstop>neverRenameDirBtn</tabstop>
-  <tabstop>preferMenuBarCheckBox</tabstop>
   <tabstop>editInstanceOnDoubleClick</tabstop>
   <tabstop>autoUpdateCheckBox</tabstop>
   <tabstop>updateIntervalSpinBox</tabstop>

@@ -180,8 +180,6 @@ class MainWindow : public QMainWindow {
 
     void showInstanceContextMenu(const QPoint&);
 
-    void updateMainToolBar();
-
     void updateLaunchButton();
 
     void updateThemeMenu();
@@ -210,18 +208,10 @@ class MainWindow : public QMainWindow {
 
     void setStatusBarVisibility(bool);
 
-    void lockToolbars(bool);
-
-#ifndef Q_OS_MACOS
-    void keyReleaseEvent(QKeyEvent* event) override;
-#endif
-
     void refreshCurrentInstance();
 
    private:
     void retranslateUi();
-
-    void updateInstanceToolBarOrientation(Qt::Orientation orientation);
 
     void addInstance(const QString& url = QString(), const QMap<QString, QString>& extra_info = {});
     void setCatBackground(bool enabled);
@@ -244,8 +234,6 @@ class MainWindow : public QMainWindow {
     QLabel* m_statusLeft = nullptr;
     QLabel* m_statusCenter = nullptr;
     QToolButton* m_changeIconButton = nullptr;
-    QAction* m_instanceToolBarTopSeparator = nullptr;
-    QAction* m_instanceInfoWidget = nullptr;
     QAction* m_catSeparator = nullptr;
     EditableLabel* m_nameLabel = nullptr;
     QToolButton* helpMenuButton = nullptr;
