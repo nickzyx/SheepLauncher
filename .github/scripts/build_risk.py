@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Select the full macOS build for changes that can affect native integration."""
 
+import json
+import os
 import subprocess
 import sys
 
@@ -22,6 +24,7 @@ RISKY_DIRECTORIES = (
 
 RISKY_PATHS = {
     b".gitmodules",
+    b".clang-tidy",
     b"cmake/vcpkg",
     b"libraries/libnbtplusplus",
     b"launcher/Launcher.in",
@@ -85,7 +88,23 @@ def diff_contains_risky_paths(output):
     return any(risky_path(path) for path in fields[:-1])
 
 
-def main():
+def lint_runners(event, full_build, risky, paths):
+    linux = "ubuntu-26.04"
+    mac = "macos-26"
+    if event != "pull_request":
+        return [mac]
+    if not risky and not full_build:
+        return [linux]
+    # Changes to CI must exercise the Linux path before they reach ordinary PRs.
+    if any(path.startswith((b".github/scripts/", b".github/workflows/"))
+           or path.rsplit(b"/", 1)[-1] in {b".clang-tidy", b"Cargo.toml", b"Cargo.lock", b"build.rs"}
+           for path in paths):
+        return [mac, linux]
+    return [mac]
+
+
+def main(lint=False):
+    paths = []
     try:
         # With rename detection disabled, a move reports both its old and new paths.
         result = subprocess.run(
@@ -97,11 +116,16 @@ def main():
             capture_output=True,
         )
         risky = diff_contains_risky_paths(result.stdout)
+        paths = result.stdout.split(b"\0")
     except (OSError, subprocess.CalledProcessError, ValueError):
         print("Could not classify the commit diff. Selecting the full macOS build.", file=sys.stderr)
         risky = True
-    print("true" if risky else "false")
+    if lint:
+        print(json.dumps(lint_runners(os.getenv("GITHUB_EVENT_NAME"), os.getenv("FULL_BUILD") == "true",
+                                     risky, paths)))
+    else:
+        print("true" if risky else "false")
 
 
 if __name__ == "__main__":
-    main()
+    main(lint=sys.argv[1:] == ["--lint-runners"])

@@ -67,6 +67,10 @@ These checks run on pull requests, pushes to `main` and manual dispatches.
 - **Clippy** checks the entire GPUI client with the locked Cargo dependencies and treats warnings as errors.
 - **Clang-Tidy** checks the entire Sheep backend, including its headers, and changed lines in the remaining C++ code. Warnings fail the check.
 
+Both linters run on Ubuntu for ordinary PRs. High-risk PRs, the `full-build` label, pushes to `main` and manual runs select macOS. PRs changing CI scripts, workflows, Clang-Tidy configuration, Cargo manifests, locks or Rust build scripts also test the Linux jobs. The primary checks keep their names on either OS.
+
+On Linux, Clippy uses the `linux-lint` feature to check the Rust client modules and verifies their inclusion in Cargo’s dependency files. This mode is for linting only. It omits the native game window binary and uses the Linux exclusive rename API. Clang-Tidy uses a Linux Qt compilation database. Apple frameworks, Metal compilation and macOS-specific conditional code still need the macOS jobs.
+
 The **macOS build** job compiles the backend, Java helpers and GPUI client and verifies the development app bundle. It runs on every push to `main` and manual macOS dispatch. On PRs it runs for `full-build` or changes to [high-risk paths](.github/scripts/build_risk.py), including build configuration, CI scripts, native dependencies, C++ sources, Rust integration code, Metal, macOS and packaging. The comparison covers the entire PR against the merge commit's first parent, including deletions and both sides of moves.
 
 For branch protection, require the source check, `clippy`, `clang-tidy` and `macOS build` together. GitHub accepts the skipped build job on low-risk PRs. Create the `full-build` label and grant opening agents permission to apply it.
