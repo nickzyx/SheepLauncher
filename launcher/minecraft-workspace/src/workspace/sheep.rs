@@ -365,7 +365,7 @@ impl Workspace {
         &mut self,
         Library {
             instances: mut records,
-            global_playtime_seconds,
+            global_playtime,
             can_undo_trash,
             groups,
             group_icons,
@@ -402,7 +402,6 @@ impl Workspace {
         self.library_background =
             enabled("TheCat").then(|| super::view::LibraryBackground::load(&defaults));
         self.edit_instance_on_double_click = enabled("EditInstanceOnDoubleClick");
-        self.play_time_without_days = enabled("ShowGameTimeWithoutDays");
         records.sort_by_cached_key(|record| {
             (
                 std::cmp::Reverse(match sort_mode.as_deref() {
@@ -443,6 +442,7 @@ impl Workspace {
                     min_mib: record.min_mib,
                     last_launch: record.last_launch,
                     play_time: record.playtime_seconds,
+                    play_time_label: record.playtime_label,
                     show_time: record.show_game_time.unwrap_or(true),
                     console: record.override_console.then_some([
                         record.show_console,
@@ -472,8 +472,7 @@ impl Workspace {
                 (name, collapsed)
             })
             .collect();
-        self.global_play_time = global_playtime_seconds
-            .map(|seconds| crate::client::format_duration(seconds, self.play_time_without_days));
+        self.global_play_time = global_playtime;
         self.selected_instances.retain(|_, id| ids.contains(id));
         self.launcher_error = None;
         for session in &mut self.sessions {

@@ -20,7 +20,7 @@ class Library : public QObject {
     using Reply = RuntimeCatalog::Reply;
     RuntimeCatalog catalog;
     bool staging() const { return creating || pendingEdits > 0; }
-    QJsonArray instances() const;
+    QJsonArray instances(bool withoutDays) const;
     QJsonArray groups() const;
     QJsonObject groupIcons() const;
     QJsonObject details(const QString& id, QString& error) const;

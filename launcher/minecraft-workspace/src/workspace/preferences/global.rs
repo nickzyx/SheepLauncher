@@ -53,7 +53,6 @@ fn mirror(key: &str) -> bool {
             | "ShowConsoleOnError"
             | "ConsoleMaxLines"
             | "ConsoleOverflowStop"
-            | "ShowGameTimeWithoutDays"
             | "InstSortMode"
             | "EditInstanceOnDoubleClick"
             | "InstRenamingMode"

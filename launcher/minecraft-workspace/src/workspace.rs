@@ -263,7 +263,6 @@ pub struct Workspace {
     group_icons: std::collections::BTreeMap<String, String>,
     ungrouped_collapsed: bool,
     global_play_time: Option<String>,
-    play_time_without_days: bool,
     library_background: Option<view::LibraryBackground>,
     edit_instance_on_double_click: bool,
     launcher_error: Option<String>,
@@ -434,7 +433,6 @@ impl Workspace {
             group_icons: Default::default(),
             ungrouped_collapsed: false,
             global_play_time: None,
-            play_time_without_days: false,
             library_background: None,
             edit_instance_on_double_click: false,
             launcher_error: None,
@@ -1137,9 +1135,7 @@ impl Workspace {
     }
 
     fn play_time_label(&self, instance: &Instance) -> Option<String> {
-        (instance.show_time && instance.play_time > 0).then(|| {
-            crate::client::format_duration(instance.play_time, self.play_time_without_days)
-        })
+        (instance.show_time && instance.play_time > 0).then(|| instance.play_time_label.clone())
     }
 
     fn session_for(&self, id: &str) -> Option<&Session> {

@@ -26,6 +26,7 @@
 #include "InstanceVersions.h"
 #include "LaunchSession.h"
 #include "Library.h"
+#include "MMCTime.h"
 #include "SkinLibrary.h"
 #include "settings/SettingsObject.h"
 
@@ -214,15 +215,16 @@ class Server final : public QObject {
                 return library.catalog.removeJava(params.value("id").toString(), reply);
             return library.catalog.downloadJava(params, reply);
         } else if (method == "instances.list") {
-            result.insert("instances", library.instances());
+            const auto settings = APPLICATION->settings();
+            const bool withoutDays = settings->get("ShowGameTimeWithoutDays").toBool();
+            result.insert("instances", library.instances(withoutDays));
             result.insert("groups", library.groups());
             result.insert("groupIcons", library.groupIcons());
             result.insert("canUndoTrash", APPLICATION->instances()->trashedSomething());
-            const auto settings = APPLICATION->settings();
             if (settings->get("ShowGlobalGameTime").toBool()) {
                 const auto seconds = APPLICATION->instances()->getTotalPlayTime();
                 if (seconds > 0)
-                    result.insert("globalPlaytimeSeconds", qint64(seconds));
+                    result.insert("globalPlaytime", Time::prettifyDuration(seconds, withoutDays));
             }
             result.insert("modsDirectory", QDir(settings->get("CentralModsDir").toString()).absolutePath());
             result.insert("skinsDirectory", QDir(settings->get("SkinsDir").toString()).absolutePath());

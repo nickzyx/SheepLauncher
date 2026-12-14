@@ -29,6 +29,7 @@
 #include "InstanceImportTask.h"
 #include "InstanceList.h"
 #include "Json.h"
+#include "MMCTime.h"
 #include "NullInstance.h"
 #include "archive/ArchiveReader.h"
 #include "icons/IconList.h"
@@ -275,7 +276,7 @@ std::shared_ptr<InstanceLock> Library::lockInstance(const QString& id, QString& 
     return lock;
 }
 
-QJsonArray Library::instances() const
+QJsonArray Library::instances(bool withoutDays) const
 {
     QJsonArray result;
     auto list = APPLICATION->instances();
@@ -293,6 +294,7 @@ QJsonArray Library::instances() const
         // Reading the stored version loads the local component index without resolving downloads.
         const auto version = profile->storedComponentVersion("net.minecraft");
         const auto pinnedAccount = instanceAccountId(*instance);
+        const auto playtime = qMax<qint64>(0, instance->totalTimePlayed());
         const bool launchMaximized = settings->get("LaunchMaximized").toBool();
         QJsonValue windowSize(QJsonValue::Null);
         if (settings->get("OverrideWindow").toBool() && !launchMaximized) {
@@ -320,7 +322,8 @@ QJsonArray Library::instances() const
             { "instanceAccountId", pinnedAccount ? QJsonValue(*pinnedAccount) : QJsonValue(QJsonValue::Null) },
             { "showGameTime", settings->get("ShowGameTime").toBool() },
             { "countGameTime", settings->get("CountGameTime").toBool() },
-            { "playtimeSeconds", qMax<qint64>(0, instance->totalTimePlayed()) },
+            { "playtimeSeconds", playtime },
+            { "playtimeLabel", Time::prettifyDuration(playtime, withoutDays) },
             { "lastPlaytimeSeconds", qMax<qint64>(0, instance->lastTimePlayed()) },
             { "maxMiB", memoryValue("MaxMemAlloc") }, { "minMiB", memoryValue("MinMemAlloc") },
             { "windowSize", windowSize }, { "launchMaximized", launchMaximized },

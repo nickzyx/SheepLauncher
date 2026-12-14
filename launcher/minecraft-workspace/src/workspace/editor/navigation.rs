@@ -372,11 +372,7 @@ impl Editor {
             (
                 "Time played",
                 if instance.show_time {
-                    let without_days = self
-                        .home
-                        .read(cx)
-                        .is_ok_and(|workspace| workspace.play_time_without_days);
-                    crate::client::format_duration(instance.play_time, without_days)
+                    instance.play_time_label.clone()
                 } else {
                     "Hidden".into()
                 },
@@ -392,6 +388,11 @@ impl Editor {
         for (index, (label, v, page)) in rows.into_iter().enumerate() {
             let row = div()
                 .id(("overview-row", index))
+                .when(label == "Time played", |row| {
+                    row.accessibility_id("overview-playtime")
+                        .role(Role::Status)
+                        .aria_label(format!("{} {v}", translate(label)))
+                })
                 .flex()
                 .items_center()
                 .gap_3()

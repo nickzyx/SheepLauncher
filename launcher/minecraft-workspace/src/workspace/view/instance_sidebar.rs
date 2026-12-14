@@ -309,11 +309,18 @@ impl Workspace {
                                 )
                             })
                             .when_some(self.play_time_label(instance), |column, play_time| {
+                                let label = format!("{} {play_time}", translate("Time played"));
                                 column.child(
                                     div()
+                                        .id("sidebar-playtime")
+                                        .when(cx.is_some(), |row| {
+                                            row.accessibility_id("sidebar-playtime")
+                                                .role(Role::Status)
+                                                .aria_label(label.clone())
+                                        })
                                         .text_xs()
                                         .text_color(color("window.mutedText"))
-                                        .child(format!("{} {play_time}", translate("Time played"))),
+                                        .child(label),
                                 )
                             }),
                     ),
