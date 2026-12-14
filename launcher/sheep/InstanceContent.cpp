@@ -40,10 +40,13 @@
 #include "minecraft/ServerList.h"
 #include "minecraft/World.h"
 #include "minecraft/launch/MinecraftTarget.h"
+#include "minecraft/mod/DataPack.h"
 #include "minecraft/mod/MetadataHandler.h"
 #include "minecraft/mod/ModFolderModel.h"
 #include "minecraft/mod/ResourceFolderModel.h"
+#include "minecraft/mod/tasks/LocalDataPackParseTask.h"
 #include "minecraft/mod/tasks/LocalModParseTask.h"
+#include "minecraft/mod/tasks/LocalTexturePackParseTask.h"
 #include "modplatform/packwiz/Packwiz.h"
 #include "screenshots/Screenshot.h"
 #include "settings/SettingsObject.h"
@@ -818,28 +821,137 @@ ResourceSnapshot loadResources(MinecraftInstance* instance, const Folder& folder
     return snapshot;
 }
 
-QJsonObject resourceListing(const Folder& folder, ResourceFolderModel& model)
+bool readModDetails(const Folder& folder, const ResourceSnapshot& snapshot, Mod& mod)
 {
+    if (mod.type() != ResourceType::ZIPFILE && mod.type() != ResourceType::LITEMOD)
+        return false;
+    const auto descriptor = openRegular(folder.fd(), mod.internalId());
+    struct stat info {};
+    if (!descriptor || ::fstat(descriptor.get(), &info) != 0 ||
+        snapshot.revisions.value(mod.internalId()) != fileRevision(info))
+        return false;
+    return ModUtils::process(mod, descriptor.get());
+}
+
+QByteArray readPackMetadata(const Folder& folder, const Resource& pack, const QString& name)
+{
+    constexpr qsizetype maxPackMetadata = 1024 * 1024;
+    if (pack.type() == ResourceType::ZIPFILE) {
+        const auto descriptor = openRegular(folder.fd(), pack.internalId());
+        if (descriptor) {
+            MMCZip::ArchiveReader archive(descriptor.get(), maxPackMetadata);
+            auto content = archive.readFile(name);
+            if (content)
+                return std::move(content.value());
+        }
+    } else if (pack.type() == ResourceType::FOLDER) {
+        QString ignored;
+        const auto packFolder = childFolder(folder, {pack.internalId()}, false, ignored);
+        bool ok, truncated;
+        auto content = readBounded(openRegular(packFolder.fd(), name), false, maxPackMetadata, ok, truncated);
+        if (ok && !truncated)
+            return content;
+    }
+    return {};
+}
+
+QString resourceDisplayText(const QString& text, qsizetype limit = 256)
+{
+    if (text.size() <= limit)
+        return text;
+    if (text.at(limit - 2).isHighSurrogate())
+        --limit;
+    return text.left(limit - 1) + QChar(0x2026);
+}
+
+void appendPackText(QString& text, const QJsonValue& component, int depth = 0)
+{
+    if (depth > 32 || text.size() > 2048)
+        return;
+    if (component.isArray()) {
+        for (const auto& part : component.toArray())
+            appendPackText(text, part, depth + 1);
+    } else if (component.isObject()) {
+        text += component["text"].toString();
+        appendPackText(text, component["extra"], depth + 1);
+    } else {
+        text += component.toVariant().toString();
+    }
+}
+
+QJsonObject resourceDetails(const Folder& folder, const ResourceSnapshot& snapshot, Resource& resource)
+{
+    auto* mod = dynamic_cast<Mod*>(&resource);
+    auto* dataPack = dynamic_cast<DataPack*>(&resource);
+    auto* texturePack = dynamic_cast<TexturePack*>(&resource);
+    QJsonObject details;
+    const auto setText = [&details](const QString& key, const QString& value) {
+        if (!value.trimmed().isEmpty())
+            details.insert(key, resourceDisplayText(value, key == "description" ? 2048 : 256));
+    };
+
+    if (mod) {
+        if (readModDetails(folder, snapshot, *mod)) {
+            setText("description", mod->description());
+            setText("authors", mod->authors().join(", "));
+            QStringList licenses;
+            for (const auto& license : mod->licenses())
+                licenses.append(license.name.isEmpty() ? license.url : license.name);
+            setText("license", licenses.join(", "));
+        }
+        setText("version", mod->version());
+    } else if (dataPack) {
+        auto data = readPackMetadata(folder, resource, "pack.mcmeta");
+        QString description;
+        appendPackText(description, QJsonDocument::fromJson(data).object().value("pack")["description"]);
+        if (!data.isEmpty() && DataPackUtils::processMCMeta(dataPack, std::move(data))) {
+            setText("description", description);
+            if (dataPack->packFormat() > 0)
+                details.insert("packFormat", dataPack->packFormat());
+        }
+    } else if (texturePack) {
+        auto data = readPackMetadata(folder, resource, "pack.txt");
+        if (!data.isEmpty() && TexturePackUtils::processPackTXT(*texturePack, std::move(data)))
+            setText("description", texturePack->description());
+    }
+    if (const auto meta = resource.metadata()) {
+        if (!details.contains("version"))
+            setText("version", meta->versionNumber);
+        setText("provider", resource.provider());
+    }
+    return details;
+}
+
+QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapshot)
+{
+    auto& model = *snapshot.model;
     auto resources = model.allResources();
     std::stable_sort(resources.begin(), resources.end(), [](const Resource* a, const Resource* b) {
         return QString::compare(a->internalId(), b->internalId(), Qt::CaseInsensitive) < 0;
     });
     QJsonArray items;
-    for (const auto* resource : resources) {
+    qsizetype remaining = 12 * 1024 * 1024;
+    for (auto* resource : resources) {
         const auto id = resource->internalId();
         const auto info = fileInfo(folder.fd(), id);
         if (!info || (!isRegular(*info) && !S_ISDIR(info->st_mode)))
             continue;
-        const auto name = resource->metadata() ? resource->name() : QString{};
-        QJsonObject item{{"id", id}, {"name", name.isEmpty() ? enabledName(id) : name},
+        auto details = resourceDetails(folder, snapshot, *resource);
+        const auto mod = dynamic_cast<Mod*>(resource);
+        const auto name = resource->metadata() || (mod && !mod->details().name.isEmpty()) ? resource->name() : QString{};
+        QJsonObject item{{"id", id}, {"name", name.isEmpty() ? enabledName(id) : resourceDisplayText(name)},
                          {"path", resource->fileinfo().absoluteFilePath()},
                          {"enabled", resource->enabled()}, {"canToggle", isRegular(*info)},
                          {"kind", S_ISDIR(info->st_mode) ? "directory" : "file"},
-                         {"size", qint64(info->st_size)}, {"modified", resource->dateTimeChanged().toMSecsSinceEpoch()}};
+                         {"size", qint64(info->st_size)}, {"modified", resource->dateTimeChanged().toMSecsSinceEpoch()},
+                         {"resourceDetails", std::move(details)}};
         if (resource->hasIssues()) {
             const auto version = model.instance()->getPackProfile()->storedComponentVersion("net.minecraft");
-            item.insert("detail", tr("Minecraft %1 · %2").arg(version, resource->issues().join('\n')));
+            item.insert("detail", resourceDisplayText(tr("Minecraft %1 · %2").arg(version, resource->issues().join('\n')), 2048));
         }
+        remaining -= QJsonDocument(item).toJson(QJsonDocument::Compact).size() + 1;
+        if (remaining < 0)
+            return {};
         items.append(item);
     }
     return {{"directory", folder.path}, {"items", items}};
@@ -1794,7 +1906,11 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
                 return resetResourceMetadata(folder, snapshot, params, error);
             if (params.contains("action"))
                 return editResources(folder, snapshot, params, error);
-            auto result = resourceListing(folder, *snapshot.model);
+            auto result = resourceListing(folder, snapshot);
+            if (result.isEmpty()) {
+                error = tr("The installed resource list is too large to display. Reduce the number of files in this folder.");
+                return {};
+            }
             if (section->key == "mods" || section->key == "coremods" || section->key == "nilmods") {
                 QString ignored;
                 const auto config = childFolder(game, {"config"}, false, ignored);

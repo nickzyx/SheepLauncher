@@ -94,10 +94,22 @@ struct Item {
     seed: Option<String>,
     size: Option<u64>,
     last_played: Option<u64>,
+    resource_details: Option<ResourceDetails>,
     kind: String,
     #[serde(default)]
     can_toggle: bool,
     enabled: bool,
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ResourceDetails {
+    version: Option<String>,
+    description: Option<String>,
+    authors: Option<String>,
+    license: Option<String>,
+    provider: Option<String>,
+    pack_format: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]
@@ -1043,6 +1055,85 @@ impl Editor {
         })
     }
 
+    fn installed_resource_details(&self) -> Option<Stateful<Div>> {
+        let c = &self.content;
+        if !c.section.is_resource() || c.loading || c.saving || c.selected.len() != 1 {
+            return None;
+        }
+        let item = c.selection().next()?;
+        let details = item.resource_details.as_ref()?;
+        let version = details
+            .version
+            .as_ref()
+            .map(|value| format!("Version {value}"));
+        let authors = details.authors.as_ref().map(|value| format!("By {value}"));
+        let license = details
+            .license
+            .as_ref()
+            .map(|value| format!("License {value}"));
+        let pack_format = details
+            .pack_format
+            .map(|value| format!("Pack format {value}"));
+        let fields = [
+            ("version", version),
+            ("authors", authors),
+            ("license", license),
+            ("provider", details.provider.clone()),
+            ("pack-format", pack_format),
+            ("filename", Some(item.id.clone())),
+        ];
+        let heading = div()
+            .id("installed-resource-details-name")
+            .accessibility_id("installed-resource-details-name")
+            .role(Role::Heading)
+            .aria_label(item.name.clone())
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(item.name.clone());
+        Some(
+            div()
+                .id("installed-resource-details")
+                .accessibility_id("installed-resource-details")
+                .role(Role::Group)
+                .aria_label("Resource details")
+                .flex()
+                .flex_col()
+                .max_h(px(160.))
+                .overflow_y_scroll()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .bg(color("controls.card"))
+                .child(heading)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_3()
+                        .children(fields.into_iter().filter_map(|(key, value)| {
+                            value.map(|value| {
+                                let id = format!("installed-resource-details-{key}");
+                                muted(value.clone())
+                                    .id(id.clone())
+                                    .accessibility_id(id)
+                                    .role(Role::Label)
+                                    .aria_label(value)
+                            })
+                        })),
+                )
+                .when_some(details.description.clone(), |panel, description| {
+                    panel.child(
+                        div()
+                            .id("installed-resource-details-description")
+                            .accessibility_id("installed-resource-details-description")
+                            .role(Role::Label)
+                            .aria_label(description.clone())
+                            .child(description),
+                    )
+                }),
+        )
+    }
+
     fn copy_pictures(&mut self, image: bool, cx: &mut Context<Self>) {
         let paths = self
             .content
@@ -1652,6 +1743,10 @@ impl Editor {
         } else {
             panel.child(body)
         };
-        panel.child(self.content_actions(section, visible_count, cx))
+        panel
+            .when_some(self.installed_resource_details(), |panel, details| {
+                panel.child(details)
+            })
+            .child(self.content_actions(section, visible_count, cx))
     }
 }
