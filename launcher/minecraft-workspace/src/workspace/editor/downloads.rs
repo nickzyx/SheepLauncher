@@ -1,7 +1,11 @@
-use gpui::{Context, Div, Entity, PromptLevel, ScrollHandle, Window, div, prelude::*, px};
+use gpui::{
+    AccessibleAction, Context, Div, Entity, KeyDownEvent, PromptLevel, Role, ScrollHandle,
+    SharedString, Stateful, Window, div, prelude::*, px,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::super::view::disabled_control;
 use super::{Editor, Page, Section, button, color, primary, with_scrollbar};
 use crate::workspace::input::TextInput;
 
@@ -102,6 +106,7 @@ impl Downloads {
             TextInput::new("", "Search Modrinth", cx)
                 .inline()
                 .accessible_label("Search Modrinth")
+                .accessible_id("download-search-query")
         });
         Self {
             section: "mods",
@@ -125,6 +130,7 @@ impl Downloads {
 
     pub(super) fn section(&self) -> Section {
         match self.section {
+            "texturepacks" => Section::TexturePacks,
             "resourcepacks" => Section::ResourcePacks,
             "shaderpacks" => Section::ShaderPacks,
             "datapacks" => Section::DataPacks,
@@ -134,6 +140,7 @@ impl Downloads {
 
     pub(super) fn title(&self) -> &'static str {
         match self.section {
+            "texturepacks" => "Download Texture Packs",
             "resourcepacks" => "Download Resource Packs",
             "shaderpacks" => "Download Shader Packs",
             "datapacks" => "Download Data Packs",
@@ -521,16 +528,13 @@ impl Editor {
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(
-                    primary("check-modrinth-versions", "Check Versions", enabled).when(
-                        enabled,
-                        |b| {
-                            b.on_click(cx.listener(move |editor, _, _, cx| {
-                                editor.select_download_project(project.clone(), cx);
-                            }))
-                        },
-                    ),
-                )
+                .child(download_control(
+                    primary("check-modrinth-versions", "Check Versions", enabled),
+                    "check-modrinth-versions",
+                    enabled,
+                    cx,
+                    move |editor, _, cx| editor.select_download_project(project.clone(), cx),
+                ))
                 .child(
                     button(
                         "open-modrinth-project",
@@ -558,17 +562,19 @@ impl Editor {
                 .items_center()
                 .gap_2()
                 .child(div().flex_1().min_w_0().child(state.search.clone()))
-                .child(
-                    primary("download-search", "Search", can_search).when(can_search, |b| {
-                        b.on_click(cx.listener(|editor, _, _, cx| {
-                            let input = editor.downloads.search.read(cx);
-                            if !input.is_composing() {
-                                let query = input.value().trim().to_owned();
-                                editor.search_downloads(query, 0, cx);
-                            }
-                        }))
-                    }),
-                )
+                .child(download_control(
+                    primary("download-search", "Search", can_search),
+                    "download-search",
+                    can_search,
+                    cx,
+                    |editor, _, cx| {
+                        let input = editor.downloads.search.read(cx);
+                        if !input.is_composing() {
+                            let query = input.value().trim().to_owned();
+                            editor.search_downloads(query, 0, cx);
+                        }
+                    },
+                ))
         };
 
         let mut entries = div()
@@ -634,25 +640,26 @@ impl Editor {
                         version.filename, version.release_type, version.required_dependencies
                     )
                 };
-                entries = entries.child(
-                    download_row(version.name.clone(), description).child(
+                entries = entries.child(download_row(version.name.clone(), description).child(
+                    download_control(
                         primary(
                             format!("modrinth-install/{}", version.id),
                             label,
                             install_enabled,
-                        )
-                        .when(install_enabled, |b| {
-                            b.on_click(cx.listener(move |editor, _, window, cx| {
-                                editor.confirm_download(
-                                    project_id.clone(),
-                                    selected.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }))
-                        }),
+                        ),
+                        format!("modrinth-install/{}", version.id),
+                        install_enabled,
+                        cx,
+                        move |editor, window, cx| {
+                            editor.confirm_download(
+                                project_id.clone(),
+                                selected.clone(),
+                                window,
+                                cx,
+                            );
+                        },
                     ),
-                );
+                ));
             }
             if !state.busy
                 && state.versions_requested
@@ -671,20 +678,19 @@ impl Editor {
                 } else {
                     format!("{} · {}", project.name, project.author)
                 };
-                entries = entries.child(
-                    download_row(name, project.description.clone()).child(
+                entries = entries.child(download_row(name, project.description.clone()).child(
+                    download_control(
                         button(
                             format!("modrinth-versions/{}", project.id),
                             "Versions",
                             !state.busy,
-                        )
-                        .when(!state.busy, |b| {
-                            b.on_click(cx.listener(move |editor, _, _, cx| {
-                                editor.select_download_project(selected.clone(), cx);
-                            }))
-                        }),
+                        ),
+                        format!("modrinth-versions/{}", project.id),
+                        !state.busy,
+                        cx,
+                        move |editor, _, cx| editor.select_download_project(selected.clone(), cx),
                     ),
-                );
+                ));
             }
             if !state.busy && state.projects.is_empty() && state.notice.is_none() {
                 entries =
@@ -737,14 +743,27 @@ impl Editor {
 
         body.child(toolbar)
             .when(state.busy, |view| {
-                view.child(download_hint(if state.installing {
+                let label = if state.installing {
                     "Downloading…"
                 } else {
                     "Loading Modrinth…"
-                }))
+                };
+                view.child(
+                    download_hint(label)
+                        .id("download-progress")
+                        .accessibility_id("download-progress")
+                        .aria_label(label)
+                        .role(Role::Status),
+                )
             })
             .when_some(state.notice.clone(), |view, notice| {
-                view.child(download_hint(notice))
+                view.child(
+                    download_hint(notice.clone())
+                        .id("download-status")
+                        .accessibility_id("download-status")
+                        .aria_label(notice)
+                        .role(Role::Status),
+                )
             })
             .child(with_scrollbar(
                 "downloads-scrollbar",
@@ -753,6 +772,38 @@ impl Editor {
             ))
             .child(footer)
     }
+}
+
+pub(super) fn download_control(
+    element: Stateful<Div>,
+    id: impl Into<SharedString>,
+    enabled: bool,
+    cx: &Context<Editor>,
+    activate: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + Clone + 'static,
+) -> Stateful<Div> {
+    let element = element.accessibility_id(id);
+    if !enabled {
+        return disabled_control(element);
+    }
+    let click = activate.clone();
+    let keyboard = activate.clone();
+    let editor = cx.weak_entity();
+    element
+        .on_click(cx.listener(move |view, _, window, cx| click(view, window, cx)))
+        .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+            if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                && !event.keystroke.modifiers.modified()
+            {
+                if !event.is_held {
+                    keyboard(view, window, cx);
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        }))
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+            let _ = editor.update(cx, |view, cx| activate(view, window, cx));
+        })
 }
 
 fn installation_prompt(

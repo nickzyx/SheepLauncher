@@ -79,11 +79,18 @@ ResourceType sectionType(const QString& section)
         return ResourceType::Mod;
     if (section == "resourcepacks")
         return ResourceType::ResourcePack;
+    if (section == "texturepacks")
+        return ResourceType::TexturePack;
     if (section == "shaderpacks")
         return ResourceType::ShaderPack;
     if (section == "datapacks")
         return ResourceType::DataPack;
     return ResourceType::Unknown;
+}
+
+ResourceType providerType(ResourceType type)
+{
+    return type == ResourceType::TexturePack ? ResourceType::ResourcePack : type;
 }
 
 QString destinationFor(MinecraftInstance* instance, ResourceType type)
@@ -93,6 +100,8 @@ QString destinationFor(MinecraftInstance* instance, ResourceType type)
             return instance->modsRoot();
         case ResourceType::ResourcePack:
             return instance->resourcePacksDir();
+        case ResourceType::TexturePack:
+            return instance->texturePacksDir();
         case ResourceType::ShaderPack:
             return instance->shaderPacksDir();
         case ResourceType::DataPack:
@@ -161,7 +170,7 @@ void fetchVersions(const Catalog& catalog, const QString& requestedProject, QObj
         if (!guardedContext)
             return;
         const auto projectId = project.addonId.toString();
-        if (project.resourceType != catalog.type || !validId(projectId)) {
+        if (project.resourceType != providerType(catalog.type) || !validId(projectId)) {
             reply({}, {}, tr("This Modrinth project does not match the instance content type."));
             return;
         }
@@ -565,7 +574,7 @@ void verifyInstalledDependencies(const Catalog& catalog, const QJsonArray& selec
 
 QString homepage(ResourceType type, const QString& project)
 {
-    return QString("https://modrinth.com/%1/%2").arg(Modrinth::Parse::resourceTypeParameter(type), project);
+    return QString("https://modrinth.com/%1/%2").arg(Modrinth::Parse::resourceTypeParameter(providerType(type)), project);
 }
 
 bool sameFileAt(int directory, const QByteArray& name, const struct stat& expected)
@@ -968,6 +977,10 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
         reply({}, tr("The instance does not have a supported Minecraft version."));
         return;
     }
+    if (type == ResourceType::TexturePack && Version(catalog.gameVersion) > Version("1.6")) {
+        reply({}, tr("Use Resource Packs for this Minecraft version."));
+        return;
+    }
     if (type == ResourceType::Mod) {
         for (const auto loader : profile->getSupportedModLoadersOrOverride()) {
             if (provider().supportsModLoader(loader) && loader != ModLoaderType::DataPack)
@@ -1062,7 +1075,7 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
         const int start = offset.toInt(0);
         const auto encoded = QString::fromUtf8(QUrl::toPercentEncoding(query.toString().trimmed()));
         const auto spec = provider().searchProjects({
-            .type = type, .offset = start, .search = encoded,
+            .type = providerType(type), .offset = start, .search = encoded,
             .loaders = catalog.loaders, .versions = std::vector<Version>{Version(catalog.gameVersion)},
         });
         publicModrinthRequest<QList<IndexedPack>>(spec, context, [type, start, reply = std::move(reply)](QList<IndexedPack> projects, QString error) {
@@ -1073,7 +1086,7 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
             QJsonArray matches;
             for (const auto& pack : projects) {
                 const auto id = pack.addonId.toString();
-                if (pack.resourceType != type || !validId(id))
+                if (pack.resourceType != providerType(type) || !validId(id))
                     continue;
                 matches.append(QJsonObject{{"id", id}, {"name", pack.name.left(128)}, {"description", pack.description.left(512)},
                                            {"author", pack.authors.isEmpty() ? QString{} : pack.authors.first().name.left(128)}});

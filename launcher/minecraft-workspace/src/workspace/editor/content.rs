@@ -1805,12 +1805,16 @@ impl Editor {
             }
             if item.can_toggle
                 && c.world.is_none()
-                && matches!(section, Mods | ResourcePacks | ShaderPacks | DataPacks)
+                && matches!(section, Mods | ResourcePacks | TexturePacks | ShaderPacks | DataPacks)
             {
                 let id = item.id.clone();
                 row = row.child(
-                    button("check-resource", "Check Version…", can_change).on_click(cx.listener(
-                        move |_, _, w, cx| {
+                    super::downloads::download_control(
+                        button("check-resource", "Check Version…", can_change),
+                        "check-resource",
+                        can_change,
+                        cx,
+                        move |_, w, cx| {
                             let request = w.prompt(
                                 PromptLevel::Info,
                                 "Look up this file on Modrinth?",
@@ -1830,7 +1834,7 @@ impl Editor {
                             })
                             .detach();
                         },
-                    )),
+                    ),
                 );
             }
             if let Some(path) = item.path.clone() {
@@ -2013,7 +2017,7 @@ impl Editor {
             }else{muted("Global packs · To edit one world’s packs, select it in Worlds and choose Data Packs.")});
         }
         let can_download =
-            matches!(section, Mods | ResourcePacks | ShaderPacks | DataPacks) && c.world.is_none();
+            matches!(section, Mods | ResourcePacks | TexturePacks | ShaderPacks | DataPacks) && c.world.is_none();
         let bar = div()
             .flex()
             .flex_none()
@@ -2176,8 +2180,12 @@ impl Editor {
                 )
             })
             .when(can_download, |r| {
-                r.child(primary("browse-downloads", "Download…", change).on_click(
-                    cx.listener(move |e, _, _, cx| e.browse_downloads(section.key(), cx)),
+                r.child(super::downloads::download_control(
+                    primary("browse-downloads", "Download…", change),
+                    "instance-content-browse-downloads",
+                    change,
+                    cx,
+                    move |editor, _, cx| editor.browse_downloads(section.key(), cx),
                 ))
             });
         let visible = c.visible(cx);
