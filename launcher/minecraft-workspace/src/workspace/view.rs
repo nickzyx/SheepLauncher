@@ -10,6 +10,7 @@ mod instance_sidebar;
 mod launch_account;
 mod library_keyboard;
 pub(super) use library_keyboard::LibraryKeyboard;
+mod resource_target;
 mod shortcut;
 mod tab_motion;
 mod tab_preview;
@@ -1603,6 +1604,7 @@ impl Workspace {
         let ready = !self.busy;
         let creation_dialog = matches!(dialog, Dialog::Add { .. });
         let shortcut_dialog = matches!(dialog, Dialog::Shortcut(_));
+        let resource_target_dialog = matches!(dialog, Dialog::ResourceTarget(_));
         let destructive_dialog = matches!(dialog, Dialog::Remove { .. } | Dialog::StopGame { .. });
         let fallback_dialog = matches!(dialog, Dialog::Remove { permanent_token: Some(_), .. });
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
@@ -1613,7 +1615,8 @@ impl Workspace {
             || destructive_dialog
             || account_dialog
             || icon_dialog
-            || group_icon_dialog;
+            || group_icon_dialog
+            || resource_target_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { creation, version, .. } => (
@@ -1681,6 +1684,12 @@ impl Workspace {
                 "Choose Minecraft Account",
                 self.launch_account_body(account, cx).into_any_element(),
                 Some(("Launch", ready && account.ready(self), false)),
+            ),
+            Dialog::ResourceTarget(target) => (
+                "Import Resource",
+                self.resource_target_body(target, cx).into_any_element(),
+                (!target.installed && !matches!(target.result, Some(Err(_))))
+                    .then(|| ("Import", ready && target.chosen(cx).is_some(), false)),
             ),
             Dialog::Rename { value, rename_folder, .. } => (
                 "Rename Instance",
@@ -1780,7 +1789,7 @@ impl Workspace {
         };
 
         let (body_error, footer_error) =
-            if creation_dialog || shortcut_dialog || account_dialog || icon_dialog || group_icon_dialog || fallback_dialog {
+            if creation_dialog || shortcut_dialog || account_dialog || icon_dialog || group_icon_dialog || fallback_dialog || resource_target_dialog {
                 (
                     None,
                     self.dialog_error.as_deref().or_else(|| match dialog {
@@ -1793,6 +1802,7 @@ impl Workspace {
             };
         let (close_id, submit_id) = match dialog {
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
+            Dialog::ResourceTarget(_) => ("resource-target-cancel", "resource-target-submit"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
             Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
@@ -1804,6 +1814,7 @@ impl Workspace {
         let accessible_dialog = match dialog {
             Dialog::Add { .. } => Some(("creation-dialog", title.to_owned())),
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
+            Dialog::ResourceTarget(_) => Some(("resource-target-dialog", title.to_owned())),
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
             Dialog::GroupIcon(picker) => Some((
                 "group-icon-dialog",
@@ -1917,6 +1928,8 @@ impl Workspace {
                             "instance-icon-error"
                         } else if account_dialog {
                             "launch-account-error"
+                        } else if resource_target_dialog {
+                            "resource-target-error"
                         } else {
                             "shortcut-error"
                         };
@@ -1958,6 +1971,11 @@ impl Workspace {
                                             status.accessibility_id("delete-fallback-working")
                                                 .role(Role::Status)
                                                 .aria_label(super::preferences::translate("Working…"))
+                                        })
+                                        .when(resource_target_dialog, |status| {
+                                            status.accessibility_id("resource-target-progress")
+                                                .role(Role::Status)
+                                                .aria_label("Importing resource…")
                                         })
                                         .child(super::preferences::translate("Working…")),
                                 )

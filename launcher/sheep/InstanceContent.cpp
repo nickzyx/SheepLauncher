@@ -15,6 +15,7 @@
 #include <QSet>
 #include <QSortFilterProxyModel>
 #include <QUuid>
+#include <QTemporaryDir>
 #include <algorithm>
 #include <cerrno>
 #include <dirent.h>
@@ -34,6 +35,8 @@
 #include "FileSystem.h"
 #include "GZip.h"
 #include "Json.h"
+#include "Version.h"
+#include "InstanceList.h"
 #include "archive/ArchiveReader.h"
 #include "archive/ArchiveWriter.h"
 #include "launch/LogFiles.h"
@@ -48,7 +51,9 @@
 #include "minecraft/mod/ResourceFolderModel.h"
 #include "minecraft/mod/tasks/LocalDataPackParseTask.h"
 #include "minecraft/mod/tasks/LocalModParseTask.h"
+#include "minecraft/mod/tasks/LocalResourceParse.h"
 #include "minecraft/mod/tasks/LocalTexturePackParseTask.h"
+#include "modplatform/ResourceType.h"
 #include "modplatform/helpers/ExportToModList.h"
 #include "modplatform/modrinth/ModrinthAPI.h"
 #include "modplatform/packwiz/Packwiz.h"
@@ -1573,6 +1578,11 @@ QJsonObject addContent(MinecraftInstance* instance, const Folder& destination, c
         error = tr("Choose one or more local files or folders.");
         return {};
     }
+    const auto revision = params.value("sourceRevision");
+    if (!revision.isUndefined() && (!revision.isString() || revision.toString().isEmpty() || paths->size() != 1)) {
+        error = tr("Choose one resource again.");
+        return {};
+    }
     const Staging staging(destination);
     const auto& staged = staging.folder;
     if (!staged.descriptor) {
@@ -1594,6 +1604,10 @@ QJsonObject addContent(MinecraftInstance* instance, const Folder& destination, c
         }
         auto source = openAbsolute(candidate.absolutePath(), error);
         const auto info = fileInfo(source.fd(), sourceName);
+        if (!revision.isUndefined() && (!info || !isRegular(*info) || fileRevision(*info) != revision.toString())) {
+            error = tr("The resource changed. Open the file again before importing it.");
+            return {};
+        }
         const bool zip = section.key == "worlds" && info && isRegular(*info) && sourceName.endsWith(".zip", Qt::CaseInsensitive);
         if (!info || (!zip && !allowed(section, sourceName, *info))) {
             error = tr("The selected entry is not supported or is a link.");
@@ -1610,8 +1624,18 @@ QJsonObject addContent(MinecraftInstance* instance, const Folder& destination, c
         }
         const bool regular = !zip && isRegular(*info);
         if (zip) {
-            if (!stageWorldZip(source, sourceName, staged, name, error))
-                return {};
+            if (revision.isUndefined()) {
+                if (!stageWorldZip(source, sourceName, staged, name, error))
+                    return {};
+            } else {
+                const Staging input(staged);
+                if (!input.folder.descriptor || !copyRegular(source, sourceName, input.folder, sourceName, &*info)) {
+                    error = tr("The selected world archive changed. Open the file again.");
+                    return {};
+                }
+                if (!stageWorldZip(input.folder, sourceName, staged, name, error))
+                    return {};
+            }
         } else {
             // Only pass stable, link-free input to Prism's path-based API. Retain
             // exclusive publication and rollback for multi-file RPC requests.
@@ -2193,6 +2217,156 @@ void pingInstanceServers(MinecraftInstance* instance,
     batch->start();
 }
 
+static QString resourceTargetIdentity(MinecraftInstance* instance, const Folder& root, const QString& section)
+{
+    if (!root.descriptor || instance->isRunning() ||
+        (section == "datapacks" && !instance->settings()->get("GlobalDataPacksEnabled").toBool()))
+        return {};
+    const auto config = fileInfo(root.fd(), "instance.cfg");
+    struct stat directory {};
+    if (!config || !isRegular(*config) || ::fstat(root.fd(), &directory) != 0)
+        return {};
+    QString error;
+    const auto game = childFolder(root, {QFileInfo(instance->gameRoot()).fileName()}, false, error);
+    const auto destination = section == "datapacks"
+        ? QDir(game.path).relativeFilePath(absolutePickerPath(instance->dataPacksDir()))
+        : sectionFor(section)->folder;
+    const auto target = childFolder(game, destination.split('/'), false, error);
+    if (!error.isEmpty())
+        return {};
+    QJsonArray identity{root.path, QString::number(directory.st_dev), QString::number(directory.st_ino),
+                        fileRevision(*config), section, target.path};
+    for (const auto fd : {game.fd(), target.fd()}) {
+        if (fd < 0) {
+            identity.append(false);
+        } else {
+            if (::fstat(fd, &directory) != 0)
+                return {};
+            identity.append(QString::number(directory.st_dev));
+            identity.append(QString::number(directory.st_ino));
+        }
+    }
+    return QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),
+                                                       QCryptographicHash::Sha256).toHex());
+}
+
+QJsonObject instanceResourceTarget(const QJsonObject& params, QString& error)
+{
+    const auto path = absolutePickerPath(params.value("path").toString());
+    const QFileInfo file(path);
+    if (path.isEmpty() || !validName(file.fileName()) || file.fileName().startsWith('.')) {
+        error = tr("Choose a supported local resource file.");
+        return {};
+    }
+
+    const auto directory = openAbsolute(file.absolutePath(), error);
+    const auto before = fileInfo(directory.fd(), file.fileName());
+    if (!before || !isRegular(*before) || before->st_size <= 0 || before->st_size > 512LL * 1024 * 1024) {
+        error = tr("The resource must be a readable local file up to 512 MiB.");
+        return {};
+    }
+    using ModPlatform::ResourceType;
+    QTemporaryDir temporary;
+    const auto suffix = file.suffix().toLower();
+    if (!temporary.isValid() || (suffix != "jar" && suffix != "zip" && suffix != "litemod")) {
+        error = tr("Choose a local JAR, ZIP or LiteMod file.");
+        return {};
+    }
+    const auto staged = openAbsolute(absolutePickerPath(temporary.path()), error);
+    const auto stagedName = "resource." + suffix;
+    if (!staged.descriptor || !copyRegular(directory, file.fileName(), staged, stagedName, &*before)) {
+        error = tr("The resource could not be read safely. Open the file again.");
+        return {};
+    }
+    const QFileInfo stagedFile(QDir(staged.path), stagedName);
+    auto type = ResourceUtils::identify(stagedFile);
+    if (type == ResourceType::ResourcePack || type == ResourceType::DataPack) {
+        const auto descriptor = openRegular(staged.fd(), stagedName);
+        if (!descriptor) {
+            error = tr("The resource archive could not be opened.");
+            return {};
+        }
+        MMCZip::ArchiveReader reader(descriptor.get());
+        bool data = false;
+        bool assets = false;
+        qsizetype count = 0;
+        const auto result = reader.parse([&](MMCZip::ArchiveReader::File* entry) -> Result<> {
+            if (++count > maxArchiveEntries || entry->isLink())
+                return std::unexpected(tr("The pack contains too many entries or links."));
+            const auto path = entry->filename();
+            data |= path.startsWith("data/");
+            assets |= path.startsWith("assets/");
+            return {};
+        });
+        if (!result) {
+            error = result.error();
+            return {};
+        }
+        if (data && !assets)
+            type = ResourceType::DataPack;
+    }
+    QString section;
+    ModLoaderType modLoader;
+    switch (type) {
+        case ResourceType::Mod: {
+            section = "mods";
+            Mod mod(stagedFile);
+            const auto descriptor = openRegular(staged.fd(), stagedName);
+            if (descriptor && ModUtils::process(mod, descriptor.get()))
+                modLoader = mod.details().loader;
+            break;
+        }
+        case ResourceType::ResourcePack:
+            section = "resourcepacks";
+            break;
+        case ResourceType::TexturePack:
+            section = "texturepacks";
+            break;
+        case ResourceType::ShaderPack:
+            section = "shaderpacks";
+            break;
+        case ResourceType::DataPack:
+            section = "datapacks";
+            break;
+        case ResourceType::World:
+            section = "worlds";
+            break;
+        default:
+            error = tr("This file is not a supported Minecraft resource.");
+            return {};
+    }
+    const auto after = fileInfo(directory.fd(), file.fileName());
+    if (!after || fileRevision(*before) != fileRevision(*after)) {
+        error = tr("The resource changed. Open the file again before importing it.");
+        return {};
+    }
+
+    QJsonArray choices;
+    const auto* instances = APPLICATION->instances();
+    for (int i = 0; i < instances->count(); ++i) {
+        auto* instance = instances->at(i);
+        auto* profile = instance->getPackProfile();
+        const auto version = profile->storedComponentVersion("net.minecraft");
+        bool compatible = true;
+        QString ignored;
+        const auto root = openAbsolute(absolutePickerPath(QFileInfo(instance->instanceRoot()).absoluteFilePath()), ignored);
+        const auto identity = resourceTargetIdentity(instance, root, section);
+        if (type == ResourceType::Mod) {
+            const auto loaders = profile->getModLoaders();
+            compatible = modLoader == ModLoaderType{} ? !loaders.isEmpty() : loaders.contains(modLoader);
+        } else if (type == ResourceType::ResourcePack || type == ResourceType::TexturePack) {
+            const auto traits = instance->traits();
+            const bool legacy = traits.contains("texturepacks") || (traits.contains("version-incomplete") &&
+                version.startsWith("1.") && Version(version) < Version("1.6"));
+            compatible = !traits.contains("no-texturepacks") && (type == ResourceType::TexturePack ? legacy : !legacy);
+        }
+        choices.append(QJsonObject{{"id", instance->id()}, {"name", instance->name()}, {"gameVersion", version},
+                                   {"compatible", compatible}, {"available", !identity.isEmpty()}, {"identity", identity}});
+    }
+    return {{"section", section}, {"name", file.fileName()}, {"resourceType", ModPlatform::ResourceTypeUtils::getName(type)},
+            {"sourceRevision", fileRevision(*after)}, {"instances", choices}};
+}
+
 QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& params, QString& error)
 {
     const auto section = sectionFor(params.value("section").toString());
@@ -2213,6 +2387,21 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
     }
     const auto action = params.value("action").toString();
     const bool add = action == "add";
+    if (add && params.contains("sourceRevision")) {
+        const auto identity = params.value("targetIdentity").toString();
+        if (identity.isEmpty() || identity != resourceTargetIdentity(instance, instanceFolder, section->key)) {
+            error = tr("The destination changed. Open the resource again and choose an instance.");
+            return {};
+        }
+        const auto paths = params.value("paths").toArray();
+        const QFileInfo source(absolutePickerPath(paths.at(0).toString()));
+        const auto parent = openAbsolute(source.absolutePath(), error);
+        const auto info = fileInfo(parent.fd(), source.fileName());
+        if (paths.size() != 1 || !info || !isRegular(*info) || fileRevision(*info) != params.value("sourceRevision").toString()) {
+            error = tr("The resource changed. Open the file again before importing it.");
+            return {};
+        }
+    }
     const auto gameName = QFileInfo(instance->gameRoot()).fileName();
     auto game = childFolder(instanceFolder, {gameName}, add, error);
     if (!error.isEmpty())

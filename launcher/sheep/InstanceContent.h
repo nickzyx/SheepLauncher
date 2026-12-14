@@ -10,6 +10,7 @@ class QObject;
 
 namespace Sheep {
 
+QJsonObject instanceResourceTarget(const QJsonObject& params, QString& error);
 QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& params, QString& error);
 QList<QPair<QString, QByteArray>> instanceUploadPayload(MinecraftInstance* instance,
                                                          const QJsonObject& params,

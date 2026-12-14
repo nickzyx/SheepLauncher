@@ -26,6 +26,7 @@
 #include "InstanceVersions.h"
 #include "LaunchSession.h"
 #include "Library.h"
+#include "InstanceContent.h"
 #include "SkinLibrary.h"
 #include "settings/SettingsObject.h"
 
@@ -236,6 +237,10 @@ class Server final : public QObject {
             const bool restored = instances->undoTrashInstance();
             instances->loadList();
             result.insert("restored", restored);
+        } else if (method == "instances.resourceTarget") {
+            QString failure;
+            const auto target = Sheep::instanceResourceTarget(params, failure);
+            return reply(target, failure);
         } else if (method == "instances.details") {
             QString failure;
             const auto details = library.details(params.value("instanceId").toString(), failure);

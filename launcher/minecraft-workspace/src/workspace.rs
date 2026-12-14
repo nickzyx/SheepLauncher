@@ -11,6 +11,7 @@ mod launch_account;
 mod palette;
 mod panes;
 mod preferences;
+mod resource_target;
 mod scrollbar;
 mod sheep;
 mod shortcut;
@@ -146,6 +147,7 @@ enum Dialog {
     },
     Copy(Box<copy::CopyDialog>),
     Shortcut(Box<shortcut::ShortcutDialog>),
+    ResourceTarget(Box<resource_target::ResourceTarget>),
     LaunchAccount(Box<launch_account::LaunchAccountDialog>),
     StopGame {
         launch_id: String,
@@ -188,6 +190,7 @@ impl Dialog {
             Self::Rename { value, .. } => value,
             Self::Copy(copy) => &copy.name,
             Self::Shortcut(shortcut) if shortcut.created.is_none() => &shortcut.name,
+            Self::ResourceTarget(dialog) if matches!(dialog.result, Some(Ok(_))) && !dialog.installed => &dialog.query,
             Self::Edit { minimum, .. } => minimum,
             _ => return None,
         })
@@ -251,6 +254,7 @@ pub struct Workspace {
     _pane_focus: Option<Task<()>>,
     tab_scroll_handle: ScrollHandle,
     selected_instances: HashMap<u64, String>,
+    resource_urls: async_channel::Receiver<String>,
     sidebar_scroll: ScrollHandle,
     game_sidebar_open: bool,
     library_scrolls: RefCell<HashMap<u64, ScrollHandle>>,
@@ -290,6 +294,7 @@ impl Workspace {
     pub fn new(
         window: &Window,
         shortcut: Option<crate::backend::Shortcut>,
+        resource_urls: async_channel::Receiver<String>,
         cx: &mut Context<Self>,
     ) -> Self {
         macos::bind_overview_window(window);
@@ -421,6 +426,7 @@ impl Workspace {
             _pane_focus: pane_focus,
             tab_scroll_handle: ScrollHandle::new(),
             selected_instances: HashMap::new(),
+            resource_urls,
             sidebar_scroll: ScrollHandle::new(),
             game_sidebar_open: false,
             library_scrolls: RefCell::default(),
@@ -502,6 +508,7 @@ impl Workspace {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.handle_resource_open(cx);
         if self.game_overlay_open() && self.presented_backdrops != self.game_backdrops() {
             cx.notify();
         }
@@ -1417,6 +1424,7 @@ impl Workspace {
             }
             Some(Dialog::Copy(_)) => self.submit_copy(cx),
             Some(Dialog::Shortcut(_)) => self.submit_shortcut(cx),
+            Some(Dialog::ResourceTarget(_)) => self.submit_resource_target(cx),
             Some(Dialog::LaunchAccount(_)) => self.submit_launch_account(cx),
             Some(Dialog::Rename {
                 id,

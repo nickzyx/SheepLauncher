@@ -181,30 +181,40 @@ fn main() {
         }
     };
 
-    gpui_platform::application()
+    let (resource_sender, resource_urls) = async_channel::bounded(32);
+    let application = gpui_platform::application()
         .with_assets(icons::LauncherIcons)
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(move |cx| {
-            cx.set_reduce_motion(macos::reduce_motion());
-            cx.on_action(|_: &Quit, cx| cx.quit());
-            let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(420.0), px(320.0))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("Minecraft Workspace".into()),
-                        appears_transparent: true,
-                        traffic_light_position: Some(point(px(13.0), px(15.0))),
-                    }),
-                    app_owns_titlebar_drag: true,
-                    ..Default::default()
-                },
-                move |window, cx| cx.new(|cx| workspace::Workspace::new(window, shortcut, cx)),
-            )
-            .detach_and_log_err(cx);
-            cx.activate(true);
-        });
+        .with_quit_mode(QuitMode::LastWindowClosed);
+    application.on_open_urls(move |urls| {
+        for url in urls {
+            if url.starts_with("file:") {
+                let _ = resource_sender.try_send(url);
+            }
+        }
+    });
+    application.run(move |cx| {
+        cx.set_reduce_motion(macos::reduce_motion());
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(420.0), px(320.0))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Minecraft Workspace".into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(13.0), px(15.0))),
+                }),
+                app_owns_titlebar_drag: true,
+                ..Default::default()
+            },
+            move |window, cx| {
+                cx.new(|cx| workspace::Workspace::new(window, shortcut, resource_urls, cx))
+            },
+        )
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -20,5 +20,6 @@ app: $(BUILD)/SheepLauncher $(BUILD)/sheep-backend
 	plutil -insert CFBundleName -string "Sheep Launcher" "$(PLIST)"
 	plutil -insert CFBundleShortVersionString -string "$(VERSION)" "$(PLIST)"
 	plutil -insert CFBundleVersion -string "$(VERSION)" "$(PLIST)"
+	plutil -insert CFBundleDocumentTypes -json '[{"CFBundleTypeName":"Minecraft Resource","CFBundleTypeExtensions":["jar","zip","litemod"],"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate"}]' "$(PLIST)"
 	plutil -lint "$(PLIST)"
 	touch "$(CONTENTS)/.."
