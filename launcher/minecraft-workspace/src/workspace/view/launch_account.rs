@@ -29,7 +29,7 @@ impl Workspace {
                             let id = account.id.clone();
                             copy::copy_option(
                                 format!("launch-account-profile/{index}"),
-                                account.name.clone().into(),
+                                account.display_name().into(),
                                 dialog.selected.as_ref() == Some(&id),
                                 true,
                                 enabled,

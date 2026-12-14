@@ -11,6 +11,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QUuid>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -21,6 +22,8 @@
 #include "BuildConfig.h"
 #endif
 #include "minecraft/auth/AccountList.h"
+#include "minecraft/skins/SkinList.h"
+#include "minecraft/skins/SkinRequests.h"
 
 namespace {
 enum class StoreState : quint8 { Missing, PrivateFile, Unsafe };
@@ -42,18 +45,29 @@ QString accountId(const MinecraftAccountPtr& account)
     return account ? account->profileId().toLower() : QString();
 }
 
+bool validOfflineName(const QString& name)
+{
+    static const QRegularExpression s_pattern(QStringLiteral("\\A[A-Za-z0-9_]{3,16}\\z"));
+    return s_pattern.match(name).hasMatch();
+}
+
 bool validProfile(const MinecraftAccountPtr& account)
 {
     static const QRegularExpression s_id("\\A[0-9a-fA-F]{32}\\z");
     static const QRegularExpression s_name("\\A[A-Za-z0-9_]{1,16}\\z");
-    return account->accountType() == AccountType::MSA && s_id.match(account->profileId()).hasMatch() &&
-           account->profileId() != QString(32, '0') && s_name.match(account->accountData()->minecraftProfile.name).hasMatch();
+    if (account->accountType() == AccountType::Offline) {
+        const auto username = account->accountData()->minecraftProfile.name;
+        return validOfflineName(username) && account->profileId() == MinecraftAccount::uuidFromUsername(username).toString(QUuid::Id128) &&
+               account->accessToken() == "0";
+    }
+    return s_id.match(account->profileId()).hasMatch() && account->profileId() != QString(32, '0') &&
+           s_name.match(account->accountData()->minecraftProfile.name).hasMatch();
 }
 
 bool validAuth(const MinecraftAccountPtr& account)
 {
     const auto* data = account->accountData();
-    return validProfile(account) && data->minecraftProfile.validity == Validity::Certain &&
+    return account->accountType() == AccountType::MSA && validProfile(account) && data->minecraftProfile.validity == Validity::Certain &&
            data->minecraftEntitlement.validity == Validity::Certain && !data->msaToken.refresh_token.isEmpty() &&
            !data->accessToken().isEmpty();
 }
@@ -75,6 +89,9 @@ constexpr auto g_saveError =
 
 QString accountStatus(const MinecraftAccountPtr& account, const QString& clientId)
 {
+    if (account->accountType() == AccountType::Offline) {
+        return "Offline profile";
+    }
     if (clientId.trimmed().isEmpty()) {
         return "Sign In Unavailable";
     }
@@ -227,7 +244,9 @@ Accounts::Accounts(QString accountPath)
             for (const auto& row : rows) {
                 const auto object = row.toObject();
                 const auto active = object.value("active");
-                if (object.value("type") != "MSA" || (!active.isUndefined() && !active.isBool()) || (active.toBool() && ++defaults > 1)) {
+                const auto type = object.value("type");
+                if ((type != "MSA" && type != "Offline") || (!active.isUndefined() && !active.isBool()) ||
+                    (active.toBool() && ++defaults > 1)) {
                     return false;
                 }
             }
@@ -275,7 +294,7 @@ int Accounts::find(const QString& id) const
 const Cape* Accounts::findCape(const QString& accountId, const QString& capeId) const
 {
     const auto index = find(accountId);
-    if (index < 0) {
+    if (index < 0 || m_list->at(index)->accountType() != AccountType::MSA) {
         return nullptr;
     }
     const auto& capes = m_list->at(index)->accountData()->minecraftProfile.capes;
@@ -290,7 +309,13 @@ bool Accounts::demoSelected() const
 
 bool Accounts::canChooseForLaunch(const MinecraftAccountPtr& account) const
 {
-    if (!account || !m_configured || !validProfile(account) || !account->ownsMinecraft()) {
+    if (!account || !m_configured || !validProfile(account)) {
+        return false;
+    }
+    if (account->accountType() == AccountType::Offline) {
+        return static_cast<bool>(offlineOwner());
+    }
+    if (!account->ownsMinecraft()) {
         return false;
     }
     const auto clientId = APPLICATION->getMSAClientID();
@@ -300,6 +325,52 @@ bool Accounts::canChooseForLaunch(const MinecraftAccountPtr& account) const
     }
     const auto state = data->accountState;
     return state != AccountState::Disabled && state != AccountState::Expired && state != AccountState::Gone;
+}
+
+MinecraftAccountPtr Accounts::offlineOwner() const
+{
+    const auto eligible = [this](const MinecraftAccountPtr& account) {
+        return account && account->accountType() == AccountType::MSA && canChooseForLaunch(account);
+    };
+    if (const auto preferred = m_list->defaultAccount(); eligible(preferred)) {
+        return preferred;
+    }
+    for (int row = 0; row < m_list->count(); ++row) {
+        if (const auto account = m_list->at(row); eligible(account)) {
+            return account;
+        }
+    }
+    return nullptr;
+}
+
+QString Accounts::addOffline(const QString& name)
+{
+    if (!validOfflineName(name)) {
+        return "Use 3–16 letters, numbers or underscores for the offline name.";
+    }
+    if (!m_list->anyAccountIsValid() || !offlineOwner()) {
+        return "Sign in with a Microsoft account that owns Minecraft: Java Edition first.";
+    }
+
+    const auto account = MinecraftAccount::createOffline(name);
+    if (!account || !validProfile(account)) {
+        return "Could not create the offline profile.";
+    }
+    if (find(accountId(account)) >= 0) {
+        return "An offline profile with this name already exists.";
+    }
+    const auto login = account->login();
+    login->start();
+    if (!login->wasSuccessful()) {
+        return "Could not initialize the offline profile.";
+    }
+
+    m_list->addAccount(account);
+    if (!save()) {
+        m_list->removeAccount(m_list->index(m_list->count() - 1));
+        return g_saveError;
+    }
+    return {};
 }
 
 QJsonObject Accounts::snapshot() const
@@ -318,6 +389,7 @@ QJsonObject Accounts::snapshot() const
             { "name", account->profileName() },
             { "ownsMinecraft", account->ownsMinecraft() },
             { "status", accountStatus(account, clientId) },
+            { "offline", account->accountType() == AccountType::Offline },
             { "launchEligible", canChooseForLaunch(account) },
             { "capes", QJsonArray() },
         });
@@ -435,6 +507,11 @@ QString Accounts::cancel(const QString& id)
 void Accounts::disconnectFrontend()
 {
     m_refreshReplies.clear();
+    for (const auto& request : std::as_const(m_skinChanges)) {
+        request->disconnect(this);
+        request->abort();
+    }
+    m_skinChanges.clear();
     const auto downloads = m_capeDownloads.keys();
     m_capeDownloads.clear();
     for (auto* download : downloads) {
@@ -478,7 +555,7 @@ void Accounts::saveLogin()
 
     const auto index = find(accountId(m_candidate));
     const auto previous = index < 0 ? MinecraftAccountPtr() : m_list->at(index);
-    if (previous && (previous->isActive() || previous->isInUse())) {
+    if (previous && (previous->isActive() || previous->isInUse() || m_skinChanges.contains(accountId(previous)))) {
         finishLogin(false, "Wait for the account refresh or game to finish, then sign in again.");
         return;
     }
@@ -520,6 +597,9 @@ QString Accounts::select(const QString& id, bool selectDemo)
             return "Unknown account ID.";
         }
         account = m_list->at(index);
+        if (account->accountType() == AccountType::Offline && !offlineOwner()) {
+            return "Sign in with a Microsoft account that owns Minecraft: Java Edition first.";
+        }
     }
     const auto previous = m_list->defaultAccount();
     const bool previousDemo = m_demo;
@@ -567,8 +647,8 @@ QString Accounts::remove(const QString& id)
         return "Unknown account ID.";
     }
     const auto account = m_list->at(index);
-    if (account->isActive() || account->isInUse()) {
-        return "Wait for the account refresh or game to finish before removing this account.";
+    if (account->isActive() || account->isInUse() || m_skinChanges.contains(id)) {
+        return "Wait for the account operation or game to finish before removing this account.";
     }
 
     const auto previousDefault = m_list->defaultAccount();
@@ -596,6 +676,10 @@ void Accounts::refresh(const QString& id, Reply reply)
     }
 
     const auto account = m_list->at(index);
+    if (account->accountType() == AccountType::Offline) {
+        reply({}, "Offline profiles cannot be refreshed.");
+        return;
+    }
     auto refreshTask = account->currentTask();
     if (!refreshTask) {
         if (account->isInUse()) {
@@ -639,6 +723,85 @@ void Accounts::refresh(const QString& id, Reply reply)
     if (flow->getState() == Task::State::Inactive) {
         flow->start();
     }
+}
+
+void Accounts::changeSkin(const QJsonObject& params, bool reset, const Reply& reply)
+{
+    const auto id = params.value("accountId").toString();
+    const auto index = find(id);
+    if (index < 0 || !params.value("confirmed").toBool()) {
+        reply({}, "Confirm a skin change for a saved Minecraft profile.");
+        return;
+    }
+
+    const auto account = m_list->at(index);
+    if (account->accountType() != AccountType::MSA || !validProfile(account) || !account->ownsMinecraft() ||
+        accountStatus(account, APPLICATION->getMSAClientID()) != "Signed In") {
+        reply({}, "Sign in to a Microsoft account with Minecraft Java Edition.");
+        return;
+    }
+    if (account->isInUse() || m_skinChanges.contains(id)) {
+        reply({}, "Wait for the game or skin change to finish.");
+        return;
+    }
+
+    QByteArray png;
+    const auto model = params.value("model").toString();
+    if (!reset) {
+        const auto encoded = params.value("png").toString().toLatin1();
+        QBuffer source;
+        source.setData(QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors));
+        source.open(QIODevice::ReadOnly);
+        png = SkinList::readSkinPng(source);
+        if (png.isEmpty() || (model != "SLIM" && model != "CLASSIC")) {
+            reply({}, "Select a valid Minecraft skin and model.");
+            return;
+        }
+    }
+
+    auto submit = [this, account, id, png, model, reset, reply](const QJsonObject&, const QString& error) {
+        if (!error.isEmpty()) {
+            reply({}, error);
+            return;
+        }
+        const auto current = find(id);
+        if (current < 0 || m_list->at(current) != account || !validAuth(account) || !account->ownsMinecraft() || account->isInUse() ||
+            account->isActive() || m_skinChanges.contains(id)) {
+            reply({}, "Account unavailable. Refresh the selected Microsoft account and try again.");
+            return;
+        }
+
+        const auto request =
+            reset ? makeSkinDeleteRequest(account->accessToken()) : makeSkinUploadRequest(account->accessToken(), png, model);
+        request->restrictUpload();
+        request->setNetwork(APPLICATION->network());
+        m_skinChanges.insert(id, request);
+        connect(request.get(), &Task::finished, this, [this, id, reply] {
+            const auto completed = m_skinChanges.take(id);
+            if (!completed->wasSuccessful()) {
+                reply({}, "Minecraft could not confirm the skin change. Refresh the account before trying again.");
+                return;
+            }
+            refresh(id, [reply](const QJsonObject& snapshot, const QString& failure) {
+                if (!failure.isEmpty()) {
+                    reply({}, "Skin changed, but the profile could not be refreshed. Refresh the account to see the change.");
+                    return;
+                }
+                reply(snapshot, {});
+            });
+        });
+        QTimer::singleShot(30000, request.get(), [pending = request.get()] {
+            if (pending->isRunning()) {
+                pending->abort();
+            }
+        });
+        request->start();
+    };
+    if (account->shouldRefresh() || !validAuth(account)) {
+        refresh(id, std::move(submit));
+        return;
+    }
+    submit({}, {});
 }
 
 void Accounts::cape(const QString& accountId, const QString& capeId, Reply reply)

@@ -1,5 +1,6 @@
 mod chrome;
 mod login;
+mod offline;
 mod preview;
 mod session;
 mod skins;
@@ -73,11 +74,14 @@ pub(super) struct AccountsWindow {
     forward: Vec<Page>,
     session: session::Session,
     wardrobe: wardrobe::Wardrobe,
+    offline_name: gpui::Entity<super::TextInput>,
+    confirm_removal: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 enum Page {
     SignIn,
+    Offline,
     Demo,
     Profile(String),
 }
@@ -92,7 +96,15 @@ impl AccountsWindow {
         let backend = workspace
             .as_ref()
             .and_then(|workspace| workspace.read(cx).sheep_backend().cloned());
+        let offline_name = cx.new(|cx| {
+            super::TextInput::new("", "Player name", cx)
+                .accessible_id("offline-name")
+                .accessible_label("Offline player name")
+        });
+        cx.observe(&offline_name, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
+            offline_name,
+            confirm_removal: false,
             background: None,
             focus,
             page: Page::SignIn,
@@ -131,6 +143,11 @@ impl AccountsWindow {
     fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         if page != Page::SignIn {
             self.cancel_sign_in(cx);
+        }
+        self.confirm_removal = false;
+        if self.page == Page::Offline {
+            self.offline_name
+                .update(cx, |input, cx| input.set_value(String::new(), cx));
         }
         self.session.notice = None;
         if let Some(index) = self

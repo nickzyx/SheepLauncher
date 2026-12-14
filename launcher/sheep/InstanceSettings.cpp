@@ -73,8 +73,10 @@ QJsonArray savedProfiles()
     for (int row = 0; row < accounts->count(); ++row) {
         const auto account = accounts->at(row);
         const auto id = canonicalProfileId(account->profileId());
-        if (account->accountType() == AccountType::MSA && !id.isEmpty()) {
-            profiles.append(QJsonObject{ { "id", id }, { "name", account->profileName() } });
+        if (!id.isEmpty()) {
+            const auto name =
+                account->accountType() == AccountType::Offline ? tr("%1 (Offline)").arg(account->profileName()) : account->profileName();
+            profiles.append(QJsonObject{ { "id", id }, { "name", name } });
         }
     }
     return profiles;
@@ -433,8 +435,8 @@ bool prepareChanges(MinecraftInstance* instance, State& state, const QJsonValue&
         const auto* accounts = APPLICATION->accounts();
         const auto profile = state.values.value("InstanceAccountId").toString();
         const int index = accounts && !profile.isEmpty() ? accounts->findAccountByProfileId(profile, Qt::CaseInsensitive) : -1;
-        if (index < 0 || accounts->at(index)->accountType() != AccountType::MSA) {
-            error = tr("Choose a saved Microsoft account for this instance.");
+        if (index < 0) {
+            error = tr("Choose a saved Minecraft account for this instance.");
             return false;
         }
         if (state.changes.contains("InstanceAccountId")) {

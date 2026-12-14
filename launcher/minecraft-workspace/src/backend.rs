@@ -408,6 +408,8 @@ pub struct Account {
     pub name: String,
     pub owns_minecraft: bool,
     #[serde(default)]
+    pub offline: bool,
+    #[serde(default)]
     pub launch_eligible: bool,
     pub status: Option<String>,
     pub skin: Option<String>,

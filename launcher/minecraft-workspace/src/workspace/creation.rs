@@ -1,11 +1,12 @@
 use super::{Dialog, TextInput, Workspace};
 use crate::backend::{Loader, Release};
 use gpui::{
-    AppContext, Context, Div, Entity, Role, ScrollHandle, Stateful, UniformListScrollHandle, div,
-    prelude::*, px,
+    AppContext, Context, Div, Entity, Role, ScrollHandle, Stateful, UniformListScrollHandle,
+    Window, div, prelude::*, px,
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 pub(super) const FILTERS: [(&str, &str); 6] = [
     ("release", "Releases"),
@@ -27,12 +28,38 @@ pub(super) const SOURCES: [(&str, &str); 6] = [
 
 pub(super) const CURSEFORGE_NOTICE: &str = "CurseForge is not available in Sheep Launcher yet.";
 
+pub(super) fn pack_sorts(source: &str) -> &'static [(&'static str, &'static str)] {
+    match source {
+        "modrinth" => &[
+            ("relevance", "Relevance"),
+            ("downloads", "Downloads"),
+            ("follows", "Follows"),
+            ("newest", "Newest"),
+            ("updated", "Updated"),
+        ],
+        "atlauncher" => &[
+            ("popularity", "Popularity"),
+            ("name", "Name"),
+            ("game-version", "Game version"),
+        ],
+        "ftb" => &[
+            ("catalog", "Catalog"),
+            ("plays", "Plays"),
+            ("installs", "Installs"),
+            ("name", "Name"),
+        ],
+        _ => &[],
+    }
+}
+
 #[derive(Deserialize, Clone)]
 pub(super) struct Project {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub links: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -63,6 +90,10 @@ struct Results {
     next_offset: Option<usize>,
     #[serde(default, alias = "choices")]
     versions: Vec<Choice>,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    links: BTreeMap<String, String>,
 }
 
 pub(super) struct CreationIconPicker {
@@ -106,6 +137,10 @@ pub(super) struct Creation {
     pub fetching: bool,
     pub message: Option<String>,
     pub search: Entity<TextInput>,
+    pub pack_filters: [Entity<TextInput>; 3],
+    pub pack_sort: &'static str,
+    pub description_scroll: ScrollHandle,
+    applied_filters: serde_json::Value,
     pub projects: Vec<Project>,
     pub project: Option<Project>,
     pub next: Option<usize>,
@@ -141,8 +176,25 @@ impl Creation {
             fetching: false,
             message: None,
             search: cx.new(|cx| {
-                TextInput::new("", "Search modpacks", cx).accessible_label("Search modpacks")
+                TextInput::new("", "Search modpacks or #project", cx)
+                    .accessible_label("Search modpacks")
+                    .accessible_id("pack-query")
             }),
+            pack_filters: [
+                ("pack-game-version", "Minecraft version"),
+                ("pack-loader", "Mod loader"),
+                ("pack-category", "Modrinth category"),
+            ]
+            .map(|(id, label)| {
+                cx.new(|cx| {
+                    TextInput::new("", label, cx)
+                        .accessible_label(label)
+                        .accessible_id(id)
+                })
+            }),
+            pack_sort: "",
+            description_scroll: ScrollHandle::new(),
+            applied_filters: json!({}),
             projects: Vec::new(),
             project: None,
             next: None,
@@ -160,6 +212,23 @@ impl Creation {
             body_scroll: ScrollHandle::new(),
             vanilla_scroll: UniformListScrollHandle::new(),
         }
+    }
+
+    pub fn focused_pack_input(
+        &self,
+        window: &Window,
+        cx: &Context<Workspace>,
+    ) -> Option<&Entity<TextInput>> {
+        std::iter::once(&self.search)
+            .chain(&self.pack_filters)
+            .find(|input| input.read(cx).focus_handle().is_focused(window))
+    }
+
+    pub fn clear_pack_filters(&mut self, cx: &mut Context<Workspace>) {
+        for field in &self.pack_filters {
+            field.update(cx, |input, cx| input.set_value(String::new(), cx));
+        }
+        self.applied_filters = json!({});
     }
 
     pub fn group(
@@ -342,7 +411,8 @@ impl Workspace {
                 if *active_name != name {
                     return;
                 }
-                creation.template_id = result.ok()
+                creation.template_id = result
+                    .ok()
                     .and_then(|value| value["revision"].as_str().map(str::to_owned))
                     .unwrap_or_default();
                 creation.template = if !creation.template_id.is_empty() {
@@ -481,6 +551,9 @@ impl Workspace {
         creation.project = None;
         creation.projects.clear();
         creation.query.clear();
+        creation.clear_pack_filters(cx);
+        creation.pack_sort = pack_sorts(source).first().map_or("", |(id, _)| *id);
+        creation.results_scroll = ScrollHandle::new();
         creation.next = None;
         creation.offset = 0;
         creation.previous.clear();
@@ -530,6 +603,12 @@ impl Workspace {
         }
         if page == 0 {
             creation.query = creation.search.read(cx).value().trim().to_owned();
+            let [game, loader, category] = &creation.pack_filters;
+            creation.applied_filters = json!({
+                "gameVersion": game.read(cx).value().trim(),
+                "loader": loader.read(cx).value().trim(),
+                "category": category.read(cx).value().trim()
+            });
             creation.previous.clear();
             creation.offset = 0;
         } else if page > 0 {
@@ -560,6 +639,7 @@ impl Workspace {
         creation.clear_choices();
         let load = project.is_some();
         creation.project = project;
+        creation.description_scroll = ScrollHandle::new();
         self.dialog_error = None;
         self.update_creation_name(cx);
         if load {
@@ -596,12 +676,13 @@ impl Workspace {
         } else if let Some(project) = &creation.project {
             (
                 "packs.catalog",
-                json!({"provider":creation.source,"projectId":project.id}),
+                json!({"provider":creation.source,"projectId":project.id,"filters":creation.applied_filters}),
             )
         } else {
             (
                 "packs.catalog",
-                json!({"provider":creation.source,"query":creation.query,"offset":creation.offset}),
+                json!({"provider":creation.source,"query":creation.query,"offset":creation.offset,
+                       "sort":creation.pack_sort,"filters":creation.applied_filters}),
             )
         };
         let name = name.clone();
@@ -639,6 +720,12 @@ impl Workspace {
                         }
                     }
                     Ok(results) => {
+                        if let Some(project) = &mut creation.project {
+                            if !results.description.is_empty() {
+                                project.description = results.description;
+                            }
+                            project.links = results.links;
+                        }
                         creation.choices = results.versions;
                         creation.selected = creation
                             .choices

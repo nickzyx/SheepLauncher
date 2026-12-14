@@ -157,9 +157,21 @@ impl AccountsWindow {
                     .flex_none()
                     .border_t_1()
                     .border_color(color("window.border"))
+                    .child(self.offline_action(
+                        "add-offline-account",
+                        "Add Offline Profile",
+                        self.session.can_navigate() && self.session.accounts.is_some(),
+                        false,
+                        cx,
+                        |this, window, cx| {
+                            this.open_page(Page::Offline, cx);
+                            window.focus(&this.offline_name.read(cx).focus_handle(), cx);
+                        },
+                    ))
                     .child(
                         div()
                             .id("add-account")
+                            .accessibility_id("add-account")
                             .role(Role::Button)
                             .aria_label(add_label.clone())
                             .flex()
@@ -188,7 +200,9 @@ impl AccountsWindow {
                                         },
                                     )
                             })
-                            .when(!add_enabled, |add| add.opacity(0.48))
+                            .when(!add_enabled, |add| {
+                                crate::workspace::view::disabled_control(add.opacity(0.48))
+                            })
                             .child(
                                 glyph("add-account", color("controls.text").into()).size(px(14.)),
                             )
@@ -355,7 +369,12 @@ impl AccountsWindow {
             .gap_3();
         if self.session.sign_in.is_some() || self.page == Page::SignIn {
             main.child(self.login_page(cx))
+        } else if self.page == Page::Offline {
+            main.child(self.offline_form(cx))
         } else if let Some(profile) = selected {
+            if profile.offline {
+                return main.child(self.offline_details(&profile, cx));
+            }
             main.when(
                 profile.status.as_deref() == Some("Sign In Unavailable"),
                 |main| {
@@ -479,7 +498,10 @@ impl AccountsWindow {
                 }
                 None => None,
             });
-        let selected_id = self.selected_profile().map(|account| account.id.clone());
+        let selected_id = self
+            .selected_profile()
+            .filter(|p| !p.offline)
+            .map(|account| account.id.clone());
         let has_options =
             selected_id.is_some() || (self.page == Page::Demo && self.session.accounts.is_some());
         let can_navigate = self.session.can_navigate();

@@ -1912,6 +1912,7 @@ impl Workspace {
                             let height = match creation.source {
                                 "custom" if creation.loader.is_some() => 774.,
                                 "curseforge" => 350.,
+                                "modrinth" | "atlauncher" | "ftb" | "technic" => 774.,
                                 _ => 610.,
                             };
                             card.h(px(height + if creation.editing_group { 64. } else { 0. }))

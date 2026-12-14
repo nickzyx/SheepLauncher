@@ -171,7 +171,8 @@ class Server final : public QObject {
             error(id, -32001, "Send hello first");
             return;
         } else if (method == "accounts.list" || method == "accounts.login" || method == "accounts.cancel" || method == "accounts.select" ||
-                   method == "accounts.remove" || method == "accounts.refresh" || method == "accounts.cape" || method == "accounts.move") {
+                   method == "accounts.remove" || method == "accounts.refresh" || method == "accounts.cape" || method == "accounts.move" ||
+                   method == "accounts.addOffline") {
             if (!m_accounts.loadError().isEmpty()) {
                 error(id, -32005, m_accounts.loadError());
                 return;
@@ -194,6 +195,12 @@ class Server final : public QObject {
                     return;
                 }
                 const auto failure = method == "accounts.login" ? m_accounts.login(key) : m_accounts.cancel(key);
+                if (!failure.isEmpty()) {
+                    error(id, -32005, failure);
+                    return;
+                }
+            } else if (method == "accounts.addOffline") {
+                const auto failure = m_accounts.addOffline(params.value("name").toString());
                 if (!failure.isEmpty()) {
                     error(id, -32005, failure);
                     return;
@@ -233,7 +240,18 @@ class Server final : public QObject {
                 }
             }
             result = m_accounts.snapshot();
-        } else if (method == "skins.list" || method == "skins.import" || method == "skins.export") {
+        } else if (method == "accounts.skin.apply" || method == "accounts.skin.reset") {
+            if (!m_accounts.loadError().isEmpty()) {
+                error(id, -32005, m_accounts.loadError());
+                return;
+            }
+            m_accounts.changeSkin(params, method == "accounts.skin.reset", reply);
+            return;
+        } else if (method == "skins.download") {
+            Sheep::downloadSkin(this, params, reply);
+            return;
+        } else if (method == "skins.list" || method == "skins.import" || method == "skins.export" || method == "skins.rename" ||
+                   method == "skins.delete") {
             QString failure;
             const auto skins = Sheep::skinLibrary(method, params, failure);
             reply(skins, failure);
@@ -415,7 +433,8 @@ class Server final : public QObject {
             }
             m_library.catalog.selectJava(params.value("path").toString(), reply, params.value("preserveAutomatic").toBool());
             return;
-        } else if (method == "instances.modpack.preview" || method == "instances.modpack.update") {
+        } else if (method == "instances.modpack.preview" || method == "instances.modpack.update" ||
+                   method == "instances.modpack.versions" || method == "instances.modpack.apply") {
             if (m_active.contains(params.value("instanceId").toString())) {
                 error(id, -32002, "Stop the instance before updating its modpack");
                 return;

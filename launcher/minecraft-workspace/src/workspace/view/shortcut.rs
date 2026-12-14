@@ -207,7 +207,7 @@ impl Workspace {
                 .find(|profile| &profile.id == id)
                 .map_or_else(
                     || "Account unavailable".into(),
-                    |profile| profile.name.clone(),
+                    |profile| profile.display_name(),
                 ),
         };
         disclosure(
@@ -236,7 +236,7 @@ impl Workspace {
             self.profiles()
                 .iter()
                 .filter(|profile| !profile.id.is_empty())
-                .map(|profile| (Some(profile.id.clone()), profile.name.clone())),
+                .map(|profile| (Some(profile.id.clone()), profile.display_name())),
         );
         choice_list("shortcut-accounts", "Account").children(profiles.enumerate().map(
             |(index, (id, label))| {

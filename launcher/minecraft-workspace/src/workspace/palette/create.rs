@@ -375,7 +375,7 @@ impl Workspace {
         let from_group = *from_group;
         let custom = creation.source == "custom";
         if !custom
-            && creation.search.read(cx).focus_handle().is_focused(window)
+            && creation.focused_pack_input(window, cx).is_some()
             && event.keystroke.key != "escape"
         {
             return if event.keystroke.key == "enter" {

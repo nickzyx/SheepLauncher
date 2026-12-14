@@ -1,3 +1,5 @@
+mod managed;
+
 use std::{collections::BTreeMap, ops::Range, path::PathBuf, time::Duration};
 
 use gpui::{
@@ -280,6 +282,7 @@ impl LocalVersionAction {
 
 pub(super) struct Versions {
     profile: Option<Profile>,
+    pack_picker: Option<managed::PackPicker>,
     selected: Option<String>,
     picker: Option<Picker>,
     conflict_prompt: Option<LoaderConflictPrompt>,
@@ -346,6 +349,7 @@ impl Versions {
         cx.observe(&empty_uid, |_, _, cx| cx.notify()).detach();
         Self {
             profile: None,
+            pack_picker: None,
             selected: None,
             picker: None,
             conflict_prompt: None,
@@ -368,6 +372,7 @@ impl Versions {
     }
 
     fn set_profile(&mut self, profile: Profile) {
+        self.pack_picker = None;
         if !self.selected.as_ref().is_some_and(|uid| {
             profile
                 .components
@@ -1150,7 +1155,9 @@ impl Editor {
     }
 
     pub(super) fn version_panel(&self, cx: &Context<Self>) -> Div {
-        let body = if self.versions.empty_form {
+        let body = if let Some(picker) = &self.versions.pack_picker {
+            self.pack_update_panel(picker, cx)
+        } else if self.versions.empty_form {
             self.empty_component_panel(cx)
         } else if let (Some(prompt), Some(picker)) =
             (&self.versions.conflict_prompt, &self.versions.picker)
@@ -1177,7 +1184,9 @@ impl Editor {
             .flex_col()
             .gap_2()
             .when(
-                self.versions.picker.is_none() && !self.versions.empty_form,
+                self.versions.picker.is_none()
+                    && self.versions.pack_picker.is_none()
+                    && !self.versions.empty_form,
                 |panel| {
                     panel.child(
                         div()
@@ -1476,13 +1485,20 @@ impl Editor {
                             .text_color(color("window.mutedText"))
                             .child("Managed Pack"),
                     )
-                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(
-                        if pack.name.is_empty() {
-                            "Modpack".into()
-                        } else {
-                            pack.name.clone()
-                        },
-                    ))
+                    .child(
+                        div()
+                            .id("managed-pack-name")
+                            .accessibility_id("managed-pack-name")
+                            .role(Role::Label)
+                            .aria_label(format!("{} · {metadata}", pack.name))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(if pack.name.is_empty() {
+                                "Modpack".into()
+                            } else {
+                                pack.name.clone()
+                            }),
+                    )
                     .when(!metadata.is_empty(), |column| {
                         column.child(
                             div()
@@ -1501,18 +1517,29 @@ impl Editor {
                     .items_center()
                     .gap_2()
                     .when_some(pack.homepage.clone(), |row, homepage| {
-                        row.child(
-                            button("managed-pack-homepage", "Project Page", true)
-                                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&homepage))),
-                        )
+                        row.child(self.version_action_button(
+                            "managed-pack-homepage",
+                            "Project Page",
+                            true,
+                            cx,
+                            move |_, cx| cx.open_url(&homepage),
+                        ))
                     })
                     .when(pack.platform == "modrinth", |row| {
-                        row.child(
-                            button("managed-pack-import", "Update or Import Pack…", enabled)
-                                .on_click(cx.listener(|editor, _, window, cx| {
-                                    editor.choose_managed_pack(window, cx)
-                                })),
-                        )
+                        row.child(self.version_action_button(
+                            "managed-pack-updates",
+                            "Check for Updates",
+                            enabled,
+                            cx,
+                            |editor, cx| editor.open_pack_updates(cx),
+                        ))
+                        .child(super::downloads::download_control(
+                            button("managed-pack-import", "Use Local File…", enabled),
+                            "managed-pack-import",
+                            enabled,
+                            cx,
+                            |editor, window, cx| editor.choose_managed_pack(window, cx),
+                        ))
                     }),
             )
     }

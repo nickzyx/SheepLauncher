@@ -73,7 +73,7 @@ class LaunchController : public Task {
 
     void setAccountToUse(MinecraftAccountPtr accountToUse) { m_accountToUse = std::move(accountToUse); }
 
-    void setHeadlessAccount(MinecraftAccountPtr account, bool pinned = false);
+    void setHeadlessAccount(MinecraftAccountPtr account, MinecraftAccountPtr owner, bool pinned);
 
     QString id() const { return m_instance->id(); }
 
@@ -113,6 +113,7 @@ class LaunchController : public Task {
     QWidget* m_parentWidget = nullptr;
     InstanceWindow* m_console = nullptr;
     MinecraftAccountPtr m_accountToUse = nullptr;
+    MinecraftAccountPtr m_headlessOwner;
     QString m_headlessAccountId;
     bool m_headlessAccountPinned = false;
     std::unique_ptr<UseLock> m_headlessAccountUse;

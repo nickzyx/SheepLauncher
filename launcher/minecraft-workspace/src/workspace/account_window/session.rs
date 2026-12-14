@@ -291,7 +291,7 @@ impl AccountsWindow {
         .detach();
     }
 
-    fn request_accounts(
+    pub(super) fn request_accounts(
         &mut self,
         method: &'static str,
         params: Value,
@@ -308,8 +308,11 @@ impl AccountsWindow {
         self.session.operation = match method {
             "accounts.list" => Some("Loading accounts…"),
             "accounts.refresh" => Some("Refreshing account…"),
+            "accounts.skin.apply" => Some("Applying skin…"),
+            "accounts.skin.reset" => Some("Resetting skin…"),
             "accounts.move" => Some("Saving account order…"),
-            "accounts.remove" => Some("Signing out…"),
+            "accounts.addOffline" => Some("Adding offline profile…"),
+            "accounts.remove" => Some("Removing account…"),
             "accounts.select" => Some("Selecting account…"),
             _ => None,
         };
@@ -332,8 +335,10 @@ impl AccountsWindow {
             cx.spawn(async move |view, cx| {
                 let mut response = backend.accounts(method, params).await;
                 let mut refresh_error = None;
-                if method == "accounts.refresh"
-                    && let Err(error) = &response
+                if matches!(
+                    method,
+                    "accounts.refresh" | "accounts.skin.apply" | "accounts.skin.reset"
+                ) && let Err(error) = &response
                     && let Ok(snapshot) = backend.accounts("accounts.list", json!({})).await
                 {
                     refresh_error = Some(error.clone());
@@ -351,7 +356,29 @@ impl AccountsWindow {
                             let restart = std::mem::take(&mut this.session.restart_after_cancel)
                                 && response.is_ok();
                             let reload = std::mem::take(&mut this.session.reload_after_request);
+                            let created = if method == "accounts.addOffline" {
+                                response.as_ref().ok().and_then(|snapshot| {
+                                    snapshot
+                                        .accounts
+                                        .last()
+                                        .filter(|account| account.offline)
+                                        .map(|account| account.id.clone())
+                                })
+                            } else {
+                                None
+                            };
+                            if matches!(method, "accounts.skin.apply" | "accounts.skin.reset")
+                                && response.is_ok()
+                                && refresh_error.is_none()
+                            {
+                                this.wardrobe.clear_selection();
+                            }
                             this.receive_accounts(&backend, response, success, cx);
+                            if let Some(id) = created {
+                                this.open_page(Page::Profile(id), cx);
+                                this.session.notice =
+                                    Some(Notice::Status("Offline profile added."));
+                            }
                             if let Some(error) = refresh_error {
                                 this.session.notice = Some(Notice::Error(error));
                             }
@@ -496,7 +523,7 @@ impl AccountsWindow {
                 .profiles()
                 .iter()
                 .any(|profile| profile.id == *id),
-            Page::Demo | Page::SignIn => true,
+            Page::Demo | Page::SignIn | Page::Offline => true,
         };
         let change_page = !available(&self.page)
             || (first_load && self.page == Page::SignIn && self.session.sign_in.is_none());

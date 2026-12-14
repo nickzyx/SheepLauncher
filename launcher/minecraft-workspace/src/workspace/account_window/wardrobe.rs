@@ -1,3 +1,5 @@
+mod actions;
+
 use super::{
     AccountsWindow,
     chrome::{Symbol, tool},
@@ -11,6 +13,7 @@ use crate::{
     icons::glyph,
     workspace::{preferences::translate, scrollbar::with_scrollbar, theme::color},
 };
+use actions::{Action, Prompt, control};
 use gpui::{
     App, Context, CursorStyle, DispatchPhase, Div, FontWeight, IntoElement, MouseButton,
     MouseMoveEvent, ObjectFit, Pixels, Point, RenderImage, Role, ScrollHandle, Task, Window,
@@ -155,6 +158,9 @@ pub(super) struct Wardrobe {
     settled: Option<SettledPreview>,
     frame: Option<Arc<RenderImage>>,
     notice: Option<String>,
+    prompt: Option<Prompt>,
+    working: bool,
+    revision: u64,
 }
 
 impl Wardrobe {
@@ -179,6 +185,9 @@ impl Wardrobe {
             settled: None,
             frame: None,
             notice: None,
+            prompt: None,
+            working: false,
+            revision: 0,
         }
     }
 
@@ -197,6 +206,16 @@ impl Wardrobe {
 
     fn clear_imports(&mut self, cx: &mut App) {
         self.imports_backend = None;
+        self.prompt = None;
+        self.revision += 1;
+        if self.working {
+            self.notice = None;
+            self.working = false;
+        }
+        if self.saved() {
+            self.selection = None;
+            self.model_override = None;
+        }
         self.picker_directory = None;
         for image in self.imported.drain(..).filter_map(|tile| tile.thumbnail) {
             cx.drop_image(image, None);
@@ -222,6 +241,7 @@ impl Wardrobe {
         }
         if changed_account {
             self.profile_id = id.map(str::to_owned);
+            self.prompt = None;
             self.selection = None;
             self.model_override = None;
             self.cape_gallery.clear(cx);
@@ -402,13 +422,17 @@ impl AccountsWindow {
         {
             return;
         }
-        self.wardrobe.clear_imports(cx);
+        if self.wardrobe.imports_backend.is_some() {
+            self.wardrobe.clear_imports(cx);
+        }
         self.wardrobe.imports_backend = Some(connection);
+        let revision = self.wardrobe.revision;
         let directory = self.wardrobe.directory.clone();
         cx.spawn(async move |view, cx| {
             let result = skins::local_skins(&backend).await;
             let _ = view.update(cx, |this, cx| {
-                if this.wardrobe.directory != directory
+                if this.wardrobe.revision != revision
+                    || this.wardrobe.directory != directory
                     || !this
                         .session
                         .backend
@@ -441,6 +465,9 @@ impl AccountsWindow {
         self.wardrobe.set_profile(profile, cx);
         self.load_capes(profile, cx);
         self.load_skins(cx);
+        if let Some(prompt) = &self.wardrobe.prompt {
+            return self.skin_prompt(profile, prompt, cx);
+        }
         let compact = window.viewport_size().width < px(905.);
         let skin = self.wardrobe.selected_skin().clone();
         let model = self.wardrobe.model_override.unwrap_or(skin.model);
@@ -455,6 +482,7 @@ impl AccountsWindow {
             .cloned();
         let preview = self.doll(&skin, model, cape_png.as_ref(), window, cx);
         let library = self.library(&skin, model, selected_cape.as_deref(), profile, compact, cx);
+        let picker = self.wardrobe.picker_directory.is_some();
         let can_reset = self.wardrobe.orbit != self.wardrobe.default_orbit();
         let panel = div()
             .w(relative(0.46))
@@ -485,18 +513,13 @@ impl AccountsWindow {
                             .font_weight(FontWeight::BOLD)
                             .child(skin.name.to_string()),
                     )
-                    .child(
-                        tool(
-                            "save-skin",
-                            "Save Skin",
-                            Symbol::Download,
-                            true,
-                            self.wardrobe.picker_directory.is_some(),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.save_skin(skin.clone(), model, cx)
-                        })),
-                    ),
+                    .child(control(
+                        tool("save-skin", "Save Skin", Symbol::Download, true, picker),
+                        "save-skin",
+                        picker,
+                        cx,
+                        move |this, _, cx| this.save_skin(skin.clone(), model, cx),
+                    )),
             )
             .child(preview)
             .child(
@@ -547,18 +570,28 @@ impl AccountsWindow {
             || self.wardrobe.cape_gallery.selection.is_some();
         let models = [Model::Classic, Model::Slim].into_iter().map(|model| {
             let selected = current == model;
-            account_button(model.label(), model.label(), true, selected)
+            let id = if model == Model::Slim {
+                "skin-slim"
+            } else {
+                "skin-classic"
+            };
+            let button = account_button(id, model.label(), true, selected)
                 .px_0()
                 .w(px(if compact { 63. } else { 78. }))
                 .h(px(27.))
                 .border_0()
                 .rounded(px(6.))
-                .aria_selected(selected)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.wardrobe.model_override =
-                        (model != this.wardrobe.selected_skin().model).then_some(model);
-                    cx.notify();
-                }))
+                .role(Role::RadioButton)
+                .aria_toggled(if selected {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                });
+            control(button, id, true, cx, move |this, _, cx| {
+                this.wardrobe.model_override =
+                    (model != this.wardrobe.selected_skin().model).then_some(model);
+                cx.notify();
+            })
         });
         div()
             .flex()
@@ -599,35 +632,44 @@ impl AccountsWindow {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.))
-                    .child(
-                        account_button("reset-skin", "Reset", changed, false)
-                            .h(px(39.))
-                            .w(relative(0.32))
-                            .px_0()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .when(changed, |button| {
-                                button.on_click(cx.listener(|this, _, _, cx| {
-                                    this.wardrobe.selection = None;
-                                    this.wardrobe.model_override = None;
-                                    this.wardrobe.cape_gallery.selection = None;
-                                    this.wardrobe.notice = None;
-                                    this.wardrobe.reset_view();
-                                    cx.notify();
-                                }))
-                            }),
+                    .gap(px(5.))
+                    .child(control(
+                        account_button("skin-undo", "Undo", changed, false)
+                            .h(px(29.))
+                            .px(px(7.))
+                            .text_size(px(12.)),
+                        "skin-undo",
+                        changed,
+                        cx,
+                        |this, _, cx| {
+                            this.wardrobe.clear_selection();
+                            cx.notify();
+                        },
+                    ))
+                    .when(
+                        !self.wardrobe.capes && self.wardrobe.profile_id.is_some(),
+                        |row| {
+                            row.child(self.skin_action(Action::Reset, cx))
+                                .child(self.skin_action(Action::Apply, cx))
+                        },
                     )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color("window.mutedText"))
-                            .child(translate("Local preview")),
+                    .when(
+                        self.wardrobe.capes || self.wardrobe.profile_id.is_none(),
+                        |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(color("window.mutedText"))
+                                    .child(translate("Local preview")),
+                            )
+                        },
                     ),
             )
     }
 
     fn library_toolbar(&self, compact: bool, cx: &Context<Self>) -> Div {
+        let picker = self.wardrobe.picker_directory.is_some();
+        let available = picker && !self.wardrobe.working;
         div()
             .flex()
             .items_center()
@@ -639,11 +681,15 @@ impl AccountsWindow {
                     .into_iter()
                     .map(|(label, capes)| {
                         let active = self.wardrobe.capes == capes;
-                        div()
+                        let button = div()
                             .id(label)
-                            .role(Role::Button)
+                            .role(Role::RadioButton)
                             .aria_label(translate(label))
-                            .aria_selected(active)
+                            .aria_toggled(if active {
+                                gpui::Toggled::True
+                            } else {
+                                gpui::Toggled::False
+                            })
                             .focusable()
                             .tab_stop(true)
                             .cursor_pointer()
@@ -663,11 +709,17 @@ impl AccountsWindow {
                                 d.border_color(color("window.accent"))
                                     .text_color(color("controls.text"))
                             })
-                            .child(translate(label))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .child(translate(label));
+                        control(
+                            button,
+                            if capes { "cape-tab" } else { "skin-tab" },
+                            true,
+                            cx,
+                            move |this, _, cx| {
                                 this.wardrobe.set_tab(capes);
                                 cx.notify();
-                            }))
+                            },
+                        )
                     }),
             )
             .child(div().flex_1())
@@ -676,32 +728,36 @@ impl AccountsWindow {
                     div()
                         .flex()
                         .gap_2()
-                        .child(
+                        .child(control(
                             tool(
                                 "open-skins",
                                 "Open Skins Folder",
                                 Symbol::Folder,
                                 false,
-                                self.wardrobe.picker_directory.is_some(),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
+                                picker,
+                            ),
+                            "open-skins",
+                            picker,
+                            cx,
+                            |this, _, cx| {
                                 if let Some(directory) = &this.wardrobe.picker_directory {
                                     cx.open_with_system(directory);
                                 }
-                            })),
-                        )
-                        .child(
+                            },
+                        ))
+                        .child(control(
                             tool(
                                 "import-skin",
                                 "Import Skin",
                                 Symbol::Import,
                                 !compact,
-                                self.wardrobe.picker_directory.is_some(),
-                            )
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.browse_skin(window, cx)),
+                                available,
                             ),
-                        ),
+                            "import-skin",
+                            available,
+                            cx,
+                            |this, window, cx| this.browse_skin(window, cx),
+                        )),
                 )
             })
     }
@@ -786,12 +842,44 @@ impl AccountsWindow {
             {
                 let choice = entry.skin.clone();
                 let selected = skin == &choice;
+                let start = usize::from(self.wardrobe.profile_tile.is_some());
+                let id = if index < start {
+                    "skin-profile".to_owned()
+                } else if index - start < self.wardrobe.imported.len() {
+                    format!("skin-saved/{}", index - start)
+                } else {
+                    format!(
+                        "skin-bundled/{}",
+                        index - start - self.wardrobe.imported.len()
+                    )
+                };
+                let view = cx.weak_entity();
+                let activate = move |this: &mut Self, cx: &mut Context<Self>| {
+                    this.wardrobe.choose_skin(choice.clone());
+                    cx.notify();
+                };
+                let click = activate.clone();
                 tiles.push(
-                    tile(index, &choice.name, entry.thumbnail.clone(), selected, true).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.wardrobe.choose_skin(choice.clone());
-                            cx.notify();
-                        }),
+                    tile(
+                        index,
+                        &entry.skin.name,
+                        entry.thumbnail.clone(),
+                        selected,
+                        true,
+                    )
+                    .accessibility_id(id)
+                    .role(Role::RadioButton)
+                    .aria_toggled(if selected {
+                        gpui::Toggled::True
+                    } else {
+                        gpui::Toggled::False
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| click(this, cx)))
+                    .on_a11y_action(
+                        gpui::AccessibleAction::Click,
+                        move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| activate(this, cx));
+                        },
                     ),
                 );
             }
@@ -836,11 +924,33 @@ impl AccountsWindow {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(18.))
+            .gap(px(9.))
             .pt(px(3.))
             .child(self.library_toolbar(compact, cx))
+            .when(!self.wardrobe.capes, |ui| {
+                ui.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .flex_wrap()
+                        .child(self.skin_action(Action::Url, cx))
+                        .child(self.skin_action(Action::Player, cx))
+                        .child(div().flex_1())
+                        .child(self.skin_action(Action::Rename, cx))
+                        .child(self.skin_action(Action::Delete, cx)),
+                )
+            })
             .when_some(self.wardrobe.notice.clone(), |panel, notice| {
-                panel.child(div().text_color(color("window.mutedText")).child(notice))
+                panel.child(
+                    div()
+                        .id("skin-notice")
+                        .accessibility_id("skin-notice")
+                        .role(Role::Status)
+                        .aria_label(notice.clone())
+                        .text_color(color("window.mutedText"))
+                        .child(notice),
+                )
             })
             .when_some(cape_notice, |panel, notice| {
                 panel.child(div().text_color(color("window.mutedText")).child(notice))
@@ -881,37 +991,7 @@ impl AccountsWindow {
     }
 
     fn import_skin(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(backend) = self.session.backend.clone() else {
-            return;
-        };
-        let selection = self.wardrobe.profile_id.clone();
-        let directory = self.wardrobe.directory.clone();
-        cx.spawn(async move |view, cx| {
-            let result = skins::import(&backend, &path).await;
-            let _ = view.update(cx, |this, cx| {
-                if this.wardrobe.directory != directory
-                    || !this
-                        .session
-                        .backend
-                        .as_ref()
-                        .is_some_and(|current| Arc::ptr_eq(current, &backend))
-                {
-                    return;
-                }
-                match result {
-                    Ok(skin) => {
-                        this.wardrobe.add_import(skin.clone());
-                        if this.wardrobe.profile_id == selection {
-                            this.wardrobe.set_tab(false);
-                            this.wardrobe.choose_skin(skin);
-                        }
-                    }
-                    Err(error) => this.wardrobe.notice = Some(error.to_string()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.edit_skin("skins.import", serde_json::json!({"path": path}), cx);
     }
 
     fn save_skin(&mut self, skin: Skin, model: Model, cx: &mut Context<Self>) {

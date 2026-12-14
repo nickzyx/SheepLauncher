@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "PackCatalog.h"
+#include "PackCatalogModel.h"
 
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QSet>
+#include <QTextDocumentFragment>
 #include <algorithm>
 #include <limits>
 #include <utility>
@@ -13,6 +15,7 @@
 #include "BuildConfig.h"
 #include "Json.h"
 #include "modplatform/ftb/FTBPackInstallTask.h"
+#include "ui/pages/modplatform/ftb/FtbFilterModel.h"
 
 namespace Sheep {
 namespace {
@@ -76,14 +79,19 @@ void replyWithPack(const FTB::Modpack& pack, int versionId, const PackReply& rep
         reply({}, nullptr, QObject::tr("The selected FTB version is unavailable."));
         return;
     }
-    reply({ { "versions", versions } }, nullptr, {});
+    reply(
+        {
+            { "versions", versions },
+            { "description", QTextDocumentFragment::fromMarkdown(pack.description, QTextDocument::MarkdownNoHTML).toPlainText() },
+        },
+        nullptr, {});
 }
 
 class FtbCatalog final : public QObject {
    public:
     using QObject::QObject;
 
-    void search(QString query, int offset, PackReply reply)
+    void search(QString query, std::optional<Ftb::FilterModel::Sorting> sort, int offset, PackReply reply)
     {
         if (m_age.isValid() && m_age.hasExpired(g_catalogLifetimeMs) && !m_job) {
             m_age.invalidate();
@@ -92,7 +100,7 @@ class FtbCatalog final : public QObject {
             m_nextPack = 0;
             m_metadataError.clear();
         }
-        m_searches.append({ .query = std::move(query), .offset = offset, .reply = std::move(reply) });
+        m_searches.append({ .query = std::move(query), .sort = sort, .offset = offset, .reply = std::move(reply) });
         if (!m_job) {
             advance();
         }
@@ -133,6 +141,7 @@ class FtbCatalog final : public QObject {
    private:
     struct Search {
         QString query;
+        std::optional<Ftb::FilterModel::Sorting> sort;
         int offset;
         PackReply reply;
     };
@@ -157,34 +166,15 @@ class FtbCatalog final : public QObject {
         }
 
         for (auto& request : std::exchange(m_searches, {})) {
-            int matched = 0;
-            QJsonArray projects;
-            for (const auto& pack : std::as_const(m_packs)) {
-                if (!pack.name.contains(request.query, Qt::CaseInsensitive)) {
-                    continue;
-                }
-                if (++matched <= request.offset) {
-                    continue;
-                }
-                if (projects.size() == g_pageSize) {
-                    break;
-                }
-                projects.append(QJsonObject{
-                    { "id", QString::number(pack.id) },
-                    { "name", pack.name },
-                    { "description", pack.synopsis.isEmpty() ? pack.description : pack.synopsis },
-                });
-            }
-
-            const bool hasNext = matched > request.offset + g_pageSize;
-            if (!hasNext && !exhausted) {
+            // Sorted pages require the complete index. Preserve fast incremental paging in catalog order.
+            if (request.sort && !exhausted) {
                 m_searches.append(std::move(request));
                 continue;
             }
-
-            QJsonObject result{ { "projects", projects } };
-            if (hasNext) {
-                result.insert("nextOffset", request.offset + g_pageSize);
+            auto result = PackCatalogModel(m_packs).page<Ftb::FilterModel>(request.query, request.sort, request.offset, g_pageSize);
+            if (!result.contains("nextOffset") && !exhausted) {
+                m_searches.append(std::move(request));
+                continue;
             }
             QMetaObject::invokeMethod(
                 this, [reply = std::move(request.reply), result = std::move(result)] { reply(result, nullptr, {}); }, Qt::QueuedConnection);
@@ -320,7 +310,19 @@ void ftbCatalog(const QJsonObject& params, QObject* context, PackReply reply)
         reply({}, nullptr, QObject::tr("Invalid FTB catalog offset."));
         return;
     }
-    service->search(params.value("query").toString().trimmed(), offset, std::move(reply));
+    const auto sorting = params.value("sort").toString("catalog");
+    std::optional<Ftb::FilterModel::Sorting> sort;
+    if (sorting == "plays") {
+        sort = Ftb::FilterModel::ByPlays;
+    } else if (sorting == "installs") {
+        sort = Ftb::FilterModel::ByInstalls;
+    } else if (sorting == "name") {
+        sort = Ftb::FilterModel::ByName;
+    } else if (sorting != "catalog") {
+        reply({}, nullptr, QObject::tr("Choose a supported FTB sort."));
+        return;
+    }
+    service->search(params.value("query").toString().trimmed(), sort, offset, std::move(reply));
 }
 
 }  // namespace Sheep

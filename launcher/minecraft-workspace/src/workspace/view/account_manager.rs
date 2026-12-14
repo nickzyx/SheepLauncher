@@ -8,7 +8,7 @@ impl Workspace {
         let accounts = translate("Minecraft Accounts");
         let label = active.map_or_else(
             || accounts.clone(),
-            |profile| format!("{accounts} · {}", profile.name).into(),
+            |profile| format!("{accounts} · {}", profile.display_name()).into(),
         );
         let face = active.and_then(|profile| profile.face());
         let description = if face.is_some() {
@@ -49,7 +49,7 @@ impl Workspace {
         let profiles = self
             .profiles()
             .iter()
-            .filter(|a| a.owns_minecraft)
+            .filter(|a| a.owns_minecraft || a.offline)
             .collect::<Vec<_>>();
         let ids = profiles.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
         let ask = translate("Ask Each Time");
@@ -57,9 +57,19 @@ impl Workspace {
         let manage = translate("Manage Accounts");
         let backend = self.sheep_backend().cloned();
         let can_select = backend.is_some() && self.sheep.account_error.is_none();
+        let names = profiles
+            .iter()
+            .map(|p| p.display_name())
+            .collect::<Vec<_>>();
         let mut items = profiles
             .iter()
-            .map(|p| (p.name.as_str(), can_select))
+            .zip(&names)
+            .map(|(p, name)| {
+                (
+                    name.as_str(),
+                    can_select && (!p.offline || p.launch_eligible),
+                )
+            })
             .collect::<Vec<_>>();
         let ask_index = items.len();
         items.push((ask.as_ref(), can_select));

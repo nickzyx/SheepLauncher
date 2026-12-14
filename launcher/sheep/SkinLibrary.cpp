@@ -7,6 +7,10 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QRegularExpression>
+#include <QTimer>
 #include <QUuid>
 
 #include <fcntl.h>
@@ -17,6 +21,8 @@
 
 #include "Application.h"
 #include "FileDescriptor.h"
+#include "minecraft/auth/AccountList.h"
+#include "minecraft/auth/Parsers.h"
 #include "minecraft/skins/SkinList.h"
 #include "settings/SettingsObject.h"
 
@@ -151,10 +157,10 @@ QJsonObject skinItem(const QString& filename, const QByteArray& png, const QHash
 {
     const auto name = skinName(filename);
     const auto model = models.value(name, SkinList::inferredModel(filename) == SkinModel::SLIM ? "SLIM" : "CLASSIC");
-    return { { "name", name }, { "model", model }, { "png", QString::fromLatin1(png.toBase64()) } };
+    return { { "filename", filename }, { "name", name }, { "model", model }, { "png", QString::fromLatin1(png.toBase64()) } };
 }
 
-bool publishSkin(int directory, const QString& filename, const QByteArray& png)
+bool publishFile(int directory, const QString& filename, const QByteArray& bytes, bool replaceIndex = false)
 {
     const auto temporary = ".sheep-skin-" + QUuid::createUuid().toByteArray(QUuid::Id128);
     const Descriptor descriptor(openFileAt(directory, temporary.constData(), g_createFlags, 0600));
@@ -163,10 +169,184 @@ bool publishSkin(int directory, const QString& filename, const QByteArray& png)
     }
     QFile file;
     const auto destination = QFile::encodeName(filename);
-    const bool published = file.open(descriptor.get(), QIODevice::WriteOnly) && file.write(png) == png.size() && file.flush() &&
-                           ::linkat(directory, temporary.constData(), directory, destination.constData(), 0) == 0;
+    const bool published = file.open(descriptor.get(), QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.flush() &&
+                           (replaceIndex ? ::renameat(directory, temporary.constData(), directory, destination.constData()) == 0
+                                         : ::linkat(directory, temporary.constData(), directory, destination.constData(), 0) == 0);
     ::unlinkat(directory, temporary.constData(), 0);
     return published;
+}
+
+bool updateModel(int directory, const QString& oldName, const QString& newName, const QString& model)
+{
+    QJsonObject root;
+    const auto index = openRegular(directory, "index.json");
+    if (index) {
+        QFile file;
+        if (!file.open(index.get(), QIODevice::ReadOnly) || file.size() > g_maxIndexBytes) {
+            return false;
+        }
+        root = QJsonDocument::fromJson(file.read(g_maxIndexBytes + 1)).object();
+        if (!root.value("skins").isArray()) {
+            return false;
+        }
+    } else {
+        // openRegular also rejects existing files that are unsafe to replace.
+        struct stat info = {};
+        if (::fstatat(directory, "index.json", &info, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
+            return false;
+        }
+    }
+    auto skins = root.value("skins").toArray();
+    QJsonObject saved;
+    for (qsizetype i = skins.size(); i > 0; --i) {
+        const auto entry = skins.at(i - 1).toObject();
+        const auto key = entry.value("name").toString();
+        if (!oldName.isEmpty() && key == oldName) {
+            saved = entry;
+        }
+        if (!key.isEmpty() && (key == oldName || key == newName)) {
+            skins.removeAt(i - 1);
+        }
+    }
+    if (!newName.isEmpty()) {
+        saved.insert("name", newName);
+        saved.insert("model", model);
+        skins.append(saved);
+    } else if (saved.isEmpty()) {
+        return true;
+    }
+    root.insert("skins", skins);
+    const auto data = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    return data.size() <= g_maxIndexBytes && publishFile(directory, "index.json", data, static_cast<bool>(index));
+}
+
+QJsonObject editSkin(int directory, const QJsonObject& params, bool remove, QString& error)
+{
+    const auto filename = params.value("filename").toString();
+    const auto name = skinName(filename);
+    const auto png = name.isEmpty() ? QByteArray{} : readSkin(directory, filename);
+    if (png.isEmpty() || png.toBase64() != params.value("png").toString().toLatin1()) {
+        error = tr("The selected file changed. Reopen the skin library and try again.");
+        return {};
+    }
+    if (remove) {
+        if (!params.value("confirmed").toBool()) {
+            error = tr("Confirm deletion of the selected skin.");
+            return {};
+        }
+        const auto* accounts = APPLICATION->accounts();
+        for (int i = 0; i < accounts->count(); ++i) {
+            if (accounts->at(i)->accountData()->minecraftProfile.skin.data == png) {
+                error = tr("This skin is in use by a saved profile.");
+                return {};
+            }
+        }
+    }
+    const auto newName = remove ? QString{} : params.value("name").toString().trimmed();
+    const auto destination = newName + ".png";
+    auto current = skinItem(filename, png, modelIndex(directory));
+    if (!remove) {
+        if (newName.isEmpty() || newName.startsWith('.') || skinName(destination) != newName) {
+            error = tr("Enter a new skin name without path separators.");
+            return {};
+        }
+        if (newName == name) {
+            return current;
+        }
+        if (!publishFile(directory, destination, png)) {
+            error = tr("Could not rename this skin. Choose an unused name.");
+            return {};
+        }
+    }
+    const auto model = current.value("model").toString();
+    if (!updateModel(directory, name, newName, model)) {
+        if (!remove) {
+            ::unlinkat(directory, QFile::encodeName(destination).constData(), 0);
+        }
+        error = tr("Could not save the skin index. Check the skins folder.");
+        return {};
+    }
+    if (readSkin(directory, filename) != png || ::unlinkat(directory, QFile::encodeName(filename).constData(), 0) != 0) {
+        error = tr("Could not remove the original skin. Reopen the library to see the current files.");
+        return {};
+    }
+    return remove ? QJsonObject{} : skinItem(destination, png, { { newName, model } });
+}
+
+using SkinReply = std::function<void(QJsonObject, const QString&)>;
+
+void downloadBytes(const QObject* owner, const QUrl& url, std::function<void(QByteArray)> receive)
+{
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    auto* download = APPLICATION->network()->get(request);
+    constexpr int limit = 256 * 1024;
+    download->setReadBufferSize(limit + 1);
+    QObject::connect(download, &QNetworkReply::readyRead, download, [download] {
+        if (download->bytesAvailable() > limit) {
+            download->abort();
+        }
+    });
+    QObject::connect(download, &QNetworkReply::finished, owner, [download, receive = std::move(receive)] {
+        download->deleteLater();
+        if (download->error() != QNetworkReply::NoError || download->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200 ||
+            download->bytesAvailable() > limit) {
+            receive({});
+            return;
+        }
+        receive(download->read(limit));
+    });
+    QTimer::singleShot(15000, download, [download] {
+        if (download->isRunning()) {
+            download->abort();
+        }
+    });
+}
+
+void downloadTexture(const QObject* owner, const QUrl& url, const QString& name, const QString& model, const SkinReply& reply)
+{
+    const auto directory = absolutePath(QDir(APPLICATION->settings()->get("SkinsDir").toString()).absolutePath());
+    downloadBytes(owner, url, [directory, name, model, reply](QByteArray data) {
+        if (data.isEmpty()) {
+            reply({}, tr("Could not download the skin. Use a direct HTTPS image link."));
+            return;
+        }
+        QBuffer source(&data);
+        source.open(QIODevice::ReadOnly);
+        const auto png = SkinList::readSkinPng(source);
+        if (png.isEmpty()) {
+            reply({}, tr("Skin images must be 64 × 64 or 64 × 32 PNG files."));
+            return;
+        }
+        if (directory != absolutePath(QDir(APPLICATION->settings()->get("SkinsDir").toString()).absolutePath())) {
+            reply({}, tr("The skins folder changed. Try again."));
+            return;
+        }
+        const auto parent = openDirectory(directory, true);
+        const auto filename = name + ".png";
+        if (!parent || skinName(filename) != name) {
+            reply({}, tr("Could not save a skin with this name."));
+            return;
+        }
+        const auto old = readSkin(parent.get(), filename);
+        if (old != png && !publishFile(parent.get(), filename, png)) {
+            reply({}, tr("Could not import the skin. A file with this name may already exist."));
+            return;
+        }
+        if (!model.isEmpty() && !updateModel(parent.get(), {}, name, model)) {
+            if (old != png) {
+                ::unlinkat(parent.get(), QFile::encodeName(filename).constData(), 0);
+            }
+            reply({}, tr("Could not save the skin model."));
+            return;
+        }
+        reply(skinItem(filename, png, modelIndex(parent.get())), {});
+    });
 }
 
 QJsonObject exportSkin(const QJsonObject& params, QString& error)
@@ -186,13 +366,61 @@ QJsonObject exportSkin(const QJsonObject& params, QString& error)
     source.open(QIODevice::ReadOnly);
     const auto png = SkinList::readSkinPng(source);
     const auto parent = openDirectory(selection.absolutePath());
-    if (png.isEmpty() || !parent || !publishSkin(parent.get(), selection.fileName(), png)) {
+    if (png.isEmpty() || !parent || !publishFile(parent.get(), selection.fileName(), png)) {
         error = tr("Could not save the skin. Choose a writable folder and a new filename.");
     }
     return {};
 }
 
 }  // namespace
+
+void downloadSkin(const QObject* owner, const QJsonObject& params, const SkinReply& reply)
+{
+    const auto value = params.value("source").toString().trimmed();
+    if (params.value("player").toBool()) {
+        static const QRegularExpression s_username(R"(\A[A-Za-z0-9_]{1,16}\z)");
+        if (!s_username.match(value).hasMatch()) {
+            reply({}, tr("Enter a Minecraft player name of up to 16 letters, digits or underscores."));
+            return;
+        }
+        const QUrl lookup("https://api.minecraftservices.com/minecraft/profile/lookup/name/" + value);
+        downloadBytes(owner, lookup, [owner, value, reply](const QByteArray& data) {
+            const auto id = QJsonDocument::fromJson(data).object().value("id").toString();
+            static const QRegularExpression s_uuid(R"(\A[0-9a-fA-F]{32}\z)");
+            if (!s_uuid.match(id).hasMatch()) {
+                reply({}, tr("Could not find this Minecraft player."));
+                return;
+            }
+            const QUrl profile("https://sessionserver.mojang.com/session/minecraft/profile/" + id);
+            downloadBytes(owner, profile, [owner, id, value, reply](const QByteArray& bytes) {
+                MinecraftProfile player;
+                static const QRegularExpression s_texture(R"(\Ahttps://textures\.minecraft\.net/texture/[0-9a-fA-F]{1,64}\z)");
+                if (!Parsers::parseMinecraftProfileMojang(bytes, player) || id.compare(player.id, Qt::CaseInsensitive) != 0 ||
+                    !s_texture.match(player.skin.url).hasMatch()) {
+                    reply({}, tr("Could not load this player’s Minecraft skin."));
+                    return;
+                }
+                const auto* const model = player.skin.variant.toUpper() == "SLIM" ? "SLIM" : "CLASSIC";
+                downloadTexture(owner, QUrl(player.skin.url), value, model, reply);
+            });
+        });
+        return;
+    }
+    const QUrl url(value, QUrl::StrictMode);
+    if (value.size() > 4096 || !url.isValid() || url.scheme() != "https" || url.host().isEmpty() || !url.userInfo().isEmpty() ||
+        url.hasFragment()) {
+        reply({}, tr("Enter a direct HTTPS link to a PNG skin."));
+        return;
+    }
+    auto name = url.fileName();
+    if (name.endsWith(".png", Qt::CaseInsensitive)) {
+        name.chop(4);
+    }
+    if (name.isEmpty() || name.startsWith('.') || skinName(name + ".png") != name) {
+        name = "Downloaded skin";
+    }
+    downloadTexture(owner, url, name, {}, reply);
+}
 
 QJsonObject skinLibrary(const QString& method, const QJsonObject& params, QString& error)
 {
@@ -205,6 +433,10 @@ QJsonObject skinLibrary(const QString& method, const QJsonObject& params, QStrin
     if (!parent) {
         error = tr("Could not open the skins folder without following links.");
         return {};
+    }
+
+    if (method == "skins.rename" || method == "skins.delete") {
+        return editSkin(parent.get(), params, method == "skins.delete", error);
     }
 
     const auto models = modelIndex(parent.get());
@@ -243,7 +475,7 @@ QJsonObject skinLibrary(const QString& method, const QJsonObject& params, QStrin
     }
 
     const auto filename = name + ".png";
-    if (readSkin(parent.get(), filename) != png && !publishSkin(parent.get(), filename, png)) {
+    if (readSkin(parent.get(), filename) != png && !publishFile(parent.get(), filename, png)) {
         error = tr("Could not import the skin. A file with this name may already exist.");
         return {};
     }
