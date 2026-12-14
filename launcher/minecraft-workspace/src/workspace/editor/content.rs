@@ -116,6 +116,7 @@ struct ResourceDetails {
     description: Option<String>,
     authors: Option<String>,
     license: Option<String>,
+    homepage: Option<String>,
     provider: Option<String>,
     pack_format: Option<u32>,
 }
@@ -1481,6 +1482,20 @@ impl Editor {
         })
     }
 
+    fn resource_homepages(&self) -> BTreeSet<url::Url> {
+        self.content
+            .selection()
+            .filter_map(|item| item.resource_details.as_ref()?.homepage.as_deref())
+            .filter_map(|raw| url::Url::parse(raw).ok())
+            .filter(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.host().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+            })
+            .collect()
+    }
+
     fn installed_resource_details(&self) -> Option<Stateful<Div>> {
         let c = &self.content;
         if !c.section.is_resource() || c.loading || c.saving || c.selected.len() != 1 {
@@ -1582,6 +1597,22 @@ impl Editor {
         let resource = section.is_resource();
         if resource && !c.loading && !c.saving {
             row = row.child(resource_count_status(c.resource_count(visible_count, cx)));
+        }
+        if resource {
+            let enabled = !c.loading && !c.saving && !self.resource_homepages().is_empty();
+            row = row.child(self.resource_button(
+                "installed-resource-open-homepages".into(),
+                "Open Homepages".into(),
+                enabled,
+                cx,
+                |editor, _, cx| {
+                    if !editor.content.loading && !editor.content.saving {
+                        for url in editor.resource_homepages() {
+                            cx.open_url(url.as_str());
+                        }
+                    }
+                },
+            ));
         }
         if ids.is_empty() {
             if resource {

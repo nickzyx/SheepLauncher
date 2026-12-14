@@ -49,6 +49,7 @@
 #include "minecraft/mod/tasks/LocalDataPackParseTask.h"
 #include "minecraft/mod/tasks/LocalModParseTask.h"
 #include "minecraft/mod/tasks/LocalTexturePackParseTask.h"
+#include "modplatform/modrinth/ModrinthAPI.h"
 #include "modplatform/packwiz/Packwiz.h"
 #include "screenshots/Screenshot.h"
 #include "settings/Setting.h"
@@ -923,6 +924,17 @@ QJsonObject resourceDetails(const Folder& folder, const ResourceSnapshot& snapsh
             setText("version", meta->versionNumber);
         setText("provider", resource.provider());
     }
+    auto homepage = resource.homepage();
+    if (const auto meta = resource.metadata(); meta && meta->provider == ModPlatform::ResourceProvider::MODRINTH) {
+        using Type = ModPlatform::ResourceType;
+        const auto section = snapshot.model->id();
+        const auto type = section == "resourcepacks" || section == "texturepacks" ? Type::ResourcePack
+            : section == "datapacks" ? Type::DataPack
+            : section == "shaderpacks" ? Type::ShaderPack : Type::Mod;
+        homepage = QString("https://modrinth.com/%1/%2").arg(Modrinth::Parse::resourceTypeParameter(type), meta->projectId.toString());
+    }
+    if (!homepage.isEmpty() && homepage.size() <= 8192)
+        details.insert("homepage", homepage);
     return details;
 }
 
