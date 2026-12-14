@@ -14,7 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+  # A PR merge can use a newer main than the event payload. HEAD^ is its actual base.
+  BASE_SHA: ${{ github.event_name == 'push' && github.event.before || 'HEAD^' }}
 
 jobs:
   source:
