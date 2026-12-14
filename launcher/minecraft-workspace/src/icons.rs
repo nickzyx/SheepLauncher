@@ -167,7 +167,9 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
             .flex()
             .items_center()
             .justify_center()
-            .child(img(if light { APP_ICON } else { DARK_APP_ICON }).size(gpui::relative(16. / 18.)))
+            .child(
+                img(if light { APP_ICON } else { DARK_APP_ICON }).size(gpui::relative(16. / 18.)),
+            )
             .into_any_element();
     }
     if let Some(card) = cards::lookup(key, light) {
@@ -267,16 +269,6 @@ const PACK_ICONS: &[(&str, &[u8])] = &[
 
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(pack) = path.strip_prefix("backgrounds/") {
-            let bytes: &'static [u8] = match pack {
-                "kitteh" => include_bytes!("../../resources/backgrounds/kitteh.png"),
-                "rory" => include_bytes!("../../resources/backgrounds/rory.png"),
-                "rory-flat" => include_bytes!("../../resources/backgrounds/rory-flat.png"),
-                "teawie" => include_bytes!("../../resources/backgrounds/teawie.png"),
-                _ => return Ok(None),
-            };
-            return Ok(Some(Cow::Borrowed(bytes)));
-        }
         if path == DARK_APP_ICON {
             return Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../../branding/sheep/linux/hicolor/128x128/apps/sheep-launcher-dark.png"

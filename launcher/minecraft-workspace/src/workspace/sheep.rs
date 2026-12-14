@@ -401,8 +401,6 @@ impl Workspace {
             setting(&defaults, key)
                 .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
         };
-        self.library_background =
-            enabled("TheCat").then(|| super::view::LibraryBackground::load(&defaults));
         self.edit_instance_on_double_click = enabled("EditInstanceOnDoubleClick");
         let state = &mut self.sheep;
         let mut ids = HashSet::new();

@@ -789,8 +789,6 @@ SET(LAUNCHER_SOURCES
     Markdown.cpp
 
     # Super secret!
-    KonamiCode.h
-    KonamiCode.cpp
 
     # Icons
     icons/MMCIcon.h
@@ -859,10 +857,6 @@ SET(LAUNCHER_SOURCES
     ui/themes/IconTheme.h
     ui/themes/ThemeManager.cpp
     ui/themes/ThemeManager.h
-    ui/themes/CatPack.cpp
-    ui/themes/CatPack.h
-    ui/themes/CatPainter.cpp
-    ui/themes/CatPainter.h
 
     # Processes
     LaunchMode.h
@@ -1186,7 +1180,6 @@ if(WIN32)
 endif()
 
 qt_add_resources(LAUNCHER_RESOURCES
-    resources/backgrounds/backgrounds.qrc
     resources/multimc/multimc.qrc
     resources/pe_dark/pe_dark.qrc
     resources/pe_light/pe_light.qrc

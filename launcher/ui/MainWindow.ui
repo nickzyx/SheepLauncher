@@ -55,7 +55,6 @@
    <addaction name="actionSettings"/>
    <addaction name="actionHelpButton"/>
    <addaction name="actionCheckUpdate"/>
-   <addaction name="actionCAT"/>
    <addaction name="actionAccountsButton"/>
   </widget>
   <widget class="WideBar" name="instanceToolBar">
@@ -147,7 +146,6 @@
     </property>
     <addaction name="actionChangeTheme"/>
     <addaction name="separator"/>
-    <addaction name="actionCAT"/>
     <addaction name="actionToggleStatusBar"/>
    </widget>
    <widget class="QMenu" name="foldersMenu">
@@ -169,7 +167,6 @@
     <addaction name="separator"/>
     <addaction name="actionViewWidgetThemeFolder"/>
     <addaction name="actionViewIconThemeFolder"/>
-    <addaction name="actionViewCatPackFolder"/>
    </widget>
    <widget class="QMenu" name="accountsMenu">
     <property name="title">
@@ -197,20 +194,6 @@
    <addaction name="accountsMenu"/>
    <addaction name="helpMenu"/>
   </widget>
-  <action name="actionCAT">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="icon">
-    <iconset theme="cat"/>
-   </property>
-   <property name="text">
-    <string>&amp;Meow</string>
-   </property>
-   <property name="toolTip">
-    <string>It's a fluffy kitty :3</string>
-   </property>
-  </action>
   <action name="actionToggleStatusBar">
    <property name="checkable">
     <bool>true</bool>
@@ -643,17 +626,6 @@
    </property>
    <property name="toolTip">
     <string>Open the icon theme folder in a file browser.</string>
-   </property>
-  </action>
-  <action name="actionViewCatPackFolder">
-   <property name="icon">
-    <iconset theme="viewfolder"/>
-   </property>
-   <property name="text">
-    <string>&amp;Cat Packs</string>
-   </property>
-   <property name="toolTip">
-    <string>Open the cat packs folder in a file browser.</string>
    </property>
   </action>
   <action name="actionViewJavaFolder">

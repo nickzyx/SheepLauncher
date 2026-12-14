@@ -38,10 +38,6 @@ pub(super) fn local_only(key: &str) -> bool {
             | "TintWithTheme"
             | "IconTheme"
             | "Language"
-            | "TheCat"
-            | "BackgroundCat"
-            | "CatOpacity"
-            | "CatFit"
             | "ConsoleFont"
             | "ConsoleFontSize"
     )
