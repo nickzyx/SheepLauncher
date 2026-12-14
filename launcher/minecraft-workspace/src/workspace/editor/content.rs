@@ -24,6 +24,10 @@ pub(in crate::workspace) enum Section {
 }
 use Section::*;
 
+struct ResourceColumnsChanged(gpui::EntityId, Section);
+
+impl gpui::Global for ResourceColumnsChanged {}
+
 impl Section {
     pub(super) fn info(self) -> (&'static str, &'static str) {
         match self {
@@ -120,6 +124,8 @@ struct ResourceDetails {
 struct ResourceColumn {
     key: String,
     label: String,
+    hideable: bool,
+    shown: bool,
 }
 
 impl ResourceColumn {
@@ -140,10 +146,21 @@ impl ResourceColumn {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct ResourceSort {
     column: String,
     descending: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ResourceColumnPreferences {
+    #[serde(default)]
+    resource_columns: Vec<ResourceColumn>,
+    #[serde(default)]
+    override_resource_columns: bool,
+    #[serde(default)]
+    resource_sort: Option<ResourceSort>,
 }
 
 #[derive(Deserialize, Default)]
@@ -152,10 +169,8 @@ struct Listing {
     #[serde(rename = "configDirectory")]
     config_directory: Option<PathBuf>,
     items: Vec<Item>,
-    #[serde(default, rename = "resourceColumns")]
-    resource_columns: Vec<ResourceColumn>,
-    #[serde(default, rename = "resourceSort")]
-    resource_sort: Option<ResourceSort>,
+    #[serde(flatten)]
+    column_preferences: ResourceColumnPreferences,
 }
 
 struct Draft {
@@ -190,6 +205,7 @@ pub(super) struct Content {
     metadata_removed: Option<u64>,
     loading: bool,
     resource_view_saving: bool,
+    resource_columns_open: bool,
     pub(super) saving: bool,
     generation: u64,
     scroll: UniformListScrollHandle,
@@ -235,6 +251,7 @@ impl Content {
             metadata_removed: None,
             loading: false,
             resource_view_saving: false,
+            resource_columns_open: false,
             saving: false,
             generation: 0,
             scroll: Default::default(),
@@ -314,9 +331,10 @@ impl Content {
                 .then_some(i)
             })
             .collect();
-        if let Some(sort) = &self.listing.resource_sort
+        if let Some(sort) = &self.listing.column_preferences.resource_sort
             && let Some(column) = self
                 .listing
+                .column_preferences
                 .resource_columns
                 .iter()
                 .position(|c| c.key == sort.column)
@@ -335,15 +353,11 @@ impl Content {
 
     fn shown_columns(&self) -> impl Iterator<Item = (usize, &ResourceColumn)> {
         self.listing
+            .column_preferences
             .resource_columns
             .iter()
             .enumerate()
-            .filter(|(_, column)| {
-                matches!(
-                    column.key.as_str(),
-                    "Enable" | "Name" | "Version" | "Last Modified" | "Provider" | "Pack Format"
-                ) || self.listing.resource_sort.as_ref().is_some_and(|sort| sort.column == column.key)
-            })
+            .filter(|(_, column)| column.shown)
     }
 }
 
@@ -384,6 +398,7 @@ impl Editor {
         c.generation += 1;
         let generation = c.generation;
         if changed || section != c.section {
+            c.resource_columns_open = false;
             c.query.update(cx, |q, cx| q.set_value(String::new(), cx));
             c.listing = Listing::default();
             c.scroll = Default::default();
@@ -1038,6 +1053,7 @@ impl Editor {
         };
         let descending = c
             .listing
+            .column_preferences
             .resource_sort
             .as_ref()
             .is_some_and(|previous| previous.column == column && !previous.descending);
@@ -1063,7 +1079,7 @@ impl Editor {
                 c.resource_view_saving = false;
                 match result {
                     Ok(sort) => {
-                        c.listing.resource_sort = Some(sort);
+                        c.listing.column_preferences.resource_sort = Some(sort);
                         c.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
                     }
                     Err(error) => c.notice = Some(error),
@@ -1073,6 +1089,186 @@ impl Editor {
         })
         .detach();
         cx.notify();
+    }
+
+    pub(super) fn observe_resource_columns(cx: &mut Context<Self>) {
+        cx.observe_global::<ResourceColumnsChanged>(|editor, cx| {
+            let change = cx.global::<ResourceColumnsChanged>();
+            let c = &editor.content;
+            if cx.entity_id() == change.0
+                || c.section != change.1
+                || c.listing.column_preferences.override_resource_columns
+            {
+                return;
+            }
+            let Some(backend) = editor.backend.clone() else {
+                return;
+            };
+            let generation = c.generation;
+            let mut params = c.params(&editor.instance.id);
+            params["columnsOnly"] = json!(true);
+            cx.spawn(async move |view, cx| {
+                let result = backend
+                    .request("instances.content", params)
+                    .await
+                    .and_then(|value| {
+                        serde_json::from_value::<ResourceColumnPreferences>(value)
+                            .map_err(|error| error.to_string())
+                    });
+                let _ = view.update(cx, |editor, cx| {
+                    let c = &mut editor.content;
+                    if c.generation != generation
+                        || c.listing.column_preferences.override_resource_columns
+                    {
+                        return;
+                    }
+                    match result {
+                        Ok(preferences) => c.listing.column_preferences = preferences,
+                        Err(error) => c.notice = Some(error),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        })
+        .detach();
+    }
+
+    fn save_resource_columns(&mut self, change: Value, cx: &mut Context<Self>) {
+        let c = &mut self.content;
+        if !c.section.is_resource()
+            || !c.resource_columns_open
+            || c.loading
+            || c.saving
+            || c.resource_view_saving
+        {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let generation = c.generation;
+        let mut params = c.params(&self.instance.id);
+        params["action"] = json!("showResourceColumns");
+        let section = c.section;
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        c.resource_view_saving = true;
+        c.notice = None;
+        cx.spawn(async move |view, cx| {
+            let result = backend
+                .request("instances.content.update", params)
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<ResourceColumnPreferences>(value)
+                        .map_err(|error| error.to_string())
+                });
+            let _ = view.update(cx, |editor, cx| {
+                if change.get("column").is_some()
+                    && result
+                        .as_ref()
+                        .is_ok_and(|prefs| !prefs.override_resource_columns)
+                {
+                    let source = cx.entity_id();
+                    cx.set_global(ResourceColumnsChanged(source, section));
+                }
+                let c = &mut editor.content;
+                if c.generation != generation {
+                    return;
+                }
+                c.resource_view_saving = false;
+                match result {
+                    Ok(preferences) => {
+                        if c.listing.column_preferences.resource_sort != preferences.resource_sort {
+                            c.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                        }
+                        c.listing.column_preferences = preferences;
+                    }
+                    Err(error) => c.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn column_toggle<F>(
+        &self,
+        id: String,
+        label: String,
+        checked: bool,
+        cx: &Context<Self>,
+        action: F,
+    ) -> Stateful<Div>
+    where
+        F: Fn(&mut Self, &mut Window, &mut Context<Self>) + Clone + 'static,
+    {
+        let enabled = self.editable()
+            && !self.content.saving
+            && !self.content.loading
+            && !self.content.resource_view_saving;
+        let mark = if checked { "✓" } else { "□" };
+        self.resource_button(id, format!("{mark} {label}"), enabled, cx, action)
+            .role(Role::CheckBox)
+            .aria_label(label)
+            .aria_toggled(if checked {
+                accesskit::Toggled::True
+            } else {
+                accesskit::Toggled::False
+            })
+    }
+
+    fn resource_column_picker(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let preferences = &self.content.listing.column_preferences;
+        let instance_only = preferences.override_resource_columns;
+        div()
+            .id("installed-resource-column-picker")
+            .accessibility_id("installed-resource-column-picker")
+            .role(Role::Group)
+            .aria_label("Installed resource columns")
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .bg(color("controls.card"))
+            .rounded_md()
+            .child(self.column_toggle(
+                "installed-resource-columns-override".into(),
+                "Only in this instance".into(),
+                instance_only,
+                cx,
+                move |editor, _, cx| {
+                    editor.save_resource_columns(json!({"override": !instance_only}), cx)
+                },
+            ))
+            .children(
+                preferences
+                    .resource_columns
+                    .iter()
+                    .filter(|column| column.hideable)
+                    .map(|column| {
+                        let key = column.key.clone();
+                        let visible = !column.shown;
+                        self.column_toggle(
+                            column.control_id("installed-resource-column"),
+                            column.label.clone(),
+                            column.shown,
+                            cx,
+                            move |editor, _, cx| {
+                                editor.save_resource_columns(
+                                    json!({"column": key, "visible": visible}),
+                                    cx,
+                                )
+                            },
+                        )
+                    }),
+            )
     }
 
     fn resource_header(&self, cx: &Context<Self>) -> Div {
@@ -1089,6 +1285,7 @@ impl Editor {
             .children(c.shown_columns().map(|(_, column)| {
                 let sort = c
                     .listing
+                    .column_preferences
                     .resource_sort
                     .as_ref()
                     .filter(|sort| sort.column == column.key);
@@ -1182,7 +1379,7 @@ impl Editor {
                         });
                     })
             });
-        if c.section.is_resource() && !c.listing.resource_columns.is_empty() {
+        if c.section.is_resource() && !c.listing.column_preferences.resource_columns.is_empty() {
             return row
                 .gap_0()
                 .children(c.shown_columns().map(|(column_index, column)| {
@@ -1857,6 +2054,25 @@ impl Editor {
             .when(section == Screenshots, |r| {
                 r.child(self.upload_button(Screenshots, cx))
             })
+            .when(section.is_resource(), |r| {
+                let enabled = !c.listing.column_preferences.resource_columns.is_empty()
+                    && !c.loading
+                    && !c.saving;
+                r.child(
+                    self.resource_button(
+                        "installed-resource-columns".into(),
+                        "Columns".into(),
+                        enabled,
+                        cx,
+                        |editor, _, cx| {
+                            editor.content.resource_columns_open =
+                                !editor.content.resource_columns_open;
+                            cx.notify();
+                        },
+                    )
+                    .aria_expanded(c.resource_columns_open),
+                )
+            })
             .when(!c.listing.items.is_empty() && section.is_resource(), |r| {
                 r.child(
                     button("copy-items", "Copy List", true).on_click(cx.listener(|e, _, _, cx| {
@@ -1959,9 +2175,23 @@ impl Editor {
             .size_full();
             body.child(rows)
         };
-        let panel = panel.child(bar).when(section == Servers, |panel| {
-            panel.children(c.servers.summary())
-        });
+        let panel = panel
+            .child(bar)
+            .when(section == Servers, |panel| {
+                panel.children(c.servers.summary())
+            })
+            .when(section.is_resource() && c.resource_columns_open, |panel| {
+                panel.child(self.resource_column_picker(cx))
+            })
+            .when(c.resource_view_saving, |panel| {
+                panel.child(
+                    muted("Saving table preferences…")
+                        .id("installed-resource-view-status")
+                        .accessibility_id("installed-resource-view-status")
+                        .role(Role::Status)
+                        .aria_label("Saving table preferences…"),
+                )
+            });
         let panel = if section.is_resource() {
             let width = c
                 .shown_columns()
@@ -1981,9 +2211,10 @@ impl Editor {
                             .min_w(width)
                             .flex()
                             .flex_col()
-                            .when(!c.listing.resource_columns.is_empty(), |table| {
-                                table.child(self.resource_header(cx))
-                            })
+                            .when(
+                                !c.listing.column_preferences.resource_columns.is_empty(),
+                                |table| table.child(self.resource_header(cx)),
+                            )
                             .child(body),
                     ),
             )

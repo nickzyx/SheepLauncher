@@ -19,6 +19,7 @@
 #include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdio.h>
@@ -930,51 +931,171 @@ QString resourceSortSetting(ResourceFolderModel& model)
     return QString("UI/%1_Page/SortColumn").arg(model.id());
 }
 
-QJsonObject resourceSort(ResourceFolderModel& model)
+bool saveResourcePreference(SettingsObject* object, const Folder& folder, const QString& fileName,
+                            const std::function<void(INIFile&)>& update, bool allowCreate = false)
+{
+    auto* settings = qobject_cast<INISettingsObject*>(object);
+    if (!settings || !folder.descriptor || !validName(fileName))
+        return false;
+    const auto before = fileInfo(folder.fd(), fileName);
+    const bool creating = !before && allowCreate && errno == ENOENT;
+    if (!creating && (!before || !isRegular(*before) || !(before->st_mode & 0222)))
+        return false;
+
+    INIFile config;
+    if (before) {
+        bool ok, truncated;
+        const auto bytes = readBounded(openRegular(folder.fd(), fileName), false, 16 * 1024 * 1024, ok, truncated);
+        if (!ok || truncated || (!allowCreate && bytes.isEmpty()) || !config.loadFile(bytes))
+            return false;
+    }
+    update(config);
+    const auto after = fileInfo(folder.fd(), fileName);
+    if ((creating ? after.has_value() || errno != ENOENT : !after || fileRevision(*before) != fileRevision(*after)) ||
+        !isCurrentFolder(folder))
+        return false;
+    return config.saveFile(FS::PathCombine(folder.path, fileName)) && settings->reloadFromSnapshot(config);
+}
+
+QString resourceVisibilitySetting(ResourceFolderModel& model)
+{
+    return QString("UI/%1_Page/ColumnsVisibility").arg(model.id());
+}
+
+QString resourceVisibilityOverride(ResourceFolderModel& model)
+{
+    return QString("UI/%1_Page/ColumnsOverride").arg(model.id());
+}
+
+bool overridesResourceVisibility(ResourceFolderModel& model)
+{
+    return model.instance()->settings()->getOrRegisterSetting(resourceVisibilityOverride(model), false)->get().toBool();
+}
+
+SettingsObject* resourceVisibilitySettings(ResourceFolderModel& model)
+{
+    return overridesResourceVisibility(model) ? model.instance()->settings() : APPLICATION->settings();
+}
+
+QVariantMap resourceVisibility(ResourceFolderModel& model)
+{
+    const auto setting = resourceVisibilitySettings(model)->getOrRegisterSetting(
+        resourceVisibilitySetting(model), ResourceFolderModel::defaultColumnVisibility());
+    return Json::toMap(setting->get().toString());
+}
+
+bool resourceColumnVisible(ResourceFolderModel& model, const QString& key, const QVariantMap& visibility)
+{
+    const auto index = model.columnNames(false).indexOf(key);
+    return index >= 0 && (!model.canHideColumn(index) || visibility.value(key).toBool());
+}
+
+QJsonObject resourceSort(ResourceFolderModel& model, const QVariantMap& visibility)
 {
     const auto setting = model.instance()->settings()->getOrRegisterSetting(resourceSortSetting(model), "Name ^");
     auto column = setting->get().toString();
     const bool descending = column.endsWith(" v");
     if (descending || column.endsWith(" ^"))
         column.chop(2);
-    if (!model.columnNames(false).contains(column))
+    if (!resourceColumnVisible(model, column, visibility))
         return {{"column", "Name"}, {"descending", false}};
     return {{"column", column}, {"descending", descending}};
-}
-
-bool saveResourcePreference(ResourceFolderModel& model, const Folder& folder, const QString& key, const QVariant& value)
-{
-    auto* settings = qobject_cast<INISettingsObject*>(model.instance()->settings());
-    const auto before = fileInfo(folder.fd(), "instance.cfg");
-    if (!settings || !before || !isRegular(*before) || !(before->st_mode & 0222))
-        return false;
-    bool ok, truncated;
-    const auto bytes = readBounded(openRegular(folder.fd(), "instance.cfg"), false, 16 * 1024 * 1024, ok, truncated);
-    INIFile config;
-    if (!ok || truncated || bytes.isEmpty() || !config.loadFile(bytes))
-        return false;
-    config.set(key, value);
-    const auto after = fileInfo(folder.fd(), "instance.cfg");
-    if (!after || fileRevision(*before) != fileRevision(*after) || !isCurrentFolder(folder))
-        return false;
-    return config.saveFile(FS::PathCombine(folder.path, "instance.cfg")) && settings->reloadFromSnapshot(config);
 }
 
 QJsonObject saveResourceSort(ResourceFolderModel& model, const Folder& folder, const QJsonObject& params, QString& error)
 {
     const auto column = params.value("column").toString();
     const auto descending = params.value("descending");
-    if (!model.columnNames(false).contains(column) || !descending.isBool()) {
-        error = tr("Choose an installed resource sort column.");
+    const auto visibility = resourceVisibility(model);
+    if (!resourceColumnVisible(model, column, visibility) || !descending.isBool()) {
+        error = tr("Choose a visible resource sort column.");
         return {};
     }
     const auto key = resourceSortSetting(model);
-    model.instance()->settings()->getOrRegisterSetting(key, "Name ^");
-    if (!saveResourcePreference(model, folder, key, column + (descending.toBool() ? " v" : " ^"))) {
+    auto* settings = model.instance()->settings();
+    settings->getOrRegisterSetting(key, "Name ^");
+    const auto update = [&](INIFile& config) {
+        config.set(key, column + (descending.toBool() ? " v" : " ^"));
+    };
+    if (!saveResourcePreference(settings, folder, "instance.cfg", update)) {
         error = tr("Could not save the resource sort order. Check the instance configuration and try again.");
         return {};
     }
-    return resourceSort(model);
+    return resourceSort(model, visibility);
+}
+
+QJsonArray resourceColumns(ResourceFolderModel& model, const QVariantMap& visibility)
+{
+    const auto keys = model.columnNames(false);
+    const auto labels = model.columnNames();
+    QJsonArray columns;
+    for (int column = 0; column < keys.size(); ++column) {
+        const auto key = keys.at(column);
+        const auto label = key == "Enable" ? tr("Status") : labels.at(column);
+        const auto hideable = model.canHideColumn(column);
+        columns.append(QJsonObject{{"key", key}, {"label", label},
+                                   {"hideable", hideable}, {"shown", !hideable || visibility.value(key).toBool()}});
+    }
+    return columns;
+}
+
+QJsonObject resourceColumnPreferences(ResourceFolderModel& model)
+{
+    const auto visibility = resourceVisibility(model);
+    return {{"resourceColumns", resourceColumns(model, visibility)},
+            {"overrideResourceColumns", overridesResourceVisibility(model)},
+            {"resourceSort", resourceSort(model, visibility)}};
+}
+
+QJsonObject saveResourceVisibility(ResourceFolderModel& model, const Folder& instanceFolder, const QString& dataRoot,
+                                   const QJsonObject& params, QString& error)
+{
+    const auto override = params.value("override");
+    const auto column = params.value("column").toString();
+    const auto visible = params.value("visible");
+    const auto visibilityKey = resourceVisibilitySetting(model);
+    const auto defaultVisibility = ResourceFolderModel::defaultColumnVisibility();
+
+    bool saved = false;
+    if (override.isBool() && !params.contains("column") && visible.isUndefined()) {
+        auto* settings = model.instance()->settings();
+        const auto overrideKey = resourceVisibilityOverride(model);
+        settings->getOrRegisterSetting(overrideKey, false);
+        settings->getOrRegisterSetting(visibilityKey, defaultVisibility);
+        const auto update = [&](INIFile& config) {
+            if (override.toBool() && !config.contains(visibilityKey))
+                config.set(visibilityKey, Json::fromMap(resourceVisibility(model)));
+            config.set(overrideKey, override.toBool());
+        };
+        saved = saveResourcePreference(settings, instanceFolder, "instance.cfg", update);
+    } else if (override.isUndefined() && visible.isBool() && model.canHideColumn(model.columnNames(false).indexOf(column))) {
+        auto* settings = resourceVisibilitySettings(model);
+        settings->getOrRegisterSetting(visibilityKey, defaultVisibility);
+        const auto update = [&](INIFile& config) {
+            auto visibility = Json::toMap(config.get(visibilityKey, defaultVisibility).toString());
+            visibility.insert(column, visible.toBool());
+            config.set(visibilityKey, Json::fromMap(visibility));
+        };
+        if (overridesResourceVisibility(model)) {
+            saved = saveResourcePreference(settings, instanceFolder, "instance.cfg", update);
+        } else if (const auto* ini = qobject_cast<INISettingsObject*>(settings)) {
+            const QFileInfo target(absolutePickerPath(QFileInfo(ini->filePath()).absoluteFilePath()));
+            if (target.absolutePath() == dataRoot) {
+                const auto folder = openAbsolute(dataRoot, error);
+                if (error.isEmpty())
+                    saved = saveResourcePreference(settings, folder, target.fileName(), update, true);
+            }
+        }
+    } else {
+        error = tr("Choose a column visibility setting.");
+        return {};
+    }
+
+    if (!saved) {
+        error = tr("Could not save the resource column preferences. Check the configuration and try again.");
+        return {};
+    }
+    return resourceColumnPreferences(model);
 }
 
 QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapshot)
@@ -1009,8 +1130,6 @@ QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapsh
     }
 
     const auto keys = model.columnNames(false);
-    const auto labels = model.columnNames();
-    QJsonArray columns;
     QList<QJsonArray> ranks(items.size());
     QList<QJsonArray> values(items.size());
     QHash<QString, int> rows;
@@ -1022,8 +1141,6 @@ QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapsh
     proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
     for (int column = 0; column < keys.size(); ++column) {
         const auto key = keys.at(column);
-        const auto label = key == "Enable" ? tr("Status") : labels.at(column);
-        columns.append(QJsonObject{{"key", key}, {"label", label}});
         proxy->sort(column, Qt::AscendingOrder);
         for (int index = 0; index < listed.size(); ++index) {
             const auto resource = listed.at(index);
@@ -1050,7 +1167,10 @@ QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapsh
             return {};
         result.append(std::move(item));
     }
-    return {{"directory", folder.path}, {"items", result}, {"resourceColumns", columns}, {"resourceSort", resourceSort(model)}};
+    auto listing = resourceColumnPreferences(model);
+    listing.insert("directory", folder.path);
+    listing.insert("items", result);
+    return listing;
 }
 
 bool resourceUnchanged(const Folder& folder, const ResourceSnapshot& snapshot, const QString& name)
@@ -1994,9 +2114,14 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
         if (add)
             return addContent(instance, folder, *section, params, error);
         if (section->toggle) {
-            if (action == "sortResources") {
+            if (!params.contains("action") && params.value("columnsOnly").toBool()) {
                 const auto model = instance->createResourceModel(section->key, QDir(folder.path), false);
-                return saveResourceSort(*model, instanceFolder, params, error);
+                return resourceColumnPreferences(*model);
+            }
+            if (action == "sortResources" || action == "showResourceColumns") {
+                const auto model = instance->createResourceModel(section->key, QDir(folder.path), false);
+                return action == "sortResources" ? saveResourceSort(*model, instanceFolder, params, error)
+                                                : saveResourceVisibility(*model, instanceFolder, dataRoot, params, error);
             }
             const bool resetMetadata = action == "resetMetadata";
             auto snapshot = loadResources(instance, folder, *section, error, resetMetadata);

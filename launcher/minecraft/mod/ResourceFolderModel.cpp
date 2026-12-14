@@ -775,6 +775,17 @@ void ResourceFolderModel::saveColumns(QTreeView* tree)
     }
 }
 
+QString ResourceFolderModel::defaultColumnVisibility()
+{
+    return Json::fromMap({
+        { "Image", true },
+        { "Version", true },
+        { "Last Modified", true },
+        { "Provider", true },
+        { "Pack Format", true },
+    });
+}
+
 void ResourceFolderModel::loadColumns(QTreeView* tree)
 {
     const auto overrideSettingName = QString("UI/%1_Page/ColumnsOverride").arg(id());
@@ -792,13 +803,7 @@ void ResourceFolderModel::loadColumns(QTreeView* tree)
         m_showImages = visibility.value("Image").toBool();
     };
 
-    const auto defaultValue = Json::fromMap({
-        { "Image", true },
-        { "Version", true },
-        { "Last Modified", true },
-        { "Provider", true },
-        { "Pack Format", true },
-    });
+    const auto defaultValue = defaultColumnVisibility();
     // neither passthrough nor override settings works for this usecase as I need to only set the global when the gate is false
     auto* settings = m_instance->settings();
     if (!settings->getOrRegisterSetting(overrideSettingName, false)->get().toBool()) {

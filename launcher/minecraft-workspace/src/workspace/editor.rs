@@ -421,6 +421,7 @@ impl Workspace {
                 macos::configure_settings_window(window);
                 app.new(|cx| {
                     let mut show_mod_issues = owner.read(cx).sheep.show_mod_issues;
+                    Editor::observe_resource_columns(cx);
                     cx.observe_in(
                         &owner,
                         window,

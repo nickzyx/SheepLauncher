@@ -150,6 +150,8 @@ class ResourceFolderModel : public QAbstractListModel {
     };
 
     QStringList columnNames(bool translated = true) const { return translated ? m_columnNamesTranslated : m_columnNames; }
+    bool canHideColumn(int column) const { return m_columnsHideable.value(column, false); }
+    static QString defaultColumnVisibility();
 
     int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : static_cast<int>(size()); }
     int columnCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : NumColumns; }
