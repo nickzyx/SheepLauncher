@@ -184,9 +184,11 @@ struct Draft {
     original: [String; 3],
 }
 
+mod export_metadata;
 mod logs;
 mod servers;
 mod upload;
+use export_metadata::ModExport;
 use logs::LogFile;
 use servers::ServerView;
 use upload::Upload;
@@ -207,6 +209,8 @@ pub(super) struct Content {
     loading: bool,
     resource_view_saving: bool,
     resource_columns_open: bool,
+    mod_export: Option<ModExport>,
+    export_generation: u64,
     pub(super) saving: bool,
     generation: u64,
     scroll: UniformListScrollHandle,
@@ -253,6 +257,8 @@ impl Content {
             loading: false,
             resource_view_saving: false,
             resource_columns_open: false,
+            mod_export: None,
+            export_generation: 0,
             saving: false,
             generation: 0,
             scroll: Default::default(),
@@ -408,6 +414,7 @@ impl Editor {
             }
         }
         c.section = section;
+        c.mod_export = None;
         c.notice = None;
         c.metadata_removed = None;
         c.selected.clear();
@@ -1614,6 +1621,16 @@ impl Editor {
                 },
             ));
         }
+        if section.is_mod() {
+            let enabled = self.available && !c.loading && !c.saving && !c.listing.items.is_empty();
+            row = row.child(self.resource_button(
+                "mod-metadata-export-open".into(),
+                "Export Metadata…".into(),
+                enabled,
+                cx,
+                |editor, _, cx| editor.begin_mod_export(cx),
+            ));
+        }
         if ids.is_empty() {
             if resource {
                 return row.when(visible_count > 1 && !c.loading && !c.saving, |row| {
@@ -1928,6 +1945,11 @@ impl Editor {
             );
         }
         panel = panel.children(self.upload_panel(section, cx));
+        if section.is_mod()
+            && let Some(export) = &c.mod_export
+        {
+            return panel.child(self.mod_export_panel(export, cx));
+        }
         if let Some(d) = &c.draft
             && d.section == section
         {

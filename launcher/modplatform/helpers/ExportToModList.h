@@ -18,6 +18,7 @@
 #pragma once
 #include <QList>
 #include <QString>
+#include <optional>
 #include "minecraft/mod/Mod.h"
 
 namespace ExportToModList {
@@ -28,4 +29,6 @@ Q_DECLARE_FLAGS(OptionalData, OptionalDataValue)
 
 QString exportToModList(const QList<Mod*>& mods, Formats format, OptionalData extraData);
 QString exportToModList(const QList<Mod*>& mods, const QString& lineTemplate);
+std::optional<QString> exportToModList(const QList<Mod*>& mods, Formats format, OptionalData extraData, qsizetype maxBytes);
+std::optional<QString> exportToModList(const QList<Mod*>& mods, const QString& lineTemplate, qsizetype maxBytes);
 }  // namespace ExportToModList

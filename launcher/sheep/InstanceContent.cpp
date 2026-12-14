@@ -49,6 +49,7 @@
 #include "minecraft/mod/tasks/LocalDataPackParseTask.h"
 #include "minecraft/mod/tasks/LocalModParseTask.h"
 #include "minecraft/mod/tasks/LocalTexturePackParseTask.h"
+#include "modplatform/helpers/ExportToModList.h"
 #include "modplatform/modrinth/ModrinthAPI.h"
 #include "modplatform/packwiz/Packwiz.h"
 #include "screenshots/Screenshot.h"
@@ -936,6 +937,101 @@ QJsonObject resourceDetails(const Folder& folder, const ResourceSnapshot& snapsh
     if (!homepage.isEmpty() && homepage.size() <= 8192)
         details.insert("homepage", homepage);
     return details;
+}
+
+QJsonObject exportModMetadata(const Folder& folder, const ResourceSnapshot& snapshot, const QJsonObject& params, QString& error)
+{
+    auto* model = qobject_cast<ModFolderModel*>(snapshot.model.get());
+    if (!model || !params.value("ids").isArray()) {
+        error = tr("Choose installed mods to export.");
+        return {};
+    }
+
+    const QStringList formats{"html", "markdown", "text", "json", "csv", "custom"};
+    const auto format = formats.indexOf(params.value("format").toString());
+    const auto lineTemplate = params.value("template").toString();
+    const auto flags = params.value("fields").toInt(-1);
+    constexpr int maxTemplateLength = 4096;
+    if (format < 0 || flags < 0 || flags > 15 || lineTemplate.size() > maxTemplateLength ||
+        (format == ExportToModList::CUSTOM && lineTemplate.isEmpty())) {
+        error = tr("Choose an export format and a supported template.");
+        return {};
+    }
+
+    QSet<QString> ids;
+    for (const auto& value : params.value("ids").toArray()) {
+        const auto id = value.toString();
+        if (!validName(id) || ids.contains(id)) {
+            error = tr("The mod export selection is invalid.");
+            return {};
+        }
+        ids.insert(id);
+    }
+
+    auto mods = model->allMods();
+    if (!ids.isEmpty()) {
+        mods.removeIf([&](const Mod* mod) { return !ids.contains(mod->internalId()); });
+        if (mods.size() != ids.size()) {
+            error = tr("Some selected mods are unavailable. Reopen the mod list and select them again.");
+            return {};
+        }
+    }
+    if (mods.isEmpty()) {
+        error = tr("There are no installed mods to export.");
+        return {};
+    }
+
+    constexpr qsizetype maxExportBytes = 2 * 1024 * 1024;
+    qsizetype remaining = maxExportBytes;
+    for (auto* mod : mods) {
+        readModDetails(folder, snapshot, *mod);
+        const auto id = mod->internalId();
+        const auto info = fileInfo(folder.fd(), id);
+        if (!info || fileRevision(*info) != snapshot.revisions.value(id)) {
+            error = tr("An installed mod changed. Reopen the mod list and select it again.");
+            return {};
+        }
+
+        auto version = mod->version();
+        if (version.isEmpty() && mod->metadata())
+            version = mod->metadata()->version().toString();
+        const auto authors = mod->authors();
+        remaining -= mod->name().size() + mod->modId().size() + mod->homepage().size() + version.size() + id.size();
+        for (const auto& author : authors)
+            remaining -= author.size() + 2;
+        if (remaining < 0) {
+            error = tr("The selected mod metadata is too large. Select fewer mods.");
+            return {};
+        }
+
+        const auto& source = mod->details();
+        ModDetails retained;
+        retained.mod_id = source.mod_id;
+        retained.name = source.name;
+        retained.version = source.version;
+        retained.homeurl = source.homeurl;
+        retained.authors = authors;
+        mod->finishResolvingWithDetails(std::move(retained));
+    }
+    if (!isCurrentFolder(folder)) {
+        error = tr("The installed mods folder changed. Reopen the mod list and try again.");
+        return {};
+    }
+    std::ranges::stable_sort(mods, [](const Mod* first, const Mod* second) {
+        if (first->name() == second->name())
+            return first->internalId() < second->internalId();
+        return first->name() < second->name();
+    });
+
+    const auto text = format == ExportToModList::CUSTOM
+        ? ExportToModList::exportToModList(mods, lineTemplate, maxExportBytes)
+        : ExportToModList::exportToModList(mods, static_cast<ExportToModList::Formats>(format),
+                                          ExportToModList::OptionalData::fromInt(flags), maxExportBytes);
+    if (!text) {
+        error = tr("The metadata export is too large. Select fewer mods or fields.");
+        return {};
+    }
+    return {{"text", *text}};
 }
 
 QString resourceSortSetting(ResourceFolderModel& model)
@@ -2143,6 +2239,8 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
                 return resetResourceMetadata(folder, snapshot, params, error);
             if (params.contains("action"))
                 return editResources(folder, snapshot, params, error);
+            if (params.contains("export"))
+                return exportModMetadata(folder, snapshot, params.value("export").toObject(), error);
             auto result = resourceListing(folder, snapshot);
             if (result.isEmpty()) {
                 error = tr("The installed resource list is too large to display. Reduce the number of files in this folder.");

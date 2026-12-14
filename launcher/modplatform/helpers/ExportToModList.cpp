@@ -16,19 +16,61 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "ExportToModList.h"
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
+#include <QStringView>
+#include <QUrl>
+#include <limits>
+#include <utility>
 
 namespace {
-QString toHTML(const QList<Mod*>& mods, ExportToModList::OptionalData extraData)
+class Output {
+   public:
+    explicit Output(qsizetype maxBytes) : remaining(maxBytes) {}
+
+    bool append(QStringView chunk)
+    {
+        const auto bytes = chunk.toUtf8().size();
+        if (bytes > remaining)
+            return false;
+        remaining -= bytes;
+        text.append(chunk);
+        return true;
+    }
+
+    QString take() { return std::move(text); }
+
+   private:
+    qsizetype remaining;
+    QString text = QStringLiteral("");
+};
+
+QString linkHomepage(const Mod* mod)
 {
-    QStringList lines;
+    const auto raw = mod->homepage();
+    if (raw.size() > 8192)
+        return {};
+    const QUrl url(raw, QUrl::StrictMode);
+    if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https") || url.host().isEmpty() ||
+        url.authority(QUrl::FullyEncoded).contains(u'@'))
+        return {};
+    const auto encoded = url.toEncoded();
+    return encoded.size() <= 8192 ? QString::fromLatin1(encoded) : QString{};
+}
+
+std::optional<QString> toHTML(const QList<Mod*>& mods, ExportToModList::OptionalData extraData, qsizetype maxBytes)
+{
+    Output output(maxBytes);
+    if (!output.append(u"<html><body><ul>"))
+        return std::nullopt;
     for (auto* mod : mods) {
         auto meta = mod->metadata();
         auto modName = mod->name().toHtmlEscaped();
         if ((extraData & ExportToModList::Url) != 0) {
-            auto url = mod->homepage().toHtmlEscaped();
+            auto url = linkHomepage(mod).toHtmlEscaped();
             if (!url.isEmpty()) {
                 modName = QString("<a href=\"%1\">%2</a>").arg(url, modName);
             }
@@ -50,30 +92,35 @@ QString toHTML(const QList<Mod*>& mods, ExportToModList::OptionalData extraData)
             line += QString(" (%1)").arg(mod->fileinfo().fileName().toHtmlEscaped());
         }
 
-        lines.append(QString("<li>%1</li>").arg(line));
+        if (!output.append(QString("\n\t<li>%1</li>").arg(line)))
+            return std::nullopt;
     }
-    return QString("<html><body><ul>\n\t%1\n</ul></body></html>").arg(lines.join("\n\t"));
+    if (!output.append(u"\n</ul></body></html>"))
+        return std::nullopt;
+    return output.take();
 }
 
 QString toMarkdownEscaped(QString src)
 {
+    src.replace(u'\r', u' ');
+    src.replace(u'\n', u' ');
     for (auto ch : "\\`*_{}[]<>()#+-.!|") {
         src.replace(ch, QString("\\%1").arg(ch));
     }
     return src;
 }
 
-QString toMarkdown(const QList<Mod*>& mods, ExportToModList::OptionalData extraData)
+std::optional<QString> toMarkdown(const QList<Mod*>& mods, ExportToModList::OptionalData extraData, qsizetype maxBytes)
 {
-    QStringList lines;
-
+    Output output(maxBytes);
+    bool first = true;
     for (auto* mod : mods) {
         auto meta = mod->metadata();
         auto modName = toMarkdownEscaped(mod->name());
         if ((extraData & ExportToModList::Url) != 0) {
-            auto url = mod->homepage();
+            auto url = linkHomepage(mod);
             if (!url.isEmpty()) {
-                modName = QString("[%1](%2)").arg(modName, url);
+                modName = QString("[%1](<%2>)").arg(modName, url);
             }
         }
         auto line = modName;
@@ -92,21 +139,24 @@ QString toMarkdown(const QList<Mod*>& mods, ExportToModList::OptionalData extraD
         if ((extraData & ExportToModList::FileName) != 0) {
             line += QString(" (%1)").arg(toMarkdownEscaped(mod->fileinfo().fileName()));
         }
-        lines << "- " + line;
+        if ((!first && !output.append(u"\n")) || !output.append("- " + line))
+            return std::nullopt;
+        first = false;
     }
-    return lines.join("\n");
+    return output.take();
 }
 
-QString toPlainTXT(const QList<Mod*>& mods, ExportToModList::OptionalData extraData)
+std::optional<QString> toPlainTXT(const QList<Mod*>& mods, ExportToModList::OptionalData extraData, qsizetype maxBytes)
 {
-    QStringList lines;
+    Output output(maxBytes);
+    bool first = true;
     for (auto* mod : mods) {
         auto meta = mod->metadata();
         auto modName = mod->name();
 
         auto line = modName;
         if ((extraData & ExportToModList::Url) != 0) {
-            auto url = mod->homepage();
+            auto url = linkHomepage(mod);
             if (!url.isEmpty()) {
                 line += QString(" (%1)").arg(url);
             }
@@ -126,21 +176,26 @@ QString toPlainTXT(const QList<Mod*>& mods, ExportToModList::OptionalData extraD
         if ((extraData & ExportToModList::FileName) != 0) {
             line += QString(" (%1)").arg(mod->fileinfo().fileName());
         }
-        lines << line;
+        if ((!first && !output.append(u"\n")) || !output.append(line))
+            return std::nullopt;
+        first = false;
     }
-    return lines.join("\n");
+    return output.take();
 }
 
-QString toJSON(const QList<Mod*>& mods, ExportToModList::OptionalData extraData)
+std::optional<QString> toJSON(const QList<Mod*>& mods, ExportToModList::OptionalData extraData, qsizetype maxBytes)
 {
-    QJsonArray lines;
+    Output output(maxBytes);
+    if (!output.append(u"["))
+        return std::nullopt;
+    bool first = true;
     for (auto* mod : mods) {
         auto meta = mod->metadata();
         auto modName = mod->name();
         QJsonObject line;
         line["name"] = modName;
         if ((extraData & ExportToModList::Url) != 0) {
-            auto url = mod->homepage();
+            auto url = linkHomepage(mod);
             if (!url.isEmpty()) {
                 line["url"] = url;
             }
@@ -160,16 +215,33 @@ QString toJSON(const QList<Mod*>& mods, ExportToModList::OptionalData extraData)
         if ((extraData & ExportToModList::FileName) != 0) {
             line["filename"] = mod->fileinfo().fileName();
         }
-        lines << line;
+        const auto json = QJsonDocument(line).toJson(QJsonDocument::Compact);
+        if (!output.append(first ? u"\n  " : u",\n  ") || !output.append(QString::fromUtf8(json)))
+            return std::nullopt;
+        first = false;
     }
-    QJsonDocument doc;
-    doc.setArray(lines);
-    return doc.toJson();
+    if (!output.append(first ? u"]\n" : u"\n]\n"))
+        return std::nullopt;
+    return output.take();
 }
 
-QString toCSV(const QList<Mod*>& mods, ExportToModList::OptionalData extraData)
+QString escapeCsvField(QString value)
 {
-    QStringList lines;
+    const auto leading = value.trimmed().normalized(QString::NormalizationForm_KC);
+    if ((!leading.isEmpty() && QStringLiteral("=+-@").contains(leading.front())) ||
+        value.startsWith(u'\t') || value.startsWith(u'\r') || value.startsWith(u'\n'))
+        value.prepend(u'\'');
+    if (value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r')) {
+        value.replace(u'"', QStringLiteral("\"\""));
+        return '"' + value + '"';
+    }
+    return value;
+}
+
+std::optional<QString> toCSV(const QList<Mod*>& mods, ExportToModList::OptionalData extraData, qsizetype maxBytes)
+{
+    Output output(maxBytes);
+    bool first = true;
     for (auto* mod : mods) {
         QStringList data;
         auto meta = mod->metadata();
@@ -177,7 +249,7 @@ QString toCSV(const QList<Mod*>& mods, ExportToModList::OptionalData extraData)
 
         data << modName;
         if ((extraData & ExportToModList::Url) != 0) {
-            data << mod->homepage();
+            data << linkHomepage(mod);
         }
         if ((extraData & ExportToModList::Version) != 0) {
             auto ver = mod->version();
@@ -187,65 +259,79 @@ QString toCSV(const QList<Mod*>& mods, ExportToModList::OptionalData extraData)
             data << ver;
         }
         if ((extraData & ExportToModList::Authors) != 0) {
-            QString authors;
-            if (mod->authors().length() == 1) {
-                authors = mod->authors().back();
-            } else if (mod->authors().length() > 1) {
-                authors = QString("\"%1\"").arg(mod->authors().join(","));
-            }
-            data << authors;
+            data << mod->authors().join(",");
         }
         if ((extraData & ExportToModList::FileName) != 0) {
             data << mod->fileinfo().fileName();
         }
-        lines << data.join(",");
+        for (auto& field : data)
+            field = escapeCsvField(std::move(field));
+        if ((!first && !output.append(u"\n")) || !output.append(data.join(",")))
+            return std::nullopt;
+        first = false;
     }
-    return lines.join("\n");
+    return output.take();
 }
 }  // namespace
 namespace ExportToModList {
 
-QString exportToModList(const QList<Mod*>& mods, Formats format, OptionalData extraData)
+std::optional<QString> exportToModList(const QList<Mod*>& mods, Formats format, OptionalData extraData, qsizetype maxBytes)
 {
     switch (format) {
         case HTML:
-            return toHTML(mods, extraData);
+            return toHTML(mods, extraData, maxBytes);
         case MARKDOWN:
-            return toMarkdown(mods, extraData);
+            return toMarkdown(mods, extraData, maxBytes);
         case PLAINTXT:
-            return toPlainTXT(mods, extraData);
+            return toPlainTXT(mods, extraData, maxBytes);
         case JSON:
-            return toJSON(mods, extraData);
+            return toJSON(mods, extraData, maxBytes);
         case CSV:
-            return toCSV(mods, extraData);
-        default: {
-            return QString("unknown format:%1").arg(format);
-        }
+            return toCSV(mods, extraData, maxBytes);
+        default:
+            return std::nullopt;
     }
+}
+
+std::optional<QString> exportToModList(const QList<Mod*>& mods, const QString& lineTemplate, qsizetype maxBytes)
+{
+    static const QRegularExpression placeholder(QStringLiteral(R"(\{(name|mod_id|url|version|authors|filename)\})"));
+    Output output(maxBytes);
+    bool first = true;
+    for (auto* mod : mods) {
+        auto ver = mod->version();
+        if (ver.isEmpty() && mod->metadata())
+            ver = mod->metadata()->version().toString();
+        const QHash<QString, QString> fields{
+            {"name", mod->name()}, {"mod_id", mod->modId()}, {"url", linkHomepage(mod)},
+            {"version", ver}, {"authors", mod->authors().join(", ")}, {"filename", mod->fileinfo().fileName()},
+        };
+        if (!first && !output.append(u"\n"))
+            return std::nullopt;
+        first = false;
+        auto matches = placeholder.globalMatch(lineTemplate);
+        const QStringView line{lineTemplate};
+        qsizetype offset = 0;
+        while (matches.hasNext()) {
+            const auto match = matches.next();
+            const auto start = match.capturedStart();
+            if (!output.append(line.mid(offset, start - offset)) || !output.append(fields.value(match.captured(1))))
+                return std::nullopt;
+            offset = match.capturedEnd();
+        }
+        if (!output.append(line.mid(offset)))
+            return std::nullopt;
+    }
+    return output.take();
+}
+
+QString exportToModList(const QList<Mod*>& mods, Formats format, OptionalData extraData)
+{
+    return exportToModList(mods, format, extraData, std::numeric_limits<qsizetype>::max()).value_or(QString{});
 }
 
 QString exportToModList(const QList<Mod*>& mods, const QString& lineTemplate)
 {
-    QStringList lines;
-    for (auto* mod : mods) {
-        auto meta = mod->metadata();
-        auto modName = mod->name();
-        auto modID = mod->modId();
-        auto url = mod->homepage();
-        auto ver = mod->version();
-        if (ver.isEmpty() && meta != nullptr) {
-            ver = meta->version().toString();
-        }
-        auto authors = mod->authors().join(", ");
-        auto filename = mod->fileinfo().fileName();
-        lines << QString(lineTemplate)
-                     .replace("{name}", modName)
-                     .replace("{mod_id}", modID)
-                     .replace("{url}", url)
-                     .replace("{version}", ver)
-                     .replace("{authors}", authors)
-                     .replace("{filename}", filename);
-    }
-    return lines.join("\n");
+    return exportToModList(mods, lineTemplate, std::numeric_limits<qsizetype>::max()).value_or(QString{});
 }
 }  // namespace ExportToModList
