@@ -1381,8 +1381,6 @@ impl Preferences {
                 };
                 cx.notify();
             });
-            // Prism provides defaults and saved pins immediately. Metadata can
-            // add rows later without rewriting an in-progress path edit.
             if needs_metadata
                 && let Ok(data) = backend.request("settings.java.pinnable", json!({})).await
                 && let Ok(majors) = decode::<Vec<u32>>(data["pinnable"].clone())

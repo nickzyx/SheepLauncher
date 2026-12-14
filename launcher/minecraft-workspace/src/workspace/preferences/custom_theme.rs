@@ -128,7 +128,6 @@ impl IconIndex {
         {
             return Err(invalid("The Sheep icon pack has invalid parent themes."));
         }
-        // Directory order sets precedence, including when an icon is available in multiple sizes.
         let mut seen = BTreeSet::new();
         index
             .directories
@@ -320,7 +319,6 @@ fn definition_bytes(path: &Path) -> io::Result<Vec<u8>> {
 
 pub(super) fn read_document(path: &Path) -> io::Result<serde_json::Value> {
     let document: serde_json::Value = serde_json::from_slice(&definition_bytes(path)?)?;
-    // Earlier Sheep editors marked component overrides with launcher.version.
     let supported = match document.get("format") {
         Some(format) => format == COLOR_FORMAT,
         None => document["launcher"]["version"] == 1,

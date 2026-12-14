@@ -190,7 +190,11 @@ impl Dialog {
             Self::Rename { value, .. } => value,
             Self::Copy(copy) => &copy.name,
             Self::Shortcut(shortcut) if shortcut.created.is_none() => &shortcut.name,
-            Self::ResourceTarget(dialog) if matches!(dialog.result, Some(Ok(_))) && !dialog.installed => &dialog.query,
+            Self::ResourceTarget(dialog)
+                if matches!(dialog.result, Some(Ok(_))) && !dialog.installed =>
+            {
+                &dialog.query
+            }
             Self::Edit { minimum, .. } => minimum,
             _ => return None,
         })
@@ -1217,7 +1221,13 @@ impl Workspace {
             self.report_error("The Prism backend is unavailable.".into(), cx);
             return;
         };
-        let Some(Dialog::Add { name, loading, creation, .. }) = self.dialog.as_mut() else {
+        let Some(Dialog::Add {
+            name,
+            loading,
+            creation,
+            ..
+        }) = self.dialog.as_mut()
+        else {
             return;
         };
         if *loading || self.busy {
@@ -1488,14 +1498,20 @@ impl Workspace {
                 );
             }
             Some(Dialog::StopGame { launch_id, .. }) => {
-                if self.sessions.iter().any(|session| {
-                    session.backend_id == *launch_id && session.game.is_some()
-                }) {
+                if self
+                    .sessions
+                    .iter()
+                    .any(|session| session.backend_id == *launch_id && session.game.is_some())
+                {
                     self.cancel_sheep_launch(launch_id);
                 }
                 self.close_dialog(cx);
             }
-            Some(Dialog::Remove { id, permanent_token, .. }) => {
+            Some(Dialog::Remove {
+                id,
+                permanent_token,
+                ..
+            }) => {
                 if self.session_for(id).is_some() {
                     self.report_error("Stop the instance before removing it.".into(), cx);
                     return;

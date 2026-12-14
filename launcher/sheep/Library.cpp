@@ -2,37 +2,37 @@
 
 #include "Library.h"
 
-#include <algorithm>
-#include <QCryptographicHash>
-#include <utility>
-#include <QDirIterator>
-#include <QFile>
-#include <QFileInfo>
-#include <QJsonArray>
-#include <QUuid>
-#include <QRegularExpression>
-#include <QPointer>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <QCryptographicHash>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QPointer>
+#include <QRegularExpression>
+#include <QUuid>
+#include <algorithm>
+#include <utility>
 #include "Application.h"
 #include "FileSystem.h"
+#include "InstanceContent.h"
 #include "InstanceCopyPrefs.h"
 #include "InstanceCopyTask.h"
-#include "InstanceContent.h"
 #include "InstanceDownloads.h"
 #include "InstanceIcons.h"
-#include "InstanceSettings.h"
-#include "InstanceUpload.h"
-#include "InstanceVersions.h"
-#include "PackCatalog.h"
 #include "InstanceImportTask.h"
 #include "InstanceList.h"
+#include "InstanceSettings.h"
 #include "InstanceSort.h"
+#include "InstanceUpload.h"
+#include "InstanceVersions.h"
 #include "Json.h"
 #include "MMCTime.h"
 #include "NullInstance.h"
+#include "PackCatalog.h"
 #include "archive/ArchiveReader.h"
 #include "icons/IconList.h"
 #include "meta/Index.h"
@@ -40,9 +40,9 @@
 #include "minecraft/ModLoaderType.h"
 #include "minecraft/PackProfile.h"
 #include "minecraft/ShortcutUtils.h"
+#include "minecraft/VanillaInstanceCreationTask.h"
 #include "minecraft/auth/AccountList.h"
 #include "minecraft/launch/MinecraftTarget.h"
-#include "minecraft/VanillaInstanceCreationTask.h"
 #include "modplatform/modrinth/ModrinthInstanceCreationTask.h"
 #include "settings/INISettingsObject.h"
 
@@ -290,9 +290,8 @@ QJsonArray Library::instances(bool withoutDays) const
 
     const auto mode = APPLICATION->settings()->get("InstSortMode").toString();
     const InstanceSort sort;
-    std::stable_sort(ordered.begin(), ordered.end(), [&](const auto* left, const auto* right) {
-        return sort.lessThan(*left, *right, mode);
-    });
+    std::stable_sort(ordered.begin(), ordered.end(),
+                     [&](const auto* left, const auto* right) { return sort.lessThan(*left, *right, mode); });
 
     for (auto* instance : std::as_const(ordered)) {
         auto profile = instance->getPackProfile();
@@ -325,11 +324,15 @@ QJsonArray Library::instances(bool withoutDays) const
                 loaders.append(loader.toString());
         }
         result.append(QJsonObject{
-            { "id", instance->id() }, { "uuid", instance->uuid() }, { "name", instance->name() },
-            { "path", QDir(instance->instanceRoot()).absolutePath() }, { "gameRoot", ownedGamePath(*instance) },
+            { "id", instance->id() },
+            { "uuid", instance->uuid() },
+            { "name", instance->name() },
+            { "path", QDir(instance->instanceRoot()).absolutePath() },
+            { "gameRoot", ownedGamePath(*instance) },
             { "group", list->getInstanceGroup(instance->id()) },
             { "lastLaunch", qMax<qint64>(0, instance->lastLaunch()) },
-            { "version", version }, { "icon", instance->iconKey() },
+            { "version", version },
+            { "icon", instance->iconKey() },
             { "loaders", loaders },
             { "instanceAccountId", pinnedAccount ? QJsonValue(*pinnedAccount) : QJsonValue(QJsonValue::Null) },
             { "showGameTime", settings->get("ShowGameTime").toBool() },
@@ -337,15 +340,19 @@ QJsonArray Library::instances(bool withoutDays) const
             { "playtimeSeconds", playtime },
             { "playtimeLabel", Time::prettifyDuration(playtime, withoutDays) },
             { "lastPlaytimeSeconds", qMax<qint64>(0, instance->lastTimePlayed()) },
-            { "maxMiB", memoryValue("MaxMemAlloc") }, { "minMiB", memoryValue("MinMemAlloc") },
-            { "windowSize", windowSize }, { "launchMaximized", launchMaximized },
+            { "maxMiB", memoryValue("MaxMemAlloc") },
+            { "minMiB", memoryValue("MinMemAlloc") },
+            { "windowSize", windowSize },
+            { "launchMaximized", launchMaximized },
             { "overrideConsole", settings->get("OverrideConsole").toBool() },
             { "showConsole", settings->get("ShowConsole").toBool() },
             { "showConsoleOnError", settings->get("ShowConsoleOnError").toBool() },
             { "autoCloseConsole", settings->get("AutoCloseConsole").toBool() },
-            { "locked", locked }, { "running", instance->isRunning() },
+            { "locked", locked },
+            { "running", instance->isRunning() },
             { "fileSystem", FS::getFilesystemTypeName(filesystem.fsType) },
-            { "canLink", canLink }, { "canHardLink", canLink && sameVolume },
+            { "canLink", canLink },
+            { "canHardLink", canLink && sameVolume },
             { "canClone", sameVolume && FS::canCloneOnFS(filesystem) && FS::canCloneOnFS(destination) },
         });
     }

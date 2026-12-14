@@ -266,10 +266,17 @@ impl Render for Workspace {
                 }
                 match event.keystroke.key.as_str() {
                     "escape" => this.close_dialog(cx),
-                    "enter" if matches!(
-                        this.dialog,
-                        Some(Dialog::StopGame { .. } | Dialog::Remove { permanent_token: Some(_), .. })
-                    ) => {}
+                    "enter"
+                        if matches!(
+                            this.dialog,
+                            Some(
+                                Dialog::StopGame { .. }
+                                    | Dialog::Remove {
+                                        permanent_token: Some(_),
+                                        ..
+                                    }
+                            )
+                        ) => {}
                     "enter" if this.pack_search_enter(window, cx) => {}
                     "enter" => this.submit_dialog(cx),
                     _ => return,
@@ -800,7 +807,13 @@ impl Workspace {
     fn tab_artwork(&self, pane: &Tab) -> ImageSource {
         let icons = &self.tab_icons;
         let card = match pane {
-            Tab::Library(_) => &icons.cards[if theme::light_mode() { "noir" } else { "launcher" }],
+            Tab::Library(_) => {
+                &icons.cards[if theme::light_mode() {
+                    "noir"
+                } else {
+                    "launcher"
+                }]
+            }
             Tab::Game(path) => {
                 let Some(instance) = self.instances.iter().find(|i| &i.path == path) else {
                     return icons.cards["grass"].image(theme::light_mode(), icons.scale);
@@ -1008,12 +1021,22 @@ impl Workspace {
                     .py_1()
                     .child(section_title("Installed instances"))
                     .when_some(
-                        cx.filter(|_| self.sheep.can_undo_trash && self.tabs.selected() == &Tab::Library(pane)),
+                        cx.filter(|_| {
+                            self.sheep.can_undo_trash && self.tabs.selected() == &Tab::Library(pane)
+                        }),
                         |row, cx| {
                             let undo = control("undo-instance-trash", "Undo Move to Trash", ready);
                             row.child(undo.on_workspace_action(cx, |this, _, cx| {
-                                if this.sheep.can_undo_trash && this.dialog.is_none() && this.palette.is_none() {
-                                    this.mutate_sheep("instances.undoTrash", serde_json::json!({}), false, cx);
+                                if this.sheep.can_undo_trash
+                                    && this.dialog.is_none()
+                                    && this.palette.is_none()
+                                {
+                                    this.mutate_sheep(
+                                        "instances.undoTrash",
+                                        serde_json::json!({}),
+                                        false,
+                                        cx,
+                                    );
                                 }
                             }))
                         },
@@ -1075,12 +1098,15 @@ impl Workspace {
                         .id("library-status")
                         .text_sm()
                         .text_color(color("window.warning"))
-                        .when(cx.is_some() && self.tabs.selected() == &Tab::Library(pane), |status| {
-                            status
-                                .accessibility_id("library-status")
-                                .role(Role::Status)
-                                .aria_label(notice.clone())
-                        })
+                        .when(
+                            cx.is_some() && self.tabs.selected() == &Tab::Library(pane),
+                            |status| {
+                                status
+                                    .accessibility_id("library-status")
+                                    .role(Role::Status)
+                                    .aria_label(notice.clone())
+                            },
+                        )
                         .child(notice.clone()),
                 )
             })
@@ -1252,10 +1278,22 @@ impl Workspace {
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
                 if !key.modifiers.modified()
-                    && matches!(key.key.as_str(), "left" | "right" | "up" | "down" | "home" | "end")
-                    && this.dialog.is_none() && this.palette.is_none() && !this.busy
+                    && matches!(
+                        key.key.as_str(),
+                        "left" | "right" | "up" | "down" | "home" | "end"
+                    )
+                    && this.dialog.is_none()
+                    && this.palette.is_none()
+                    && !this.busy
                 {
-                    this.move_library_selection(pane, &keyboard_id, &key.key, &keyboard_rows, window, cx);
+                    this.move_library_selection(
+                        pane,
+                        &keyboard_id,
+                        &key.key,
+                        &keyboard_rows,
+                        window,
+                        cx,
+                    );
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -1605,8 +1643,11 @@ impl Workspace {
         let message = format!(
             "The system Trash could not accept “{name}”. Permanently deleting the instance and its worlds, mods, and settings cannot be undone."
         );
-        div().id("delete-fallback-status").accessibility_id("delete-fallback-status")
-            .role(Role::Alert).aria_label(message.clone())
+        div()
+            .id("delete-fallback-status")
+            .accessibility_id("delete-fallback-status")
+            .role(Role::Alert)
+            .aria_label(message.clone())
             .a11y_synthetic_children(|tree| tree.parent_node().set_live(accesskit::Live::Assertive))
             .child(message)
     }
@@ -1617,7 +1658,13 @@ impl Workspace {
         let shortcut_dialog = matches!(dialog, Dialog::Shortcut(_));
         let resource_target_dialog = matches!(dialog, Dialog::ResourceTarget(_));
         let destructive_dialog = matches!(dialog, Dialog::Remove { .. } | Dialog::StopGame { .. });
-        let fallback_dialog = matches!(dialog, Dialog::Remove { permanent_token: Some(_), .. });
+        let fallback_dialog = matches!(
+            dialog,
+            Dialog::Remove {
+                permanent_token: Some(_),
+                ..
+            }
+        );
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
@@ -1799,18 +1846,24 @@ impl Workspace {
             ),
         };
 
-        let (body_error, footer_error) =
-            if creation_dialog || shortcut_dialog || account_dialog || icon_dialog || group_icon_dialog || fallback_dialog || resource_target_dialog {
-                (
-                    None,
-                    self.dialog_error.as_deref().or_else(|| match dialog {
-                        Dialog::LaunchAccount(account) => account.issue(self),
-                        _ => None,
-                    }),
-                )
-            } else {
-                (self.dialog_error.as_deref(), None)
-            };
+        let (body_error, footer_error) = if creation_dialog
+            || shortcut_dialog
+            || account_dialog
+            || icon_dialog
+            || group_icon_dialog
+            || fallback_dialog
+            || resource_target_dialog
+        {
+            (
+                None,
+                self.dialog_error.as_deref().or_else(|| match dialog {
+                    Dialog::LaunchAccount(account) => account.issue(self),
+                    _ => None,
+                }),
+            )
+        } else {
+            (self.dialog_error.as_deref(), None)
+        };
         let (close_id, submit_id) = match dialog {
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
             Dialog::ResourceTarget(_) => ("resource-target-cancel", "resource-target-submit"),
@@ -1818,7 +1871,10 @@ impl Workspace {
             Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
             Dialog::StopGame { .. } => ("stop-game-cancel", "stop-game-confirm"),
-            Dialog::Remove { permanent_token: Some(_), .. } => ("delete-fallback-cancel", "delete-fallback-confirm"),
+            Dialog::Remove {
+                permanent_token: Some(_),
+                ..
+            } => ("delete-fallback-cancel", "delete-fallback-confirm"),
             Dialog::Remove { .. } => ("delete-instance-cancel", "delete-instance-confirm"),
             _ => ("close-dialog", "confirm-dialog"),
         };
@@ -1827,20 +1883,31 @@ impl Workspace {
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::ResourceTarget(_) => Some(("resource-target-dialog", title.to_owned())),
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
-            Dialog::GroupIcon(picker) => Some((
-                "group-icon-dialog",
-                format!("{title}: {}", picker.name),
-            )),
+            Dialog::GroupIcon(picker) => {
+                Some(("group-icon-dialog", format!("{title}: {}", picker.name)))
+            }
             Dialog::LaunchAccount(account) => Some((
                 "launch-account-dialog",
                 format!("{title}: {}", account.instance_name),
             )),
-            Dialog::StopGame { name, .. } => {
-                Some(("stop-game-dialog", format!("Force Stop Minecraft? {name}. Unsaved progress and world data may be lost.")))
-            }
-            Dialog::Remove { name, permanent_token, .. } => {
-                Some((if permanent_token.is_some() { "delete-fallback-dialog" } else { "delete-instance-dialog" }, format!("{title}: {name}")))
-            }
+            Dialog::StopGame { name, .. } => Some((
+                "stop-game-dialog",
+                format!(
+                    "Force Stop Minecraft? {name}. Unsaved progress and world data may be lost."
+                ),
+            )),
+            Dialog::Remove {
+                name,
+                permanent_token,
+                ..
+            } => Some((
+                if permanent_token.is_some() {
+                    "delete-fallback-dialog"
+                } else {
+                    "delete-instance-dialog"
+                },
+                format!("{title}: {name}"),
+            )),
             _ => None,
         };
         let body = div()
@@ -1976,15 +2043,21 @@ impl Workspace {
                                             status
                                                 .accessibility_id("group-icon-status")
                                                 .role(Role::Status)
-                                                .aria_label(super::preferences::translate("Working…"))
+                                                .aria_label(super::preferences::translate(
+                                                    "Working…",
+                                                ))
                                         })
                                         .when(fallback_dialog, |status| {
-                                            status.accessibility_id("delete-fallback-working")
+                                            status
+                                                .accessibility_id("delete-fallback-working")
                                                 .role(Role::Status)
-                                                .aria_label(super::preferences::translate("Working…"))
+                                                .aria_label(super::preferences::translate(
+                                                    "Working…",
+                                                ))
                                         })
                                         .when(resource_target_dialog, |status| {
-                                            status.accessibility_id("resource-target-progress")
+                                            status
+                                                .accessibility_id("resource-target-progress")
                                                 .role(Role::Status)
                                                 .aria_label("Importing resource…")
                                         })

@@ -71,8 +71,9 @@ QJsonObject globalSettings(bool checkPinnedJava)
             values.insert(key, value.toString());
     }
     values.insert("JavaPath", settings->get("JavaPath").toString());
-    QJsonObject snapshot{{"values", values}, {"javaDownloader", BuildConfig.JAVA_DOWNLOADER_ENABLED},
-                         {"systemMemoryMiB", double(HardwareInfo::totalRamMiB())}};
+    QJsonObject snapshot{ { "values", values },
+                          { "javaDownloader", BuildConfig.JAVA_DOWNLOADER_ENABLED },
+                          { "systemMemoryMiB", double(HardwareInfo::totalRamMiB()) } };
     if (checkPinnedJava) {
         // Resolve the saved text exactly as AutoInstallJava does, without rewriting the pins.
         const auto pins = QJsonDocument::fromJson(values.value("PinnedJavaPaths").toString().toUtf8()).object();

@@ -536,7 +536,8 @@ fn library_reports_loader_without_launching() {
     fs::write(
         source.join("instance.cfg"),
         "InstanceType=OneSix\nname=Custom name\n",
-    ).unwrap();
+    )
+    .unwrap();
     fs::write(
         source.join("mmc-pack.json"),
         json!({"formatVersion":1,"components":[

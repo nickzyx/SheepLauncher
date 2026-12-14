@@ -18,16 +18,16 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "Application.h"
 #include "Accounts.h"
+#include "Application.h"
 #include "FileSystem.h"
 #include "GlobalSettings.h"
+#include "InstanceContent.h"
 #include "InstanceIcons.h"
 #include "InstanceList.h"
 #include "InstanceVersions.h"
 #include "LaunchSession.h"
 #include "Library.h"
-#include "InstanceContent.h"
 #include "MMCTime.h"
 #include "SkinLibrary.h"
 #include "settings/SettingsObject.h"
@@ -201,7 +201,8 @@ class Server final : public QObject {
             if (!params.value("changes").isObject())
                 return error(id, -32602, "Expected a changes object");
             const auto changes = params.value("changes").toObject();
-            const auto failure = Sheep::updateGlobalSettings(changes, !active.isEmpty() || library.staging() || library.catalog.managingJava());
+            const auto failure =
+                Sheep::updateGlobalSettings(changes, !active.isEmpty() || library.staging() || library.catalog.managingJava());
             return reply(failure.isEmpty() ? Sheep::globalSettings(changes.contains("PinnedJavaPaths")) : QJsonObject{}, failure);
         } else if (method == "settings.profiler.check") {
             const auto key = params.value("profiler").toString();
@@ -283,15 +284,13 @@ class Server final : public QObject {
             const auto shortcut = method == "instances.shortcutOptions" ? library.shortcutOptions(instanceId, failure)
                                                                        : library.shortcut(instanceId, params, failure);
             return reply(shortcut, failure);
-        } else if (method == "instances.settings" || method == "instances.settings.update" ||
-                   method == "instances.content" || method == "instances.content.update" || method == "instances.servers.status" ||
-                   method == "instances.content.uploadOptions" || method == "instances.content.upload" ||
-                   method == "instances.downloads" || method == "instances.downloads.update" ||
-                   method == "instances.versions" || method == "instances.versions.update" ||
+        } else if (method == "instances.settings" || method == "instances.settings.update" || method == "instances.content" ||
+                   method == "instances.content.update" || method == "instances.servers.status" ||
+                   method == "instances.content.uploadOptions" || method == "instances.content.upload" || method == "instances.downloads" ||
+                   method == "instances.downloads.update" || method == "instances.versions" || method == "instances.versions.update" ||
                    method == "instances.versions.catalog" || method == "instances.versions.openFolder" ||
                    method == "instances.versions.downloadAll" || method == "instances.versions.downloadStatus" ||
-                   method == "instances.versions.cancelDownload" ||
-                   method == "instances.java.catalog" || method == "java.test") {
+                   method == "instances.versions.cancelDownload" || method == "instances.java.catalog" || method == "java.test") {
             if ((method.endsWith(".update") || method == "instances.versions.downloadAll") &&
                 active.contains(params.value("instanceId").toString()))
                 return error(id, -32002, "Stop the instance before editing it");

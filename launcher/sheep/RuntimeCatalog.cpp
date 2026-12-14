@@ -241,17 +241,19 @@ void RuntimeCatalog::javaList(Reply reply)
         paths.prepend(selected);
     }
     const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid);
-    reply({{"paths", QJsonArray::fromStringList(paths)}, {"selected", selected},
-           {"pinnable", pinRows(*versions)}, {"metadataLoaded", versions->isLoaded()}}, {});
+    reply({ { "paths", QJsonArray::fromStringList(paths) },
+            { "selected", selected },
+            { "pinnable", pinRows(*versions) },
+            { "metadataLoaded", versions->isLoaded() } },
+          {});
 }
 
 void RuntimeCatalog::pinnableJava(Reply reply)
 {
     const auto versions = APPLICATION->metadataIndex()->get(Java::mojangUid);
     const auto task = versions->isLoaded() ? Task::Ptr{} : versions->getLoadTask();
-    afterLoad(task, this, [versions, reply = std::move(reply)](const QString& error) {
-        reply({{"pinnable", pinRows(*versions)}}, error);
-    });
+    afterLoad(task, this,
+              [versions, reply = std::move(reply)](const QString& error) { reply({ { "pinnable", pinRows(*versions) } }, error); });
 }
 
 void RuntimeCatalog::selectJava(const QString& path, Reply reply, bool preserveAutomatic)
@@ -385,8 +387,8 @@ void RuntimeCatalog::javaCatalog(const QJsonObject& params, MinecraftInstance* i
         afterLoad(task, this, [package, global, recommendations, reply](const QString& error) {
             QJsonArray providers;
             for (const auto& entry : Java::providers())
-                providers.append(QJsonObject{{"id", entry.uid}, {"key", entry.key}, {"name", entry.name}});
-            QJsonObject result{{"providers", providers}, {"provider", package->uid()}};
+                providers.append(QJsonObject{ { "id", entry.uid }, { "key", entry.key }, { "name", entry.name } });
+            QJsonObject result{ { "providers", providers }, { "provider", package->uid() } };
             // Keep the other providers selectable even if this one couldn't load.
             if (!error.isEmpty()) {
                 result.insert("error", error);
@@ -459,12 +461,14 @@ void RuntimeCatalog::javaDownloads(const QJsonObject& params, Reply reply)
             const auto runtime = std::static_pointer_cast<Java::Metadata>(versions->at(i));
             if (safeInstallationId(runtime->m_name) && runtime->downloadType != Java::DownloadType::Unknown) {
                 downloads.append(QJsonObject{
-                    {"id", downloadId(*runtime)}, {"name", runtime->m_name}, {"version", runtime->version.toString()},
-                    {"type", runtime->packageType},
+                    { "id", downloadId(*runtime) },
+                    { "name", runtime->m_name },
+                    { "version", runtime->version.toString() },
+                    { "type", runtime->packageType },
                 });
             }
         }
-        reply({{"downloads", downloads}}, error);
+        reply({ { "downloads", downloads } }, error);
     });
 }
 
