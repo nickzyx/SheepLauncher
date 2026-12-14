@@ -14,12 +14,14 @@
 #include <QPointer>
 #include <QRegularExpression>
 #include <QUuid>
+#include <QtConcurrentRun>
 #include <algorithm>
 #include <utility>
 #include "Application.h"
 #include "BuildConfig.h"
 #include "FileDescriptor.h"
 #include "FileSystem.h"
+#include "InstanceArchive.h"
 #include "InstanceContent.h"
 #include "InstanceCopyPrefs.h"
 #include "InstanceCopyTask.h"
@@ -1413,6 +1415,47 @@ void Library::copy(const QString& id, const QJsonObject& params, Reply reply)
         iconKey);
 }
 
+void Library::exportArchive(const QString& id, const QJsonObject& params, Reply reply)
+{
+    const auto options = InstanceExportOptions::parse(params.value("options"));
+    if (!options) {
+        reply({}, options.error());
+        return;
+    }
+    QString error;
+    auto lock = lockInstance(id, error);
+    if (!lock) {
+        reply({}, error);
+        return;
+    }
+
+    auto* instance = APPLICATION->instances()->getInstanceById(id);
+    const auto instancePath = ownedInstancePath(*instance);
+    const auto gamePath = ownedGamePath(*instance);
+    if (instancePath.isEmpty() || !lock->matches(instancePath) || gamePath.isEmpty()) {
+        reply({}, tr("The instance folder is no longer available."));
+        return;
+    }
+    instance->saveNow();
+    const auto path = params.value("path").toString();
+    const auto name = instance->name();
+    const auto icon = isBuiltInIcon(instance->iconKey()) ? instance->iconKey() : QString("default");
+    ++m_pendingEdits;
+    QtConcurrent::run([lock = std::move(lock), instancePath, game = QFileInfo(gamePath).fileName(), path, name, icon,
+                       options = *options] mutable {
+        auto result = exportInstanceArchive(lock->descriptor(), instancePath, game, path, name, icon, options);
+        lock.reset();
+        return result;
+    }).then(this, [this, path, reply = std::move(reply)](const Result<>& result) {
+        --m_pendingEdits;
+        if (!result) {
+            reply({}, result.error());
+            return;
+        }
+        reply({ { "path", path } }, {});
+    });
+}
+
 void Library::managedPack(const QString& method, const QJsonObject& params, Reply reply)
 {
 #ifndef Q_OS_MACOS
@@ -1825,10 +1868,14 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
         reply({}, tr("Another instance is being created."));
         return;
     }
-    const auto name = params.value("name").toString().trimmed();
+    const auto archivePath = QFileInfo(params.value("path").toString());
+    auto nameOption = params.value("name");
+    if (importPack && nameOption.isUndefined()) {
+        nameOption = archivePath.completeBaseName();
+    }
+    const auto name = nameOption.toString().trimmed();
     const auto group = params.value("group").toString().trimmed();
-    if (!validLabel(params.value("name")) || name == "." || name == ".." ||
-        (params.contains("group") && !validLabel(params.value("group"), true))) {
+    if (!validLabel(nameOption) || name == "." || name == ".." || (params.contains("group") && !validLabel(params.value("group"), true))) {
         reply({}, tr("Choose a valid instance name and group."));
         return;
     }
@@ -1869,13 +1916,18 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
         return;
     }
     if (importPack) {
-        const QFileInfo archive(params.value("path").toString());
-        if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() || archive.suffix().toLower() != "mrpack") {
-            reply({}, tr("Choose a readable local .mrpack file."));
+        const auto extension = archivePath.suffix().toLower();
+        if (!archivePath.isAbsolute() || !archivePath.isFile() || !archivePath.isReadable() || archivePath.isSymLink() ||
+            (extension != "mrpack" && extension != "zip")) {
+            reply({}, tr("Choose a readable local .mrpack or instance .zip file."));
+            return;
+        }
+        if (!usableCreationRoot(root.isEmpty() ? APPLICATION->instances()->primaryDir() : root)) {
+            reply({}, tr("The selected instance folder is no longer available."));
             return;
         }
         m_creating = true;
-        auto* task = new InstanceImportTask(QUrl::fromLocalFile(archive.absoluteFilePath()), false);
+        auto* task = new LocalInstanceImport(archivePath.absoluteFilePath(), extension == "mrpack");
         task->setCopyTemplateDir(!templateId.isEmpty());
         task->setProperty("templateId", templateId);
         stage(task, name, group, reply, icon, root);

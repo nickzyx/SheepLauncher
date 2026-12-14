@@ -8,7 +8,7 @@ SheepLauncher is an independent fork of [Prism Launcher](https://prismlauncher.o
 
 ## Using the workspace
 
-Choose **Add Instance** to create a vanilla instance, or **Import Modrinth Pack** to open a local `.mrpack` file. To play side by side, launch one instance, press `⌘D` to split the pane, then launch a different instance in the new pane.
+Choose **Add Instance** to create a vanilla instance. To play side by side, launch one instance, press `⌘D` to split the pane, then launch a different instance in the new pane.
 
 | Action | Default shortcut |
 | --- | --- |
@@ -20,6 +20,14 @@ Choose **Add Instance** to create a vanilla instance, or **Import Modrinth Pack*
 | Open settings | `⌘,` |
 
 You can group and copy instances, set memory limits, edit notes, open saved worlds, and watch the live console. The instance editor also lists installed mods and screenshots. The mod list is read-only, and online modpack browsing is still in development.
+
+## Import and export instances
+
+Choose **Import Instance…** and select a local Prism or MultiMC instance ZIP or a Modrinth `.mrpack`. Sheep creates a new instance using the archive’s filename. Only import files from sources you trust. Mods can run code when you launch the game.
+
+Instance ZIPs transfer standard Minecraft and loader versions, mods, mod configuration and scripts, resource packs, shader packs, and world saves. Sheep skips other folders and local settings, including server lists, screenshots, custom icons, and launcher commands. Instances with custom launcher components are unsupported. Keep the original if you need a complete backup.
+
+To share an instance, stop the game, select the instance and choose **Export Instance…**. Select the categories to include and save to a new ZIP file. Sheep includes mods, mod configuration and scripts, resource packs, and shader packs by default. Select **World saves** to include your worlds. Review your configuration files for private information before sharing.
 
 ## Custom themes
 

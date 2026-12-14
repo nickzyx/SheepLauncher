@@ -3,6 +3,7 @@ mod copy;
 mod creation;
 mod creation_window;
 mod editor;
+mod export;
 mod group_icon;
 mod input;
 mod instance_actions;
@@ -155,6 +156,7 @@ enum Dialog {
         rename_folder: RenameFolder,
     },
     Copy(Box<copy::CopyDialog>),
+    Export(export::ExportDialog),
     Shortcut(Box<shortcut::ShortcutDialog>),
     ResourceTarget(Box<resource_target::ResourceTarget>),
     LaunchAccount(Box<launch_account::LaunchAccountDialog>),
@@ -217,6 +219,9 @@ impl Dialog {
             return Some(dialog.focus.clone());
         }
         if let Self::GroupIcon(dialog) = self {
+            return Some(dialog.focus.clone());
+        }
+        if let Self::Export(dialog) = self {
             return Some(dialog.focus.clone());
         }
         self.input().map(|input| input.read(cx).focus_handle())
@@ -1459,6 +1464,7 @@ impl Workspace {
                 }), false, cx);
             }
             Some(Dialog::Copy(_)) => self.submit_copy(cx),
+            Some(Dialog::Export(_)) => self.submit_export(cx),
             Some(Dialog::Shortcut(_)) => self.submit_shortcut(cx),
             Some(Dialog::ResourceTarget(_)) => self.submit_resource_target(cx),
             Some(Dialog::LaunchAccount(_)) => self.submit_launch_account(cx),

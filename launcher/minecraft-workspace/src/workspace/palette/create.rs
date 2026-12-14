@@ -33,7 +33,7 @@ impl CreateAction {
         match self {
             Self::Group => "Group",
             Self::Version => "Minecraft version",
-            Self::ImportPack => "Import Modrinth Pack…",
+            Self::ImportPack => "Import Instance…",
         }
     }
 
@@ -41,7 +41,7 @@ impl CreateAction {
         match self {
             Self::Group => "palette-create-group-field",
             Self::Version => "palette-create-version-field",
-            Self::ImportPack => "palette-import-modrinth-pack",
+            Self::ImportPack => "palette-import-instance",
         }
     }
 
@@ -487,7 +487,7 @@ impl Workspace {
                     CreateAction::Group if creation.editing_group => Some("New Group…"),
                     CreateAction::Group => Some(group_label(group.as_deref())),
                     CreateAction::Version => Some(version_label),
-                    CreateAction::ImportPack => None,
+                    CreateAction::ImportPack => Some("Modrinth .mrpack or instance .zip"),
                 };
                 self.palette_create_row(
                     action,
@@ -557,6 +557,7 @@ impl Workspace {
         let id = action.id();
         palette_row(id, enabled && selected == Some(action))
             .accessibility_id(id)
+            .role(Role::Button)
             .aria_label(action.label())
             .child(div().min_w_0().truncate().child(action.label()))
             .when_some(value, |row, value| {
@@ -569,10 +570,12 @@ impl Workspace {
                         .child(value.to_owned()),
                 )
             })
-            .when(!enabled, |row| row.opacity(0.65))
+            .when(!enabled, |row| {
+                super::super::view::disabled_control(row.opacity(0.65))
+            })
             .when(enabled, |row| {
                 palette_action(
-                    row.role(Role::Button),
+                    row,
                     move |this, window, cx| this.choose_palette_create_action(action, window, cx),
                     cx,
                 )

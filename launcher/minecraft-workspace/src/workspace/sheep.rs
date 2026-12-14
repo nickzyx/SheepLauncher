@@ -224,43 +224,61 @@ impl Workspace {
         if self.busy || self.dialog.is_some() || self.palette.is_some() {
             return;
         }
+        if self.sheep_backend().is_none() {
+            self.report_error("The Sheep backend is unavailable.".into(), cx);
+            return;
+        }
         let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose a Modrinth .mrpack file".into()),
+            prompt: Some(super::preferences::translate("Import")),
         });
+        self.busy = true;
+        self.notice = None;
+        self.launcher_error = None;
+        cx.notify();
         cx.spawn(async move |workspace, cx| {
             let result = prompt.await;
-            let _ = workspace.update(cx, |workspace, cx| match result {
-                Ok(Ok(Some(paths))) => {
-                    let Some(path) = paths.first() else {
-                        return;
-                    };
-                    if !path
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mrpack"))
-                    {
-                        workspace.report_error("Choose a Modrinth .mrpack file.".into(), cx);
-                        return;
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.busy = false;
+                cx.notify();
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        let Some(path) = paths.first() else {
+                            return;
+                        };
+                        if !path.extension().is_some_and(|extension| {
+                            extension.eq_ignore_ascii_case("mrpack")
+                                || extension.eq_ignore_ascii_case("zip")
+                        }) {
+                            workspace.report_error(
+                                "Choose a Modrinth .mrpack or a Prism Launcher or MultiMC ZIP."
+                                    .into(),
+                                cx,
+                            );
+                            return;
+                        }
+                        let (Some(path), Some(name)) = (
+                            path.to_str(),
+                            path.file_stem().and_then(|stem| stem.to_str()),
+                        ) else {
+                            workspace.report_error(
+                                "The archive filename must be valid UTF-8.".into(),
+                                cx,
+                            );
+                            return;
+                        };
+                        let mut params = json!({ "path": path, "name": name });
+                        if let Some(icon) = icon {
+                            params["icon"] = json!(icon);
+                        }
+                        workspace.mutate_sheep("instances.import", params, true, cx);
                     }
-                    let (Some(path_string), Some(name)) = (
-                        path.to_str(),
-                        path.file_stem().and_then(|stem| stem.to_str()),
-                    ) else {
-                        workspace
-                            .report_error("The pack’s filename must be valid UTF-8.".into(), cx);
-                        return;
-                    };
-                    let mut params = json!({ "path": path_string, "name": name });
-                    if let Some(icon) = icon {
-                        params["icon"] = json!(icon);
-                    }
-                    workspace.mutate_sheep("instances.import", params, true, cx);
+                    Ok(Err(error)) => workspace.report_error(error.to_string(), cx),
+                    Err(_) => workspace.report_error("Couldn’t open the file picker.".into(), cx),
+                    Ok(Ok(None)) => {}
                 }
-                Ok(Err(error)) => workspace.report_error(error.to_string(), cx),
-                _ => {}
             });
         })
         .detach();
@@ -287,7 +305,7 @@ impl Workspace {
         }
         self.busy = true;
         if method == "instances.import" {
-            self.notice = Some("Importing Modrinth pack…".into());
+            self.notice = Some(super::preferences::translate("Importing instance…").to_string());
         }
         if creating_in_window && let Some(draft) = &mut self.creation_window {
             draft.error = None;
@@ -350,7 +368,7 @@ impl Workspace {
                                 if let Some(warning) = result["warning"].as_str() {
                                     warning
                                 } else if method == "instances.import" {
-                                    "Modrinth pack imported."
+                                    "Instance imported."
                                 } else {
                                     "Instance created."
                                 }
