@@ -1,5 +1,6 @@
 mod account_manager;
 mod add;
+mod archive_import;
 mod backdrop;
 mod copy;
 mod creation_icon;
@@ -43,7 +44,8 @@ use crate::{
 
 use super::{
     CloseTab, Dialog, FocusTabBar, GroupChoice, NewTab, OpenCommandPalette, RenameFolder,
-    TAB_BAR_HEIGHT, Tab, Workspace, scrollbar::with_scrollbar, version_list,
+    TAB_BAR_HEIGHT, Tab, Workspace, instance_actions::InstanceAction, scrollbar::with_scrollbar,
+    version_list,
 };
 
 const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
@@ -83,6 +85,9 @@ impl Render for Workspace {
         theme::sync_appearance(window.appearance());
         macos::sync_development_icon(theme::light_mode());
         self.tab_icons.scale = window.scale_factor();
+        if let Some(prompt) = self.packwiz_warning(false, cx) {
+            return prompt.text_color(color("window.text")).text_size(px(14.0));
+        }
         if std::mem::take(&mut self.focus_dialog) || window.focused(cx).is_none() {
             let focus = self
                 .palette_focus(cx)
@@ -225,6 +230,15 @@ impl Render for Workspace {
                     this.command_palette_key(event, window, cx);
                     return;
                 }
+                if event.keystroke.key == "escape"
+                    && this.dialog.is_none()
+                    && this.archive_can_cancel_extraction()
+                {
+                    this.cancel_archive_extraction(cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.dialog.is_none() || (this.busy && event.keystroke.key != "escape") {
                     return;
                 }
@@ -288,6 +302,7 @@ impl Render for Workspace {
                     .map(|dialog| self.dialog(dialog, cx)),
             )
             .children(self.command_palette(window, cx))
+            .children(self.standalone_local_import(cx))
             .children(tooltip)
     }
 }
@@ -816,6 +831,23 @@ impl Workspace {
         let Some(session) = self.pane_session(tab) else {
             return div().into_any_element();
         };
+        let members = self.tabs.tab_members(tab);
+        let pane_index = (members.len() > 1)
+            .then(|| members.iter().position(|member| *member == tab))
+            .flatten();
+        let label = if !matches!(session.restart, super::Restart::None) {
+            format!("Restarting {}…", session.name)
+        } else if session.canceling_preparation {
+            format!("Canceling {}…", session.name)
+        } else if session.game.is_none() {
+            format!("Starting {}…", session.name)
+        } else {
+            format!("Waiting for {}’s game window…", session.name)
+        };
+        let accessible_id = |base: &'static str| match pane_index {
+            Some(index) => format!("{base}/pane/{index}"),
+            None => base.to_owned(),
+        };
         div()
             .size_full()
             .p_4()
@@ -826,38 +858,43 @@ impl Workspace {
             .gap_2()
             .text_center()
             .text_color(color("window.mutedText"))
-            .child(if session.game.is_none() {
-                format!("Starting {}…", session.name)
-            } else {
-                format!("Waiting for {}’s game window…", session.name)
-            })
+            .child(
+                div()
+                    .id("launch-status")
+                    .when(cx.is_some(), |status| {
+                        status
+                            .accessibility_id(accessible_id("launch-status"))
+                            .role(Role::Status)
+                            .aria_label(label.clone())
+                    })
+                    .child(label),
+            )
             .when_some(session.progress.as_ref(), |pane, progress| {
                 pane.child(progress.clone())
             })
-            .when_some(
-                session
-                    .game
-                    .is_none()
-                    .then_some(&session.backend_id)
-                    .zip(cx),
-                |pane, (id, cx)| {
-                    let element_id = format!("cancel-launch/{id}");
-                    let id = id.clone();
-                    let members = self.tabs.tab_members(tab);
-                    let pane_index = (members.len() > 1)
-                        .then(|| members.iter().position(|member| *member == tab))
-                        .flatten();
-                    let button = control("cancel-launch", "Cancel Launch", true)
-                        .on_click(cx.listener(move |workspace, _, _, _| {
-                            workspace.cancel_sheep_launch(&id);
-                        }))
-                        .id(element_id)
-                        .when_some(pane_index, |button, index| {
-                            button.accessibility_id(format!("cancel-launch/pane/{index}"))
-                        });
-                    pane.child(button)
-                },
-            )
+            .when_some(cx.filter(|_| session.game.is_none()), |pane, cx| {
+                let instance = self.instances.iter().find(|i| i.id == session.id);
+                let buttons = [
+                    (InstanceAction::Restart, "restart-launch", "Restart Launch"),
+                    (InstanceAction::Stop, "cancel-launch", "Cancel Launch"),
+                ]
+                .map(|(action, key, label)| {
+                    let id = session.id.clone();
+                    let launch_id = session.backend_id.clone();
+                    let enabled = instance
+                        .is_some_and(|instance| self.instance_action_enabled(instance, action));
+                    control(key, label, enabled)
+                        .on_workspace_action(cx, move |workspace, window, cx| {
+                            if workspace.session_for(&id).is_some_and(|session| {
+                                session.backend_id == launch_id && session.game.is_none()
+                            }) {
+                                workspace.request_game_stop(&id, action, window, cx);
+                            }
+                        })
+                        .accessibility_id(accessible_id(key))
+                });
+                pane.child(div().flex().gap_2().children(buttons))
+            })
             .children(self.notice.as_ref().map(|notice| {
                 div()
                     .text_color(color("window.warning"))
@@ -922,7 +959,7 @@ impl Workspace {
                     button.accessibility_id(format!("import-instance/pane/{pane}"))
                 })
                 .aria_description(super::preferences::translate(
-                    "Import a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.",
+                    "Import a Modrinth .mrpack or a ZIP from Modrinth, Prism, MultiMC, PolyMC, Technic or CurseForge.",
                 ));
         }
         let mut remote = button_with_hover(
@@ -2049,14 +2086,12 @@ impl Workspace {
                             .border_color(color("window.border"))
                             .when(!ready, |footer| {
                                 let status = match dialog {
-                                    Dialog::ImportUrl { .. } if downloading => {
-                                        "Downloading archive…"
+                                    Dialog::ImportUrl { .. } => self.archive_import_status(),
+                                    Dialog::Export(export) => {
+                                        super::preferences::translate(export.status())
                                     }
-                                    Dialog::ImportUrl { .. } => "Importing instance…",
-                                    Dialog::Export(export) => export.status(),
-                                    _ => "Working…",
+                                    _ => super::preferences::translate("Working…"),
                                 };
-                                let status = super::preferences::translate(status);
                                 footer.child(
                                     div()
                                         .mr_auto()
@@ -2099,9 +2134,33 @@ impl Workspace {
                                         .child(status),
                                 )
                             })
+                            .when(importing && !ready, |footer| {
+                                footer.children(self.archive_progress("import-url-progress"))
+                            })
+                            .when(
+                                importing && ready && self.sheep.archive_cancelled,
+                                |footer| {
+                                    let label = super::preferences::translate("Import cancelled.");
+                                    footer.child(
+                                        div()
+                                            .id("import-url-status")
+                                            .accessibility_id("import-url-status")
+                                            .role(Role::Status)
+                                            .aria_label(label.clone())
+                                            .mr_auto()
+                                            .child(label),
+                                    )
+                                },
+                            )
                             .child({
                                 let label = if confirm.is_some() { "Cancel" } else { "Done" };
-                                let close = control(close_id, label, ready || downloading);
+                                let close = control(
+                                    close_id,
+                                    label,
+                                    ready
+                                        || downloading
+                                        || importing && self.archive_can_cancel_extraction(),
+                                );
                                 if use_accessible_actions {
                                     close.on_workspace_action(cx, |this, _, cx| {
                                         this.close_dialog(cx)

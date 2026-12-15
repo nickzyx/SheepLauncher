@@ -109,6 +109,7 @@ class PackProfile : public QAbstractListModel {
     /// Reload the component list from disk without resolving dependencies.
     Result<> reloadLocal();
     bool saveIsScheduled() const;
+    bool hasExternalChanges() const;
 
     // reload all components, resolve dependencies
     Task::Ptr resolve(Net::Mode netmode);

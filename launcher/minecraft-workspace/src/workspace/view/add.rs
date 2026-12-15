@@ -1,3 +1,4 @@
+mod archive_import;
 mod catalog;
 mod custom;
 mod ftb_app;
@@ -388,6 +389,9 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Div {
         let mut body = div().flex().flex_col().gap_2().text_size(px(13.));
+        if state.source == crate::workspace::creation::archive_import::SOURCE {
+            return self.archive_import_picker(&state.archive_import, compact, cx);
+        }
         if state.source == crate::workspace::creation::ftb_app::SOURCE {
             return body.child(self.ftb_app_picker(&state.ftb_app, compact, cx));
         }

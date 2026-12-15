@@ -52,14 +52,20 @@ void MinecraftLoadAndCheck::executeTask()
 void MinecraftLoadAndCheck::loadComponents()
 {
     auto* components = m_inst->getPackProfile();
-    if (auto result = components->reload(m_netmode); !result) {
+    if (auto result = components->reload(m_netmode, &m_task); !result) {
         emitFailed(result.error());
         return;
     }
-    m_task = components->getCurrentTask();
 
-    if (!m_task) {
-        finishLoad();
+    // Cached metadata can finish resolution before reload returns.
+    if (!m_task || m_task->isFinished()) {
+        if (!m_task || m_task->wasSuccessful()) {
+            finishLoad();
+        } else if (m_task->getState() == Task::State::AbortedByUser) {
+            emitAborted();
+        } else {
+            emitFailed(m_task->failReason());
+        }
         return;
     }
     connect(m_task.get(), &Task::succeeded, this, &MinecraftLoadAndCheck::finishLoad);
@@ -70,6 +76,10 @@ void MinecraftLoadAndCheck::loadComponents()
 
 void MinecraftLoadAndCheck::finishLoad()
 {
+    if (m_headlessDemo && m_inst->getPackProfile()->hasExternalChanges()) {
+        emitFailed(tr("The component profile changed during resolution. Please launch again."));
+        return;
+    }
     if (m_headlessDemo && !m_inst->supportsDemo()) {
         emitFailed(tr("This instance's Minecraft version does not support demo mode."));
         return;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QList>
 #include <QMap>
 #include <QTimer>
@@ -21,6 +22,9 @@ struct PackProfileData {
     ComponentContainer components;
     ComponentIndex componentIndex;
     bool dirty = false;
+    QByteArray savedDigest;
+    bool saveConflict = false;
+    bool protectExternalChanges = false;
     QTimer m_saveTimer;
     shared_qobject_ptr<ComponentUpdateTask> m_updateTask;
     bool loaded = false;

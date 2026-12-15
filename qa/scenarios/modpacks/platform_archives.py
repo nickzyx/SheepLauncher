@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Direct downloads and offline archive formats. No game processes or account changes."""
+"""Direct downloads and offline archive formats. Launch only when explicitly selected."""
 from .archives import (action, check, checked, held_fixture_backend, import_file, persisted,
                        sample, unchanged)
 from .live_archives import sample as catalog_sample, wait_done
@@ -272,7 +272,7 @@ def set_url(address, value):
     address.run("value",value="")
 
 
-def direct(ui, app):
+def direct(ui, app, *, after_import=None):
     import subprocess
     with catalog_sample(ui,app,"modrinth") as (ax,base,key):
         base += 'find . -mindepth 1 -maxdepth 1 -type d ! -name .tmp | sort > "$dir/current"\n'
@@ -355,6 +355,9 @@ def direct(ui, app):
             if [[ -d .minecraft ]]; then game=.minecraft; fi
             test "$(shasum "$game/mods/AsyncParticles-3.3.11+1.21.1.jar" | cut -d' ' -f1)" = 52d8dbe80cf49400d8bf4571e7f70dfe21f91273
         """, "Downloaded pack, exact loader, mod digest or name missing after restart")
+        if after_import:
+            ui.stop(app, menu=False)
+            after_import(ui, app, key)
 
 
 def backend_denials(ui,base):

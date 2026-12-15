@@ -1,3 +1,4 @@
+pub(super) mod archive_import;
 pub(super) mod ftb_app;
 
 use super::{Dialog, TextInput, Workspace};
@@ -23,8 +24,9 @@ pub(super) const FILTERS: [(&str, &str); 6] = [
     ("experiment", "Experiments"),
 ];
 
-pub(super) const SOURCES: [(&str, &str); 7] = [
+pub(super) const SOURCES: [(&str, &str); 8] = [
     ("custom", "Custom"),
+    (archive_import::SOURCE, "Import"),
     (ftb_app::SOURCE, "FTB App"),
     ("modrinth", "Modrinth"),
     ("atlauncher", "ATLauncher"),
@@ -322,6 +324,7 @@ pub(super) struct Creation {
     pub choosing_root: bool,
     pub root_scroll: ScrollHandle,
     pub source: &'static str,
+    pub archive_import: archive_import::ArchiveImport,
     pub ftb_app: ftb_app::FtbApp,
     pub icon: Option<String>,
     pub icon_picker: Option<CreationIconPicker>,
@@ -419,6 +422,7 @@ impl Creation {
         .detach();
         Self {
             source: "custom",
+            archive_import: archive_import::ArchiveImport::new(cx),
             ftb_app: ftb_app::FtbApp::new(cx),
             template: Template::Loading,
             template_id: String::new(),
@@ -554,6 +558,12 @@ impl Creation {
     }
 
     pub fn ready(&self, version: Option<&str>, cx: &Context<Workspace>) -> bool {
+        if self.source == archive_import::SOURCE {
+            return !self.archive_import.browsing
+                && self.archive_import.selected(cx).is_some()
+                && !self.choosing_group
+                && self.group(&None, cx).is_ok();
+        }
         if self.source == ftb_app::SOURCE {
             return !self.ftb_app.loading
                 && !self.ftb_app.browsing
@@ -587,6 +597,13 @@ impl Creation {
     }
 
     fn suggestion(&self, version: Option<&str>, cx: &Context<Workspace>) -> String {
+        if self.source == archive_import::SOURCE {
+            return self
+                .archive_import
+                .selected(cx)
+                .map(|source| source.suggestion.clone())
+                .unwrap_or_default();
+        }
         if self.source == ftb_app::SOURCE {
             return self
                 .ftb_app
@@ -794,6 +811,9 @@ impl Workspace {
     }
 
     pub(super) fn submit_creation(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(Dialog::Add {
             name,
             group,
@@ -820,6 +840,15 @@ impl Workspace {
                 return;
             }
         };
+        if creation.source == archive_import::SOURCE {
+            if let Some(source) = creation.archive_import.selected(cx) {
+                let mut params = source.location.clone();
+                params["name"] = json!(name);
+                params["group"] = json!(group.unwrap_or_default());
+                self.import_from_creation(params, cx);
+            }
+            return;
+        }
         if creation.source == ftb_app::SOURCE {
             if let Some(pack) = creation.ftb_app.selected(cx) {
                 self.mutate_sheep(
@@ -976,7 +1005,7 @@ impl Workspace {
         }
         if source == ftb_app::SOURCE {
             self.load_ftb_app(None, cx);
-        } else if load && !matches!(source, "custom" | "curseforge") {
+        } else if load && !matches!(source, "custom" | "curseforge" | archive_import::SOURCE) {
             self.fetch_choices(false, cx);
         }
         cx.notify();

@@ -230,7 +230,7 @@ def local_import(ui, app, *, mrpack):
             ax.get_by_id("import-instance").wait_until_actionable()
             unchanged(ui, base)
             for invalid, label in (
-                ("unsupported.txt", "Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP."),
+                ("unsupported.txt", "Choose a Modrinth .mrpack or a ZIP from Modrinth, Prism, MultiMC, PolyMC, Technic or CurseForge."),
                 ("broken.zip", "Could not open the selected ZIP archive."),
                 ("wrongtype.zip", "A selected Minecraft content file is not a regular file."),
             ):

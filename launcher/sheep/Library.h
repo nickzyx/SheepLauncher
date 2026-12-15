@@ -49,6 +49,7 @@ class Library : public QObject {
     void ftbAppList(const QJsonObject& params, const Reply& reply);
     static QJsonObject creationRoots();
     void create(const QJsonObject& params, bool importPack, const Reply& reply);
+    QJsonObject archiveOperation(const QString& operationId, bool cancel);
     static QString templateRevision();
 #ifdef Q_OS_MACOS
     void managedPack(const QString& method, const QJsonObject& params, Reply reply);
@@ -108,6 +109,8 @@ class Library : public QObject {
         QByteArray configHash;
     };
     TrashFailure m_trashFailure;
+    QString m_archiveOperationId;
+    QPointer<InstanceTask> m_archiveImport;
     bool m_creating = false;
     int m_pendingEdits = 0;
 };

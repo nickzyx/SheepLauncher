@@ -8,6 +8,8 @@ use std::{
 
 use super::*;
 
+mod archive;
+
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn complete<F: Future>(future: F) -> F::Output {

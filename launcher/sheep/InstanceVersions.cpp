@@ -668,14 +668,22 @@ bool instanceHasTrait(const MinecraftInstance* instance, const QString& trait)
 QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& params, QString& error)
 {
     auto* profile = instance->getPackProfile();
-    profile->storedComponentVersion(g_minecraft);
     const auto action = params.value("action").toString();
     if (action.isEmpty()) {
+        profile->storedComponentVersion(g_minecraft);
         return snapshot(instance, profile);
     }
     if (profile->getCurrentTask()) {
         error = QObject::tr("Wait for Prism to finish resolving the instance components before editing them.");
         return {};
+    }
+    if (action == "open") {
+        // Inspection must reflect disk without resolving or rewriting component metadata.
+        if (!profile->reloadLocal()) {
+            error = QObject::tr("Could not reload the instance’s component profile.");
+            return {};
+        }
+        return snapshot(instance, profile);
     }
     if (action == "reload") {
         Task::Ptr resolution;
@@ -685,6 +693,10 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
         }
         if (resolution && resolution->isFinished()) {
             instance->saveNow();
+            if (profile->hasExternalChanges()) {
+                error = QObject::tr("The component profile changed while reloading. Reload Components to try again.");
+                return {};
+            }
         }
         auto updated = snapshot(instance, profile);
         if (resolution && resolution->isFinished() && !resolution->wasSuccessful()) {
@@ -692,6 +704,7 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
         }
         return updated;
     }
+    profile->storedComponentVersion(g_minecraft);
     const auto uid = params.value("uid").toString();
     if (action == "install-preview" || (action == "set" && params.contains("resolutions"))) {
         const QDir root(instance->instanceRoot());
@@ -719,6 +732,9 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
             }
             return preview;
         }
+    } else if (profile->hasExternalChanges()) {
+        error = QObject::tr("The component profile changed on disk. Reload Components before editing it.");
+        return {};
     }
     if (action == "add-empty") {
         const auto name = params.value("name").toString().trimmed();
@@ -805,6 +821,10 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
     }
     profile->invalidateLaunchProfile();
     instance->saveNow();
+    if (profile->hasExternalChanges()) {
+        error = QObject::tr("The component profile changed while editing. Reload Components to try again.");
+        return {};
+    }
     return snapshot(instance, profile);
 }
 

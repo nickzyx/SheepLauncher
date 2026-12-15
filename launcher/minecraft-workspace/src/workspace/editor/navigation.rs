@@ -260,12 +260,18 @@ impl Editor {
     }
 
     fn session_button(&self, action: InstanceAction, cx: &Context<Self>) -> Stateful<Div> {
+        let workspace = self.home.read(cx).ok();
+        let preparing = workspace
+            .and_then(|workspace| workspace.session_for(&self.instance.id))
+            .is_some_and(|session| session.game.is_none());
         let (key, label) = match action {
+            InstanceAction::Restart if preparing => ("editor-restart", "Restart Launch"),
             InstanceAction::Restart => ("editor-restart", "Restart"),
+            InstanceAction::Stop if preparing => ("editor-stop", "Cancel Launch"),
             InstanceAction::Stop => ("editor-stop", "Stop"),
             _ => unreachable!(),
         };
-        let launch_id = self.home.read(cx).ok().and_then(|workspace| {
+        let launch_id = workspace.and_then(|workspace| {
             workspace
                 .session_for(&self.instance.id)
                 .filter(|_| {

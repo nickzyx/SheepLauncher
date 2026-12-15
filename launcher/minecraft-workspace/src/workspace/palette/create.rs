@@ -5,7 +5,11 @@ use super::{
 };
 use crate::{
     backend::Release,
-    workspace::{Dialog, creation::ftb_app::SOURCE as FTB_APP, version_list},
+    workspace::{
+        Dialog,
+        creation::{archive_import::SOURCE as ARCHIVE_IMPORT, ftb_app::SOURCE as FTB_APP},
+        version_list,
+    },
 };
 
 #[derive(Default)]
@@ -377,6 +381,17 @@ impl Workspace {
         }
         let from_group = *from_group;
         let custom = creation.source == "custom";
+        if creation.source == ARCHIVE_IMPORT
+            && creation
+                .archive_import
+                .input
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+            && !event.keystroke.modifiers.platform
+        {
+            return false;
+        }
         if !custom
             && creation.focused_pack_input(window, cx).is_some()
             && event.keystroke.key != "escape"
@@ -470,6 +485,8 @@ impl Workspace {
         }
         let enabled = creation.ready(version.as_deref(), cx);
         let ftb_app = creation.source == FTB_APP;
+        let archive = creation.source == ARCHIVE_IMPORT;
+        let archive_locked = archive && self.busy;
         let selected = self
             .palette
             .as_ref()
@@ -511,26 +528,56 @@ impl Workspace {
                     }
                 }),
             )
-            .child(name.clone());
+            .child(if archive_locked {
+                Self::archive_locked_text(
+                    "creation-instance-name",
+                    "Instance name",
+                    name.read(cx).value().to_owned().into(),
+                )
+                .into_any_element()
+            } else {
+                name.clone().into_any_element()
+            });
         div()
             .flex()
             .flex_col()
             .pt(px(4.))
-            .child(self.palette_form_header("New Instance", name, cx))
+            .child(self.palette_form_header(
+                if archive {
+                    "Import Instance"
+                } else {
+                    "New Instance"
+                },
+                name,
+                cx,
+            ))
             .child(
                 palette_form_body()
                     .gap_1()
                     .child(self.creation_sources(creation, cx))
+                    .when(archive, |body| {
+                        body.child(self.creation_picker(creation, true, cx))
+                    })
                     .children(rows)
-                    .when(!ftb_app, |body| {
+                    .when(!ftb_app && !archive, |body| {
                         body.child(self.creation_icon_control(creation, cx))
                             .child(self.creation_template_control(creation, cx))
                             .child(self.creation_root_control(creation, cx))
                     })
                     .when(creation.editing_group, |body| {
-                        body.child(creation.new_group.clone())
+                        if archive_locked {
+                            body.child(Self::archive_locked_text(
+                                "creation-new-group-name",
+                                "New group name",
+                                creation.new_group.read(cx).value().to_owned().into(),
+                            ))
+                        } else {
+                            body.child(creation.new_group.clone())
+                        }
                     })
-                    .child(self.creation_picker(creation, true, cx))
+                    .when(!archive, |body| {
+                        body.child(self.creation_picker(creation, true, cx))
+                    })
                     .when(
                         creation.source == "custom" && !*loading && versions.is_empty(),
                         |body| {
@@ -546,7 +593,7 @@ impl Workspace {
                     ),
             )
             .child(self.palette_form_footer(
-                if ftb_app {
+                if ftb_app || archive {
                     "Import Instance"
                 } else {
                     "Create Instance"

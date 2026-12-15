@@ -60,6 +60,7 @@ class LaunchTask : public Task {
     virtual ~LaunchTask() = default;
 
     void appendStep(shared_qobject_ptr<LaunchStep> step);
+    void insertNextSteps(const QList<shared_qobject_ptr<LaunchStep>>& steps);
     void prependStep(shared_qobject_ptr<LaunchStep> step);
     void setCensorFilter(QMap<QString, QString> filter);
 

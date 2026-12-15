@@ -73,7 +73,7 @@ def filter_components(ui, app):
     from ..instance_management.copy import fixture
     from ..accounts.instance_profile import select_instance
 
-    with fixture(ui, app, "components") as base:
+    with fixture(ui, app, "components", unique=True) as base:
         ui.shell(base + r'''
             cd WoolSource
             test -f "$tag"

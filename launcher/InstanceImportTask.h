@@ -41,6 +41,7 @@
 #include <QTemporaryDir>
 #include <QUrl>
 #include <memory>
+#include <optional>
 #include "InstanceTask.h"
 
 class InstanceImportTask : public InstanceTask {
@@ -55,11 +56,21 @@ class InstanceImportTask : public InstanceTask {
     //! Entry point for tasks.
     void executeTask() override;
 
+    enum class ModpackType : std::uint8_t {
+        Unknown,
+        MultiMC,
+        Technic,
+        Flame,
+        Modrinth,
+    };
+    void processStagedArchive(ModpackType type, bool portable = false, std::optional<bool> allowBundledMods = {});
+    virtual void finishTechnic();
+
    private:
-    void processMultiMC();
+    void processMultiMC(bool portable);
     void processTechnic();
     void processFlame();
-    void processModrinth();
+    void processModrinth(bool portable, std::optional<bool> allowBundledMods);
     void downloadFromUrl();
 
    private slots:
@@ -74,13 +85,7 @@ class InstanceImportTask : public InstanceTask {
     QString m_archiveHash;
     QCryptographicHash::Algorithm m_archiveHashAlgorithm = QCryptographicHash::Sha512;
     Task::Ptr m_task;
-    enum class ModpackType : std::uint8_t {
-        Unknown,
-        MultiMC,
-        Technic,
-        Flame,
-        Modrinth,
-    } m_modpackType = ModpackType::Unknown;
+    ModpackType m_modpackType = ModpackType::Unknown;
 
     // Extra info we might need, that's available before, but can't be derived from
     // the source URL / the resource it points to alone.

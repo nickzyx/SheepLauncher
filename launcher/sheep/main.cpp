@@ -479,6 +479,8 @@ class Server final : public QObject {
         } else if (method == "instances.ftbAppList") {
             m_library.ftbAppList(params, reply);
             return;
+        } else if (method == "instances.importStatus" || method == "instances.cancelImport") {
+            result = m_library.archiveOperation(params.value("operationId").toString(), method == "instances.cancelImport");
         } else if (method == "instances.create" || method == "instances.import") {
             m_library.create(params, method == "instances.import", reply);
             return;

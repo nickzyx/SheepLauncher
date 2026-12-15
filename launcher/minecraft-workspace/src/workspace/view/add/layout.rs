@@ -1,5 +1,9 @@
 use super::*;
-use crate::workspace::{creation::ftb_app::SOURCE as FTB_APP, editor, preferences::translate};
+use crate::workspace::{
+    creation::{archive_import::SOURCE as ARCHIVE_IMPORT, ftb_app::SOURCE as FTB_APP},
+    editor,
+    preferences::translate,
+};
 
 impl Workspace {
     fn creation_summary(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -20,6 +24,8 @@ impl Workspace {
             translate("Choose an instance folder")
         } else if state.editing_group && state.new_group.read(cx).value().trim().is_empty() {
             translate("Enter a group name")
+        } else if state.source == ARCHIVE_IMPORT {
+            return None;
         } else if state.source == FTB_APP {
             if state.ftb_app.selected(cx).is_some() {
                 return None;
@@ -121,10 +127,11 @@ impl Workspace {
         }
         let custom = state.source == "custom";
         let ftb_app = state.source == FTB_APP;
-        let title = if ftb_app {
-            translate("Import from FTB App")
-        } else {
-            title
+        let archive = state.source == ARCHIVE_IMPORT;
+        let title = match state.source {
+            ARCHIVE_IMPORT => translate("Import Instance"),
+            FTB_APP => translate("Import from FTB App"),
+            _ => title,
         };
         let content = div()
             .id("dialog-body")
@@ -141,8 +148,11 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(20.))
+                    .when(archive, |body| {
+                        body.child(self.creation_picker(state, false, cx))
+                    })
                     .child(section("Instance", self.creation_identity(cx)))
-                    .when(!ftb_app, |body| {
+                    .when(!ftb_app && !archive, |body| {
                         body.child(section(
                             "Instance Folder",
                             card()
@@ -154,7 +164,7 @@ impl Workspace {
                         body.child(self.creation_versions_panel(cx))
                             .child(self.creation_loaders_panel(state, cx))
                     })
-                    .when(!custom, |body| {
+                    .when(!custom && !archive, |body| {
                         body.child(self.creation_picker(state, false, cx))
                     }),
             );
@@ -183,7 +193,7 @@ impl Workspace {
                     .items_center()
                     .px_2()
                     .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
-                    .children(if draft.submitting {
+                    .children(if draft.submitting && !archive {
                         let label = translate(if ftb_app {
                             "Importing instance…"
                         } else {
@@ -204,24 +214,27 @@ impl Workspace {
             )
             .child(
                 control(
-                    if ftb_app {
-                        "ftb-app-cancel"
-                    } else {
-                        "close-dialog"
+                    match state.source {
+                        ARCHIVE_IMPORT => "creation-import-cancel",
+                        FTB_APP => "ftb-app-cancel",
+                        _ => "close-dialog",
                     },
                     "Cancel",
-                    !draft.submitting,
+                    !draft.submitting
+                        || (archive
+                            && (self.sheep.archive_download.is_some()
+                                || self.archive_can_cancel_extraction())),
                 )
                 .on_workspace_action(cx, |this, window, cx| this.cancel_creation(window, cx)),
             )
             .child(
                 button(
-                    if ftb_app {
-                        "ftb-app-import"
-                    } else {
-                        "confirm-dialog"
+                    match state.source {
+                        ARCHIVE_IMPORT => "creation-import-submit",
+                        FTB_APP => "ftb-app-import",
+                        _ => "confirm-dialog",
                     },
-                    if ftb_app {
+                    if ftb_app || archive {
                         "Import Instance"
                     } else {
                         "Create Instance"
@@ -349,11 +362,17 @@ impl Workspace {
                 .when(!active, |row| {
                     row.hover(|style| style.bg(color("window.hover")))
                 })
-                .child(
+                .child(if id == ARCHIVE_IMPORT {
+                    glyph("download", color("sidebar.mutedText").into())
+                        .size(px(18.))
+                        .flex_none()
+                        .into_any_element()
+                } else {
                     self.creation_artwork(artwork, true)
                         .size(px(18.))
-                        .flex_none(),
-                )
+                        .flex_none()
+                        .into_any_element()
+                })
                 .child(label);
             nav = nav.child(self.creation_source_button(row, id, label, active, cx));
         }
@@ -380,10 +399,16 @@ impl Workspace {
         if self.busy {
             return disabled_control(button);
         }
-        workspace_button_action(button, cx, move |this, _, cx| {
+        workspace_button_action(button, cx, move |this, window, cx| {
             if !active {
                 this.record_creation_navigation(cx);
                 this.set_source(id, cx);
+                if id == ARCHIVE_IMPORT
+                    && this.creation_window.is_none()
+                    && let Some(Dialog::Add { creation, .. }) = this.creation_dialog()
+                {
+                    window.focus(&creation.archive_import.input.read(cx).focus_handle(), cx);
+                }
             }
         })
     }

@@ -34,7 +34,7 @@ enum QuickPlay {
 #[derive(Default)]
 struct LaunchOptions<'a> {
     target: Option<QuickPlay>,
-    restart_uuid: Option<&'a str>,
+    restart: Option<&'a RestartLaunch>,
     shortcut: Option<&'a crate::backend::ShortcutLaunch>,
     account_choice: Option<&'a launch_account::LaunchAccountChoice>,
 }
@@ -76,11 +76,32 @@ const LAUNCHER_TITLE: &str = "Sheep Launcher";
 enum Restart {
     None,
     Requesting,
-    Accepted(Size<Pixels>),
+    Accepted {
+        viewport: Size<Pixels>,
+        preparing: bool,
+    },
+}
+
+#[derive(Clone)]
+struct LaunchPreparation {
+    profile: Option<String>,
+    target: Option<QuickPlay>,
+}
+
+struct RestartLaunch {
+    id: String,
+    uuid: String,
+    key: PathBuf,
+    viewport: Size<Pixels>,
+    preparation: Option<LaunchPreparation>,
+    replaced_tab: Option<Tab>,
 }
 
 struct Session {
     restart: Restart,
+    canceling_preparation: bool,
+    preparation: LaunchPreparation,
+    deferred_start_error: Option<String>,
     uuid: String,
     id: String,
     key: PathBuf,
@@ -93,6 +114,23 @@ struct Session {
     console: ConsoleBehavior,
     hide_launcher_pending: bool,
     quit_after_game_stop: bool,
+}
+
+impl Session {
+    fn launch_stop_pending(&self) -> bool {
+        self.canceling_preparation || !matches!(self.restart, Restart::None)
+    }
+
+    fn restart_launch(&self, viewport: Size<Pixels>, preparing: bool) -> RestartLaunch {
+        RestartLaunch {
+            id: self.id.clone(),
+            uuid: self.uuid.clone(),
+            key: self.key.clone(),
+            viewport,
+            preparation: preparing.then(|| self.preparation.clone()),
+            replaced_tab: self.replaced_tab.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -545,6 +583,7 @@ impl Workspace {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.handle_resource_open(cx);
+        self.refresh_preparing_restarts(cx);
         if self.game_overlay_open() && self.presented_backdrops != self.game_backdrops() {
             cx.notify();
         }
@@ -552,11 +591,23 @@ impl Workspace {
         let mut restarts = Vec::new();
         let mut consoles = Vec::new();
         let mut quit_after_game_stop = false;
+        let restart_blocked = self.restart_blocked();
         self.sessions.retain_mut(|session| {
             let Some(game) = &mut session.game else {
                 return true;
             };
             if matches!(session.restart, Restart::Requesting) {
+                return true;
+            }
+            if matches!(
+                session.restart,
+                Restart::Accepted {
+                    preparing: true,
+                    ..
+                }
+            ) && restart_blocked
+                && self.tabs.tab_id(&Tab::Game(session.key.clone())).is_some()
+            {
                 return true;
             }
             let (message, failed) = match game.result.take() {
@@ -578,19 +629,18 @@ impl Workspace {
             };
             launch::console::report(&session.key, &message);
             self.notice = Some(message);
-            if let Restart::Accepted(viewport) = session.restart {
-                restarts.push((
-                    session.id.clone(),
-                    session.uuid.clone(),
-                    session.key.clone(),
-                    viewport,
-                ));
+            if let Ok(selection) = &self.selection {
+                selection.forget_game(game.id());
+            }
+            if let Restart::Accepted {
+                viewport,
+                preparing,
+            } = session.restart
+            {
+                restarts.push(session.restart_launch(viewport, preparing));
             } else {
                 consoles.push((session.id.clone(), session.console, failed));
                 quit_after_game_stop = session.quit_after_game_stop && !failed;
-            }
-            if let Ok(selection) = &self.selection {
-                selection.forget_game(game.id());
             }
             if matches!(session.restart, Restart::None) {
                 exited.push(Tab::Game(session.key.clone()));
@@ -626,37 +676,8 @@ impl Workspace {
             }
         }
         let restarting = !restarts.is_empty();
-        for (id, uuid, key, viewport) in restarts {
-            let tab = Tab::Game(key.clone());
-            if !self.busy
-                && self.dialog.is_none()
-                && self.palette.is_none()
-                && self
-                    .instances
-                    .iter()
-                    .any(|i| i.id == id && i.uuid == uuid && i.path == key)
-            {
-                self.tabs.select(tab.clone());
-                self.launch_with_options(
-                    &id,
-                    None,
-                    viewport,
-                    LaunchOptions {
-                        restart_uuid: Some(&uuid),
-                        ..Default::default()
-                    },
-                    cx,
-                );
-            } else if self.sheep_backend().is_some() {
-                self.report_error(
-                    "Could not restart the instance. Launch it again when ready.".into(),
-                    cx,
-                );
-            }
-            if self.session_for(&id).is_none() {
-                self.tabs.remove(&tab);
-                self.publish_selection();
-            }
+        for restart in restarts {
+            self.relaunch(restart, cx);
         }
         if !restarting
             && quit_after_game_stop
@@ -677,6 +698,76 @@ impl Workspace {
         cx.notify();
     }
 
+    fn refresh_preparing_restarts(&mut self, cx: &mut Context<Self>) {
+        let blocked = self.restart_blocked();
+        let ready = self
+            .sessions
+            .iter_mut()
+            .filter(|session| {
+                session.deferred_start_error.is_some()
+                    && match session.restart {
+                        Restart::Requesting => false,
+                        Restart::Accepted { .. } => {
+                            !blocked || self.tabs.tab_id(&Tab::Game(session.key.clone())).is_none()
+                        }
+                        Restart::None => true,
+                    }
+            })
+            .filter_map(|session| {
+                session
+                    .deferred_start_error
+                    .take()
+                    .map(|error| (session.key.clone(), error))
+            })
+            .collect::<Vec<_>>();
+        for (key, error) in ready {
+            self.finish_start(&key, Err(error), cx);
+        }
+    }
+
+    fn restart_blocked(&self) -> bool {
+        self.busy || self.dialog.is_some() || self.palette.is_some()
+    }
+
+    fn relaunch(&mut self, restart: RestartLaunch, cx: &mut Context<Self>) {
+        let tab = Tab::Game(restart.key.clone());
+        if restart.preparation.is_some() && self.tabs.tab_id(&tab).is_none() {
+            return;
+        }
+        if !self.restart_blocked()
+            && self.instances.iter().any(|instance| {
+                instance.id == restart.id
+                    && instance.uuid == restart.uuid
+                    && instance.path == restart.key
+            })
+        {
+            self.tabs.select(tab.clone());
+            self.launch_with_options(
+                &restart.id,
+                None,
+                restart.viewport,
+                LaunchOptions {
+                    target: restart
+                        .preparation
+                        .as_ref()
+                        .and_then(|launch| launch.target.clone()),
+                    restart: Some(&restart),
+                    ..Default::default()
+                },
+                cx,
+            );
+        } else if self.sheep_backend().is_some() {
+            self.report_error(
+                "Could not restart the instance. Launch it again when ready.".into(),
+                cx,
+            );
+        }
+        if self.session_for(&restart.id).is_none() {
+            self.tabs.launch_failed(&tab, restart.replaced_tab);
+            self.publish_selection();
+        }
+    }
+
     fn refresh_game_only(&mut self, cx: &mut Context<Self>) {
         if self.game_overlay_open() || self.game_only.is_some() {
             return;
@@ -691,6 +782,7 @@ impl Workspace {
             return;
         };
         if session.hide_launcher_pending
+            && !session.launch_stop_pending()
             && self
                 .selection
                 .as_ref()
@@ -880,7 +972,7 @@ impl Workspace {
             return;
         };
         session.replaced_tab = None;
-        if session.game.is_none() {
+        if session.game.is_none() && !session.launch_stop_pending() {
             let id = session.backend_id.clone();
             self.cancel_sheep_launch(&id);
         }
@@ -997,6 +1089,7 @@ impl Workspace {
         let LaunchOptions {
             shortcut,
             account_choice,
+            restart,
             ..
         } = options;
         if let Some(choice) = account_choice
@@ -1026,8 +1119,21 @@ impl Workspace {
             self.report_error(error, cx);
             return;
         }
-        let pinned = shortcut
-            .and_then(|shortcut| shortcut.profile.as_deref())
+        let restart_preparation = restart.and_then(|restart| restart.preparation.as_ref());
+        if restart_preparation.is_some_and(|launch| launch.profile.is_none())
+            && (self.active_account().is_some()
+                || instance.instance_account_id.is_some()
+                || !self.sheep.demo_selected)
+        {
+            self.report_error(
+                "The launch account preferences have changed. Launch the instance again.".into(),
+                cx,
+            );
+            return;
+        }
+        let pinned = restart_preparation
+            .and_then(|launch| launch.profile.as_deref())
+            .or_else(|| shortcut.and_then(|shortcut| shortcut.profile.as_deref()))
             .or(instance.instance_account_id.as_deref());
         if pinned.is_none()
             && account_choice.is_none()
@@ -1133,9 +1239,20 @@ impl Workspace {
         .and_then(|account| account.face());
         let backend_id = self.sheep.next_launch();
         self.launcher_error = None;
-        let replaced_tab = self.tabs.open_game(game_tab, source_pane);
+        let replaced_tab = self
+            .tabs
+            .open_game(game_tab, source_pane)
+            .or_else(|| restart.and_then(|restart| restart.replaced_tab.clone()));
         self.sessions.push(Session {
             restart: Restart::None,
+            canceling_preparation: false,
+            preparation: LaunchPreparation {
+                target: options.target.clone(),
+                profile: pinned
+                    .or_else(|| self.active_account().map(|account| account.id.as_str()))
+                    .map(str::to_owned),
+            },
+            deferred_start_error: None,
             uuid: instance.uuid.clone(),
             id: id.clone(),
             key: key.clone(),
@@ -1193,6 +1310,26 @@ impl Workspace {
                 }
             }
             Err(error) => {
+                match self.sessions[index].restart {
+                    Restart::Requesting => {
+                        self.sessions[index].deferred_start_error = Some(error);
+                        return;
+                    }
+                    Restart::Accepted {
+                        viewport,
+                        preparing,
+                    } => {
+                        if self.restart_blocked() && self.tabs.tab_id(&game_tab).is_some() {
+                            self.sessions[index].deferred_start_error = Some(error);
+                            return;
+                        }
+                        let session = self.sessions.remove(index);
+                        self.relaunch(session.restart_launch(viewport, preparing), cx);
+                        cx.notify();
+                        return;
+                    }
+                    Restart::None => {}
+                }
                 let session = self.sessions.remove(index);
                 launch::console::report(&session.key, &error);
                 if self.tabs.tab_id(&game_tab) == self.tabs.tab_id(self.tabs.selected()) {
@@ -1247,6 +1384,7 @@ impl Workspace {
             return;
         }
         self.dialog = Some(dialog);
+        self.sheep.archive_cancelled = false;
         if self.game_overlay_open() {
             self.publish_launcher_focus();
         }
@@ -1256,6 +1394,19 @@ impl Workspace {
     }
 
     fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.busy
+            && matches!(
+                self.dialog,
+                Some(Dialog::ImportUrl { download: None, .. } | Dialog::Add { .. })
+            )
+            && self.archive_can_cancel_extraction()
+        {
+            self.cancel_archive_extraction(cx);
+            return;
+        }
+        if matches!(self.dialog, Some(Dialog::Add { .. })) && self.creation_window.is_none() {
+            self.cancel_archive_download();
+        }
         if let Some(Dialog::ImportUrl {
             download: Some(cancel),
             ..

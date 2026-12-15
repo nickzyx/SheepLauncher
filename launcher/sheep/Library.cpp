@@ -844,6 +844,11 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
                             return;
                         }
                         guard->saveNow();
+                        if (guard->getPackProfile()->hasExternalChanges()) {
+                            lock.reset();
+                            reply({}, tr("The component profile changed while resolving versions. Reload Components to try again."));
+                            return;
+                        }
                         QString error;
                         auto snapshot = instanceVersions(guard, {}, error);
                         if (!task->wasSuccessful()) {
@@ -1916,6 +1921,22 @@ void Library::createPack(const QJsonObject& params,
                 });
 }
 
+QJsonObject Library::archiveOperation(const QString& operationId, bool cancel)
+{
+    auto* task = m_archiveImport.data();
+    const bool active = task != nullptr && !operationId.isEmpty() && operationId == m_archiveOperationId && task->isRunning();
+    const bool canCancel = active && task->canAbort();
+    if (cancel) {
+        return { { "cancelled", canCancel && task->abort() } };
+    }
+    return {
+        { "active", active },
+        { "canCancel", canCancel },
+        { "current", active ? task->getProgress() : 0 },
+        { "total", active ? task->getTotalProgress() : 0 },
+    };
+}
+
 void Library::create(const QJsonObject& params, bool importPack, const Reply& reply)
 {
     if (m_creating) {
@@ -2016,6 +2037,12 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
     if (importPack) {
         const auto remote = params.value("remote");
         const auto allowBundledMods = params.value("allowBundledMods");
+        const auto operationId = params.value("operationId").toString();
+        static const QRegularExpression s_operation(QStringLiteral(R"(\A[a-zA-Z0-9_-]{1,64}\z)"));
+        if (params.contains("operationId") && !s_operation.match(operationId).hasMatch()) {
+            reply({}, tr("Invalid archive operation ID."));
+            return;
+        }
         if ((!remote.isUndefined() && !remote.isBool()) || (!allowBundledMods.isUndefined() && !allowBundledMods.isBool())) {
             reply({}, tr("Invalid instance archive source."));
             return;
@@ -2025,6 +2052,16 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
             return;
         }
         const auto extension = archivePath.suffix().toLower();
+        const auto consent = params.value("packwizConsent").toString();
+        const auto archiveHash = params.value("archiveSha256").toString();
+        if (params.contains("packwizConsent") || params.contains("archiveSha256")) {
+            static const QRegularExpression s_digest(QStringLiteral(R"(\A[0-9a-f]{64}\z)"));
+            if (remote.toBool() || extension != "zip" || allowBundledMods.toBool() || useTemplate ||
+                (consent != "trust" && consent != "skip") || !s_digest.match(archiveHash).hasMatch()) {
+                reply({}, tr("Packwiz setup requires a reviewed local instance ZIP."));
+                return;
+            }
+        }
         if (!archivePath.isAbsolute() || !archivePath.isFile() || !archivePath.isReadable() || archivePath.isSymLink() ||
             (extension != "mrpack" && extension != "zip")) {
             reply({}, tr("Choose a readable local .mrpack or instance .zip file."));
@@ -2041,10 +2078,25 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
                 .modrinth = extension == "mrpack",
                 .remote = remote.toBool(),
                 .allowBundledMods = allowBundledMods.isBool() ? std::optional(allowBundledMods.toBool()) : std::nullopt,
+                .packwizConsent = consent,
+                .archiveSha256 = archiveHash,
             });
         task->setCopyTemplateDir(!templateId.isEmpty());
         task->setProperty("templateId", templateId);
-        stage(task, name, group, reply, icon, root);
+        m_archiveOperationId = operationId;
+        m_archiveImport = task;
+        stage(
+            task, name, group,
+            [this, task, reply](const QJsonObject& result, const QString& error) {
+                m_archiveImport.clear();
+                m_archiveOperationId.clear();
+                if (task->getState() == Task::State::AbortedByUser) {
+                    reply({ { "cancelled", true } }, {});
+                } else {
+                    reply(result, error);
+                }
+            },
+            icon, root);
         return;
     }
 

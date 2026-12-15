@@ -609,9 +609,17 @@ impl Workspace {
         }
     }
 
+    fn palette_archive_import(&self) -> bool {
+        matches!(&self.dialog, Some(Dialog::Add { creation, .. })
+            if creation.source == super::creation::archive_import::SOURCE)
+    }
+
     fn palette_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_palette_form() {
-            if self.busy {
+            if self.busy && !(self.palette_archive_import() && self.cancel_archive_download()) {
+                if self.palette_archive_import() {
+                    self.cancel_archive_extraction(cx);
+                }
                 return;
             }
             let palette = self.palette.as_mut().expect("palette is open");
@@ -1210,8 +1218,14 @@ impl Workspace {
             Some(Dialog::Shortcut(shortcut)) if shortcut.created.is_none() => {
                 ("shortcut-close", "Cancel")
             }
-            Some(Dialog::Remove { permanent_token: Some(_), .. }) => ("delete-fallback-cancel", "Cancel"),
+            Some(Dialog::Remove {
+                permanent_token: Some(_),
+                ..
+            }) => ("delete-fallback-cancel", "Cancel"),
             Some(Dialog::Remove { .. }) => ("delete-instance-cancel", "Cancel"),
+            Some(Dialog::Add { .. }) if self.palette_archive_import() => {
+                ("creation-import-cancel", "Cancel")
+            }
             _ => ("palette-back", "Go back"),
         };
         let back = div()
@@ -1225,7 +1239,11 @@ impl Workspace {
             .bg(color("commandPalette.badge"))
             .font_weight(FontWeight::MEDIUM)
             .child(label);
-        if self.busy && self.has_palette_form() {
+        if self.busy
+            && self.has_palette_form()
+            && !(self.palette_archive_import()
+                && (self.sheep.archive_download.is_some() || self.archive_can_cancel_extraction()))
+        {
             super::view::disabled_control(back)
         } else {
             palette_action(back, Workspace::palette_back, cx)

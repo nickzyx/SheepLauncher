@@ -9,15 +9,15 @@ from . import accounts, instance_settings, java, launcher_settings, launching, m
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
-from .modpacks import archives, ftb_app_import, live_archives, platform_archives
+from .modpacks import archive_clients, archives, ftb_app_import, import_page, live_archives, platform_archives, real_archive_import
 from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
 from .instance_content import open_resource_target, resource_updates, resource_optional_dependencies, resource_dependencies, resource_bulk_queue, resource_install_loader_prompt, resource_project_details, resource_filters, resource_search_sort, download_world_data_packs, download_texture_packs, change_version_texture_packs, mod_verify_dependencies, mod_metadata_export, resource_homepage, resource_columns, sort_installed, resource_details, resource_drag_drop, archived_log_upload, screenshot_upload, server_refresh, notes_long, archived_log_refresh, reset_metadata_resource_types, world_refresh, resource_count, reset_metadata_resource_packs
 from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
-from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl
+from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl, version_open
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
-from .launching import stop
+from .launching import prelaunch_profile, restart, stop
 from .workspace import bundled_tabs, application_icon
 
 
@@ -76,6 +76,9 @@ ACCOUNT_OPT_IN = (
              partial(skins.remote_import, player=True), manages_app=True),
 )
 RENAME = Scenario("instance_management.rename", "Rename and verify the original folder after restart", rename.exercise)
+REAL_ARCHIVES = Scenario("modpacks.real_archive_import", "Import public archives and compare their contents after restart",
+                         real_archive_import.exercise, manages_app=True)
+ARCHIVE_CLIENTS = tuple(archive_clients.cases(Scenario))
 CASES = (
     SESSION,
     *copy_options.cases(Scenario),
@@ -107,6 +110,14 @@ CASES = (
     Scenario("accounts.instance_profile_precedence", "A primary shortcut overrides a secondary instance pin",
              partial(instance_profile.exercise, mode="precedence"), manages_app=True, game=True),
     Scenario("launching.stop_confirmation", "Cancel then confirm Force Stop against a single live client", stop.exercise, manages_app=True, game=True),
+    Scenario("launching.restart", "Restart from the launch pane, sidebar and editor, then cancel or report failure",
+             restart.exercise, manages_app=True, game=True),
+    Scenario("launching.prelaunch_profile_reload", "Preserve and resolve an external component profile after the pre-launch command",
+             prelaunch_profile.exercise, manages_app=True, game=True),
+    Scenario("launching.prelaunch_profile_invalid", "Reject and preserve a malformed profile written by the pre-launch command",
+             partial(prelaunch_profile.exercise, case="malformed"), manages_app=True, game=True),
+    Scenario("launching.prelaunch_profile_java", "Check the pinned Java again against the updated profile's Java requirement",
+             partial(prelaunch_profile.exercise, case="java"), manages_app=True, game=True),
     Scenario("launcher_settings.theme_controls", "Render custom packs, cancel native dialogs and guard concurrent edits", theme_controls.exercise, manages_app=True),
     Scenario("launching.launch_control", "Selected instance shows launch and edit controls", launching.launch_control, manages_app=True),
     Scenario("launcher_settings.theme_editor_window", "Open and cancel the Sheep Theme Editor", launcher_settings.theme_editor, manages_app=True),
@@ -217,6 +228,8 @@ CASES = (
     Scenario("mod_loaders.open_libraries_folder", "Open instance-local libraries in Finder and reject a linked folder", version_folders.open_libraries_folder, manages_app=True),
     Scenario("mod_loaders.component_warnings", "Inspect selected component warning and error details", component_warnings.component_warnings, manages_app=True),
     Scenario("mod_loaders.reload_components", "Reload the installed profile and recover from a malformed file", reload_components.reload_components, manages_app=True),
+    Scenario("mod_loaders.open_version_page", "Reopen Version after an external edit and recover from malformed JSON",
+             version_open.exercise, manages_app=True),
     Scenario("mod_loaders.conflicting_loaders", "Cancel, keep, disable or uninstall conflicting stock loaders", conflicting_loaders.conflicting_loaders, manages_app=True),
     Scenario("mod_loaders.recommend_lwjgl", "Check Minecraft-specific LWJGL recommendations and cancel", recommend_lwjgl.recommend_lwjgl, manages_app=True),
     Scenario("mod_loaders.filter_components", "Filter installed version components and restore the full profile", mod_loaders.filter_components, manages_app=True),
@@ -232,6 +245,11 @@ CASES = (
           ("pack_overrides","overrides","Select a single override and inspect the resulting .mrpack"),
           ("instance_files","instance","Expand and reset individual selection, reject stale files and inspect the ZIP"))),
     Scenario("modpacks.remote_import", "Cancel idle and downloading URLs, reject invalid and missing archives, import and verify a public pack", platform_archives.direct, manages_app=True),
+    Scenario("modpacks.import_page", "Browse or enter archives in Create Instance, retry errors, cancel downloads, and verify imports after restart", import_page.exercise, manages_app=True),
+    Scenario("modpacks.local_technic_import", "Reject a malformed Technic JAR, then import a native Technic pack and verify its loader and files",
+             import_page.exercise_technic, manages_app=True),
+    REAL_ARCHIVES,
+    *ARCHIVE_CLIENTS,
     Scenario("modpacks.ftb_app_import", "Discover local FTB App instances, browse and filter, reject unsafe sources and verify copied files after restart", ftb_app_import.exercise, manages_app=True),
     *(Scenario(f"modpacks.{provider}_archive_roundtrip", f"Install a real {provider} pack, export ZIP and compare every game file by SHA-256 after restart",
                partial(live_archives.exercise, provider=provider), manages_app=True)
@@ -298,8 +316,9 @@ def select(names, *, accounts_only=False, offline=False):
     unknown = names - choices - {name.split(".")[0] for name in choices}
     if unknown:
         raise ValueError("Unknown scenario or area: " + ", ".join(sorted(unknown)))
+    explicit_only = (*CHOOSER, *MOVES, *ACCOUNT_OPT_IN, REAL_ARCHIVES, *ARCHIVE_CLIENTS)
     return tuple(c for c in CASES if c is SESSION or c.id in names or
-                 (c not in CHOOSER and c not in MOVES and c not in ACCOUNT_OPT_IN and c.id.split(".")[0] in names))
+                 (c not in explicit_only and c.id.split(".")[0] in names))
 
 
 def exercise_app(ui, case):

@@ -1205,33 +1205,43 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
         process->appendStep(step);
     }
 
-    const auto appendUpdate = [&](const Task::Ptr& task) {
-        if (options.headless)
-            process->appendStep(makeShared<Sheep::CacheUpdateStep>(pptr, task));
-        else
-            process->appendStep(makeShared<TaskStepWrapper>(pptr, task));
-    };
-
-    // load meta
-    {
-        auto mode = session->launchMode != LaunchMode::Offline ? Net::Mode::Online : Net::Mode::Offline;
-        appendUpdate(makeShared<MinecraftLoadAndCheck>(this, mode, options.headless));
-    }
-
-    // check java
-    {
-        if (options.javaPath.isEmpty()) {
-            process->appendStep(makeShared<AutoInstallJava>(pptr));
+    const auto updateStep = [pptr](const Task::Ptr& task) -> shared_qobject_ptr<LaunchStep> {
+        if (pptr->options().headless) {
+            return makeShared<Sheep::CacheUpdateStep>(pptr, task);
         }
-        process->appendStep(makeShared<CheckJava>(pptr));
-        // verify that minimum Java requirements are met
-        process->appendStep(makeShared<VerifyJavaInstall>(pptr));
+        return makeShared<TaskStepWrapper>(pptr, task);
+    };
+    const auto mode = session->launchMode != LaunchMode::Offline ? Net::Mode::Online : Net::Mode::Offline;
+    const auto prepareRuntime = [this, pptr, mode, updateStep] {
+        QList<shared_qobject_ptr<LaunchStep>> steps;
+        steps.append(updateStep(makeShared<MinecraftLoadAndCheck>(this, mode, pptr->options().headless)));
+        if (pptr->options().javaPath.isEmpty()) {
+            steps.append(makeShared<AutoInstallJava>(pptr));
+        }
+        steps.append(makeShared<CheckJava>(pptr));
+        steps.append(makeShared<VerifyJavaInstall>(pptr));
+        return steps;
+    };
+    for (const auto& step : prepareRuntime()) {
+        process->appendStep(step);
     }
 
-    // run pre-launch command if that's needed
     if (!getPreLaunchCommand().isEmpty()) {
         auto step = makeShared<LaunchCommand>(pptr, getPreLaunchCommand(), tr("Pre-Launch"));
         step->setWorkingDirectory(gameRoot());
+        if (options.headless) {
+            // Revalidate installer changes before downloads without replaying the command.
+            connect(
+                step.get(), &Task::succeeded, pptr,
+                [this, pptr, prepareRuntime] {
+                    if (getPackProfile()->hasExternalChanges()) {
+                        pptr->checkedJavaSettings().clear();
+                        updateRuntimeContext();
+                        pptr->insertNextSteps(prepareRuntime());
+                    }
+                },
+                Qt::SingleShotConnection);
+        }
         process->appendStep(step);
     }
 
@@ -1239,7 +1249,7 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
     if (session->launchMode != LaunchMode::Offline) {
         process->appendStep(makeShared<ClaimAccount>(pptr, session));
         for (auto t : createUpdateTask()) {
-            appendUpdate(t);
+            process->appendStep(updateStep(t));
         }
     } else {
         process->appendStep(makeShared<EnsureOfflineLibraries>(pptr, this));

@@ -47,7 +47,12 @@ impl Workspace {
             return;
         };
         if session.game.is_none() {
-            self.cancel_sheep_launch(&session.backend_id);
+            let launch_id = session.backend_id.clone();
+            if action == InstanceAction::Restart {
+                self.restart_game(launch_id, window.viewport_size(), cx);
+            } else {
+                self.cancel_preparing_launch(launch_id, cx);
+            }
             return;
         }
         window.activate_window();
@@ -61,6 +66,40 @@ impl Workspace {
         );
     }
 
+    fn cancel_preparing_launch(&mut self, launch_id: String, cx: &mut Context<Self>) {
+        let Some(backend) = self.sheep_backend().cloned() else {
+            return;
+        };
+        let Some(session) = self.sessions.iter_mut().find(|session| {
+            session.backend_id == launch_id
+                && session.game.is_none()
+                && !session.launch_stop_pending()
+        }) else {
+            return;
+        };
+        session.canceling_preparation = true;
+        cx.notify();
+        cx.spawn(async move |workspace, cx| {
+            if let Err(error) = backend
+                .request("launch.cancel", serde_json::json!({"launchId": launch_id}))
+                .await
+            {
+                let _ = workspace.update(cx, |workspace, cx| {
+                    if let Some(session) = workspace
+                        .sessions
+                        .iter_mut()
+                        .find(|session| session.backend_id == launch_id)
+                    {
+                        session.canceling_preparation = false;
+                        workspace.notice = Some(format!("Could not cancel the launch. {error}"));
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn restart_game(
         &mut self,
         launch_id: String,
@@ -70,13 +109,14 @@ impl Workspace {
         let Some(backend) = self.sheep_backend().cloned() else {
             return;
         };
-        let Some(session) = self.sessions.iter_mut().find(|session| {
-            session.backend_id == launch_id
-                && session.game.is_some()
-                && matches!(session.restart, RestartState::None)
-        }) else {
+        let Some(session) = self
+            .sessions
+            .iter_mut()
+            .find(|session| session.backend_id == launch_id && !session.launch_stop_pending())
+        else {
             return;
         };
+        let preparing = session.game.is_none();
         session.restart = RestartState::Requesting;
         cx.notify();
         cx.spawn(async move |workspace, cx| {
@@ -92,11 +132,20 @@ impl Workspace {
                     return;
                 };
                 match response {
-                    Ok(_) => session.restart = RestartState::Accepted(viewport),
+                    Ok(_) => {
+                        session.restart = RestartState::Accepted {
+                            viewport,
+                            preparing,
+                        }
+                    }
                     Err(error) => {
                         session.restart = RestartState::None;
-                        workspace
-                            .report_error(format!("Could not restart the instance. {error}"), cx);
+                        let message = format!("Could not restart the instance. {error}");
+                        if preparing {
+                            workspace.notice = Some(message);
+                        } else {
+                            workspace.report_error(message, cx);
+                        }
                     }
                 }
                 workspace.refresh(cx);
@@ -118,6 +167,13 @@ impl Workspace {
                 "Cancel Launch"
             }
             Stop => "Stop Game",
+            Restart
+                if self
+                    .session_for(id)
+                    .is_some_and(|session| session.game.is_none()) =>
+            {
+                "Restart Launch"
+            }
             Restart => "Restart Game",
             Edit => "Edit Instance",
             Memory => "Java Memory",
@@ -153,10 +209,9 @@ impl Workspace {
         match action {
             Stop | Restart => {
                 self.sheep_backend().is_some()
-                    && self.session_for(&instance.id).is_some_and(|s| {
-                        matches!(s.restart, RestartState::None)
-                            && (action == Stop || s.game.is_some())
-                    })
+                    && self
+                        .session_for(&instance.id)
+                        .is_some_and(|s| !s.launch_stop_pending())
             }
             Launch => self.sheep_backend().is_some() && (session || !instance.locked),
             ChangeIcon | Edit | Content | Notes | Logs | MinecraftFolder | ModsFolder

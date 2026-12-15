@@ -457,6 +457,17 @@ def main():
                         Path(__file__).with_name("application-icon.m"), "-o", payload / "application-icon"], check=True)
             share = Path(temp) / "share"
             share.mkdir()
+            if any(case.id == "modpacks.real_archive_import" or case.id.startswith("modpacks.launch_import_") for case in cases):
+                samples = BUILD / "archive-samples"
+                if samples.is_symlink():
+                    raise RuntimeError("Archive samples must be a local directory.")
+                archives = share / "archives"
+                archives.mkdir()
+                for name in ("curseforge.zip", "modrinth.zip", "modrinth.mrpack", "modrinth-server.zip",
+                             "prism.zip", "multimc.zip", "polymc.zip", "technic.zip"):
+                    source = samples / name
+                    if source.is_file() and not source.is_symlink():
+                        shutil.copyfile(source, archives / name)
             sp.run(["tar", "--no-mac-metadata", "-cf", share / "apps.tar", "-C", payload, "."], check=True)
             confirm = bool(args.enroll or (args.vm and (args.accounts or args.record)))
             with guest(share, folder, accounts=accounts, enroll=bool(args.enroll or args.authorize_ax),

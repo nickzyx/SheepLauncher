@@ -1,5 +1,8 @@
 use super::*;
-use crate::workspace::{creation::ftb_app::SOURCE as FTB_APP, preferences::translate};
+use crate::workspace::{
+    creation::{archive_import::SOURCE as ARCHIVE_IMPORT, ftb_app::SOURCE as FTB_APP},
+    preferences::translate,
+};
 
 const GROUP_WIDTH: f32 = 225.;
 const GROUP_ROW_HEIGHT: f32 = 30.;
@@ -17,6 +20,8 @@ impl Workspace {
         else {
             return div();
         };
+        let archive = creation.source == ARCHIVE_IMPORT;
+        let locked = archive && self.busy;
         let label = match (creation.editing_group, group.as_deref()) {
             (true, _) => translate("New Group…"),
             (_, None | Some("")) => translate("Ungrouped"),
@@ -45,11 +50,21 @@ impl Workspace {
             .choosing_group
             .then(|| self.creation_group_choices(creation, group, cx));
         let trigger = if creation.editing_group {
+            let input = if locked {
+                Self::archive_locked_text(
+                    "creation-new-group-name",
+                    "New group name",
+                    creation.new_group.read(cx).value().to_owned().into(),
+                )
+                .into_any_element()
+            } else {
+                creation.new_group.clone().into_any_element()
+            };
             div()
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().flex_1().min_w_0().child(creation.new_group.clone()))
+                .child(div().flex_1().min_w_0().child(input))
                 .child(trigger.flex_none())
         } else {
             div().child(trigger)
@@ -60,18 +75,31 @@ impl Workspace {
                 cx.notify();
             }
         });
+        let name = if locked {
+            Self::archive_locked_text(
+                "creation-instance-name",
+                "Instance name",
+                name.read(cx).value().to_owned().into(),
+            )
+            .into_any_element()
+        } else {
+            name.clone().into_any_element()
+        };
         let fields = div()
             .flex()
             .items_end()
             .gap_3()
-            .child(if creation.source == FTB_APP {
-                self.ftb_app_artwork(creation.ftb_app.selected(cx))
-                    .size(px(45.))
-                    .flex_none()
-            } else {
-                self.creation_icon_control(creation, cx)
+            .when(creation.source == FTB_APP, |row| {
+                row.child(
+                    self.ftb_app_artwork(creation.ftb_app.selected(cx))
+                        .size(px(45.))
+                        .flex_none(),
+                )
             })
-            .child(field("Name", name.clone()))
+            .when(!archive && creation.source != FTB_APP, |row| {
+                row.child(self.creation_icon_control(creation, cx))
+            })
+            .child(field("Name", name))
             .child(div().flex().w(px(GROUP_WIDTH)).flex_none().child(field(
                 if creation.editing_group {
                     "New Group"

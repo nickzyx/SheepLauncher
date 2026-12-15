@@ -21,7 +21,10 @@ impl Workspace {
             Some(Dialog::Rename { .. }) => "Rename Instance",
             Some(Dialog::Copy(_)) => "Copy Instance",
             Some(Dialog::Shortcut(_)) => "Create Shortcut",
-            Some(Dialog::Remove { permanent_token: Some(_), .. }) => "Permanently Delete Instance",
+            Some(Dialog::Remove {
+                permanent_token: Some(_),
+                ..
+            }) => "Permanently Delete Instance",
             Some(Dialog::Remove { .. }) => "Delete Instance",
             Some(Dialog::Edit { .. }) => "Java Memory",
             Some(Dialog::CreateGroup { .. }) => "Create Group",
@@ -141,9 +144,18 @@ impl Workspace {
         };
         let accessible_dialog = match &self.dialog {
             Some(Dialog::Shortcut(_)) => Some(("shortcut-dialog", title.to_owned())),
-            Some(Dialog::Remove { name, permanent_token, .. }) => {
-                Some((if permanent_token.is_some() { "delete-fallback-dialog" } else { "delete-instance-dialog" }, format!("{title}: {name}")))
-            }
+            Some(Dialog::Remove {
+                name,
+                permanent_token,
+                ..
+            }) => Some((
+                if permanent_token.is_some() {
+                    "delete-fallback-dialog"
+                } else {
+                    "delete-instance-dialog"
+                },
+                format!("{title}: {name}"),
+            )),
             _ => None,
         };
         div()
@@ -207,6 +219,17 @@ impl Workspace {
         let stroke = &event.keystroke;
         let key = stroke.key.as_str();
         let confirmation_key = matches!(key, "escape" | "enter");
+        if self.busy
+            && key == "escape"
+            && !event.is_held
+            && self.palette_archive_import()
+            && (self.sheep.archive_download.is_some() || self.archive_can_cancel_extraction())
+        {
+            self.palette_back(window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.busy || event.is_held && confirmation_key {
             if confirmation_key {
                 window.prevent_default();
@@ -219,7 +242,14 @@ impl Workspace {
         if !handled_by_create {
             match key {
                 "escape" => self.palette_back(window, cx),
-                "enter" if matches!(self.dialog, Some(Dialog::Remove { permanent_token: Some(_), .. })) => {}
+                "enter"
+                    if matches!(
+                        self.dialog,
+                        Some(Dialog::Remove {
+                            permanent_token: Some(_),
+                            ..
+                        })
+                    ) => {}
                 "enter" if !stroke.modifiers.modified() => self.submit_dialog(cx),
                 _ => return,
             }
@@ -275,8 +305,14 @@ impl Workspace {
                 },
                 "shortcut-error",
             ),
-            Some(Dialog::Remove { permanent_token: Some(_), .. }) => ("delete-fallback-confirm", "delete-fallback-error"),
+            Some(Dialog::Remove {
+                permanent_token: Some(_),
+                ..
+            }) => ("delete-fallback-confirm", "delete-fallback-error"),
             Some(Dialog::Remove { .. }) => ("delete-instance-confirm", "palette-form-error"),
+            Some(Dialog::Add { .. }) if self.palette_archive_import() => {
+                ("creation-import-submit", "creation-error")
+            }
             Some(Dialog::Add { .. }) => ("palette-form-submit", "creation-error"),
             _ => ("palette-form-submit", "palette-form-error"),
         };
@@ -300,7 +336,11 @@ impl Workspace {
                 label
             }))
             .when(!fallback, |row| {
-                row.child(div().flex_none().opacity(0.8).child(if secondary_selected { "⌘↩" } else { "↩" }))
+                row.child(div().flex_none().opacity(0.8).child(if secondary_selected {
+                    "⌘↩"
+                } else {
+                    "↩"
+                }))
             });
         let action = if enabled && fallback {
             permanent_delete_action(action, cx)

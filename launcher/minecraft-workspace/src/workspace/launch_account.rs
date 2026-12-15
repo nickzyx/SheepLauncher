@@ -114,7 +114,7 @@ impl Workspace {
                     super::LaunchOptions {
                         target,
                         shortcut: shortcut.as_ref(),
-                        restart_uuid: None,
+                        restart: None,
                         account_choice: Some(&choice),
                     },
                     cx,

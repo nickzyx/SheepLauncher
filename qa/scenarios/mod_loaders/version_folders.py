@@ -47,7 +47,7 @@ def verify_destination(ui, root, directory):
 
 
 def open_minecraft_folder(ui, app):
-    with fixture(ui, app, "version-minecraft-folder") as root:
+    with fixture(ui, app, "version-minecraft-folder", unique=True) as root:
         ui.shell(root + r'''
             cd WoolSource
             test -f "$tag" && test ! -e minecraft && test ! -L minecraft
@@ -77,7 +77,7 @@ def open_minecraft_folder(ui, app):
 
 
 def open_libraries_folder(ui, app):
-    with fixture(ui, app, "version-libraries-folder") as root:
+    with fixture(ui, app, "version-libraries-folder", unique=True) as root:
         ui.shell(root + r'''
             cd WoolSource
             test -f "$tag" && test ! -e libraries && test ! -L libraries

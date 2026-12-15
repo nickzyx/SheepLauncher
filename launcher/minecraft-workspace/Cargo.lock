@@ -2639,6 +2639,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "libc",
+ "percent-encoding",
  "raw-window-handle",
  "serde",
  "serde_json",
