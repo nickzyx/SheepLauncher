@@ -11,6 +11,7 @@ import pty
 import re
 import select as polling
 import signal
+import shutil
 import socket
 import stat
 import subprocess as sp
@@ -445,6 +446,9 @@ def main():
             payload = Path(temp) / "payload"
             game = accounts and not args.enroll and not args.authorize_ax and any(case.game for case in cases)
             package(payload, accounts=accounts, game=game)
+            if any(case.id == "accounts.skin_reset" for case in cases):
+                textures = Path(__file__).resolve().parents[1] / "launcher/minecraft-workspace/resources/skins/textures"
+                shutil.copytree(textures, payload / "default-skins")
             if any(case.id.startswith(("instance_settings.window_", "instance_settings.maximized")) or case.id in ("instance_management.details", "instance_settings.hide_launcher", "launching.close_after_launch", "launcher_settings.minecraft_hide_launcher", "java.downloader_abort", "java.instance_download_select", "instance_content.notes_edit", "instance_settings.open_global_minecraft", "instance_settings.open_global_java") for case in cases):
                 sp.run(["clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "CoreGraphics",
                         Path(__file__).with_name("window-bounds.m"), "-o", payload / "window-bounds"], check=True)

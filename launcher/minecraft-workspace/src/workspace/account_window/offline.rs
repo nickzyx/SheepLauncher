@@ -1,14 +1,29 @@
-use gpui::{AccessibleAction, Context, Div, FontWeight, Stateful, Window, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, Role, Stateful, Window, div, prelude::*, px};
 use serde_json::json;
 
-use super::{AccountsWindow, Page, view::account_button};
+use super::{
+    AccountsWindow, Page,
+    view::{account_button, control},
+};
 use crate::{
     backend::Account,
-    workspace::{preferences::translate, theme::color, view::disabled_control},
+    workspace::{preferences::translate, theme::color},
 };
 
 fn valid_name(name: &str) -> bool {
     (3..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn offline_name_error(profiles: &[Account], name: &str) -> Option<&'static str> {
+    if !profiles.iter().any(|p| !p.offline && p.launch_eligible) {
+        Some("Sign in with a Microsoft account that owns Minecraft: Java Edition first.")
+    } else if !valid_name(name) {
+        Some("Use 3–16 letters, numbers or underscores.")
+    } else if profiles.iter().any(|p| p.offline && p.name == name) {
+        Some("An offline profile with this name already exists.")
+    } else {
+        None
+    }
 }
 
 impl AccountsWindow {
@@ -21,35 +36,63 @@ impl AccountsWindow {
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + Copy + 'static,
     ) -> Stateful<Div> {
-        let button = account_button(id, label, enabled, accent).accessibility_id(id);
-        if !enabled {
-            return disabled_control(button);
-        }
-        let view = cx.weak_entity();
-        button
-            .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
-            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                let _ = view.update(cx, |this, cx| action(this, window, cx));
-            })
+        control(
+            account_button(id, label, enabled, accent),
+            id,
+            enabled,
+            cx,
+            action,
+        )
     }
 
-    fn has_owner(&self) -> bool {
-        self.session
-            .profiles()
-            .iter()
-            .any(|p| !p.offline && p.launch_eligible)
+    fn create_offline_profile(&mut self, cx: &mut Context<Self>) {
+        let name = self.offline_name.read(cx).value();
+        if self.page == Page::Offline
+            && !self.session.busy
+            && offline_name_error(self.session.profiles(), name).is_none()
+        {
+            self.request_accounts("accounts.addOffline", json!({"name":name}), None, cx);
+        }
     }
 
     pub(super) fn offline_form(&self, cx: &Context<Self>) -> Div {
         let name = self.offline_name.read(cx).value();
-        let can_create = self.has_owner() && valid_name(name) && !self.session.busy;
-        let hint = if self.has_owner() {
-            "Use 3–16 letters, numbers or underscores. Your default account will stay the same."
-        } else {
-            "Sign in with a Microsoft account that owns Minecraft: Java Edition first."
-        };
-        panel("Add Offline Profile", hint)
-            .child(div().w(px(300.)).child(self.offline_name.clone()))
+        let error = offline_name_error(self.session.profiles(), name);
+        let can_create = error.is_none() && !self.session.busy;
+        let hint = translate(error.unwrap_or("Your default account will stay the same."));
+        panel("Add Offline Profile", "Use this name for offline play.")
+            .child(
+                div()
+                    .w(px(300.))
+                    .child(self.offline_name.clone())
+                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                        if event.is_held
+                            || this.offline_name.read(cx).is_composing()
+                            || event.keystroke.modifiers.modified()
+                        {
+                            return;
+                        }
+                        match event.keystroke.key.as_str() {
+                            "enter" => this.create_offline_profile(cx),
+                            "escape" => this.navigate_history(false, window, cx),
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                    })),
+            )
+            .child(
+                div()
+                    .id("offline-name-status")
+                    .accessibility_id("offline-name-status")
+                    .role(Role::Status)
+                    .aria_label(hint.clone())
+                    .text_color(color(if error.is_some() && !name.is_empty() {
+                        "window.danger"
+                    } else {
+                        "window.mutedText"
+                    }))
+                    .child(hint),
+            )
             .child(
                 div()
                     .flex()
@@ -60,17 +103,7 @@ impl AccountsWindow {
                         can_create,
                         true,
                         cx,
-                        |this, _, cx| {
-                            let name = this.offline_name.read(cx).value().to_owned();
-                            if this.page == Page::Offline && valid_name(&name) && this.has_owner() {
-                                this.request_accounts(
-                                    "accounts.addOffline",
-                                    json!({"name":name}),
-                                    None,
-                                    cx,
-                                );
-                            }
-                        },
+                        |this, _, cx| this.create_offline_profile(cx),
                     ))
                     .child(self.offline_action(
                         "offline-cancel",
@@ -175,4 +208,39 @@ fn panel(title: &'static str, hint: &'static str) -> Div {
                 .text_color(color("window.mutedText"))
                 .child(translate(hint)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_name_requires_an_eligible_owner_and_unique_offline_identity() {
+        let owner: Account = serde_json::from_value(json!({
+            "id":"owner", "name":"Owner", "ownsMinecraft":true, "launchEligible":true
+        }))
+        .unwrap();
+        let saved: Account = serde_json::from_value(json!({
+            "id":"saved", "name":"Saved", "ownsMinecraft":false, "launchEligible":true, "offline":true
+        })).unwrap();
+        assert!(offline_name_error(&[], "New").is_some());
+        assert!(offline_name_error(std::slice::from_ref(&saved), "New").is_some());
+        let mut profiles = [owner, saved];
+        for invalid in [
+            "",
+            "ab",
+            "white space",
+            "name-",
+            "ëlf",
+            "12345678901234567",
+            "Saved",
+        ] {
+            assert!(offline_name_error(&profiles, invalid).is_some());
+        }
+        for valid in ["a_1", "1234567890123456", "Owner"] {
+            assert_eq!(offline_name_error(&profiles, valid), None);
+        }
+        profiles[0].launch_eligible = false;
+        assert!(offline_name_error(&profiles, "New").is_some());
+    }
 }

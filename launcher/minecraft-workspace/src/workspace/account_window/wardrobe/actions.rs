@@ -1,7 +1,7 @@
 use super::*;
-use crate::workspace::{input::TextInput, view::disabled_control};
+use crate::workspace::input::TextInput;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use gpui::{AccessibleAction, Entity, Stateful};
+use gpui::{Entity, FocusHandle, KeyDownEvent, Stateful};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -17,6 +17,15 @@ pub(super) enum Action {
 pub(super) struct Prompt {
     action: Action,
     input: Option<Entity<TextInput>>,
+    focus: FocusHandle,
+}
+
+impl Prompt {
+    pub(super) fn focus(&self, cx: &App) -> FocusHandle {
+        self.input
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |input| input.read(cx).focus_handle())
+    }
 }
 
 impl Wardrobe {
@@ -31,44 +40,38 @@ impl Wardrobe {
     pub(super) fn saved(&self) -> bool {
         self.selected_skin().filename.is_some()
     }
-}
 
-pub(super) fn control(
-    button: Stateful<Div>,
-    id: &'static str,
-    enabled: bool,
-    cx: &Context<AccountsWindow>,
-    action: impl Fn(&mut AccountsWindow, &mut Window, &mut Context<AccountsWindow>) + Clone + 'static,
-) -> Stateful<Div> {
-    let button = button.accessibility_id(id);
-    if !enabled {
-        return disabled_control(button);
+    pub(super) fn skin_notice(&self) -> Option<Stateful<Div>> {
+        let notice = self.notice.clone().or_else(|| {
+            self.loading_imports
+                .then(|| translate("Loading skins…").to_string())
+        })?;
+        Some(
+            div()
+                .id("skin-notice")
+                .accessibility_id("skin-notice")
+                .role(Role::Status)
+                .aria_label(notice.clone())
+                .text_color(color("window.mutedText"))
+                .child(notice),
+        )
     }
-    let view = cx.weak_entity();
-    let click = action.clone();
-    button
-        .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)))
-        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-            let _ = view.update(cx, |this, cx| action(this, window, cx));
-        })
 }
 
 impl AccountsWindow {
     fn can_edit_skin(&self, action: Action) -> bool {
-        if self.wardrobe.working || self.session.backend.is_none() {
+        if self.wardrobe.working || self.session.busy || self.session.backend.is_none() {
             return false;
         }
         match action {
             Action::Url | Action::Player => self.wardrobe.picker_directory.is_some(),
             Action::Rename | Action::Delete => self.wardrobe.saved(),
-            Action::Apply | Action::Reset => {
-                !self.session.busy
-                    && self.session.profiles().iter().any(|account| {
-                        Some(&account.id) == self.wardrobe.profile_id.as_ref()
-                            && account.owns_minecraft
-                            && account.status.as_deref() == Some("Signed In")
-                    })
-            }
+            Action::Apply | Action::Reset => self.session.profiles().iter().any(|account| {
+                Some(&account.id) == self.wardrobe.profile_id.as_ref()
+                    && !account.offline
+                    && account.owns_minecraft
+                    && account.status.as_deref() == Some("Signed In")
+            }),
         }
     }
 
@@ -87,6 +90,9 @@ impl AccountsWindow {
             .px(px(7.))
             .text_size(px(12.));
         control(button, id, enabled, cx, move |this, window, cx| {
+            if !this.can_edit_skin(action) || this.wardrobe.prompt.is_some() {
+                return;
+            }
             let field = match action {
                 Action::Url => Some(("", "HTTPS skin URL")),
                 Action::Player => Some(("", "Minecraft player name")),
@@ -96,16 +102,20 @@ impl AccountsWindow {
                 _ => None,
             };
             let input = field.map(|(value, label)| {
-                let input = cx.new(|cx| {
+                cx.new(|cx| {
                     TextInput::new(value, label, cx)
                         .accessible_label(label)
                         .accessible_id("skin-input")
-                });
-                window.focus(&input.read(cx).focus_handle(), cx);
-                input
+                })
             });
+            let prompt = Prompt {
+                action,
+                input,
+                focus: cx.focus_handle(),
+            };
+            window.focus(&prompt.focus(cx), cx);
             this.wardrobe.notice = None;
-            this.wardrobe.prompt = Some(Prompt { action, input });
+            this.wardrobe.prompt = Some(prompt);
             cx.notify();
         })
     }
@@ -167,11 +177,7 @@ impl AccountsWindow {
             "skin-cancel",
             true,
             cx,
-            |this, window, cx| {
-                this.wardrobe.prompt = None;
-                window.focus(&this.focus, cx);
-                cx.notify();
-            },
+            Self::cancel_skin_prompt,
         );
         let confirm = control(
             account_button("skin-confirm", accept, enabled, true),
@@ -195,6 +201,35 @@ impl AccountsWindow {
                     .accessibility_id("skin-prompt")
                     .role(Role::Group)
                     .aria_label(translate(title))
+                    .track_focus(&prompt.focus)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        let input = this
+                            .wardrobe
+                            .prompt
+                            .as_ref()
+                            .and_then(|p| p.input.as_ref())
+                            .map(|input| input.read(cx));
+                        if event.keystroke.modifiers.modified()
+                            || event.is_held
+                            || input.is_some_and(TextInput::is_composing)
+                        {
+                            return;
+                        }
+                        match event.keystroke.key.as_str() {
+                            "escape" => this.cancel_skin_prompt(window, cx),
+                            "enter"
+                                if input.is_some_and(|input| {
+                                    input.focus_handle().is_focused(window)
+                                }) =>
+                            {
+                                window.focus(&this.focus, cx);
+                                this.submit_skin(cx);
+                            }
+                            _ => return,
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }))
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -213,6 +248,7 @@ impl AccountsWindow {
                     )
                     .child(div().child(message))
                     .when_some(prompt.input.clone(), |row, input| row.child(input))
+                    .when_some(self.wardrobe.skin_notice(), |row, notice| row.child(notice))
                     .child(
                         div()
                             .flex()
@@ -222,6 +258,13 @@ impl AccountsWindow {
                             .child(confirm),
                     ),
             )
+    }
+
+    fn cancel_skin_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wardrobe.prompt = None;
+        self.wardrobe.notice = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     fn submit_skin(&mut self, cx: &mut Context<Self>) {
@@ -238,24 +281,27 @@ impl AccountsWindow {
             .input
             .as_ref()
             .map(|field| field.read(cx).value().trim())
-            .unwrap_or("");
+            .unwrap_or("")
+            .to_owned();
         let skin = self.wardrobe.selected_skin();
         match action {
-            Action::Url | Action::Player => self.edit_skin(
+            Action::Url | Action::Player => self.edit_skin_with_prompt(
                 "skins.download",
                 json!({"player": action == Action::Player, "source": input}),
+                Some(prompt),
                 cx,
             ),
             Action::Rename | Action::Delete => {
                 let delete = action == Action::Delete;
                 let params = json!({"filename": skin.filename, "png": STANDARD.encode(skin.png(skin.model)), "name": input, "confirmed": delete});
-                self.edit_skin(
+                self.edit_skin_with_prompt(
                     if delete {
                         "skins.delete"
                     } else {
                         "skins.rename"
                     },
                     params,
+                    (!delete).then_some(prompt),
                     cx,
                 );
             }
@@ -280,14 +326,28 @@ impl AccountsWindow {
         params: Value,
         cx: &mut Context<Self>,
     ) {
+        self.edit_skin_with_prompt(method, params, None, cx);
+    }
+
+    fn edit_skin_with_prompt(
+        &mut self,
+        method: &'static str,
+        params: Value,
+        prompt: Option<Prompt>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(backend) = self.session.backend.clone() else {
             return;
         };
-        if self.wardrobe.working || self.wardrobe.prompt.is_some() {
+        if self.wardrobe.working || self.wardrobe.prompt.is_some() || self.session.busy {
             return;
         }
         let profile = self.wardrobe.profile_id.clone();
-        let directory = self.wardrobe.directory.clone();
+        let revision = self.wardrobe.revision;
+        let filename = params
+            .get("filename")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         self.wardrobe.working = true;
         self.wardrobe.notice = Some(
             match method {
@@ -301,7 +361,7 @@ impl AccountsWindow {
         cx.spawn(async move |view, cx| {
             let result = skins::edit(&backend, method, params).await;
             let _ = view.update(cx, |this, cx| {
-                if this.wardrobe.directory != directory
+                if this.wardrobe.revision != revision
                     || !this
                         .session
                         .backend
@@ -313,9 +373,14 @@ impl AccountsWindow {
                 let wardrobe = &mut this.wardrobe;
                 wardrobe.working = false;
                 match result {
-                    Err(error) => wardrobe.notice = Some(error),
+                    Err(error) => {
+                        if wardrobe.profile_id == profile {
+                            wardrobe.prompt = prompt;
+                        }
+                        wardrobe.notice = Some(error);
+                    }
                     Ok(skin) => {
-                        wardrobe.clear_imports(cx);
+                        wardrobe.update_import(filename.as_deref(), skin.clone(), cx);
                         if wardrobe.profile_id == profile {
                             wardrobe.set_tab(false);
                             if let Some(skin) = skin {

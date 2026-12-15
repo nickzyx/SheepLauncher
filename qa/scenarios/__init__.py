@@ -10,7 +10,7 @@ from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
 from .modpacks import archives, live_archives, platform_archives
-from .accounts import avatar
+from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
 from .instance_content import open_resource_target, resource_updates, resource_optional_dependencies, resource_dependencies, resource_bulk_queue, resource_install_loader_prompt, resource_project_details, resource_filters, resource_search_sort, download_world_data_packs, download_texture_packs, change_version_texture_packs, mod_verify_dependencies, mod_metadata_export, resource_homepage, resource_columns, sort_installed, resource_details, resource_drag_drop, archived_log_upload, screenshot_upload, server_refresh, notes_long, archived_log_refresh, reset_metadata_resource_types, world_refresh, resource_count, reset_metadata_resource_packs
 from .instance_settings import help as instance_help
@@ -44,6 +44,37 @@ MOVES = tuple(
              partial(order.exercise, direction=direction), manages_app=True)
     for direction in ("up", "down")
 )
+
+
+def live_skin_round_trip(ui, app):
+    from .accounts import live_skin
+    ui.skin_reset_result = live_skin.exercise(ui, app)
+
+
+def require_skin_reset(ui, app):
+    # Apply, reset and restoration share one operation to minimize public profile changes.
+    if not hasattr(ui, "skin_reset_result"):
+        raise RuntimeError("Skin reset and restoration were not verified in the paired scenario")
+    result = ui.skin_reset_result
+    del ui.skin_reset_result
+    if result is not None:
+        raise result
+
+
+ACCOUNT_OPT_IN = (
+    Scenario("accounts.refresh", "Refresh the signed-in default and verify the persisted account store",
+             skins.refresh, manages_app=True),
+    Scenario("accounts.skin_apply", "Apply a test skin, reset and restore the original appearance",
+             live_skin_round_trip, manages_app=True),
+    Scenario("accounts.skin_reset", "Require a verified reset and restoration in the same run",
+             require_skin_reset, manages_app=True),
+    Scenario("accounts.offline_profile", "Create, restart, reject duplicates and remove a temporary offline profile",
+             offline.profile, manages_app=True),
+    Scenario("accounts.skin_import_url", "Import a public sample texture by HTTPS and verify its checksum after restart",
+             partial(skins.remote_import, player=False), manages_app=True),
+    Scenario("accounts.skin_import_player", "Resolve the public sample player and verify its texture after restart",
+             partial(skins.remote_import, player=True), manages_app=True),
+)
 RENAME = Scenario("instance_management.rename", "Rename and verify the original folder after restart", rename.exercise)
 CASES = (
     SESSION,
@@ -51,6 +82,20 @@ CASES = (
     *groups.cases(Scenario),
     *library.cases(Scenario),
     *creation_flow.scenarios(Scenario),
+    Scenario("accounts.offline_validation", "Validate offline names and cancel without saving",
+             offline.validation, manages_app=True),
+    *(Scenario("accounts.skin_" + key, description, partial(skins.exercise, case=case), manages_app=True)
+      for key, case, description in (
+          ("import_file", "file", "Import a synthetic skin and verify persistence"),
+          ("import_file_invalid", "file_invalid", "Reject invalid skin data"),
+          ("import_url_invalid", "url_invalid", "Cancel and reject invalid skin URLs"),
+          ("import_player_invalid", "player_invalid", "Cancel and reject invalid player names"),
+          ("rename", "rename", "Rename a synthetic local skin and verify persistence"),
+          ("delete", "delete", "Cancel then confirm synthetic skin deletion"),
+          ("apply_cancel", "apply_cancel", "Cancel skin upload without changing the profile"),
+          ("reset_cancel", "reset_cancel", "Cancel skin reset without changing the profile"),
+      )),
+    *ACCOUNT_OPT_IN,
     *CHOOSER,
     *MOVES,
     Scenario("accounts.instance_profile", "Pin a saved profile, reopen the instance and restore inheritance",
@@ -239,6 +284,11 @@ def select(names, *, accounts_only=False, offline=False):
         raise ValueError("Select a feature with --scenario or use --accounts")
     choices = {c.id for c in CASES}
     names = set(names)
+    live = {"accounts.skin_apply", "accounts.skin_reset"}
+    if names & live:
+        if names - live - {SESSION.id}:
+            raise ValueError("Run the live skin checks separately from other scenarios")
+        names.update(live)
     if "accounts.instance_profile" in names:
         names.update(case for case in choices if case.startswith("accounts.instance_profile_"))
     if "shortcuts" in names:
@@ -248,7 +298,7 @@ def select(names, *, accounts_only=False, offline=False):
     if unknown:
         raise ValueError("Unknown scenario or area: " + ", ".join(sorted(unknown)))
     return tuple(c for c in CASES if c is SESSION or c.id in names or
-                 (c not in CHOOSER and c not in MOVES and c.id.split(".")[0] in names))
+                 (c not in CHOOSER and c not in MOVES and c not in ACCOUNT_OPT_IN and c.id.split(".")[0] in names))
 
 
 def exercise_app(ui, case):
