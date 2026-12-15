@@ -770,7 +770,7 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
     };
     assert_eq!(event.id, "invalid-session");
     assert!(matches!(
-        event.state, LaunchState::Progress { message, .. } if message == "Refreshing the Microsoft account"
+        event.state, LaunchState::Progress(progress) if progress.status.message == "Refreshing the Microsoft account"
     ));
     let Ok(Event::Launch(event)) = complete(events.recv()) else {
         panic!("Expected the authenticated launch to fail");

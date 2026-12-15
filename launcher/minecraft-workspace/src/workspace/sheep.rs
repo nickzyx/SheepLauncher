@@ -841,20 +841,22 @@ impl Workspace {
             LaunchState::Log { message, level } => {
                 launch::console::backend_line(&session.key, &message, level)
             }
-            LaunchState::Progress {
-                message,
-                current,
-                total,
-            } => {
-                launch::console::report(&session.key, &message);
-                session.progress = Some(match (current, total) {
-                    (Some(current), Some(total)) if current >= 0 && total > 0 => {
-                        format!("{message} ({current}/{total})")
+            LaunchState::Progress(progress) if session.game.is_none() => {
+                if session.progress.as_ref() != Some(&progress) {
+                    let status = &progress.status;
+                    if session
+                        .progress
+                        .as_ref()
+                        .map(|previous| &previous.status.message)
+                        != Some(&status.message)
+                    {
+                        launch::console::report(&session.key, &status.message);
                     }
-                    _ => message,
-                });
-                cx.notify();
+                    session.progress = Some(progress);
+                    cx.notify();
+                }
             }
+            LaunchState::Progress(_) => {}
             LaunchState::Started {
                 pid,
                 hide_launcher,
