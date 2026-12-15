@@ -107,6 +107,8 @@ def tidy_checks(base, *, local=False):
     tool = llvm_tool("clang-tidy", local=local)
     for path, scope in candidates:
         command = [tool, "-p", str(build), "--quiet", "--warnings-as-errors=*", scope, str(path)]
+        if Path("libraries/LocalPeer") in path.parents:
+            command.insert(1, "--config-file=.clang-tidy")
         if not local:
             subprocess.run(command, check=True)
             continue
