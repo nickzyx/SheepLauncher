@@ -3,7 +3,7 @@
 import json
 import shlex
 
-from .archives import (action, busy, cancel, check, checked, expect_error, held_fixture_backend,
+from .archives import (action, busy, cancel, check, checked, expect_error, expect_submit_disabled, held_fixture_backend,
                        import_file, name_field, open_import, persisted, sample, set_source,
                        submit, unchanged)
 from .live_archives import guest, sample as catalog_sample, wait_done
@@ -402,7 +402,7 @@ def optional(ui, app):
 def enter_url(ax, key):
     dialog = open_import(ax)
     name_field(dialog).fill(key)
-    submit(dialog).expect_disabled()
+    expect_submit_disabled(dialog)
     return dialog
 
 
@@ -422,7 +422,7 @@ def direct(ui, app, *, after_import=None):
         set_source(dialog, "http://example.invalid/pack.zip")
         expect_error(dialog, "Use a direct HTTPS download link without credentials. Import CurseForge files from disk.",
                      input_error=True)
-        submit(dialog).expect_disabled()
+        expect_submit_disabled(dialog)
         cancel(ax, dialog)
         unchanged_after()
 

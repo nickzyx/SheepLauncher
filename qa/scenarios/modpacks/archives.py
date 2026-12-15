@@ -189,6 +189,10 @@ def submit(form):
     return action(form, "creation-import-submit", "Import Instance")
 
 
+def expect_submit_disabled(form):
+    identified(form.get_by_id("creation-import-submit", name="Import Instance"), "AXButton").expect_disabled()
+
+
 def cancel(ax, form):
     action(form, "creation-import-cancel", "Cancel").click()
     ax.get_by_id("creation-dialog").expect_absent(30)
@@ -326,10 +330,12 @@ def local_import(ui, app, *, mrpack):
             dialog.get_by_id("creation-source/import", name="Import, selected").wait_until_visible()
             browse = action(dialog, "creation-import-browse", "Browse…")
             browse.click()
-            ax.get_by_role("AXButton", name="Choose Archive").wait_until_visible(20)
-            ui.key("esc")
+            chooser = ax.get_by_role("AXButton", name="Choose Archive")
+            chooser.wait_until_visible(20)
+            native(ui)
+            chooser.expect_absent(20)
             browse.wait_until_actionable()
-            submit(dialog).expect_disabled()
+            expect_submit_disabled(dialog)
             unchanged(ui, base)
             choose_import_file(ui, dialog, f"/tmp/{key}/{key}.zip")
             name_field(dialog).run("value", value=key)
@@ -337,7 +343,7 @@ def local_import(ui, app, *, mrpack):
             unchanged(ui, base)
             choose_import_file(ui, dialog, f"/tmp/{key}/unsupported.txt")
             expect_error(dialog, "Choose an existing .zip or .mrpack file.", input_error=True)
-            submit(dialog).expect_disabled()
+            expect_submit_disabled(dialog)
             source_field(dialog).run("value", value="")
             unchanged(ui, base)
             set_source(dialog, "https://example.invalid/different.zip")
@@ -345,7 +351,7 @@ def local_import(ui, app, *, mrpack):
             submit(dialog).wait_until_actionable()
             set_source(dialog, "")
             name_field(dialog).run("value", value="")
-            submit(dialog).expect_disabled()
+            expect_submit_disabled(dialog)
             cancel(ax, dialog)
             unchanged(ui, base)
             for invalid, label in (
@@ -359,7 +365,7 @@ def local_import(ui, app, *, mrpack):
                     dialog = open_import(ax)
                     choose_import_file(ui, dialog, path)
                     expect_error(dialog, label, input_error=True)
-                    submit(dialog).expect_disabled()
+                    expect_submit_disabled(dialog)
                 else:
                     dialog = import_file(ui, ax, path)
                     expect_error(dialog, label)
