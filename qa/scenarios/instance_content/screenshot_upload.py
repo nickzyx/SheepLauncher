@@ -85,7 +85,7 @@ while (my $socket = $listener->accept()) {
 
 @contextmanager
 def mock_upload(ui, app, mode):
-    with fixture(ui, app, mode) as root:
+    with fixture(ui, app, mode, unique=True) as root:
         base = root + r'''
             test -d WoolSource && test ! -L WoolSource && test -f "WoolSource/$tag"
             cd WoolSource/.minecraft
@@ -231,7 +231,10 @@ def exercise(ui, app):
             rm -- force-upload-error
         ''', "A failed screenshot upload retried or changed the clipboard")
         ui.screen.mouseMove(20, 100)
-        position = ui.wait("second.png")
+        # OCR can split the extension from the name. Check the full AX row
+        # before targeting the visible stem, then verify both selections.
+        ax.get_by_name("second.png").wait_until_visible()
+        position = ui.wait("second")
         ui.screen.mouseMove(*position)
         time.sleep(.25)
         ui.screen.keyDown("shift")

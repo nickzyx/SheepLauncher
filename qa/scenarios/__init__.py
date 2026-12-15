@@ -8,6 +8,7 @@ from typing import Callable
 from . import accounts, instance_settings, java, launcher_settings, launching, mod_loaders, modpacks, workspace
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
+from .launching import console_upload
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
 from .modpacks import archives, atl_options, live_archives, managed_review, platform_archives
 from .accounts import avatar, offline, skins
@@ -143,6 +144,7 @@ CASES = (
     Scenario("instance_content.reset_metadata_resource_packs", "Reset update metadata for selected resource packs", reset_metadata_resource_packs.exercise, manages_app=True),
     Scenario("instance_content.notes_view", "Read and copy long notes, and refuse excessively large notes", partial(notes_long.exercise, view=True), manages_app=True),
     Scenario("instance_content.notes_edit", "Save multiline Unicode notes and reject external changes", notes_long.exercise, manages_app=True),
+    Scenario("launching.console_upload", "Confirm a live snapshot against a loopback paste service", console_upload.exercise, manages_app=True, game=True),
     Scenario("instance_content.archived_log_upload", "Confirm an anonymized synthetic log to a loopback-only paste fixture", archived_log_upload.exercise, manages_app=True),
     Scenario("instance_content.screenshot_upload", "Confirm synthetic images and a local album against a loopback-only fixture", screenshot_upload.exercise, manages_app=True),
     Scenario("instance_content.archived_log_refresh", "Reload plain and compressed archived logs and recover after a missing file", archived_log_refresh.exercise, manages_app=True),
