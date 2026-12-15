@@ -15,8 +15,8 @@
 | launching.quick_play_server | Start the instance and join a selected multiplayer server | `ui/pages/instance/ServersPage.cpp` | `gpui/workspace/editor/content.rs` | Present | Not run |
 | launching.validation | Fail launch with an actionable error when required instance files, dependencies or settings are invalid | `LaunchController.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |
 | launching.prepare | Download and prepare Minecraft libraries, assets and metadata before starting the process | `minecraft/MinecraftInstance.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |
-| launching.progress | Show progress and status while an instance prepares to launch | `ui/dialogs/ProgressDialog.cpp` | `gpui/workspace/view.rs` | Present | Not run |
-| launching.cancel | Cancel a launch from its progress UI | `LaunchController.cpp` | `gpui/workspace/instance_actions.rs` | Present | Not run |
+| launching.progress | Show aggregate progress and status during launch preparation | `ui/dialogs/ProgressDialog.cpp`, `net/NetJob.cpp` | `sheep/LaunchSession.cpp`, `gpui/workspace/view/launch_progress.rs` · Sheep embeds progress in the game pane. | Different | Not run |
+| launching.cancel | Cancel a launch from its progress UI | `LaunchController.cpp`, `ui/dialogs/ProgressDialog.cpp` | `gpui/workspace/view.rs`, `gpui/workspace/instance_actions.rs` | Present | Not run |
 | launching.prevent_duplicate | Prevent a second process for an instance that is already running | `Application.cpp` | `gpui/workspace.rs` | Present | Not run |
 | launching.running_status | Indicate which instances are running and update the controls when they exit | `ui/MainWindow.cpp` | `gpui/workspace/instance_actions.rs` | Present | Not run |
 | launching.show_running | Return to an already running instance from its library entry | — | `gpui/workspace/instance_actions.rs` | Different | Not run |
@@ -43,4 +43,5 @@
 | launching.close_after_launch | Hide the launcher when the game starts if configured | `ui/widgets/MinecraftSettingsWidget.cpp`, `minecraft/MinecraftInstance.cpp`, `minecraft/launch/LauncherPartLaunch.cpp` | `sheep/LaunchSession.cpp`, `sheep/InstanceSettings.cpp`, `gpui/workspace/editor/settings.rs`, `gpui/workspace/preferences.rs`, `gpui/workspace/view.rs`, `gpui/workspace.rs` Sheep hides launcher controls after the embedded client appears and offers Show Launcher in the same window. | Different | Passed 2026-12-13 |
 | launching.quit_after_game | Quit the launcher when the game stops if configured | `Application.cpp` | `gpui/workspace.rs` | Present | Not run |
 | launching.offline_name | Choose a player name for an offline launch | `ui/dialogs/ChooseOfflineNameDialog.cpp` | — | Missing | Not run |
-| launching.subtask_progress | Show per-task progress while a job runs | `ui/widgets/SubTaskProgressBar.cpp` | `sheep/LaunchSession.cpp` Progress is forwarded as launch events. | Partial | Not run |
+| launching.subtask_progress | Show active subtasks with byte progress or an indeterminate indicator and remove completed rows | `ui/widgets/SubTaskProgressBar.cpp`, `ui/dialogs/ProgressDialog.cpp`, `net/Request.cpp` | `sheep/LaunchSession.cpp`, `gpui/workspace/view/launch_progress.rs` | Present | Not run |
+| launching.progress_failure | Clear launch progress on failure and show the failure reason | `ui/dialogs/ProgressDialog.cpp`, `LaunchController.cpp` | `sheep/LaunchSession.cpp`, `gpui/workspace/sheep.rs` | Present | Not run |

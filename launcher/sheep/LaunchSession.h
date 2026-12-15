@@ -6,7 +6,10 @@
 #include <QJsonValue>
 #include <QObject>
 #include <QPointer>
+#include <QTimer>
 #include <functional>
+#include <optional>
+#include <utility>
 
 #include "Accounts.h"
 #include "LaunchController.h"
@@ -34,6 +37,8 @@ class LaunchSession : public QObject {
    private:
     void observeLaunch(LaunchTask* launch);
     void observeStep(Task* step);
+    void reportProgress();
+    QString progressText(QString text) const;
     void requestConfirmation(const QString& title, const QString& message, std::function<void(bool)> reply);
     void finish(const QString& error = {});
 
@@ -42,6 +47,12 @@ class LaunchSession : public QObject {
     QJsonObject m_options;
     LaunchController* m_controller = nullptr;
     QPointer<LaunchTask> m_launch;
+    QPointer<Task> m_currentStep;
+    QList<TaskStepProgress> m_subtasks;
+    std::optional<std::pair<qint64, qint64>> m_stepProgress;
+    QTimer m_progressTimer;
+    QJsonObject m_lastProgress;
+    bool m_processStarted = false;
     QString m_promptId;
     std::function<void(bool)> m_promptReply;
     bool m_finished = false;

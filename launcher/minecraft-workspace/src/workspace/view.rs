@@ -9,6 +9,7 @@ mod groups;
 mod instance_icons;
 mod instance_sidebar;
 mod launch_account;
+mod launch_progress;
 mod library_keyboard;
 mod library_menu;
 pub(super) use library_keyboard::LibraryKeyboard;
@@ -839,7 +840,7 @@ impl Workspace {
                 format!("Waiting for {}’s game window…", session.name)
             })
             .when_some(session.progress.as_ref(), |pane, progress| {
-                pane.child(progress.clone())
+                pane.child(launch_progress::panel(&session.backend_id, progress))
             })
             .when_some(
                 session
@@ -855,9 +856,9 @@ impl Workspace {
                         .then(|| members.iter().position(|member| *member == tab))
                         .flatten();
                     let button = control("cancel-launch", "Cancel Launch", true)
-                        .on_click(cx.listener(move |workspace, _, _, _| {
+                        .on_workspace_action(cx, move |workspace, _, _| {
                             workspace.cancel_sheep_launch(&id);
-                        }))
+                        })
                         .id(element_id)
                         .when_some(pane_index, |button, index| {
                             button.accessibility_id(format!("cancel-launch/pane/{index}"))
