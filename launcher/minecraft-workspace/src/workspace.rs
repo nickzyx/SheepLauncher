@@ -13,6 +13,7 @@ mod launch_account;
 mod palette;
 mod panes;
 mod preferences;
+mod remote_pack;
 mod resource_target;
 mod scrollbar;
 mod sheep;
@@ -139,6 +140,11 @@ enum GroupChoice {
 }
 
 enum Dialog {
+    ImportUrl {
+        download: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+        url: Entity<TextInput>,
+        name: Entity<TextInput>,
+    },
     RenameTab {
         tab: u64,
         name: Entity<TextInput>,
@@ -209,6 +215,7 @@ impl Dialog {
                 name,
                 ..
             } => name,
+            Self::ImportUrl { url, .. } => url,
             Self::Rename { value, .. } => value,
             Self::Copy(copy) => &copy.name,
             Self::Shortcut(shortcut) if shortcut.created.is_none() => &shortcut.name,
@@ -1249,6 +1256,15 @@ impl Workspace {
     }
 
     fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(Dialog::ImportUrl {
+            download: Some(cancel),
+            ..
+        }) = &self.dialog
+        {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.busy = false;
+            self.notice = None;
+        }
         if !self.busy {
             let was_overlay = self.game_overlay_open();
             let finished_palette = self.has_palette_form();
@@ -1533,6 +1549,19 @@ impl Workspace {
                 }), false, cx);
             }
             Some(Dialog::Copy(_)) => self.submit_copy(cx),
+            Some(Dialog::ImportUrl { url, name, .. }) => {
+                let url = url.read(cx).value().trim().to_owned();
+                let name = name.read(cx).value().trim().to_owned();
+                if name.is_empty() || url.is_empty() {
+                    return;
+                }
+                self.mutate_sheep(
+                    "instances.import",
+                    serde_json::json!({"url":url,"name":name}),
+                    true,
+                    cx,
+                );
+            }
             Some(Dialog::Export(_)) => self.submit_export(cx),
             Some(Dialog::Shortcut(_)) => self.submit_shortcut(cx),
             Some(Dialog::ResourceTarget(_)) => self.submit_resource_target(cx),

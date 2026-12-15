@@ -17,6 +17,23 @@ use crate::{
     macos::TabTarget,
 };
 
+fn archive_for_confirmation(path: &str) -> std::io::Result<tempfile::NamedTempFile> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut source = std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = source.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut snapshot = tempfile::Builder::new().suffix(".mrpack").tempfile()?;
+    if std::io::copy(&mut source, &mut snapshot)? != metadata.len() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(snapshot)
+}
+
 #[derive(Default)]
 pub(super) struct Connection {
     pub(super) data_override: Option<PathBuf>,
@@ -253,7 +270,7 @@ impl Workspace {
                                 || extension.eq_ignore_ascii_case("zip")
                         }) {
                             workspace.report_error(
-                                "Choose a Modrinth .mrpack or a Prism Launcher or MultiMC ZIP."
+                                "Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP."
                                     .into(),
                                 cx,
                             );
@@ -269,7 +286,8 @@ impl Workspace {
                             );
                             return;
                         };
-                        let mut params = json!({ "path": path, "name": name });
+                        let mut params =
+                            json!({ "path": path, "name": name, "allowBundledMods": false });
                         if let Some(icon) = icon {
                             params["icon"] = json!(icon);
                         }
@@ -315,11 +333,85 @@ impl Workspace {
             self.launcher_error = None;
         }
         cx.notify();
+        let home = self.home;
+        let transfer = match &mut self.dialog {
+            Some(super::Dialog::ImportUrl { download, .. }) if method == "instances.import" => {
+                let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                *download = Some(cancel.clone());
+                Some(cancel)
+            }
+            _ => None,
+        };
         cx.spawn(async move |workspace, cx| {
             let renamed = (method == "instances.rename")
                 .then(|| params["instanceId"].as_str().map(str::to_owned))
                 .flatten();
-            let result = backend.request(method, params).await;
+            let result = if let Some(cancel) = transfer {
+                let url = params["url"].as_str().unwrap_or_default().to_owned();
+                let flag = cancel.clone();
+                let download = cx.background_executor().spawn(async move {
+                    super::remote_pack::download(&url, &flag)
+                }).await;
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                if workspace.update(cx, |this, cx| {
+                    if let Some(super::Dialog::ImportUrl { download, .. }) = &mut this.dialog {
+                        *download = None;
+                        cx.notify();
+                    }
+                }).is_err() {
+                    return;
+                }
+                match download {
+                    Ok(folder) => {
+                        let path = folder.path().join("archive.zip");
+                        backend.request(method, json!({"name": params["name"], "path": path, "remote": true})).await
+                    }
+                    Err(error) => Err(error),
+                }
+            } else if method == "instances.import" {
+                let result = backend.request(method, params.clone()).await;
+                if matches!(&result, Err(error) if error == "BUNDLED_MODS_CONFIRMATION_REQUIRED") {
+                    let path = params["path"].as_str().unwrap_or_default().to_owned();
+                    let snapshot = cx.background_executor().spawn(async move {
+                        archive_for_confirmation(&path)
+                    }).await;
+                    let Ok(snapshot) = snapshot else {
+                        let _ = workspace.update(cx, |this, cx| {
+                            this.busy = false;
+                            this.notice = None;
+                            this.report_error("Could not prepare the local archive for confirmation.".into(), cx);
+                        });
+                        return;
+                    };
+                    let answer = home.update(cx, |_, window, cx| {
+                        window.prompt(PromptLevel::Warning, "Import bundled mods?",
+                            Some("This local archive includes mods that can run code when you launch Minecraft. Import only if you trust the source."),
+                            &["Cancel", "Import"], cx)
+                    });
+                    let confirmed = match answer {
+                        Ok(choice) => choice.await.ok() == Some(1),
+                        Err(_) => false,
+                    };
+                    if !confirmed {
+                        let _ = workspace.update(cx, |this, cx| {
+                            this.busy = false;
+                            this.notice = None;
+                            cx.notify();
+                        });
+                        return;
+                    }
+                    let mut approved = params;
+                    approved["path"] = json!(snapshot.path());
+                    approved["allowBundledMods"] = json!(true);
+                    backend.request(method, approved).await
+                } else {
+                    result
+                }
+            } else {
+                backend.request(method, params).await
+            };
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.busy = false;
                 workspace.notice = None;

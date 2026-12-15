@@ -293,12 +293,7 @@ void ModrinthCreationTask::createInstance()
         std::erase_if(m_files, [](const File& file) { return isSavePath(file.path); });
     }
 
-    if (!promptForUntrustedMods()) {
-        if (APPLICATION->isHeadless()) {
-            emitFailed(tr("This pack contains bundled mods or downloads outside Modrinth that need review."));
-            return;
-        }
-        emitAborted();
+    if (!checkUntrustedMods()) {
         return;
     }
 
@@ -565,7 +560,7 @@ void ModrinthCreationTask::ensureMetaLoop()
     m_task = ensureMetadataTask;
 }
 
-bool ModrinthCreationTask::promptForUntrustedMods()
+bool ModrinthCreationTask::checkUntrustedMods()
 {
     if (m_trustedSource) {
         return true;
@@ -582,9 +577,10 @@ bool ModrinthCreationTask::promptForUntrustedMods()
         }
     }
 
+    const bool hasUntrustedDownloads = !untrustedMods.isEmpty();
     const QDir mcDir{ FS::PathCombine(m_stagingPath, m_rootPath) };
-    const QString modsPath{ FS::PathCombine(m_stagingPath, m_rootPath, "mods") };
-    if (QDir(modsPath).exists()) {
+    const QString modsPath = mcDir.filePath("mods");
+    if (m_bundledModsPolicy != BundledModsPolicy::Allow && QDir(modsPath).exists()) {
         for (const auto& entry :
              QDirListing(modsPath, QDirListing::IteratorFlag::FilesOnly | QDirListing::IteratorFlag::ResolveSymlinks |
                                        QDirListing::IteratorFlag::FollowDirSymlinks | QDirListing::IteratorFlag::Recursive)) {
@@ -596,10 +592,21 @@ bool ModrinthCreationTask::promptForUntrustedMods()
         return true;
     }
 
-    if (APPLICATION->isHeadless())
+    if (APPLICATION->isHeadless()) {
+        if (!hasUntrustedDownloads && m_bundledModsPolicy == BundledModsPolicy::RequireConfirmation) {
+            emitFailed(QStringLiteral("BUNDLED_MODS_CONFIRMATION_REQUIRED"));
+        } else {
+            emitFailed(tr("This pack contains bundled mods or downloads outside Modrinth that need review."));
+        }
         return false;
+    }
+
     UntrustedModsDialog dialog{ untrustedMods, m_parent };
-    return dialog.exec() == QDialog::Accepted;
+    if (dialog.exec() == QDialog::Accepted) {
+        return true;
+    }
+    emitAborted();
+    return false;
 }
 
 ModrinthCreationTask::ModrinthCreationTask(const QString& stagingPath,

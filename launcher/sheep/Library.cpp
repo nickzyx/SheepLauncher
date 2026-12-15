@@ -1443,6 +1443,22 @@ void Library::exportArchive(const QString& id, const QJsonObject& params, Reply 
     const auto path = params.value("path").toString();
     const auto name = instance->name();
     const auto icon = isBuiltInIcon(instance->iconKey()) ? instance->iconKey() : QString("default");
+    if (params.value("preview").toBool()) {
+        ++m_pendingEdits;
+        QtConcurrent::run([lock = std::move(lock), game = QFileInfo(gamePath).fileName(), options = *options] mutable {
+            auto result = previewInstanceArchive(lock->descriptor(), game, options);
+            lock.reset();
+            return result;
+        }).then(this, [this, reply = std::move(reply)](const Result<QJsonObject>& result) {
+            --m_pendingEdits;
+            if (result) {
+                reply(*result, {});
+            } else {
+                reply({}, result.error());
+            }
+        });
+        return;
+    }
     ++m_pendingEdits;
     QtConcurrent::run([lock = std::move(lock), instancePath, game = QFileInfo(gamePath).fileName(), path, name, icon,
                        options = *options] mutable {
@@ -1917,6 +1933,16 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
         return;
     }
     if (importPack) {
+        const auto remote = params.value("remote");
+        const auto allowBundledMods = params.value("allowBundledMods");
+        if ((!remote.isUndefined() && !remote.isBool()) || (!allowBundledMods.isUndefined() && !allowBundledMods.isBool())) {
+            reply({}, tr("Invalid instance archive source."));
+            return;
+        }
+        if (remote.toBool() && allowBundledMods.toBool()) {
+            reply({}, tr("Bundled mods can only be approved for a locally selected archive."));
+            return;
+        }
         const auto extension = archivePath.suffix().toLower();
         if (!archivePath.isAbsolute() || !archivePath.isFile() || !archivePath.isReadable() || archivePath.isSymLink() ||
             (extension != "mrpack" && extension != "zip")) {
@@ -1928,7 +1954,13 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
             return;
         }
         m_creating = true;
-        auto* task = new LocalInstanceImport(archivePath.absoluteFilePath(), extension == "mrpack");
+        auto* task = new LocalInstanceImport(
+            archivePath.absoluteFilePath(),
+            {
+                .modrinth = extension == "mrpack",
+                .remote = remote.toBool(),
+                .allowBundledMods = allowBundledMods.isBool() ? std::optional(allowBundledMods.toBool()) : std::nullopt,
+            });
         task->setCopyTemplateDir(!templateId.isEmpty());
         task->setProperty("templateId", templateId);
         stage(task, name, group, reply, icon, root);
