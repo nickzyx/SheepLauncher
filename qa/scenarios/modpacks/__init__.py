@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
+from ..workspace import open_creation
 
 
 def modrinth(ui, app):
@@ -6,11 +7,10 @@ def modrinth(ui, app):
     ax = ui.ax(app)
     ax.get_by_id("instance/Seed").click(50)
     ax.get_by_id("instance-sidebar", name="Selected instance: WoolTest").wait_until_visible()
-    ax.get_by_id("add-instance").click()
-    ax.get_by_id("creation-dialog").wait_until_visible()
+    dialog = open_creation(ax)
     ax.get_by_id("confirm-dialog").wait_until_actionable(60)
     ax.get_by_id("creation-icon-open", name="Instance icon: Grass · Default").wait_until_visible()
-    source = ax.within("creation-dialog").get_by_id("creation-source/modrinth", name="Modrinth")
+    source = dialog.get_by_id("creation-source/modrinth", name="Modrinth")
     if not {"AXButton", "AXPress", "id"}.issubset(source.inspect()):
         raise AssertionError("Expected the Modrinth provider button")
     ax.get_by_id("creation-source/custom", name="Custom, selected").wait_until_visible()
@@ -31,11 +31,9 @@ def modrinth(ui, app):
 
 def curseforge_notice(ui, app):
     ax = ui.ax(app)
-    ax.get_by_id("add-instance").click()
-    ax.get_by_id("creation-dialog").wait_until_visible()
+    dialog = open_creation(ax)
     ax.get_by_id("confirm-dialog").wait_until_actionable(60)
     ax.get_by_id("creation-icon-open", name="Instance icon: Grass · Default").wait_until_visible()
-    dialog = ax.within("creation-dialog")
     source = dialog.get_by_id("creation-source/curseforge", name="CurseForge")
     if not {"AXButton", "AXPress", "id"}.issubset(source.inspect()):
         raise AssertionError("Expected the CurseForge provider button")

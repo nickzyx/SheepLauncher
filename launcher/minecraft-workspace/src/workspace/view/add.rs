@@ -347,7 +347,9 @@ impl Workspace {
         let Some(input) = creation.focused_pack_input(window, cx) else {
             return false;
         };
-        if creation.project.is_some() || matches!(creation.source, "custom" | "curseforge") {
+        if creation.project.is_some()
+            || matches!(creation.source, "custom" | "import" | "curseforge")
+        {
             return false;
         }
         if !input.read(cx).is_composing() {
@@ -366,10 +368,16 @@ impl Workspace {
             .flex_wrap()
             .gap_1()
             .text_size(px(12.))
-            .children(SOURCES.into_iter().map(|(id, label)| {
-                let active = state.source == id;
-                self.creation_source_button(pick(id, label, active), id, label, active, cx)
-            }))
+            // The compact palette has a dedicated action opening the full Import page.
+            .children(
+                SOURCES
+                    .into_iter()
+                    .filter(|(id, _)| *id != "import")
+                    .map(|(id, label)| {
+                        let active = state.source == id;
+                        self.creation_source_button(pick(id, label, active), id, label, active, cx)
+                    }),
+            )
     }
 
     pub(in crate::workspace) fn creation_picker(

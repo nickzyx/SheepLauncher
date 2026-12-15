@@ -2,6 +2,25 @@
 import time
 
 
+def library_menu(ax, item, name, *, pane=0):
+    library = ax.get_by_id(f"pane/{pane}/library", name="Installed instances")
+    if not {"AXGroup", "id", "AXPress"}.issubset(library.wait_until_actionable(45).inspect()):
+        raise AssertionError("Library pane lacks the context-menu accessibility action")
+    library.click()
+    menu = f"pane/{pane}/library-menu"
+    ax.get_by_id(menu).wait_until_visible()
+    option = ax.within(menu).get_by_id(f"{menu}/{item}", name=name)
+    if not {"AXMenuItem", "id", "AXPress"}.issubset(option.wait_until_actionable().inspect()):
+        raise AssertionError("Library menu item lacks accessible action semantics")
+    option.click()
+
+
+def open_creation(ax):
+    library_menu(ax, "new-instance", "New Instance")
+    ax.get_by_id("creation-dialog", name="Create Instance").wait_until_visible()
+    return ax.within("creation-dialog")
+
+
 def tab_count(ui, expected):
     deadline = time.monotonic() + 12
     while time.monotonic() < deadline:

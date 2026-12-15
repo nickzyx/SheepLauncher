@@ -17,6 +17,7 @@ impl Workspace {
         else {
             return div();
         };
+        let name = creation.name_input(name);
         let label = match (creation.editing_group, group.as_deref()) {
             (true, _) => translate("New Group…"),
             (_, None | Some("")) => translate("Ungrouped"),
@@ -117,7 +118,7 @@ impl Workspace {
                         &creation.new_group
                     } else {
                         *group = value.clone();
-                        name
+                        creation.name_input(name)
                     };
                     window.focus(&focus.read(cx).focus_handle(), cx);
                     this.clear_creation_error();

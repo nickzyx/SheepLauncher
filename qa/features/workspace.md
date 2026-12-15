@@ -2,7 +2,8 @@
 
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
-| workspace.main_window | Open the main library window and navigate to launcher settings | `ui/MainWindow.cpp` | `gpui/main.rs` | Present | Not run |
+| workspace.main_window | Open the main library window and navigate to launcher settings | `ui/MainWindow.cpp` | `gpui/main.rs`, `gpui/keybindings.rs` · Open Settings with ⌘, | Present | Not run |
+| workspace.library_background_menu | Open New Instance or New Group from the library background and confirm an empty group | `ui/MainWindow.cpp` · Background creation; standalone empty groups are specific to Sheep. | `gpui/workspace/view/library_menu.rs`, `gpui/workspace/creation_window.rs`, `sheep/Library.cpp` | Different | Not run |
 | workspace.close_window | Close the current launcher or auxiliary window | `Application.cpp` | `gpui/main.rs` | Present | Not run |
 | workspace.quit | Quit the launcher through its application command | `ui/MainWindow.cpp` | `gpui/main.rs` | Present | Not run |
 | workspace.window_geometry | Restore main-window position and size on startup | `Application.cpp` | — | Missing | Not run |

@@ -2,11 +2,12 @@
 import re
 import time
 
+from ..workspace import open_creation
+
 
 def picker(ui, app):
     ax = ui.ax(app)
-    ax.get_by_id("add-instance").click()
-    ax.get_by_id("creation-dialog").wait_until_visible()
+    dialog = open_creation(ax)
     ax.get_by_id("confirm-dialog").wait_until_actionable(60)
     try:
         ui.wait("Mod Loader", timeout=2)
@@ -18,7 +19,7 @@ def picker(ui, app):
             time.sleep(.15)
         print("Template dialog scrolled to the loader controls.", flush=True)
     for name in ("Fabric", "Forge", "Quilt"):
-        ax.within("creation-dialog").get_by_role("AXButton", name=name).wait_until_visible()
+        dialog.get_by_role("AXButton", name=name).wait_until_visible()
         print("Template verified loader option through AX", name, flush=True)
     deadline = time.monotonic() + 25
     while True:

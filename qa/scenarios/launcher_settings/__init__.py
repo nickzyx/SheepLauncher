@@ -2,9 +2,16 @@
 """Check global options without changing the persistent QA preferences."""
 
 
+def open_settings(ui, ax):
+    ui.key("meta-,")
+    ax.get_by_id("launcher-settings-search").wait_until_visible()
+
+
 def open_page(ui, app, page):
-    ui.click("Settings")
-    ui.click(page, leftmost=True, exact=True)
+    ax = ui.ax(app)
+    open_settings(ui, ax)
+    ax.get_by_id("preferences-navigation/" + page, name=page).click()
+    ax.get_by_id("launcher-settings-page", name=page).wait_until_visible()
 
 
 def general(ui, app):

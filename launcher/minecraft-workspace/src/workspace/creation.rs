@@ -21,8 +21,9 @@ pub(super) const FILTERS: [(&str, &str); 6] = [
     ("experiment", "Experiments"),
 ];
 
-pub(super) const SOURCES: [(&str, &str); 6] = [
+pub(super) const SOURCES: [(&str, &str); 7] = [
     ("custom", "Custom"),
+    ("import", "Import"),
     ("modrinth", "Modrinth"),
     ("atlauncher", "ATLauncher"),
     ("ftb", "FTB"),
@@ -311,7 +312,42 @@ pub(super) struct CatalogState {
     body_offset: gpui::Point<gpui::Pixels>,
 }
 
+pub(super) struct ArchiveImport {
+    pub url: Entity<TextInput>,
+    pub name: Entity<TextInput>,
+    pub file: Option<PathBuf>,
+}
+
+impl ArchiveImport {
+    fn new(cx: &mut Context<Workspace>) -> Self {
+        let url = cx.new(|cx| {
+            TextInput::new("", "https://…", cx)
+                .accessible_label("Archive URL")
+                .accessible_id("import-url-address")
+                .hide_accessible_value()
+        });
+        let name = cx.new(|cx| {
+            TextInput::new("", "Instance name", cx)
+                .accessible_label("Instance name")
+                .accessible_id("import-url-name")
+        });
+        cx.observe(&url, |_, _, cx| cx.notify()).detach();
+        cx.observe(&name, |_, _, cx| cx.notify()).detach();
+        Self {
+            url,
+            name,
+            file: None,
+        }
+    }
+
+    fn ready(&self, cx: &Context<Workspace>) -> bool {
+        !self.name.read(cx).value().trim().is_empty()
+            && (self.file.is_some() || !self.url.read(cx).value().trim().is_empty())
+    }
+}
+
 pub(super) struct Creation {
+    pub archive: ArchiveImport,
     pub template: Template,
     template_id: String,
     pub roots: Option<Vec<CreationRoot>>,
@@ -415,6 +451,7 @@ impl Creation {
         .detach();
         Self {
             source: "custom",
+            archive: ArchiveImport::new(cx),
             template: Template::Loading,
             template_id: String::new(),
             roots: None,
@@ -541,8 +578,16 @@ impl Creation {
         }
     }
 
+    pub fn name_input<'a>(&'a self, default: &'a Entity<TextInput>) -> &'a Entity<TextInput> {
+        if self.source == "import" {
+            &self.archive.name
+        } else {
+            default
+        }
+    }
+
     pub fn ready(&self, version: Option<&str>, cx: &Context<Workspace>) -> bool {
-        if matches!(self.template, Template::Loading)
+        if (self.source != "import" && matches!(self.template, Template::Loading))
             || self.roots.as_ref().is_none_or(Vec::is_empty)
             || self.fetching
             || self.source == "curseforge"
@@ -553,7 +598,9 @@ impl Creation {
             return false;
         }
         let selected = self.choice().is_some();
-        let valid = if self.source == "custom" {
+        let valid = if self.source == "import" {
+            self.archive.ready(cx)
+        } else if self.source == "custom" {
             version.is_some()
                 && (self.loader.is_none() || (self.base.as_deref() == version && selected))
         } else {
@@ -780,6 +827,8 @@ impl Workspace {
         if !creation.ready(version.as_deref(), cx) {
             return;
         }
+        let importing = creation.source == "import";
+        let name = creation.name_input(name);
         let typed = name.read(cx).value().trim();
         let name = if typed.is_empty() {
             creation.suggestion(version.as_deref())
@@ -793,7 +842,7 @@ impl Workspace {
                 return;
             }
         };
-        let use_template = matches!(creation.template, Template::Ready(true));
+        let use_template = !importing && matches!(creation.template, Template::Ready(true));
         let Some(root) = creation
             .roots
             .as_ref()
@@ -810,6 +859,16 @@ impl Workspace {
         });
         if let Some(icon) = &creation.icon {
             params["icon"] = json!(icon);
+        }
+        if importing {
+            if let Some(path) = &creation.archive.file {
+                params["path"] = json!(path);
+                params["allowBundledMods"] = json!(false);
+            } else {
+                params["url"] = json!(creation.archive.url.read(cx).value().trim());
+            }
+            self.mutate_sheep("instances.import", params, true, cx);
+            return;
         }
         if creation.source == "custom" {
             params["version"] = json!(version);
@@ -935,7 +994,7 @@ impl Workspace {
         if load_options {
             self.load_pack_options(cx);
         }
-        if load && !matches!(source, "custom" | "curseforge") {
+        if load && !matches!(source, "custom" | "import" | "curseforge") {
             self.fetch_choices(false, cx);
         }
         cx.notify();
@@ -1063,7 +1122,9 @@ impl Workspace {
         let Some(Dialog::Add { creation, .. }) = self.creation_dialog_mut() else {
             return;
         };
-        if matches!(creation.source, "custom" | "curseforge") || creation.project.is_some() {
+        if matches!(creation.source, "custom" | "import" | "curseforge")
+            || creation.project.is_some()
+        {
             return;
         }
         creation.reset_pack_results();
@@ -1095,7 +1156,9 @@ impl Workspace {
         let Some(Dialog::Add { creation, .. }) = self.creation_dialog_mut() else {
             return;
         };
-        if creation.project.is_some() || matches!(creation.source, "custom" | "curseforge") {
+        if creation.project.is_some()
+            || matches!(creation.source, "custom" | "import" | "curseforge")
+        {
             return;
         }
         creation.reset_pack_results();
@@ -1189,7 +1252,7 @@ impl Workspace {
         else {
             return;
         };
-        if creation.fetching || creation.source == "curseforge" {
+        if creation.fetching || matches!(creation.source, "import" | "curseforge") {
             return;
         }
         let searching = creation.source != "custom" && creation.project.is_none();

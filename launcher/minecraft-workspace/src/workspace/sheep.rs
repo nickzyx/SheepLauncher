@@ -229,74 +229,70 @@ impl Workspace {
         .detach();
     }
 
-    pub(super) fn choose_sheep_pack(&mut self, cx: &mut Context<Self>) {
-        self.choose_sheep_pack_with_icon(None, cx);
-    }
-
-    pub(super) fn choose_sheep_pack_with_icon(
-        &mut self,
-        icon: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy || self.dialog.is_some() || self.palette.is_some() {
+    pub(super) fn choose_import_archive(&mut self, cx: &mut Context<Self>) {
+        let Some(super::Dialog::Add { creation, .. }) = self.creation_dialog() else {
+            return;
+        };
+        if self.busy || creation.source != "import" {
             return;
         }
-        if self.sheep_backend().is_none() {
-            self.report_error("The Sheep backend is unavailable.".into(), cx);
-            return;
-        }
+        let name = creation.archive.name.clone();
         let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(super::preferences::translate("Import")),
+            prompt: Some(super::preferences::translate("Choose File")),
         });
         self.busy = true;
-        self.notice = None;
-        self.launcher_error = None;
+        self.clear_creation_error();
         cx.notify();
         cx.spawn(async move |workspace, cx| {
             let result = prompt.await;
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.busy = false;
                 cx.notify();
-                match result {
-                    Ok(Ok(Some(paths))) => {
-                        let Some(path) = paths.first() else {
-                            return;
-                        };
-                        if !path.extension().is_some_and(|extension| {
-                            extension.eq_ignore_ascii_case("mrpack")
-                                || extension.eq_ignore_ascii_case("zip")
-                        }) {
-                            workspace.report_error(
-                                "Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP."
-                                    .into(),
-                                cx,
-                            );
-                            return;
-                        }
-                        let (Some(path), Some(name)) = (
-                            path.to_str(),
-                            path.file_stem().and_then(|stem| stem.to_str()),
-                        ) else {
-                            workspace.report_error(
-                                "The archive filename must be valid UTF-8.".into(),
-                                cx,
-                            );
-                            return;
-                        };
-                        let mut params =
-                            json!({ "path": path, "name": name, "allowBundledMods": false });
-                        if let Some(icon) = icon {
-                            params["icon"] = json!(icon);
-                        }
-                        workspace.mutate_sheep("instances.import", params, true, cx);
-                    }
-                    Ok(Err(error)) => workspace.report_error(error.to_string(), cx),
-                    Err(_) => workspace.report_error("Couldn’t open the file picker.".into(), cx),
-                    Ok(Ok(None)) => {}
+                let Some(super::Dialog::Add { creation, .. }) = workspace.creation_dialog_mut()
+                else {
+                    return;
+                };
+                let archive = &mut creation.archive;
+                if archive.name != name || creation.source != "import" {
+                    return;
                 }
+                let path = match result {
+                    Ok(Ok(Some(paths))) => {
+                        let Some(path) = paths.into_iter().next() else {
+                            return;
+                        };
+                        path
+                    }
+                    Ok(Ok(None)) => return,
+                    Ok(Err(error)) => return workspace.creation_error(error.to_string(), cx),
+                    Err(_) => {
+                        return workspace
+                            .creation_error("Couldn’t open the file picker.".into(), cx);
+                    }
+                };
+                if !path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("mrpack") || ext.eq_ignore_ascii_case("zip")
+                }) {
+                    return workspace.creation_error(
+                        "Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.".into(),
+                        cx,
+                    );
+                }
+                let (Some(_), Some(stem)) =
+                    (path.to_str(), path.file_stem().and_then(|s| s.to_str()))
+                else {
+                    return workspace
+                        .creation_error("The archive filename must be valid UTF-8.".into(), cx);
+                };
+                let current = name.read(cx).value();
+                let previous = archive.file.as_ref().and_then(|p| p.file_stem()?.to_str());
+                if current.trim().is_empty() || Some(current) == previous {
+                    name.update(cx, |field, cx| field.set_value(stem.to_owned(), cx));
+                }
+                archive.file = Some(path);
             });
         })
         .detach();
@@ -309,7 +305,8 @@ impl Workspace {
         created: bool,
         cx: &mut Context<Self>,
     ) {
-        let creating_in_window = method == "instances.create" && self.creation_window.is_some();
+        let creating_in_window = matches!(method, "instances.create" | "instances.import")
+            && self.creation_window.is_some();
         let Some(backend) = self.sheep_backend().cloned() else {
             if creating_in_window {
                 self.creation_error("The Sheep backend is unavailable.".into(), cx);
@@ -333,14 +330,15 @@ impl Workspace {
             self.launcher_error = None;
         }
         cx.notify();
-        let home = self.home;
-        let transfer = match &mut self.dialog {
-            Some(super::Dialog::ImportUrl { download, .. }) if method == "instances.import" => {
-                let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                *download = Some(cancel.clone());
-                Some(cancel)
+        let import_window = self.creation_window.as_ref().and_then(|draft| draft.handle);
+        let transfer = if method == "instances.import" && params.get("url").is_some() {
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            if let Some(draft) = &mut self.creation_window {
+                draft.download = Some(cancel.clone());
             }
-            _ => None,
+            Some(cancel)
+        } else {
+            None
         };
         cx.spawn(async move |workspace, cx| {
             let renamed = (method == "instances.rename")
@@ -356,8 +354,8 @@ impl Workspace {
                     return;
                 }
                 if workspace.update(cx, |this, cx| {
-                    if let Some(super::Dialog::ImportUrl { download, .. }) = &mut this.dialog {
-                        *download = None;
+                    if let Some(draft) = &mut this.creation_window {
+                        draft.download = None;
                         cx.notify();
                     }
                 }).is_err() {
@@ -366,7 +364,11 @@ impl Workspace {
                 match download {
                     Ok(folder) => {
                         let path = folder.path().join("archive.zip");
-                        backend.request(method, json!({"name": params["name"], "path": path, "remote": true})).await
+                        let mut request = params;
+                        request.as_object_mut().unwrap().remove("url");
+                        request["path"] = json!(path);
+                        request["remote"] = json!(true);
+                        backend.request(method, request).await
                     }
                     Err(error) => Err(error),
                 }
@@ -381,23 +383,26 @@ impl Workspace {
                         let _ = workspace.update(cx, |this, cx| {
                             this.busy = false;
                             this.notice = None;
-                            this.report_error("Could not prepare the local archive for confirmation.".into(), cx);
+                            this.creation_error("Could not prepare the local archive for confirmation.".into(), cx);
                         });
                         return;
                     };
-                    let answer = home.update(cx, |_, window, cx| {
+                    let answer = import_window.and_then(|handle| handle.update(cx, |_, window, cx| {
                         window.prompt(PromptLevel::Warning, "Import bundled mods?",
                             Some("This local archive includes mods that can run code when you launch Minecraft. Import only if you trust the source."),
                             &["Cancel", "Import"], cx)
-                    });
+                    }).ok());
                     let confirmed = match answer {
-                        Ok(choice) => choice.await.ok() == Some(1),
-                        Err(_) => false,
+                        Some(choice) => choice.await.ok() == Some(1),
+                        None => false,
                     };
                     if !confirmed {
                         let _ = workspace.update(cx, |this, cx| {
                             this.busy = false;
                             this.notice = None;
+                            if let Some(draft) = &mut this.creation_window {
+                                draft.submitting = false;
+                            }
                             cx.notify();
                         });
                         return;

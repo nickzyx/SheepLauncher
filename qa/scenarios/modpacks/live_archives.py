@@ -6,7 +6,9 @@ import time
 import uuid
 
 from ax import AXError
-from .archives import action, native, checked
+
+from ..workspace import open_creation
+from .archives import action, checked, import_file
 
 
 CANDIDATES = {
@@ -47,7 +49,7 @@ def sample(ui, app, provider):
     try:
         ui.launch(app)
         ax = ui.ax(app)
-        ax.get_by_id("add-instance").wait_until_actionable(60)
+        ax.get_by_id("pane/0/library").wait_until_visible(60)
         yield ax, base, key
     finally:
         if ui.process and ui.process.poll() is None:
@@ -105,8 +107,7 @@ def wait_done(ui, ax, key, error, stage, timeout):
 
 def install(ui, ax, key, provider, query, title):
     print(f"Catalog {provider} query {query} target {title}", flush=True)
-    ax.get_by_id("add-instance").click()
-    panel = ax.within("creation-dialog")
+    panel = open_creation(ax)
     confirm = panel.get_by_id("confirm-dialog", name="Create Instance")
     confirm.wait_until_actionable(60)
     source = "creation-source/" + provider
@@ -265,9 +266,8 @@ def roundtrip(ui, app, ax, base, key, provider):
         ditto -x -k "$dir/$dst.zip" "$dir/zip"
     ''',"Inspecting exported archive")
     print("Exported archive unpacked, reimporting separately", flush=True)
-    action(ax,"import-instance","Import Instance…").click()
-    native(ui, f"/tmp/{key}/{key}copy.zip")
-    wait_done(ui,ax,"instance/"+key+"copy","launcher-error","ZIP reimport",240)
+    import_file(ui, ax, f"/tmp/{key}/{key}copy.zip")
+    wait_done(ui,ax,"instance/"+key+"copy","creation-error","ZIP reimport",240)
     ui.stop(app, menu=False)
     ui.launch(app)
     for item in (key,key+"copy"):

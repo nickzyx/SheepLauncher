@@ -2,6 +2,7 @@
 """Verify the editor, conflict handling and real pack rendering in the guest."""
 from io import BytesIO
 import time
+from . import open_settings
 from .appearance_packs import field, gallery, packs, guest
 
 
@@ -254,7 +255,7 @@ def rex_presets(ui, app):
         ax.get_by_id("instance/Seed").wait_until_visible(45)
         time.sleep(.8)
         merino_launcher(ui, ax)
-        press(ax, "settings", "Settings…")
+        open_settings(ui, ax)
         settings_page(ax, "General")
         merino_settings(ui, ax)
         settings_page(ax, "Appearance")
@@ -318,7 +319,7 @@ def rex_presets(ui, app):
                 title_x, title_y = ui.wait("Installed instances")
                 frame = Image.open(BytesIO(ui.frame)).convert("RGB")
                 library_pane_colors(frame, title_x, title_y, name, pane)
-            press(ax, "settings", "Settings…")
+            open_settings(ui, ax)
             settings_page(ax, "Appearance")
             gallery_mode(mode)
             card.expect_selected()

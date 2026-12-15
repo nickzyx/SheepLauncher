@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Local archives in the enrolled Sheep guest, with synthetic data only."""
 from contextlib import contextmanager
+from pathlib import PurePosixPath
 import subprocess
 import time
 import uuid
 
 from ax import AXError
 from ..instance_management.copy import fixture
+from ..workspace import open_creation
 
 
 def check(ui, script, failure):
@@ -58,7 +60,8 @@ def sample(ui, app):
         except AXError:
             if ui.process and ui.process.poll() is None:
                 for control in ("export-instance-dialog", "export-instance-error", "export-instance-status",
-                                "library-status", "launcher-error", "import-instance"):
+                                "library-status", "launcher-error", "creation-error",
+                                "creation-working", "import-instance"):
                     try:
                         state = ax.get_by_id(control).inspect()
                     except AXError as error:
@@ -144,9 +147,27 @@ def unchanged(ui, base):
     ''', "Unexpected instance or changed source after cancellation or failure")
 
 
-def import_file(ui, ax, path):
-    action(ax, "import-instance", "Import Instance…").click()
+def open_import(ax):
+    dialog = open_creation(ax)
+    action(dialog, "creation-source/import", "Import").click()
+    dialog.get_by_id("import-url-address", name="Archive URL").wait_until_visible()
+    return dialog
+
+
+def choose_import_file(ui, dialog, path):
+    action(dialog, "import-instance", "Choose File…").click()
     native(ui, path)
+
+
+def import_file(ui, ax, path):
+    dialog = open_import(ax)
+    choose_import_file(ui, dialog, path)
+    file = PurePosixPath(path)
+    dialog.get_by_id("import-file-name", name=file.name).wait_until_visible()
+    dialog.get_by_id("import-url-name", name="Instance name").run("value", value=file.stem)
+    dialog.get_by_id("import-url-address").expect_absent()
+    action(dialog, "confirm-dialog", "Import Instance").click()
+    return dialog
 
 
 def persisted(ui, app, ax, base, key, mrpack=False, *, saves=False):
@@ -221,13 +242,24 @@ def local_import(ui, app, *, mrpack):
             ui.type("new instance")
             ax.get_by_id("create_instance").click()
             action(ax, "palette-import-instance", "Import Instance…").click(45)
-            # Wait for the actual AppKit chooser before cancelling. An early
-            # Escape can arrive while the command palette is still closing.
-            ax.get_by_role("AXButton", name="Import").wait_until_visible(20)
-            ax.get_by_role("AXButton", name="Cancel").click()
-            print("Native Import cancelled through AX", flush=True)
-            ax.get_by_id("command-palette").expect_absent()
-            ax.get_by_id("import-instance").wait_until_actionable()
+            ax.get_by_id("creation-dialog", name="Create Instance").wait_until_visible()
+            dialog = ax.within("creation-dialog")
+            action(dialog, "import-instance", "Choose File…").click()
+            native(ui)
+            dialog.get_by_id("import-instance", name="Choose File…").wait_until_actionable()
+            dialog.get_by_id("confirm-dialog", name="Import Instance").expect_disabled()
+            unchanged(ui, base)
+            choose_import_file(ui, dialog, f"/tmp/{key}/{key}.zip")
+            selected = dialog.get_by_id("import-file-name", name=key + ".zip").wait_until_visible()
+            dialog.get_by_id("confirm-dialog", name="Import Instance").wait_until_actionable()
+            unchanged(ui, base)
+            action(dialog, "import-use-url", "Use URL").click()
+            selected.expect_absent()
+            dialog.get_by_id("import-url-address", name="Archive URL").wait_until_visible()
+            dialog.get_by_id("import-url-name", name="Instance name").run("value", value="")
+            dialog.get_by_id("confirm-dialog", name="Import Instance").expect_disabled()
+            action(dialog, "close-dialog", "Cancel").click()
+            ax.get_by_id("creation-dialog").expect_absent()
             unchanged(ui, base)
             for invalid, label in (
                 ("unsupported.txt", "Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP."),
@@ -235,8 +267,17 @@ def local_import(ui, app, *, mrpack):
                 ("wrongtype.zip", "A selected Minecraft content file is not a regular file."),
             ):
                 print("Checking rejection of " + invalid, flush=True)
-                import_file(ui, ax, f"/tmp/{key}/{invalid}")
-                ax.get_by_id("launcher-error", name=label).wait_until_visible()
+                path = f"/tmp/{key}/{invalid}"
+                if invalid == "unsupported.txt":
+                    dialog = open_import(ax)
+                    choose_import_file(ui, dialog, path)
+                    dialog.get_by_id("creation-error", name=label).wait_until_visible()
+                    dialog.get_by_id("confirm-dialog", name="Import Instance").expect_disabled()
+                else:
+                    dialog = import_file(ui, ax, path)
+                dialog.get_by_id("creation-error", name=label).wait_until_visible()
+                action(dialog, "close-dialog", "Cancel").click()
+                ax.get_by_id("creation-dialog").expect_absent()
                 unchanged(ui, base)
         import_file(ui, ax, f"/tmp/{key}/{key}." + ("mrpack" if mrpack else "zip"))
         persisted(ui, app, ax, base, key, mrpack, saves=not mrpack)
@@ -405,11 +446,14 @@ def export(ui, app, *, selection):
         '''), "Exported metadata or directory selection differs from the requested ZIP")
         print("ZIP structure, metadata and selected file contents verified", flush=True)
         if not selection:
-            action(ax, "import-instance", "Import Instance…").click()
-            native(ui, f"/tmp/{key}/{key}.zip", confirm=False)
+            dialog = open_import(ax)
+            choose_import_file(ui, dialog, f"/tmp/{key}/{key}.zip")
+            dialog.get_by_id("import-url-name", name="Instance name").run("value", value=key)
+            unchanged(ui, base)
             with held_fixture_backend(ui):
-                ui.key("enter")
-                ax.get_by_id("library-status", name="Importing instance…").wait_until_visible(5)
-                ax.get_by_id("import-instance").expect_disabled()
+                action(dialog, "confirm-dialog", "Import Instance").click()
+                dialog.get_by_id("creation-working", name="Importing instance…").wait_until_visible(5)
+                dialog.get_by_id("confirm-dialog", name="Import Instance").expect_disabled()
+                dialog.get_by_id("close-dialog", name="Cancel").expect_disabled()
             print("Synthetic import pending state verified and backend resumed", flush=True)
             persisted(ui, app, ax, base, key)

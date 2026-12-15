@@ -8,7 +8,7 @@ SheepLauncher is an independent fork of [Prism Launcher](https://prismlauncher.o
 
 ## Using the workspace
 
-Choose **Add Instance** to create a vanilla instance. To play side by side, launch one instance, press `⌘D` to split the pane, then launch a different instance in the new pane.
+Right-click an empty area of the instance pane and choose **New Instance** to create a vanilla instance or **New Group** to organize instances. To play side by side, launch one instance, press `⌘D` to split the pane, then launch a different instance in the new pane.
 
 | Action | Default shortcut |
 | --- | --- |
@@ -23,7 +23,7 @@ You can group and copy instances, set memory limits, edit notes, open saved worl
 
 ## Import and export instances
 
-Choose **Import Instance…** for a Prism, MultiMC or CurseForge ZIP or a Modrinth `.mrpack`. Sheep creates a new instance using the archive’s filename. **Import URL…** accepts direct HTTPS downloads up to 2 GiB without redirects. Enter a name for the new instance. You can cancel while the archive downloads. Only import files from sources you trust. Mods can run code when you launch the game.
+Right-click the instance pane and choose **New Instance → Import**. Choose a local Prism, MultiMC or CurseForge ZIP or a Modrinth `.mrpack`, or paste a direct HTTPS link (up to 2 GiB, no redirects). CurseForge imports require a local ZIP. Review the name, group and destination folder, then choose **Import Instance**. You can cancel while the archive downloads. Only import files from sources you trust. Mods can run code when you launch the game.
 
 CurseForge imports require a local ZIP. For v1 archives, Sheep installs the Minecraft and loader profile and bundled overrides. Sheep does not fetch CurseForge files. If the manifest lists dependencies, open **Instance Folder** and review `curseforge-files.json`. Install required files manually before playing. The list records the original project IDs, file IDs and required flags. It does not track subsequent changes.
 
@@ -76,10 +76,10 @@ Sheep skips Prism widget themes and `index.theme` icon definitions. Existing fil
 | Sheep component | Color source |
 | --- | --- |
 | Workspace and Settings window | Rex canvas |
-| Library, pane headers and pane contents | Rex pane fill |
+| Library, group headers, pane headers and pane contents | Rex pane fill |
 | Active tab and its outline | Focused Rex tab fill and border |
 | Instance and Settings sidebars | Rex sidebar fill and outline |
-| Group bars, instance tiles and selected navigation rows | Rex navigation selection |
+| Instance tiles and selected navigation rows | Rex navigation selection |
 | Search field, Settings cards and active switches | Corresponding Rex Settings controls |
 | Command palette and dialogs | Raised surface, overlay controls and accent selection |
 | Launch buttons and checkmarks | Accent fill and its paired foreground |

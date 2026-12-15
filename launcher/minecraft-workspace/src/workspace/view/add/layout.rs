@@ -22,8 +22,19 @@ impl Workspace {
             translate("Enter a group name")
         } else if state.roots.as_ref().is_some_and(Vec::is_empty) {
             translate("No instance folder available")
-        } else if state.roots.is_none() || matches!(state.template, Template::Loading) {
+        } else if state.roots.is_none()
+            || (state.source != "import" && matches!(state.template, Template::Loading))
+        {
             translate("Checking instance folders…")
+        } else if state.source == "import" {
+            if state.archive.file.is_none() && state.archive.url.read(cx).value().trim().is_empty()
+            {
+                translate("Choose a file or enter a URL")
+            } else if state.archive.name.read(cx).value().trim().is_empty() {
+                translate("Enter an instance name")
+            } else {
+                return None;
+            }
         } else if state.fetching {
             translate("Loading…")
         } else if state.source == "custom" {
@@ -115,6 +126,7 @@ impl Workspace {
             );
         }
         let custom = state.source == "custom";
+        let importing = state.source == "import";
         let content = div()
             .id("dialog-body")
             .flex_1()
@@ -130,18 +142,21 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(20.))
+                    .when(importing, |body| body.child(self.import_section(state, cx)))
                     .child(section("Instance", self.creation_identity(cx)))
                     .child(section(
                         "Instance Folder",
                         card()
                             .child(self.creation_root_control(state, cx))
-                            .child(self.creation_template_control(state, cx)),
+                            .when(!importing, |card| {
+                                card.child(self.creation_template_control(state, cx))
+                            }),
                     ))
                     .when(custom, |body| {
                         body.child(self.creation_versions_panel(cx))
                             .child(self.creation_loaders_panel(state, cx))
                     })
-                    .when(!custom, |body| {
+                    .when(!custom && !importing, |body| {
                         body.child(self.creation_picker(state, false, cx))
                     }),
             );
@@ -171,7 +186,13 @@ impl Workspace {
                     .px_2()
                     .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
                     .children(if draft.submitting {
-                        let label = translate("Creating instance…");
+                        let label = translate(if draft.download.is_some() {
+                            "Downloading archive…"
+                        } else if importing {
+                            "Importing instance…"
+                        } else {
+                            "Creating instance…"
+                        });
                         Some(
                             div()
                                 .id("creation-working")
@@ -186,13 +207,21 @@ impl Workspace {
                     }),
             )
             .child(
-                control("close-dialog", "Cancel", !draft.submitting)
-                    .on_workspace_action(cx, |this, window, cx| this.cancel_creation(window, cx)),
+                control(
+                    "close-dialog",
+                    "Cancel",
+                    !draft.submitting || draft.download.is_some(),
+                )
+                .on_workspace_action(cx, |this, window, cx| this.cancel_creation(window, cx)),
             )
             .child(
                 button(
                     "confirm-dialog",
-                    "Create Instance",
+                    if importing {
+                        "Import Instance"
+                    } else {
+                        "Create Instance"
+                    },
                     !self.busy && state.ready(version.as_deref(), cx),
                     Style::Primary,
                 )
@@ -206,10 +235,28 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(header)
-                .child(
+                .child(if importing && draft.submitting {
+                    // Keep the editable fields out of both keyboard and accessibility focus.
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .child(crate::icons::inherited_glyph("download").size(px(28.)))
+                        .child(state.archive.name.read(cx).value().trim().to_owned())
+                        .child(div().text_color(color("window.mutedText")).child(translate(
+                            if draft.download.is_some() {
+                                "You can cancel while the archive downloads."
+                            } else {
+                                "Preparing instance files…"
+                            },
+                        )))
+                } else {
                     with_scrollbar("creation-dialog-scrollbar", &state.body_scroll, content)
-                        .when(self.busy, |d| d.child(div().absolute().inset_0().occlude())),
-                )
+                        .when(self.busy, |d| d.child(div().absolute().inset_0().occlude()))
+                })
                 .when_some(draft.error.as_ref(), |body, error| {
                     body.child(
                         error_box(error)
@@ -223,6 +270,65 @@ impl Workspace {
                     )
                 }),
         )
+    }
+
+    fn import_section(&self, state: &Creation, cx: &Context<Self>) -> Div {
+        let archive = &state.archive;
+        let choose = control("import-instance", "Choose File…", !self.busy)
+            .on_workspace_action(cx, |this, _, cx| this.choose_import_archive(cx));
+        let row = div().flex().items_center().gap_3().child(choose);
+        let row = if let Some(path) = archive.file.as_ref() {
+            let file = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            row.child(
+                div()
+                    .id("import-file-name")
+                    .accessibility_id("import-file-name")
+                    .role(Role::Status)
+                    .aria_label(file.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(file),
+            )
+            .child(
+                control("import-use-url", "Use URL", !self.busy).on_workspace_action(
+                    cx,
+                    |this, _, cx| {
+                        if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
+                            let archive = &mut creation.archive;
+                            if let Some(file) = archive.file.take()
+                                && file.file_stem().and_then(|s| s.to_str())
+                                    == Some(archive.name.read(cx).value())
+                            {
+                                archive
+                                    .name
+                                    .update(cx, |field, cx| field.set_value(String::new(), cx));
+                            }
+                            this.clear_creation_error();
+                            cx.notify();
+                        }
+                    },
+                ),
+            )
+        } else {
+            row.child(
+                div()
+                    .text_color(color("window.mutedText"))
+                    .child(translate("or")),
+            )
+            .child(div().flex_1().min_w_0().child(archive.url.clone()))
+        };
+        section("Import Instance", card()
+            .child(translate("Choose a local ZIP or .mrpack file, or paste a direct HTTPS archive URL."))
+            .child(row)
+            .child(div().text_size(px(12.)).text_color(color("window.mutedText"))
+                .child(translate("Direct downloads support up to 2 GiB with no redirects. Import CurseForge ZIPs from disk only.")))
+            .child(div().text_size(px(12.)).text_color(color("window.mutedText"))
+                .child(translate("Only import archives you trust. Mods can run code when you launch Minecraft."))))
     }
 
     fn creation_history(&self, cx: &Context<Self>) -> Div {
@@ -261,7 +367,9 @@ impl Workspace {
                     .border_color(gpui::transparent_black())
                     .child(glyph(icon, color("controls.text").into()).size(px(14.)));
                 if !enabled {
-                    return disabled_control(button.opacity(crate::workspace::theme::DISABLED_OPACITY));
+                    return disabled_control(
+                        button.opacity(crate::workspace::theme::DISABLED_OPACITY),
+                    );
                 }
                 workspace_button_action(
                     button.hover(|s| s.bg(color("controls.navHover"))),
