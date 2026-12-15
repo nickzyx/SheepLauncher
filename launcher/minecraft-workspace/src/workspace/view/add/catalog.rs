@@ -247,7 +247,7 @@ impl Workspace {
                     return None;
                 }
                 let id = format!("pack-link/{key}");
-                let link = pick(id.clone(), translate(label), false)
+                let link = pick(id.clone(), translate(label), false, None)
                     .accessibility_id(id)
                     .role(Role::Link)
                     .aria_description(url.to_string())
@@ -301,12 +301,14 @@ impl Workspace {
             .children([("card", "Card", false), ("list", "List", true)].map(
                 |(key, label, list)| {
                     let checked = list == state.pack_list_view;
-                    let option = radio(format!("pack-view/{key}"), translate(label), checked)
+                    let option = radio(format!("pack-view/{key}"), translate(label), checked, None)
                         .w(px(65.))
                         .justify_center()
                         .border_color(gpui::transparent_black());
                     if self.busy {
-                        return disabled_control(option.opacity(crate::workspace::theme::DISABLED_OPACITY));
+                        return disabled_control(
+                            option.opacity(crate::workspace::theme::DISABLED_OPACITY),
+                        );
                     }
                     workspace_button_action(option, cx, move |this, _, cx| {
                         if !this.busy

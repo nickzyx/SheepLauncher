@@ -98,9 +98,14 @@ registry! {
     "miscellaneous" => "sliders-horizontal", ["settings"];
     "language" => "languages";
     "proxy" => "network", ["servers", "server"];
-    "providers/modrinth" => "package", ["modrinth"];
-    "providers/atlauncher" => "package", ["atlauncher"];
-    "providers/technic" => "package", ["technic"];
+    "loaders/fabric" => "fabric" in "loaders", ["fabricmc"];
+    "loaders/forge" => "forge" in "loaders", ["forge"];
+    "loaders/neoforge" => "neoforge" in "loaders", ["neoforged"];
+    "loaders/quilt" => "quilt" in "loaders", ["quiltmc"];
+    "providers/ftb" => "ftb" in "providers", ["ftb", "ftb_logo"];
+    "providers/modrinth" => "modrinth" in "providers", ["modrinth"];
+    "providers/atlauncher" => "atlauncher" in "providers", ["atlauncher"];
+    "providers/technic" => "technic" in "providers", ["technic"];
 }
 
 #[cfg(test)]
