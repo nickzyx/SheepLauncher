@@ -25,7 +25,7 @@ def sample_refresh(scope, identifier, label):
 
 
 def refresh_minecraft_catalog(ui, app):
-    with fixture(ui, app, "refresh-minecraft-catalog") as root:
+    with fixture(ui, app, "refresh-minecraft-catalog", unique=True) as root:
         name = "WoolCatalog-" + uuid.uuid4().hex[:8]
         ui.launch(app)
         ax = ui.ax(app)

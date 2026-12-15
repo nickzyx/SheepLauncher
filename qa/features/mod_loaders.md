@@ -2,19 +2,19 @@
 
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
-| mod_loaders.picker | Show Fabric, Forge and Quilt in the new instance loader picker | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/view/add.rs` | Present | Passed 2026-12-13 |
+| mod_loaders.picker | Show Fabric, Forge and Quilt in the new instance loader picker | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/view/add/custom.rs` | Present | Passed 2026-12-14 |
 | mod_loaders.open_version_page | Open the instance Version page | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/navigation.rs` | Present | Not run |
 | mod_loaders.list_components | List installed component names, IDs, versions and state | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |
 | mod_loaders.filter_components | Search installed components | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs` Also matches displayed UID and status. | Present | Passed 2026-12-13 |
 | mod_loaders.component_warnings | Inspect warnings and errors for the selected component | `ui/pages/instance/VersionPage.cpp`, `ui/widgets/InfoFrame.ui`, `minecraft/Component.cpp` | `gpui/workspace/editor/versions.rs` `sheep/InstanceVersions.cpp` Reports local component errors and warnings. | Present | Passed 2026-12-13 |
-| mod_loaders.choose_minecraft | Choose a Minecraft version for a new instance | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/creation.rs` | Present | Not run |
-| mod_loaders.filter_minecraft | Filter releases, snapshots, alpha, beta and experimental Minecraft builds | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/creation.rs` | Present | Not run |
-| mod_loaders.refresh_minecraft_catalog | Refresh the Minecraft versions catalog on demand during creation | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace.rs`, `gpui/workspace/creation.rs`, `gpui/workspace/view.rs`, `gpui/workspace/palette/create.rs` | Present | Passed 2026-12-13 |
-| mod_loaders.minecraft_version_details | Read Minecraft version dates, release types and recommendations | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/version_list.rs` | Present | Not run |
-| mod_loaders.create_vanilla | Create an instance with no mod loader | `ui/pages/modplatform/CustomPage.cpp` | `sheep/Library.cpp` | Present | Not run |
-| mod_loaders.choose_creation_loader | Select a loader family during instance creation | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/view/add.rs` | Present | Not run |
-| mod_loaders.choose_creation_loader_version | Select a compatible mod loader version during instance creation | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/creation.rs` | Present | Not run |
-| mod_loaders.refresh_creation_loader_catalog | Refresh loader versions during instance creation | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/creation.rs` | Present | Not run |
+| mod_loaders.choose_minecraft | Choose a Minecraft version for a new instance | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/creation.rs` | Present | Passed 2026-12-14 |
+| mod_loaders.filter_minecraft | Filter releases, snapshots, alpha, beta and experimental Minecraft builds | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/view/add/custom.rs`, `gpui/workspace/creation.rs` · Sheep initially shows releases and offers a separate Old Snapshots filter and text search. | Present | Passed 2026-12-14 |
+| mod_loaders.refresh_minecraft_catalog | Refresh the Minecraft versions catalog on demand during creation | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace.rs`, `gpui/workspace/creation.rs`, `gpui/workspace/view.rs`, `gpui/workspace/palette/create.rs` | Present | Passed 2026-12-14 |
+| mod_loaders.minecraft_version_details | Read Minecraft version dates, release types and recommendations | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/version_list.rs` | Present | Passed 2026-12-14 |
+| mod_loaders.create_vanilla | Create an instance with no mod loader | `ui/pages/modplatform/CustomPage.cpp` | `sheep/Library.cpp` | Present | Passed 2026-12-14 |
+| mod_loaders.choose_creation_loader | Select a loader family during instance creation | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/view/add/custom.rs`, `gpui/workspace/creation.rs` · An incompatible loader blocks submission until a compatible choice or None is selected. | Present | Passed 2026-12-14 |
+| mod_loaders.choose_creation_loader_version | Select a compatible mod loader version during instance creation | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/creation.rs` | Present | Passed 2026-12-14 |
+| mod_loaders.refresh_creation_loader_catalog | Refresh loader versions during instance creation | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/creation.rs` | Present | Passed 2026-12-14 |
 | mod_loaders.open_loader_picker | Open Install Loader for an existing instance | `ui/dialogs/InstallLoaderDialog.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |
 | mod_loaders.choose_loader_version | Choose a compatible version in the loader picker | `ui/dialogs/InstallLoaderDialog.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |
 | mod_loaders.refresh_loader_catalog | Refresh the loader picker version list | `ui/dialogs/InstallLoaderDialog.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |

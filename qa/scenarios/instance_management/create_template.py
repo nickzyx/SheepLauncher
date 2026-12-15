@@ -29,8 +29,10 @@ def template_fixture(ui, app):
     ''')
     try:
         ui.shell(base + r'''
+            test "$(head -1 "$prefs")" = '[General]'
             sed -i '' '/^TemplateDir=/d; /^LastUsedInstDirForNewInstance=/d' "$prefs"
-            printf 'TemplateDir=%s\n' "$template" >> "$prefs"
+            printf 'TemplateDir=%s\n' "$template" > "$guard/configured-template"
+            sed -i '' "1r $guard/configured-template" "$prefs"
         ''')
         yield base, prefix
     finally:
@@ -39,7 +41,7 @@ def template_fixture(ui, app):
         ui.shell(base + r'''
             test -f "$guard/$prefix" && test ! -L "$guard/original"
             sed -i '' '/^TemplateDir=/d; /^LastUsedInstDirForNewInstance=/d' "$prefs"
-            cat "$guard/original" >> "$prefs"
+            sed -i '' "1r $guard/original" "$prefs"
             sed -n '/^TemplateDir=/p; /^LastUsedInstDirForNewInstance=/p' "$prefs" | cmp -s "$guard/original" - || exit 88
             for suffix in cancel copied blank stale swapped linked; do
                 item="instances/$prefix-$suffix"
