@@ -2,15 +2,16 @@
 
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
-| launching.launch_control | Show Launch and Edit in the action list for the selected instance | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` | Present | Passed 2026-12-14 |
+| launching.launch_control | Show Launch and Edit in the action list for the selected instance | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` | Present | Passed 2026-12-15 |
 | launching.launch_availability | Enable the Launch control for an eligible selected instance and disable or hide it with no selection | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` | Present | Not run |
 | launching.activate_card | Launch an instance by activating its library card | `ui/MainWindow.cpp` | `gpui/workspace/view.rs` | Present | Not run |
 | launching.edit_on_activate | Open the instance editor instead of launching when the double-click preference is enabled | `ui/MainWindow.cpp` | `gpui/workspace/view.rs` | Present | Not run |
 | launching.online | Launch with the active licensed Microsoft Minecraft account | `LaunchController.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |
-| launching.offline | Explicitly launch offline with a chosen player name | `LaunchController.cpp` | — | Missing | Not run |
+| launching.offline | Explicitly launch offline with a chosen player name | `minecraft/MinecraftInstance.cpp`, `LaunchController.cpp`, `minecraft/auth/AuthSession.cpp`, `minecraft/MinecraftLoadAndCheck.cpp`, `minecraft/ComponentUpdateTask.cpp`, `meta/BaseEntity.cpp` | `gpui/workspace/instance_actions.rs`, `gpui/workspace/launch_account.rs`, `sheep/LaunchSession.cpp`, `LaunchController.cpp`, `minecraft/MinecraftLoadAndCheck.cpp`, `minecraft/ComponentUpdateTask.cpp`, `meta/BaseEntity.cpp` · Uses the saved license and profile UUID with a temporary name. | Present | Passed 2026-12-15 |
+| launching.offline_name | Validate or cancel a temporary offline name | `ui/dialogs/ChooseOfflineNameDialog.cpp`, `LaunchController.cpp` | `gpui/workspace/view.rs`, `gpui/workspace/launch_account.rs`, `sheep/Accounts.cpp` · Sheep requires 3–16 ASCII letters, digits or underscores and never remembers the last choice. | Different | Passed 2026-12-15 |
 | launching.demo | Launch Minecraft in demo mode | `LaunchController.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |
-| launching.no_account_prompt | Offer account enrollment before proceeding without an eligible account | `LaunchController.cpp` | `gpui/workspace.rs` · Account manager is separately accessible | Partial | Not run |
-| launching.account_reauth | Prompt for Microsoft reauthentication after account expiration or refresh errors | `LaunchController.cpp` | `gpui/workspace/sheep.rs` · Reports account failure and provides account management separately | Partial | Not run |
+| launching.no_account_prompt | Offer Microsoft sign-in when no eligible account is available | `LaunchController.cpp` | `gpui/workspace.rs`, `gpui/workspace/account_window/session.rs` · Accepting starts sign-in directly. Launch again after enrollment. | Different | Passed 2026-12-15 |
+| launching.account_reauth | Offer reauthentication after expiration or refresh errors | `LaunchController.cpp`, `ui/dialogs/MSALoginDialog.cpp` | `LaunchController.cpp`, `sheep/LaunchSession.cpp`, `sheep/Accounts.cpp`, `gpui/workspace/sheep.rs`, `gpui/workspace/account_window/session.rs` · Sign in with the same profile and launch again explicitly. | Different | Passed 2026-12-15 |
 | launching.quick_play_world | Start the instance and join a selected local world | `ui/pages/instance/WorldListPage.cpp` | `gpui/workspace/editor/content.rs` | Present | Not run |
 | launching.quick_play_server | Start the instance and join a selected multiplayer server | `ui/pages/instance/ServersPage.cpp` | `gpui/workspace/editor/content.rs` | Present | Not run |
 | launching.validation | Fail launch with an actionable error when required instance files, dependencies or settings are invalid | `LaunchController.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |
@@ -42,5 +43,4 @@
 | launching.console_font | Change the live console font and font size | `ui/pages/instance/LogPage.cpp` | `gpui/workspace/editor.rs` | Present | Not run |
 | launching.close_after_launch | Hide the launcher when the game starts if configured | `ui/widgets/MinecraftSettingsWidget.cpp`, `minecraft/MinecraftInstance.cpp`, `minecraft/launch/LauncherPartLaunch.cpp` | `sheep/LaunchSession.cpp`, `sheep/InstanceSettings.cpp`, `gpui/workspace/editor/settings.rs`, `gpui/workspace/preferences.rs`, `gpui/workspace/view.rs`, `gpui/workspace.rs` Sheep hides launcher controls after the embedded client appears and offers Show Launcher in the same window. | Different | Passed 2026-12-13 |
 | launching.quit_after_game | Quit the launcher when the game stops if configured | `Application.cpp` | `gpui/workspace.rs` | Present | Not run |
-| launching.offline_name | Choose a player name for an offline launch | `ui/dialogs/ChooseOfflineNameDialog.cpp` | — | Missing | Not run |
 | launching.subtask_progress | Show per-task progress while a job runs | `ui/widgets/SubTaskProgressBar.cpp` | `sheep/LaunchSession.cpp` Progress is forwarded as launch events. | Partial | Not run |

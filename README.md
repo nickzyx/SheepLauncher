@@ -21,7 +21,11 @@ Right-click an empty area of the instance pane and choose **New Instance** to cr
 
 You can group and copy instances, set memory limits, edit notes, open saved worlds, and watch the live console. Use the instance editor to manage installed mods and screenshots. Browse Modrinth, ATLauncher, FTB and Technic packs from Create Instance.
 
-## Offline profiles and skins
+## Launching offline and managing accounts
+
+For one session, select an instance and choose **Launch Offline**. Enter a player name with 3–16 letters (A–Z or a–z), digits or underscores. Sheep uses the selected profile’s UUID and discards the temporary name when the session ends. You need a saved account that owns Minecraft Java Edition and the game files already installed. To play again, quit the game and choose **Launch Offline** again.
+
+If Sheep can’t find an eligible account at launch, choose **Sign In**. If the saved session has expired, choose **Reauthenticate** and sign in with the same Microsoft account. Launch the instance again after sign-in. Cancelling the prompt leaves the game closed.
 
 Once you sign in with a Microsoft account that owns Minecraft Java Edition, choose **Accounts → Manage Accounts → Add Offline Profile**. Enter a 3–16 character name using A–Z, a–z, 0–9 or underscores and press Return. Creating a profile keeps your current default. Select the new profile from Accounts to use it for offline play.
 

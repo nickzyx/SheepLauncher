@@ -33,6 +33,7 @@ enum QuickPlay {
 
 #[derive(Default)]
 struct LaunchOptions<'a> {
+    offline_name: Option<String>,
     target: Option<QuickPlay>,
     restart_uuid: Option<&'a str>,
     shortcut: Option<&'a crate::backend::ShortcutLaunch>,
@@ -81,6 +82,7 @@ enum Restart {
 
 struct Session {
     restart: Restart,
+    temporary_offline: bool,
     uuid: String,
     id: String,
     key: PathBuf,
@@ -170,6 +172,16 @@ enum Dialog {
     Export(export::ExportDialog),
     Shortcut(Box<shortcut::ShortcutDialog>),
     ResourceTarget(Box<resource_target::ResourceTarget>),
+    OfflineLaunch {
+        id: String,
+        uuid: String,
+        name: Entity<TextInput>,
+    },
+    LaunchRecovery {
+        focus: FocusHandle,
+        recovery: crate::backend::AccountRecovery,
+        reason: String,
+    },
     LaunchAccount(Box<launch_account::LaunchAccountDialog>),
     StopGame {
         restart: Option<Size<Pixels>>,
@@ -201,7 +213,8 @@ enum Dialog {
 impl Dialog {
     fn input(&self) -> Option<&Entity<TextInput>> {
         Some(match self {
-            Self::Add { name, .. }
+            Self::OfflineLaunch { name, .. }
+            | Self::Add { name, .. }
             | Self::RenameTab { name, .. }
             | Self::CreateGroup { name }
             | Self::RenameGroup { name, .. }
@@ -224,6 +237,9 @@ impl Dialog {
     }
 
     fn input_focus(&self, cx: &Context<Workspace>) -> Option<FocusHandle> {
+        if let Self::LaunchRecovery { focus, .. } = self {
+            return Some(focus.clone());
+        }
         if let Self::LaunchAccount(dialog) = self {
             return Some(dialog.focus.clone());
         }
@@ -540,6 +556,7 @@ impl Workspace {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.show_pending_recovery(cx);
         self.handle_resource_open(cx);
         if self.game_overlay_open() && self.presented_backdrops != self.game_backdrops() {
             cx.notify();
@@ -1031,11 +1048,24 @@ impl Workspace {
             && !self.sheep.demo_selected
         {
             if self.dialog.is_none() && self.palette.is_none() {
+                if !self
+                    .profiles()
+                    .iter()
+                    .any(|profile| profile.launch_eligible)
+                {
+                    self.prompt_launch_recovery(
+                        crate::backend::AccountRecovery::SignIn,
+                        "No signed-in account is available to play Minecraft: Java Edition.".into(),
+                        cx,
+                    );
+                    return;
+                }
                 let dialog = launch_account::LaunchAccountDialog::new(
                     instance,
                     options.target,
                     source_pane,
                     shortcut.cloned(),
+                    options.offline_name,
                     cx,
                 );
                 self.show_dialog(Dialog::LaunchAccount(Box::new(dialog)), cx);
@@ -1132,6 +1162,7 @@ impl Workspace {
         let replaced_tab = self.tabs.open_game(game_tab, source_pane);
         self.sessions.push(Session {
             restart: Restart::None,
+            temporary_offline: options.offline_name.is_some(),
             uuid: instance.uuid.clone(),
             id: id.clone(),
             key: key.clone(),
@@ -1545,6 +1576,12 @@ impl Workspace {
             Some(Dialog::Export(_)) => self.submit_export(cx),
             Some(Dialog::Shortcut(_)) => self.submit_shortcut(cx),
             Some(Dialog::ResourceTarget(_)) => self.submit_resource_target(cx),
+            Some(Dialog::OfflineLaunch { .. }) => self.submit_offline_launch(cx),
+            Some(Dialog::LaunchRecovery { recovery, .. }) => {
+                let recovery = recovery.clone();
+                self.close_dialog(cx);
+                self.open_accounts_for_login(Some(recovery), cx);
+            }
             Some(Dialog::LaunchAccount(_)) => self.submit_launch_account(cx),
             Some(Dialog::Rename {
                 id,

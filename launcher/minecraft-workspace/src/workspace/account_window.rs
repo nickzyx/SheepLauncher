@@ -1,6 +1,6 @@
 mod chrome;
 mod login;
-mod offline;
+pub(super) mod offline;
 mod preview;
 mod session;
 mod skins;
@@ -18,12 +18,23 @@ use crate::{CloseAuxiliaryWindow, macos};
 
 impl Workspace {
     pub(super) fn open_accounts(&mut self, cx: &mut Context<Self>) {
+        self.open_accounts_for_login(None, cx);
+    }
+
+    pub(super) fn open_accounts_for_login(
+        &mut self,
+        recovery: Option<crate::backend::AccountRecovery>,
+        cx: &mut Context<Self>,
+    ) {
         if self.opening_accounts {
             return;
         }
         if let Some(handle) = self.accounts_window
             && handle
-                .update(cx, |_, window, cx| {
+                .update(cx, |view, window, cx| {
+                    if let Some(request) = recovery.clone() {
+                        view.recover_account(request, cx);
+                    }
                     cx.activate(true);
                     window.activate_window();
                 })
@@ -49,7 +60,13 @@ impl Workspace {
             },
             move |window, app| {
                 macos::configure_settings_window(window);
-                app.new(|cx| AccountsWindow::new(owner, window, cx))
+                app.new(|cx| {
+                    let mut view = AccountsWindow::new(owner, window, cx);
+                    if let Some(request) = recovery {
+                        view.recover_account(request, cx);
+                    }
+                    view
+                })
             },
         );
         cx.spawn(async move |workspace, cx| {

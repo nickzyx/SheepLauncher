@@ -17,7 +17,7 @@ from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
-from .launching import stop
+from .launching import account as launch_identity, stop
 from .workspace import bundled_tabs, application_icon, library_actions
 
 
@@ -110,6 +110,14 @@ CASES = (
     Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
     Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),
     Scenario("launcher_settings.theme_controls", "Render custom packs, cancel native dialogs and guard concurrent edits", theme_controls.exercise, manages_app=True),
+    Scenario("launching.offline_name", "Validate temporary names and cancel without creating a profile or launching",
+             launch_identity.validation, manages_app=True, game=True),
+    Scenario("launching.no_account_prompt", "Cancel and accept a synthetic sign-in offer, then cancel Microsoft login",
+             partial(launch_identity.recovery, action="signIn"), manages_app=True, game=True),
+    Scenario("launching.account_reauth", "Cancel and accept synthetic account reauthentication, then cancel Microsoft login",
+             partial(launch_identity.recovery, action="reauthenticate"), manages_app=True, game=True),
+    Scenario("launching.offline", "Verify a temporary name in a real non-demo game and no saved profile",
+             launch_identity.offline, manages_app=True, game=True),
     Scenario("launching.launch_control", "Selected instance shows launch and edit controls", launching.launch_control, manages_app=True),
     Scenario("launcher_settings.theme_editor_window", "Open and cancel the Sheep Theme Editor", launcher_settings.theme_editor, manages_app=True),
     *(Scenario("instance_management.sort_" + key, "Check locale ordering, setting and restart for " + mode,

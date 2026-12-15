@@ -5,6 +5,7 @@ use gpui::{Context, Window};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum InstanceAction {
     Launch,
+    LaunchOffline,
     Stop,
     Restart,
     Edit,
@@ -111,6 +112,7 @@ impl Workspace {
         match action {
             Launch if self.session_for(id).is_some() => "Show Game",
             Launch => "Launch",
+            LaunchOffline => "Launch Offline",
             Stop if self
                 .session_for(id)
                 .is_some_and(|session| session.game.is_none()) =>
@@ -155,7 +157,7 @@ impl Workspace {
                 self.sheep_backend().is_some()
                     && self.session_for(&instance.id).is_some_and(|s| {
                         matches!(s.restart, RestartState::None)
-                            && (action == Stop || s.game.is_some())
+                            && (action == Stop || (s.game.is_some() && !s.temporary_offline))
                     })
             }
             Launch => self.sheep_backend().is_some() && (session || !instance.locked),
@@ -181,6 +183,7 @@ impl Workspace {
         use InstanceAction::*;
         match action {
             Launch => self.launch(id, window.viewport_size(), cx),
+            LaunchOffline => self.open_offline_launch(instance.clone(), cx),
             Stop | Restart => self.request_game_stop(id, action, window, cx),
             Edit => self.open_instance_editor(id, window, cx),
             Content => self.open_editor(id, Some(Page::MODS), cx),

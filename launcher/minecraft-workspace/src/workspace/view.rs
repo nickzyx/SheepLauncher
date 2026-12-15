@@ -1290,6 +1290,7 @@ impl Workspace {
             cx,
             &[
                 Launch,
+                LaunchOffline,
                 Stop,
                 Restart,
                 Edit,
@@ -1565,7 +1566,10 @@ impl Workspace {
                 ..
             }
         );
-        let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
+        let account_dialog = matches!(
+            dialog,
+            Dialog::LaunchAccount(_) | Dialog::OfflineLaunch { .. } | Dialog::LaunchRecovery { .. }
+        );
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
         let export_dialog = matches!(dialog, Dialog::Export(_));
@@ -1642,6 +1646,21 @@ impl Workspace {
                     .into_any_element(),
                 shortcut.created.is_none().then(|| ("Create Shortcut", ready && shortcut.ready(cx), false)),
             ),
+            Dialog::OfflineLaunch { name, .. } => (
+                "Launch Offline",
+                form().child(field("Player name", name.clone()))
+                    .child(super::preferences::translate("Use 3–16 letters, numbers or underscores. This name applies only to this launch."))
+                    .into_any_element(),
+                Some(("Launch Offline", ready && super::account_window::offline::valid_name(name.read(cx).value()), false)),
+            ),
+            Dialog::LaunchRecovery { recovery, reason, .. } => {
+                let reauth = matches!(recovery, crate::backend::AccountRecovery::Reauthenticate { .. });
+                (if reauth { "Sign in again" } else { "Microsoft sign-in required" },
+                 form().child(reason.clone()).child(super::preferences::translate(if reauth {
+                     "Sign in with the same Microsoft account, then launch again."
+                 } else { "Sign in with an account that owns Minecraft: Java Edition, then launch again." })).into_any_element(),
+                 Some((if reauth { "Reauthenticate" } else { "Sign In" }, ready, false)))
+            }
             Dialog::LaunchAccount(account) => (
                 "Choose Minecraft Account",
                 self.launch_account_body(account, cx).into_any_element(),
@@ -1783,6 +1802,8 @@ impl Workspace {
             Dialog::Export(_) => ("export-instance-cancel", "export-instance-confirm"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
             Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
+            Dialog::OfflineLaunch { .. } => ("launch-offline-cancel", "launch-offline-submit"),
+            Dialog::LaunchRecovery { .. } => ("launch-recovery-cancel", "launch-recovery-submit"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
             Dialog::StopGame {
                 restart: Some(_), ..
@@ -1806,6 +1827,10 @@ impl Workspace {
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
             Dialog::GroupIcon(picker) => {
                 Some(("group-icon-dialog", format!("{title}: {}", picker.name)))
+            }
+            Dialog::OfflineLaunch { .. } => Some(("launch-offline-dialog", title.to_owned())),
+            Dialog::LaunchRecovery { reason, .. } => {
+                Some(("launch-recovery-dialog", format!("{title}: {reason}")))
             }
             Dialog::LaunchAccount(account) => Some((
                 "launch-account-dialog",
@@ -1867,6 +1892,7 @@ impl Workspace {
                     .when_some(
                         match dialog {
                             Dialog::LaunchAccount(account) => Some(&account.focus),
+                            Dialog::LaunchRecovery { focus, .. } => Some(focus),
                             Dialog::Icon(picker) => Some(&picker.focus),
                             Dialog::GroupIcon(picker) => Some(&picker.focus),
                             Dialog::Export(export) => Some(&export.focus),

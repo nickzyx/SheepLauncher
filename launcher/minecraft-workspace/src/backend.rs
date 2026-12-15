@@ -630,6 +630,16 @@ pub enum Event {
     Disconnected(String),
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum AccountRecovery {
+    SignIn,
+    Reauthenticate {
+        #[serde(rename = "accountId")]
+        account_id: String,
+    },
+}
+
 #[derive(Deserialize)]
 pub struct LaunchEvent {
     #[serde(rename = "launchId")]
@@ -686,6 +696,8 @@ pub enum LaunchState {
     Exited {
         #[serde(rename = "exitCode")]
         exit_code: Option<i32>,
+        #[serde(rename = "accountRecovery")]
+        account_recovery: Option<AccountRecovery>,
         error: Option<String>,
     },
 }
