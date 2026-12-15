@@ -227,6 +227,26 @@ impl Render for Workspace {
                     this.command_palette_key(event, window, cx);
                     return;
                 }
+                let key = &event.keystroke;
+                if key.key == "tab"
+                    && !key.modifiers.control
+                    && !key.modifiers.alt
+                    && !key.modifiers.platform
+                    && !key.modifiers.function
+                    && matches!(this.tabs.selected(), Tab::Library(_))
+                    && this.dialog.is_none()
+                    && this.can_open_library_menu()
+                    && this.library_menu.is_none()
+                {
+                    if key.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.dialog.is_none() || (this.busy && event.keystroke.key != "escape") {
                     return;
                 }
