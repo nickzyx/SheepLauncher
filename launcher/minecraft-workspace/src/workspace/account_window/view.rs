@@ -17,6 +17,7 @@ use crate::{
         preferences::translate,
         scrollbar::with_scrollbar,
         theme::{self, color},
+        view::disabled_control,
     },
 };
 
@@ -562,20 +563,19 @@ impl AccountsWindow {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
+                        .child(control(
                             tool(
                                 "refresh-account",
                                 "Refresh Account",
                                 Symbol::Refresh,
                                 true,
                                 can_refresh,
-                            )
-                            .when(can_refresh, |b| {
-                                b.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.refresh_account(&id, cx);
-                                }))
-                            }),
-                        )
+                            ),
+                            "refresh-account",
+                            can_refresh,
+                            cx,
+                            move |this, _, cx| this.refresh_account(&id, cx),
+                        ))
                         .child(div().w(px(1.)).h(px(18.)).bg(color("window.border"))),
                 )
             })
@@ -700,6 +700,26 @@ fn profile_status(profile: &Account) -> &str {
         Some(status) => status,
         None => "Signed In",
     }
+}
+
+pub(super) fn control(
+    button: Stateful<Div>,
+    id: impl Into<gpui::SharedString>,
+    enabled: bool,
+    cx: &Context<AccountsWindow>,
+    action: impl Fn(&mut AccountsWindow, &mut Window, &mut Context<AccountsWindow>) + Clone + 'static,
+) -> Stateful<Div> {
+    let button = button.accessibility_id(id);
+    if !enabled {
+        return disabled_control(button);
+    }
+    let view = cx.weak_entity();
+    let click = action.clone();
+    button
+        .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)))
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+            let _ = view.update(cx, |this, cx| action(this, window, cx));
+        })
 }
 
 pub(super) fn account_button(

@@ -418,6 +418,52 @@ fn wardrobe_uses_prism_skin_directory() {
     request(&backend, "skins.export", export.clone());
     assert_eq!(fs::read(output).unwrap(), bytes.as_slice());
     assert!(complete(backend.request("skins.export", export)).is_err());
+    let mut rename = imported.clone();
+    rename["name"] = json!("Renamed");
+    // If the model index cannot be updated, both edits must preserve the original.
+    let index = wardrobe.join("index.json");
+    fs::write(&index, b"invalid index").unwrap();
+    assert!(complete(backend.request("skins.rename", rename.clone())).is_err());
+    assert!(!wardrobe.join("Renamed.png").exists());
+    let mut confirmed = imported.clone();
+    confirmed["confirmed"] = json!(true);
+    assert!(complete(backend.request("skins.delete", confirmed)).is_err());
+    assert_eq!(
+        fs::read(wardrobe.join("local-slim.png")).unwrap(),
+        bytes.as_slice()
+    );
+    assert_eq!(fs::read(&index).unwrap(), b"invalid index");
+    fs::remove_file(index).unwrap();
+
+    let renamed = request(&backend, "skins.rename", rename);
+    assert!(!wardrobe.join("local-slim.png").exists());
+    assert_eq!(
+        fs::read(wardrobe.join("Renamed.png")).unwrap(),
+        bytes.as_slice()
+    );
+    assert_eq!(renamed["model"], "SLIM");
+    assert_eq!(
+        request(&backend, "skins.list", json!({}))["items"],
+        json!([renamed])
+    );
+
+    // A stale selection or missing confirmation must leave the file untouched.
+    let mut deletion = renamed.clone();
+    assert!(complete(backend.request("skins.delete", deletion.clone())).is_err());
+    deletion["confirmed"] = json!(true);
+    deletion["png"] = json!("");
+    assert!(complete(backend.request("skins.delete", deletion.clone())).is_err());
+    assert_eq!(
+        fs::read(wardrobe.join("Renamed.png")).unwrap(),
+        bytes.as_slice()
+    );
+    deletion["png"] = renamed["png"].clone();
+    request(&backend, "skins.delete", deletion);
+    assert!(!wardrobe.join("Renamed.png").exists());
+    assert_eq!(
+        request(&backend, "skins.list", json!({}))["items"],
+        json!([])
+    );
     backend.disconnect();
     companion.verify_stopped();
 }

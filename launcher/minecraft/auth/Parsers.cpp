@@ -150,6 +150,8 @@ bool parseMinecraftProfile(const QByteArray& data, MinecraftProfile& output)
         return false;
     }
 
+    // Refresh reuses the profile. Reset can leave no active skin in the response.
+    output.skin = {};
     auto skinsArray = obj->value("skins").toArray();
     for (auto skin : skinsArray) {
         auto skinObj = skin.toObject();
