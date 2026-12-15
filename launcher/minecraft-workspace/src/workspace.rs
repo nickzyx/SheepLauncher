@@ -10,6 +10,7 @@ mod instance_actions;
 mod instance_icons;
 mod java_catalog;
 mod launch_account;
+mod pack_drop;
 mod palette;
 mod panes;
 mod preferences;
@@ -41,6 +42,7 @@ struct LaunchOptions<'a> {
 
 mod view;
 
+pub(crate) use creation::is_modrinth_link;
 pub use palette::{CloseTab, NewTab, NextTab, OpenCommandPalette, PreviousTab, RenameTab};
 
 gpui::actions!(launcher, [FocusTabBar]);
@@ -329,6 +331,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         macos::bind_overview_window(window);
+        #[cfg(target_os = "macos")]
+        macos::accept_library_url_drops(window, cx);
         let refresh = cx.spawn(async move |workspace, cx| {
             let mut last_session_check = Instant::now();
             let mut interval = Duration::from_millis(400);

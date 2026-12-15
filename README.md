@@ -31,7 +31,9 @@ Choose Classic or Slim and preview the result before choosing **Apply**. **Reset
 
 ## Import and export instances
 
-Right-click the instance pane and choose **New Instance → Import**. Choose a local Prism, MultiMC or CurseForge ZIP or a Modrinth `.mrpack`, or paste a direct HTTPS link (up to 2 GiB, no redirects). CurseForge imports require a local ZIP. Review the name, group and destination folder, then choose **Import Instance**. You can cancel while the archive downloads. Only import files from sources you trust. Mods can run code when you launch the game.
+Drop a Prism, MultiMC or CurseForge ZIP, a Modrinth `.mrpack`, or a direct HTTPS archive link onto the instance library. Drop one item at a time. You can also right-click the instance pane and choose **New Instance → Import** to browse for a file or paste a link. HTTPS downloads are limited to 2 GiB and cannot redirect. Review the name, group and destination folder, then choose **Import Instance**. You can cancel while the archive downloads. Only import files from sources you trust. Mods can run code when you launch the game.
+
+Drop a Modrinth link such as `modrinth://modpack/fabulously-optimized` onto the library to review the project and choose a version. If macOS uses Sheep for `modrinth://` links, opening one in a browser brings up the same project. Choose **Create Instance** to install it.
 
 CurseForge imports require a local ZIP. For v1 archives, Sheep installs the Minecraft and loader profile and bundled overrides. Sheep does not fetch CurseForge files. If the manifest lists dependencies, open **Instance Folder** and review `curseforge-files.json`. Install required files manually before playing. The list records the original project IDs, file IDs and required flags. It does not track subsequent changes.
 

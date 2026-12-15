@@ -126,6 +126,59 @@ pub fn bind_overview_window(window: &Window) {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn accept_library_url_drops(window: &Window, cx: &App) {
+    use gpui::{AppContext, ExternalPaths, FileDropEvent, PlatformInput, point};
+    use std::{cell::RefCell, ffi::CStr};
+
+    type UrlDropHandler = dyn Fn(u8, f64, f64, *const *const libc::c_char, usize) -> u8;
+    unsafe extern "C" {
+        fn mw_accept_library_url_drops(view: *mut c_void, handler: &Block<UrlDropHandler>);
+    }
+
+    let Some(view) = native_view(window) else {
+        return;
+    };
+    let host = window.window_handle();
+    let app = RefCell::new(cx.to_async());
+    let handler = RcBlock::new(
+        move |phase: u8, x: f64, y: f64, items: *const *const libc::c_char, count: usize| {
+            let position = point(px(x as f32), px(y as f32));
+            let event = match phase {
+                0 => {
+                    if count == 0 {
+                        return 0;
+                    }
+                    // AppKit retains the array and its strings for this synchronous callback.
+                    let paths = unsafe { std::slice::from_raw_parts(items, count) }
+                        .iter()
+                        .map(|item| {
+                            let bytes = unsafe { CStr::from_ptr(*item) }.to_bytes();
+                            PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+                        })
+                        .collect();
+                    FileDropEvent::Entered {
+                        position,
+                        paths: ExternalPaths(paths),
+                    }
+                }
+                1 => FileDropEvent::Pending { position },
+                2 => FileDropEvent::Submit { position },
+                _ => FileDropEvent::Exited,
+            };
+            let Ok(mut app) = app.try_borrow_mut() else {
+                return 0;
+            };
+            app.update_window(host, |_, window, cx| {
+                let result = window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                phase != 2 || !result.propagate
+            })
+            .unwrap_or(false) as u8
+        },
+    );
+    unsafe { mw_accept_library_url_drops(view, &handler) };
+}
+
 pub(crate) fn set_tab_preview_bounds(bounds: gpui::Bounds<Pixels>, radius: Pixels) {
     unsafe {
         mw_set_tab_preview_bounds(
