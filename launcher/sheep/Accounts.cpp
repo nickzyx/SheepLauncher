@@ -334,7 +334,7 @@ MinecraftAccountPtr Accounts::offlineOwner(bool allowReauthentication) const
         }
         return nullptr;
     };
-    const auto owner = findOwner([this](const MinecraftAccountPtr& account) {
+    auto owner = findOwner([this](const MinecraftAccountPtr& account) {
         return account && account->accountType() == AccountType::MSA && canChooseForLaunch(account);
     });
     if (owner || !allowReauthentication) {

@@ -98,11 +98,11 @@ BaseEntityLoadTask::BaseEntityLoadTask(BaseEntity* parent, Net::Mode mode, bool 
 void BaseEntityLoadTask::executeTask()
 {
     const QString fname = QDir("meta").absoluteFilePath(m_entity->localFilename());
-    const bool offlineVersion = m_mode == Net::Mode::Offline && dynamic_cast<Meta::Version*>(m_entity);
+    const bool offlineVersion = m_mode == Net::Mode::Offline && dynamic_cast<Meta::Version*>(m_entity) != nullptr;
     auto hashMatches = false;
     // the file exists on disk try to load it
     if (QFile::exists(fname)) {
-        auto parse = [this, &hashMatches, fname, offlineVersion] -> Result<> {
+        const auto parse = [this, &hashMatches, fname, offlineVersion] -> Result<> {
             QByteArray fileData;
             // read local file if nothing is loaded yet
             if (m_entity->m_loadStatus == BaseEntity::LoadStatus::NotLoaded || m_entity->m_fileSha256.isEmpty()) {
@@ -132,8 +132,9 @@ void BaseEntityLoadTask::executeTask()
         if (!res) {
             qCritical() << QString("Unable to parse file %1: %2").arg(fname, res.error());
             // just make sure it's gone and we never consider it again.
-            if (!offlineVersion)
+            if (!offlineVersion) {
                 FS::deletePath(fname);
+            }
             m_entity->m_loadStatus = BaseEntity::LoadStatus::NotLoaded;
         }
     }
