@@ -1,4 +1,4 @@
-use super::schemes::{self, default_id, extended_key, mode_key};
+use super::schemes::{self, default_id, mode_key};
 use crate::workspace::{preferences::shell, scrollbar};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -239,7 +239,6 @@ impl Preferences {
     ) -> AnyElement {
         let mode = if light { "Light Mode" } else { "Dark Mode" };
         let active = light == self.light_mode(cx);
-        let extended = self.get(extended_key(light), cx) == "true";
         let state = &self.color_themes.strips[light as usize];
         let header = div()
             .flex()
@@ -323,7 +322,6 @@ impl Preferences {
             if light { "light-themes" } else { "dark-themes" },
             &state.scroll,
         );
-        let label = translate("Use extended theme palette");
         div()
             .flex()
             .flex_col()
@@ -336,32 +334,7 @@ impl Preferences {
                     .bg(theme::preset_color("settings.card", "controls.card"))
                     .overflow_hidden()
                     .child(cards)
-                    .child(div().px_1().child(track))
-                    .child(
-                        div()
-                            .mx_3()
-                            .mt_2()
-                            .border_t_1()
-                            .border_color(theme::color("controls.divider"))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .min_h(px(38.))
-                            .child(label.clone())
-                            .child(shell::action(
-                                shell::preferences_toggle(extended_key(light), label, extended),
-                                extended_key(light),
-                                true,
-                                cx,
-                                move |p, _, cx| {
-                                    p.set(
-                                        extended_key(light),
-                                        if extended { "false" } else { "true" },
-                                        cx,
-                                    )
-                                },
-                            )),
-                    ),
+                    .child(div().px_1().pb_2().child(track)),
             )
             .into_any_element()
     }

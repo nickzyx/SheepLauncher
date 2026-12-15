@@ -40,7 +40,7 @@ Modrinth and CurseForge exports bundle selected files directly as overrides, inc
 
 Open **Settings → Appearance** and click a theme card to apply it. Sheep remembers separate light and dark choices. In **Auto**, macOS determines which choice is visible. The gallery includes 41 palettes adapted from Rex and three Sheep originals. They work without Rex installed.
 
-For the closest match to Rex, use **Classic** with **Tint with theme** and **Use extended theme palette** enabled. Each pane header shares the pane’s background. The active tab uses the focused tab color, and instance tiles use the selected navigation color. You can still override individual colors in a copy of a theme.
+For the closest match to Rex, use **Classic** with **Tint with theme** enabled. Each pane header shares the pane’s background. The active tab uses the focused tab color, and instance tiles use the selected navigation color. You can still override individual colors in a copy of a theme.
 
 ### Create a theme
 
@@ -48,7 +48,7 @@ For the closest match to Rex, use **Classic** with **Tint with theme** and **Use
 2. Name the theme. In **Basic**, choose the background, surface, text and accent. Click a swatch or enter a hex color. Sheep derives the other colors and warns when common text and background pairs have low contrast.
 3. Turn on **Live Preview** to try the colors across the launcher. **Cancel** discards the draft and restores the previous appearance. Save to keep it. Editing a built-in preset creates a copy.
 
-**Advanced** changes shared colors such as hover fills, borders, status messages and console colors. **Component Overrides** changes a single element, such as the active tab. **Reset** removes an override and shows the inherited value. Keep **Use extended theme palette** enabled for the complete preview. Turning it off uses the simpler widget palette and core window overrides.
+**Advanced** changes shared colors such as hover fills, borders, status messages and console colors. **Component Overrides** changes a single element, such as the active tab. **Reset** removes an override and shows the inherited value. Sheep applies the full palette automatically in both light and dark modes. The **Colors** checkbox in the console controls whether log output uses those colors.
 
 ### Share a theme
 

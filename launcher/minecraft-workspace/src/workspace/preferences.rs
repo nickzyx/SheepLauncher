@@ -84,7 +84,7 @@ impl Field {
             Self::Appearance => "Color scheme, interface style, glass, tint with theme",
             Self::IconThemes => "Icons, icon themes",
             Self::ThemeTools => "Import, edit and manage themes",
-            Self::ThemeGallery(_) => "Color theme, use extended theme palette",
+            Self::ThemeGallery(_) => "Color theme",
         }
     }
 }
@@ -486,8 +486,6 @@ impl Preferences {
                     "Theme"
                         | "InterfaceStyle"
                         | "TintWithTheme"
-                        | "LightExtendedPalette"
-                        | "DarkExtendedPalette"
                         | "IconTheme"
                         | "Language"
                         | "ConsoleFont"

@@ -246,8 +246,8 @@ def rex_presets(ui, app):
 
     with packs(ui, app) as base:
         guest(ui, base + r"""
-            sed -i '' '/^DarkExtendedPalette=/d; /^LightExtendedPalette=/d; /^InterfaceStyle=/d; /^LightTheme=/d; /^TintWithTheme=/d' "$localcfg"
-            printf '\nDarkExtendedPalette=true\nLightExtendedPalette=true\nInterfaceStyle=classic\nTintWithTheme=true\nLightTheme=bright\n' >> "$localcfg"
+            sed -i '' '/^InterfaceStyle=/d; /^LightTheme=/d; /^TintWithTheme=/d' "$localcfg"
+            printf '\nInterfaceStyle=classic\nTintWithTheme=true\nLightTheme=bright\n' >> "$localcfg"
         """)
         ui.launch(app)
         ax = ui.ax(app)
@@ -261,7 +261,7 @@ def rex_presets(ui, app):
         toggle_appearance(ui, ax, base, "TintWithTheme", "Tint with theme")
         for mode in ("light", "dark"):
             gallery_mode(mode)
-            toggle_appearance(ui, ax, base, mode.title() + "ExtendedPalette", "Use extended theme palette")
+            ax.get_by_id(mode.title() + "ExtendedPalette").expect_absent()
         for mode, preset, name, expected in (
             ("dark", "builtin/abyssal-trench", "Abyssal Trench", (30, 48, 66)),
             ("dark", "builtin/heliotrope", "Heliotrope Haze", (54, 48, 70)),

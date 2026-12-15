@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use gpui::{Context, WindowAppearance};
+#[cfg(test)]
 use serde_json::{Value, json};
 
 use super::{
@@ -44,15 +45,11 @@ impl Preset {
     }
 
     pub(super) fn sample(&self) -> theme::Resolved {
-        self.resolve(self.light, true, None)
+        self.resolve(self.light, None)
     }
 
-    fn resolve(&self, light: bool, extended: bool, accent: Option<u32>) -> theme::Resolved {
-        if extended {
-            theme::resolve_builtin(&self.palette, light, accent)
-        } else {
-            theme::resolve_with_accent(&self.palette.widget_palette(), &Value::Null, light, accent)
-        }
+    fn resolve(&self, light: bool, accent: Option<u32>) -> theme::Resolved {
+        theme::resolve_builtin(&self.palette, light, accent)
     }
 }
 
@@ -76,13 +73,6 @@ pub(super) fn mode_key(light: bool) -> &'static str {
 }
 pub(super) fn default_id(light: bool) -> &'static str {
     if light { "bright" } else { "dark" }
-}
-pub(super) fn extended_key(light: bool) -> &'static str {
-    if light {
-        "LightExtendedPalette"
-    } else {
-        "DarkExtendedPalette"
-    }
 }
 
 pub(in crate::workspace::preferences) fn theme_preferences(config: &str, root: &Path) -> Edits {
@@ -119,11 +109,6 @@ pub(in crate::workspace::preferences) fn theme_preferences(config: &str, root: &
             }
         });
         values.insert(key, id);
-        let extended = extended_key(mode);
-        values.insert(
-            extended,
-            setting(config, extended).unwrap_or_else(|| "true".into()),
-        );
     }
     values.insert("Theme", previous);
     values
@@ -136,47 +121,20 @@ pub(super) fn resolve_mode(
     accent: Option<u32>,
 ) -> theme::Resolved {
     let id = &values[mode_key(light)];
-    let extended = values[extended_key(light)] == "true";
     if let Some(preset) = preset(id) {
-        return preset.resolve(light, extended, accent);
+        return preset.resolve(light, accent);
     }
-    resolve_definition(custom_theme::load(root, id).ok(), light, extended, accent)
+    resolve_definition(custom_theme::load(root, id).ok(), light, accent)
 }
 
 fn resolve_definition(
     definition: Option<Definition>,
     light: bool,
-    extended: bool,
     accent: Option<u32>,
 ) -> theme::Resolved {
-    let (palette, mut logs, mut launcher) = definition
+    let (palette, logs, launcher) = definition
         .map(|d| (d.palette(), d.log_palette(), d.launcher))
         .unwrap_or_default();
-    if extended {
-        theme::fill_log_defaults(&mut logs, light);
-    } else {
-        logs.clear();
-        if let Some(launcher) = launcher.as_object_mut() {
-            launcher.remove("presetDefaults");
-            // Compact mode keeps the core window colors. Component families
-            // and console colors are enabled by the extended palette switch.
-            if let Some(Value::Object(overrides)) = launcher.remove("mappedOverrides") {
-                let window = launcher.entry("window").or_insert_with(|| json!({}));
-                if let Some(window) = window.as_object_mut() {
-                    for (key, value) in overrides {
-                        if let Some(role) = key.strip_prefix("window.") {
-                            window.insert(role.to_owned(), value);
-                        }
-                    }
-                }
-            }
-        }
-        for group in ["sidebar", "panes", "tabs", "commandPalette"] {
-            if let Some(group) = launcher.get_mut(group).and_then(Value::as_object_mut) {
-                group.retain(|_, value| !value.is_string());
-            }
-        }
-    }
     theme::resolve_with_accent(&palette, &launcher, light, accent).with_log_palette(logs)
 }
 
@@ -247,7 +205,7 @@ mod tests {
     fn action_labels_stay_readable_across_interaction_states() {
         for preset in DEFAULT_PRESETS.iter().chain(PRESETS) {
             for accent in [None, Some(0xfff000), Some(0x121034)] {
-                let sample = preset.resolve(preset.light, true, accent);
+                let sample = preset.resolve(preset.light, accent);
                 for (label, fills) in [
                     (
                         "controls.primaryText",
@@ -287,7 +245,7 @@ mod tests {
             let definition = serde_json::from_value(preset.document()).unwrap();
             assert_eq!(is_light(&definition), preset.light, "{}", preset.id);
             let sample = preset.sample();
-            let copy = resolve_definition(Some(definition), preset.light, true, None);
+            let copy = resolve_definition(Some(definition), preset.light, None);
             for role in theme::registered_colors() {
                 let mapped = preset
                     .palette
@@ -363,10 +321,8 @@ mod tests {
         let copy = resolve_definition(
             Some(serde_json::from_value(document.clone()).unwrap()),
             false,
-            true,
             None,
         );
-        let compact = dark.resolve(false, false, None);
         for (path, fallback, color) in colors {
             assert_eq!(
                 resolved.preset_color(path, fallback),
@@ -376,11 +332,6 @@ mod tests {
             assert_eq!(
                 copy.preset_color(path, fallback),
                 gpui::rgb(color),
-                "{path}"
-            );
-            assert_eq!(
-                compact.preset_color(path, fallback),
-                compact.color(fallback),
                 "{path}"
             );
         }
@@ -395,12 +346,8 @@ mod tests {
         assert_eq!(light.color("preview.selectedText"), gpui::rgb(0xffffff));
 
         document["launcher"]["sidebar"] = json!({"background": "#582D63", "border": "#102030"});
-        let custom = resolve_definition(
-            Some(serde_json::from_value(document).unwrap()),
-            false,
-            true,
-            None,
-        );
+        let custom =
+            resolve_definition(Some(serde_json::from_value(document).unwrap()), false, None);
         assert_eq!(custom.color("settings.sidebar"), gpui::rgb(0x582d63));
         assert_eq!(custom.color("workspace.library"), gpui::rgb(0x582d63));
         assert_eq!(custom.color("workspace.sidebarBorder"), gpui::rgb(0x102030));
@@ -440,48 +387,56 @@ mod tests {
     }
 
     #[test]
-    fn extended_switch_and_accent_keep_independent_settings() {
+    fn custom_accent_keeps_the_full_builtin_palette() {
         let preset = preset("builtin/abyssal-trench").unwrap();
         let accent = 0xf0f010;
-        let extended = preset.resolve(false, true, Some(accent));
-        assert_eq!(extended.color("window.accent"), gpui::rgb(accent));
-        assert_eq!(extended.color("controls.primaryText"), gpui::rgb(0));
-        assert_eq!(extended.color("tabs.activeBackground"), gpui::rgb(0x1e3042));
-        let compact = preset.resolve(false, false, Some(accent));
-        assert_ne!(compact.color("tabs.activeBackground"), gpui::rgb(0x1e3042));
-        assert_ne!(compact.color("tabs.activeBorder"), gpui::rgba(0));
-        assert!(compact.ansi().is_none());
+        let applied = preset.resolve(false, Some(accent));
+        assert_eq!(applied.color("window.accent"), gpui::rgb(accent));
+        assert_eq!(applied.color("controls.primaryText"), gpui::rgb(0));
+        assert_eq!(applied.color("tabs.activeBackground"), gpui::rgb(0x1e3042));
+        assert_eq!(applied.ansi(), preset.sample().ansi());
     }
 
     #[test]
-    fn compact_mode_retains_v2_window_colors_and_gates_component_overrides() {
-        let mut doc = super::super::theme_v2::new_document("Example", false);
-        doc["semantic"] = json!({"background.canvas":"#102030"});
-        doc["overrides"] = json!({"window.text":"#FFFABC","tabs.activeBackground":"#456789"});
-        let data = super::super::theme_v2::expand(&doc).unwrap();
-        let def = serde_json::from_value(data).unwrap();
-        let t = resolve_definition(Some(def), false, false, None);
-        assert_eq!(t.color("window.background"), gpui::rgb(0x102030));
-        assert_eq!(t.color("window.text"), gpui::rgb(0xfffabc));
-        assert_ne!(t.color("tabs.activeBackground"), gpui::rgb(0x456789));
-        assert!(t.ansi().is_none());
+    fn installed_themes_apply_all_component_and_ansi_colors_in_both_modes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for light in [false, true] {
+            let id = if light { "ExampleLight" } else { "ExampleDark" };
+            let folder = root.join(id);
+            std::fs::create_dir(&folder).unwrap();
+            let mut doc = super::super::theme_v2::new_document(id, light);
+            doc["semantic"] = json!({"background.canvas":"#102030"});
+            doc["overrides"] = json!({"window.text":"#FFFABC","tabs.activeBackground":"#456789",
+                "settings.sidebarBorder":"#929191","controls.logBackground":"#112233"});
+            doc["ansi"] = json!({"4":"#BADDAD"});
+            std::fs::write(folder.join(custom_theme::DEFINITION), doc.to_string()).unwrap();
+            let prefs = theme_preferences(&format!("{}={id}\n", mode_key(light)), root);
+            let applied = resolve_mode(&prefs, root, light, None);
+            let preview = super::super::theme_v2::resolve(&doc).unwrap();
+            for role in theme::registered_colors() {
+                assert_eq!(applied.color(role), preview.color(role), "{id} {role}");
+            }
+            assert_eq!(applied.color("tabs.activeBackground"), gpui::rgb(0x456789));
+            assert_eq!(applied.color("controls.logBackground"), gpui::rgb(0x112233));
+            assert_eq!(applied.ansi().unwrap()[4], gpui::rgb(0xbaddad));
+        }
     }
 
     #[test]
-    fn compact_and_copied_themes_pair_labels_with_resolved_fills() {
+    fn built_in_and_copied_themes_pair_labels_with_resolved_fills() {
         for preset in &DEFAULT_PRESETS {
-            let compact = preset.resolve(preset.light, false, Some(0x808080));
+            let builtin = preset.resolve(preset.light, Some(0x808080));
             let mut doc = preset.document();
             doc["launcher"]["window"] = json!({"accent": "#808080"});
             let resolve = |doc: &Value| {
                 resolve_definition(
                     Some(serde_json::from_value(doc.clone()).unwrap()),
                     preset.light,
-                    true,
                     None,
                 )
             };
-            for sample in [compact, resolve(&doc)] {
+            for sample in [builtin, resolve(&doc)] {
                 for (ink, fill) in [
                     ("controls.primaryText", "window.accent"),
                     ("controls.primaryText", "controls.primaryHover"),
@@ -508,16 +463,15 @@ mod tests {
     fn copied_preset_preserves_defaults_and_accepts_custom_overrides() {
         let preset = preset("builtin/abyssal-trench").unwrap();
         let mut original = preset.document();
-        let theme_from_copy = |document: &Value, extended, accent| {
+        let theme_from_copy = |document: &Value, accent| {
             resolve_definition(
                 Some(serde_json::from_value(document.clone()).unwrap()),
                 false,
-                extended,
                 accent,
             )
         };
-        let base = preset.resolve(false, true, None);
-        let copy = theme_from_copy(&original, true, None);
+        let base = preset.resolve(false, None);
+        let copy = theme_from_copy(&original, None);
         for path in [
             "window.background",
             "sidebar.selection",
@@ -529,20 +483,9 @@ mod tests {
             assert_eq!(copy.color(path), base.color(path), "{path}");
         }
         assert_eq!(copy.ansi(), base.ansi());
-        for path in [
-            "tabs.activeBackground",
-            "sidebar.selection",
-            "controls.logSelection",
-        ] {
-            assert_ne!(
-                theme_from_copy(&original, false, None).color(path),
-                base.color(path),
-                "{path}"
-            );
-        }
         let accent = 0xf0f010;
         assert_eq!(
-            theme_from_copy(&original, true, Some(accent)).color("window.accent"),
+            theme_from_copy(&original, Some(accent)).color("window.accent"),
             gpui::rgb(accent)
         );
 
@@ -550,7 +493,7 @@ mod tests {
         original["colors"]["WindowText"] = json!("#F1DBDF");
         original["colors"]["Highlight"] = json!("#4ABC42");
         original["colors"]["Link"] = json!("#296FBC");
-        let widget_edits = theme_from_copy(&original, true, None);
+        let widget_edits = theme_from_copy(&original, None);
         assert_eq!(widget_edits.color("window.background"), gpui::rgb(0xd34237));
         assert_eq!(widget_edits.color("tabs.activeText"), gpui::rgb(0xf1dbdf));
         assert_eq!(
@@ -561,7 +504,7 @@ mod tests {
 
         original["launcher"]["window"] = json!({"text": "#C0FFEE"});
         original["launcher"]["tabs"] = json!({"activeBackground": "#582D63"});
-        let customized = theme_from_copy(&original, true, None);
+        let customized = theme_from_copy(&original, None);
         assert_eq!(customized.color("tabs.activeText"), gpui::rgb(0xc0ffee));
         assert_eq!(
             customized.color("tabs.activeBackground"),

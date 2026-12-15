@@ -16,7 +16,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 
 pub(super) const DEFAULT_ACCENT_COLOR: &str = "#d74db4";
 
-pub(super) fn fill_log_defaults(logs: &mut Palette, light: bool) {
+fn fill_log_defaults(logs: &mut Palette, light: bool) {
     let [error, warning] = if light {
         [0xb23742, 0x916000]
     } else {
@@ -405,7 +405,8 @@ impl Resolved {
         Value::String(self.font.as_deref().unwrap_or_default().to_owned())
     }
 
-    pub(super) fn with_log_palette(mut self, colors: Palette) -> Self {
+    pub(super) fn with_log_palette(mut self, mut colors: Palette) -> Self {
+        fill_log_defaults(&mut colors, self.light);
         self.logs = Some(colors);
         self
     }
@@ -693,10 +694,6 @@ fn infer_log_level(line: &str) -> &'static str {
         };
     }
     "Message"
-}
-
-pub(super) fn log_colors_available() -> bool {
-    current(|theme| theme.logs.as_ref().is_some_and(|colors| !colors.is_empty()))
 }
 
 pub(super) fn log_colors(line: &str) -> (Option<Rgba>, Option<Rgba>) {
