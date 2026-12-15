@@ -61,7 +61,7 @@ ApplicationId shortcutPeerId(const QDir& data)
 bool onlyFields(const QJsonObject& params, std::initializer_list<QStringView> fields)
 {
     for (auto it = params.constBegin(); it != params.constEnd(); ++it) {
-        if (std::find(fields.begin(), fields.end(), QStringView(it.key())) == fields.end()) {
+        if (std::ranges::find(fields, QStringView(it.key())) == fields.end()) {
             return false;
         }
     }
@@ -72,7 +72,7 @@ bool validOpenText(const QJsonValue& value, qsizetype maxBytes)
 {
     const auto text = value.toString();
     return !text.trimmed().isEmpty() && text.toUtf8().size() <= maxBytes &&
-           std::none_of(text.cbegin(), text.cend(), [](QChar character) { return character.category() == QChar::Other_Control; });
+           std::ranges::none_of(text, [](QChar character) { return character.category() == QChar::Other_Control; });
 }
 
 bool validOpenUrl(const QJsonValue& value)
@@ -95,7 +95,7 @@ bool validOpenRequest(const QJsonObject& params, bool legacyShortcut = false)
     if (command == "import") {
         const auto urls = params.value("urls").toArray();
         return onlyFields(params, { u"command", u"urls" }) && !urls.isEmpty() && urls.size() <= 32 &&
-               std::all_of(urls.begin(), urls.end(), validOpenUrl);
+               std::ranges::all_of(urls, validOpenUrl);
     }
     const bool shortcut = command == "shortcut" || legacyShortcut;
     if (!shortcut && command != "launch") {
@@ -111,9 +111,9 @@ bool validOpenRequest(const QJsonObject& params, bool legacyShortcut = false)
         return false;
     }
 
-    static const QRegularExpression uuidPattern(QStringLiteral("\\A[0-9a-fA-F]{32}\\z"));
-    static const QRegularExpression profilePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
-    static const QRegularExpression offlinePattern(QStringLiteral("\\A[A-Za-z0-9_]{3,16}\\z"));
+    static const QRegularExpression s_uuidPattern(QStringLiteral("\\A[0-9a-fA-F]{32}\\z"));
+    static const QRegularExpression s_profilePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
+    static const QRegularExpression s_offlinePattern(QStringLiteral("\\A[A-Za-z0-9_]{3,16}\\z"));
     const auto field = [&params, legacyShortcut](QStringView key) {
         const auto value = params.value(key);
         return legacyShortcut && value.isNull() ? QJsonValue(QJsonValue::Undefined) : value;
@@ -127,14 +127,14 @@ bool validOpenRequest(const QJsonObject& params, bool legacyShortcut = false)
         return false;
     }
     const auto profile = field(u"profile");
-    if (!profile.isUndefined() && !(shortcut ? uuidPattern : profilePattern).match(profile.toString()).hasMatch()) {
+    if (!profile.isUndefined() && !(shortcut ? s_uuidPattern : s_profilePattern).match(profile.toString()).hasMatch()) {
         return false;
     }
     if (shortcut) {
-        return uuidPattern.match(params.value("uuid").toString()).hasMatch();
+        return s_uuidPattern.match(params.value("uuid").toString()).hasMatch();
     }
     const auto offline = field(u"offline");
-    return validOpenText(params.value("id"), 2048) && (offline.isUndefined() || offlinePattern.match(offline.toString()).hasMatch());
+    return validOpenText(params.value("id"), 2048) && (offline.isUndefined() || s_offlinePattern.match(offline.toString()).hasMatch());
 }
 
 int forwardOpen(const QDir& data, const QByteArray& request, bool legacyShortcut)
@@ -771,13 +771,13 @@ int main(int argc, char** argv)
 
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
     if (argc == 3 && QByteArray(args[1]) == "--forward-open") {
-        QCoreApplication core(argc, argv);
+        const QCoreApplication core(argc, argv);
         QFile input;
         if (!input.open(stdin, QIODevice::ReadOnly)) {
             return 2;
         }
         QByteArray request;
-        std::array<char, 4096> buffer;
+        std::array<char, 4096> buffer{};
         while (request.size() <= g_maxOpen) {
             const auto count = input.read(buffer.data(), std::min<qint64>(buffer.size(), g_maxOpen + 1 - request.size()));
             if (count < 0) {
@@ -793,7 +793,7 @@ int main(int argc, char** argv)
     if (argc == 5 && QByteArray(args[1]) == "--forward-shortcut" && QByteArray(args[3]) == "--request") {
         const QDir data(QFile::decodeName(args[2]));
         const QByteArray request(args[4]);
-        QCoreApplication core(argc, argv);
+        const QCoreApplication core(argc, argv);
         return forwardOpen(data, request, true);
     }
 
