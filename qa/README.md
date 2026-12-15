@@ -261,6 +261,19 @@ confirmation. Actual attachment and profiler data collection need the vendor
 applications. The same software-rendered GLFW option applies to the title
 screen.
 
+#### Vendor verification on macOS (2026-12-15)
+
+- **VisualVM 2.2.2 passed in Tart.** The profiler connected to the suspended
+  JVM and stayed connected as that JVM loaded a disposable world. Live thread
+  counts, CPU samples and heap data changed during play. Save and Quit released
+  the world lock, and exiting Minecraft closed the connection.
+- **JProfiler remains untested on native macOS.** In the Apple silicon Tart
+  guest, attaching JProfiler 16.3.1 crashed the Java 17 game process with
+  `SIGILL` in `libjprofilerti.jnilib`. The same crash occurred on an isolated
+  Java 17 process with JProfiler 16.3.1 and 16.1. Live sampling and cancellation
+  with an attached JProfiler client remain unverified. The passing automated
+  cancellation case uses a stand-in.
+
 ## Theme color checks
 
 Run `python3 -B qa/theme_audit.py` to check for unreferenced registered colors and literal colors in workspace controls. The check excludes the theme definitions, native window artwork, picker swatches and fixed illustrations. It checks source references and cannot establish runtime visibility.
