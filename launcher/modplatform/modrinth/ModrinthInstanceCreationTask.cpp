@@ -593,10 +593,12 @@ bool ModrinthCreationTask::checkUntrustedMods()
     }
 
     if (APPLICATION->isHeadless()) {
-        if (!hasUntrustedDownloads && m_bundledModsPolicy == BundledModsPolicy::RequireConfirmation) {
+        if (hasUntrustedDownloads) {
+            emitFailed(tr("This pack lists downloads outside Modrinth’s HTTPS CDN. Sheep cannot install those files."));
+        } else if (m_bundledModsPolicy == BundledModsPolicy::RequireConfirmation) {
             emitFailed(QStringLiteral("BUNDLED_MODS_CONFIRMATION_REQUIRED"));
         } else {
-            emitFailed(tr("This pack contains bundled mods or downloads outside Modrinth that need review."));
+            emitFailed(tr("This pack contains bundled mods. Import the .mrpack from disk to review them before installing."));
         }
         return false;
     }
@@ -609,6 +611,7 @@ bool ModrinthCreationTask::checkUntrustedMods()
     return false;
 }
 
+// Sheep verifies the catalog archive, but still checks each indexed download and fallback.
 ModrinthCreationTask::ModrinthCreationTask(const QString& stagingPath,
                                            bool trustedSource,
                                            SettingsObject* globalSettings,
@@ -616,7 +619,11 @@ ModrinthCreationTask::ModrinthCreationTask(const QString& stagingPath,
                                            QString id,
                                            QString versionId,
                                            QString originalInstanceId)
-    : m_parent(parent), m_trustedSource(trustedSource), m_managedId(std::move(id)), m_managedVersionId(std::move(versionId))
+    : m_parent(parent)
+    , m_trustedSource(trustedSource && !APPLICATION->isHeadless())
+    , m_bundledModsPolicy(trustedSource ? BundledModsPolicy::Allow : BundledModsPolicy::Block)
+    , m_managedId(std::move(id))
+    , m_managedVersionId(std::move(versionId))
 {
     setStagingPath(stagingPath);
     setParentSettings(globalSettings);

@@ -224,6 +224,7 @@ CASES = (
     Scenario("mod_loaders.filter_components", "Filter installed version components and restore the full profile", mod_loaders.filter_components, manages_app=True),
     Scenario("mod_loaders.refresh_minecraft_catalog", "Refresh Minecraft versions in both creation entry points", refresh_minecraft_catalog.refresh_minecraft_catalog, manages_app=True),
     Scenario("mod_loaders.picker", "Find Fabric, Forge and Quilt in the loader picker", mod_loaders.picker, manages_app=True),
+    Scenario("modpacks.modrinth", "Install COBBLEVERSE 1.8.1 and verify managed IDs, components, bundled mod and indexed downloads after restart", live_archives.cobbleverse, manages_app=True),
     Scenario("modpacks.modrinth_trust_prompt", "Decline and accept a synthetic bundled mod, then inspect persistent installed bytes", platform_archives.bundled, manages_app=True),
     Scenario("modpacks.local_curseforge_import", "Reject an invalid manifest, import only local overrides and inspect saved references and remote denials", platform_archives.offline, manages_app=True),
     *(Scenario("modpacks.export_" + case, description, partial(platform_archives.platform,mode=mode), manages_app=True)

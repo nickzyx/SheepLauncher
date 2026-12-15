@@ -144,6 +144,90 @@ def install(ui, ax, key, provider, query, title):
     ax.get_by_id("instance-sidebar", name="Selected instance: "+key).wait_until_visible()
 
 
+COBBLEVERSE_CONTENTS = r"""
+    /usr/bin/perl - "$key" <<'PERL'
+use strict;
+use warnings;
+use Digest::SHA;
+use JSON::PP;
+
+sub open_file {
+    my ($path) = @_;
+    my @parts = split m{/}, $path, -1;
+    my $current = "";
+    for my $part (@parts) {
+        die if $part eq "" || $part eq "." || $part eq "..";
+        $current .= length($current) ? "/$part" : $part;
+        die if -l $current;
+    }
+    die unless -f $path;
+    open my $file, '<:raw', $path or die;
+    return $file;
+}
+
+sub read_json {
+    my $file = open_file($_[0]);
+    local $/;
+    return decode_json(<$file>);
+}
+
+my ($instance) = @ARGV;
+my $profile = read_json("$instance/mmc-pack.json");
+my %components = map { $_->{uid} => $_->{version} } @{$profile->{components}};
+die unless ($components{"net.minecraft"} // "") eq "1.21.1"
+    && ($components{"net.fabricmc.fabric-loader"} // "") eq "0.19.5";
+
+my $game = -d "$instance/minecraft" ? "$instance/minecraft" : "$instance/.minecraft";
+my $bundle = "mods/cobblemon-battle-positions-1.1.3.jar";
+my $bundled_hash = Digest::SHA->new(256)->addfile(open_file("$game/$bundle"))->hexdigest;
+die unless $bundled_hash eq "d76bbd753763dde4a552d1a86b8bc6ceee9abcb00fa1bd29b6c2e389079437ed";
+my $overrides = open_file("$instance/mrpack/overrides.txt");
+die unless grep { chomp; $_ eq $bundle } <$overrides>;
+
+my $index = read_json("$instance/mrpack/modrinth.index.json");
+my ($checked, $mods) = (0, 0);
+for my $entry (@{$index->{files}}) {
+    my $path = $entry->{path};
+    $path =~ tr{\\}{/};
+    die if $path eq $bundle;
+    my $env = $entry->{env} // {};
+    my $client = %$env ? ($env->{client} // "unsupported") : "required";
+    next if $client eq "unsupported";
+    $path .= ".disabled" if $client eq "optional";
+    my $expected = $entry->{hashes}->{sha512};
+    die unless $expected =~ /\A[0-9a-f]{128}\z/i;
+    my $actual = Digest::SHA->new(512)->addfile(open_file("$game/$path"))->hexdigest;
+    die unless $actual eq lc $expected;
+    ++$checked;
+    ++$mods if $path =~ m{^mods/.+\.jar$}i;
+}
+die unless $mods;
+print "Minecraft 1.21.1 and Fabric 0.19.5 persisted. Bundled mod SHA-256 and $checked indexed file SHA-512 checks matched.";
+PERL
+"""
+
+
+def cobbleverse(ui, app):
+    with sample(ui, app, "modrinth") as (ax, base, key):
+        install(ui, ax, key, "modrinth", "#Jkb29YJU", "COBBLEVERSE - Pokemon Adventure [Cobblemon]")
+        ui.stop(app, menu=False)
+        ui.launch(app)
+        ax.get_by_id(f"instance/{key}").click(55)
+        ax.get_by_id("instance-sidebar", name=f"Selected instance: {key}").wait_until_visible()
+        ui.stop(app, menu=False)
+        guest(ui, base, r'''
+            [[ -d "$key" && ! -L "$key" && -f "$key/instance.cfg" && ! -L "$key/instance.cfg" ]]
+            grep -Fxq "name=$key" "$key/instance.cfg"
+            grep -Fxq 'ManagedPackType=modrinth' "$key/instance.cfg"
+            grep -Fxq 'ManagedPackID=Jkb29YJU' "$key/instance.cfg"
+        ''', "Verify persisted Modrinth project and disposable instance name")
+        guest(ui, base, r'''
+            grep -Fxq 'ManagedPackVersionID=3H4vNHWe' "$key/instance.cfg"
+        ''', "COBBLEVERSE catalog fixture changed or the version ID failed to persist. Expected first version 1.8.1 (3H4vNHWe)")
+        print(guest(ui, base, COBBLEVERSE_CONTENTS,
+                    "Verify persisted Minecraft and Fabric versions, bundled mod, and indexed downloads"), flush=True)
+
+
 COMPARE = r"""
     /usr/bin/perl - "$key" "$dir/zip" "$dst" "$provider" <<'PERL'
 use strict;

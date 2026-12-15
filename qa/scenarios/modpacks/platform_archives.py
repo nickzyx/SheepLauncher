@@ -370,6 +370,8 @@ def backend_denials(ui,base):
         zip -qr local.mrpack modrinth.index.json overrides
         sed -i '' 's@"files":\[\]@"files":[{"path":"mods/example.jar","hashes":{"sha512":"'$(printf '%0128d' 0)'"},"downloads":["https://example.invalid/fixture.jar"]}]@' modrinth.index.json
         zip -qr outside.mrpack modrinth.index.json overrides
+        sed -i '' 's@"downloads":\[@"downloads":["https://cdn.modrinth.com/fixture.jar",@' modrinth.index.json
+        zip -qr fallback.mrpack modrinth.index.json overrides
         runtime="$HOME/SheepQA/runtime"
         exe="$runtime/SheepLauncher.app/Contents/MacOS/sheep-backend"
         export SHEEP_DATA_DIR="$PWD/data"
@@ -404,9 +406,10 @@ sub rpc {
 rpc("hello",{version=>1});
 my $local="$root/local.mrpack";
 rpc("instances.import",{name=>"Synthetic",path=>$file,remote=>JSON::PP::true},"only be imported from local archive files");
-rpc("instances.import",{name=>"Synthetic",path=>$local,remote=>JSON::PP::true},"bundled mods or downloads");
+rpc("instances.import",{name=>"Synthetic",path=>$local,remote=>JSON::PP::true},"Import the .mrpack from disk");
 rpc("instances.import",{name=>"Synthetic",path=>$local,remote=>JSON::PP::true,allowBundledMods=>JSON::PP::true},"locally selected archive");
 rpc("instances.import",{name=>"Synthetic",path=>"$root/outside.mrpack",allowBundledMods=>JSON::PP::true},"downloads outside Modrinth");
+rpc("instances.import",{name=>"Synthetic",path=>"$root/fallback.mrpack",allowBundledMods=>JSON::PP::true},"downloads outside Modrinth");
 die if scalar @{rpc("instances.list",{})->{instances}};
 PERL
     ""","Guest backend remote restrictions or dependency review failed")
