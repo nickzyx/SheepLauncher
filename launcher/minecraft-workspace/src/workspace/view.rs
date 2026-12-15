@@ -11,6 +11,7 @@ mod groups;
 mod instance_icons;
 mod instance_sidebar;
 mod launch_account;
+mod launch_progress;
 mod library_keyboard;
 mod library_menu;
 pub(super) use library_keyboard::LibraryKeyboard;
@@ -880,7 +881,7 @@ impl Workspace {
                     .child(label),
             )
             .when_some(session.progress.as_ref(), |pane, progress| {
-                pane.child(progress.clone())
+                pane.child(launch_progress::panel(&session.backend_id, progress))
             })
             .when_some(cx.filter(|_| session.game.is_none()), |pane, cx| {
                 let instance = self.instances.iter().find(|i| i.id == session.id);

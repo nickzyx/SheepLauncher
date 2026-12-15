@@ -120,7 +120,8 @@ void Request::addValidator(Validator* v)
 
 void Request::executeTask()
 {
-    setStatus(tr("Requesting %1").arg(StringUtils::truncateUrlHumanFriendly(m_url, 80)));
+    auto displayUrl = m_url.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment);
+    setStatus(tr("Requesting %1").arg(StringUtils::truncateUrlHumanFriendly(displayUrl, 80)));
 
     if (m_network == nullptr) {
 #ifdef LAUNCHER_APPLICATION

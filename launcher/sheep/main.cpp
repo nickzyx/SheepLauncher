@@ -40,6 +40,8 @@
 namespace {
 constexpr int g_protocolVersion = 1;
 constexpr int g_maxRequest = 1024 * 1024;
+// The console holds up to 8 MiB. Allow its base64 snapshot and the JSON envelope.
+constexpr int g_maxConsoleRequest = 12 * 1024 * 1024;
 
 constexpr int g_maxShortcut = 8192;
 
@@ -86,7 +88,7 @@ class Server final : public QObject {
         connect(&m_listener, &QLocalServer::newConnection, this, [this] {
             m_peer = m_listener.nextPendingConnection();
             m_listener.close();
-            m_peer->setReadBufferSize(g_maxRequest + 1);
+            m_peer->setReadBufferSize(g_maxConsoleRequest + 1);
             connect(m_peer, &QLocalSocket::readyRead, this, &Server::readRequests);
             connect(m_peer, &QLocalSocket::disconnected, this, [this] {
                 m_closing = true;
@@ -137,14 +139,22 @@ class Server final : public QObject {
     {
         while (!m_closing && m_peer->canReadLine()) {
             QJsonParseError parse;
-            const auto doc = QJsonDocument::fromJson(m_peer->readLine(), &parse);
+            const auto line = m_peer->readLine();
+            const auto doc = QJsonDocument::fromJson(line, &parse);
             if (parse.error != QJsonParseError::NoError) {
                 error(QJsonValue::Null, -32700, "Invalid JSON");
             } else {
-                dispatch(doc.object());
+                const auto object = doc.object();
+                const auto method = object.value("method").toString();
+                if (line.size() > g_maxRequest && !((method == "instances.content.uploadOptions" || method == "instances.content.upload") &&
+                                                    object.value("params").toObject().value("section") == "console")) {
+                    error(object.value("id"), -32602, "Request exceeds the size limit");
+                    continue;
+                }
+                dispatch(object);
             }
         }
-        if (m_peer->bytesAvailable() > g_maxRequest) {
+        if (m_peer->bytesAvailable() > g_maxConsoleRequest) {
             m_peer->abort();
         }
     }
@@ -419,6 +429,10 @@ class Server final : public QObject {
             }
             if (method == "instances.versions.downloadAll" && !m_accounts.loadError().isEmpty()) {
                 error(id, -32005, m_accounts.loadError());
+                return;
+            }
+            if (params.value("section") == "console" && !m_active.contains(params.value("instanceId").toString())) {
+                error(id, -32002, "The console session has ended.");
                 return;
             }
             m_library.editor(method, params, reply);
