@@ -9,7 +9,7 @@ use std::{
 use gpui::{Context, PromptLevel};
 use serde_json::json;
 
-use super::{Workspace, tabs::Direction};
+use super::{Dialog, DownloadFailureDialog, Workspace, tabs::Direction};
 use crate::{
     backend::{self, Backend, Event, LaunchEvent, LaunchState, Library},
     client::{Instance, WorkspaceStore, setting},
@@ -58,6 +58,7 @@ pub(super) struct Connection {
     pub(super) demo_selected: bool,
     select_instance: Option<String>,
     prompts: VecDeque<Prompt>,
+    download_failures: VecDeque<DownloadFailureDialog>,
     pub(super) prompt_open: bool,
 }
 
@@ -927,7 +928,11 @@ impl Workspace {
                 self.sheep.prompts.push_back(prompt);
                 self.next_sheep_prompt(cx);
             }
-            LaunchState::Exited { exit_code, error } => {
+            LaunchState::Exited {
+                exit_code,
+                error,
+                mut download_failures,
+            } => {
                 if let Some(game) = &mut session.game {
                     game.backend_exited(exit_code, error);
                     self.refresh(cx);
@@ -940,10 +945,32 @@ impl Workspace {
                         ),
                         None => format!("{} stopped before its game window opened.", session.name),
                     });
+                    if !download_failures.is_empty() {
+                        download_failures.sort_by(|a, b| {
+                            (&a.file, &a.url, &a.reason).cmp(&(&b.file, &b.url, &b.reason))
+                        });
+                        self.sheep
+                            .download_failures
+                            .push_back(DownloadFailureDialog {
+                                name: session.name.clone(),
+                                failures: download_failures,
+                                copied: None,
+                                focus: cx.focus_handle(),
+                            });
+                    }
                     self.finish_start(&key, Err(error), cx);
                 }
             }
             LaunchState::Started { .. } => {}
+        }
+    }
+
+    pub(super) fn show_next_download_failure(&mut self, cx: &mut Context<Self>) {
+        if !self.busy
+            && self.dialog.is_none()
+            && let Some(failure) = self.sheep.download_failures.pop_front()
+        {
+            self.show_dialog(Dialog::DownloadFailure(failure), cx);
         }
     }
 

@@ -171,6 +171,7 @@ void AutoInstallJava::executeTask()
             emit logLine(tr("Unable to check for Java updates: %1").arg(reason), MessageLevel::Warning);
             setJavaPathFromPartial();
         } else {
+            m_downloadFailures.append(m_current_task->downloadFailures());
             emitFailed(reason);
         }
     });
@@ -261,6 +262,7 @@ void AutoInstallJava::downloadJava(Meta::Version::Ptr version, QString javaName)
             seq->addTask(makeShared<Java::SymlinkTask>(finalPath));
             m_current_task = seq;
 #endif
+            collectDownloadFailuresFrom(m_current_task.get());
             connect(m_current_task.get(), &Task::failed, this, [this, deletePath](const QString& reason) {
                 deletePath();
                 emitFailed(reason);

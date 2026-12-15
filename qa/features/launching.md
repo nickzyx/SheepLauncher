@@ -15,6 +15,7 @@
 | launching.quick_play_server | Start the instance and join a selected multiplayer server | `ui/pages/instance/ServersPage.cpp` | `gpui/workspace/editor/content.rs` | Present | Not run |
 | launching.validation | Fail launch with an actionable error when required instance files, dependencies or settings are invalid | `LaunchController.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |
 | launching.prepare | Download and prepare Minecraft libraries, assets and metadata before starting the process | `minecraft/MinecraftInstance.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |
+| launching.download_failures | Show each failed launch download with its file, URL and reason, and copy the diagnostics | `net/NetJob.cpp`, `ui/dialogs/NetworkJobFailedDialog.cpp` | `net/NetJob.cpp`, `sheep/LaunchSession.cpp`, `gpui/workspace/view/download_failure.rs` · Sheep shows terminal failures and offers per-file URL and full report copy. Prism offers Retry and copies selected URLs. | Different | Not run |
 | launching.progress | Show progress and status while an instance prepares to launch | `ui/dialogs/ProgressDialog.cpp` | `gpui/workspace/view.rs` | Present | Not run |
 | launching.cancel | Cancel a launch from its progress UI | `LaunchController.cpp` | `gpui/workspace/instance_actions.rs` | Present | Not run |
 | launching.prevent_duplicate | Prevent a second process for an instance that is already running | `Application.cpp` | `gpui/workspace.rs` | Present | Not run |

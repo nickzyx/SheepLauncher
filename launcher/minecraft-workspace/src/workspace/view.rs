@@ -3,6 +3,7 @@ mod add;
 mod backdrop;
 mod copy;
 mod creation_icon;
+mod download_failure;
 mod export;
 mod group_icon;
 mod groups;
@@ -86,6 +87,7 @@ impl Render for Workspace {
         theme::sync_appearance(window.appearance());
         macos::sync_development_icon(theme::light_mode());
         self.tab_icons.scale = window.scale_factor();
+        self.show_next_download_failure(cx);
         if std::mem::take(&mut self.focus_dialog) || window.focused(cx).is_none() {
             let focus = self
                 .palette_focus(cx)
@@ -1565,6 +1567,7 @@ impl Workspace {
                 ..
             }
         );
+        let download_failure = matches!(dialog, Dialog::DownloadFailure(_));
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
@@ -1576,8 +1579,14 @@ impl Workspace {
             || icon_dialog
             || group_icon_dialog
             || resource_target_dialog
-            || export_dialog;
+            || export_dialog
+            || download_failure;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
+            Dialog::DownloadFailure(failure) => (
+                "Download Failed",
+                self.download_failure_body(failure, cx).into_any_element(),
+                None,
+            ),
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { .. } => unreachable!("creation uses its own window or the palette"),
             Dialog::GroupIcon(picker) => (
@@ -1781,6 +1790,7 @@ impl Workspace {
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
             Dialog::ResourceTarget(_) => ("resource-target-cancel", "resource-target-submit"),
             Dialog::Export(_) => ("export-instance-cancel", "export-instance-confirm"),
+            Dialog::DownloadFailure(_) => ("launch-download-failure-close", "confirm-dialog"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
             Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
@@ -1799,6 +1809,10 @@ impl Workspace {
             Dialog::CreateGroup { .. } => Some(("new-group-dialog", title.to_owned())),
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::ResourceTarget(_) => Some(("resource-target-dialog", title.to_owned())),
+            Dialog::DownloadFailure(failure) => Some((
+                "launch-download-failure-dialog",
+                format!("{}: {}", super::preferences::translate(title), failure.name),
+            )),
             Dialog::Export(export) => Some((
                 "export-instance-dialog",
                 format!("{title}: {}", export.name),
@@ -1870,6 +1884,7 @@ impl Workspace {
                             Dialog::Icon(picker) => Some(&picker.focus),
                             Dialog::GroupIcon(picker) => Some(&picker.focus),
                             Dialog::Export(export) => Some(&export.focus),
+                            Dialog::DownloadFailure(failure) => Some(&failure.focus),
                             _ => None,
                         },
                         |card, focus| card.track_focus(focus),
@@ -1975,6 +1990,14 @@ impl Workspace {
                                                 .aria_label(status.clone())
                                         })
                                         .child(status),
+                                )
+                            })
+                            .when(download_failure, |footer| {
+                                footer.child(
+                                    control("launch-download-copy-report", "Copy Report", ready)
+                                        .on_workspace_action(cx, |this, _, cx| {
+                                            this.copy_download_failure(None, cx);
+                                        }),
                                 )
                             })
                             .child({
@@ -2484,16 +2507,16 @@ fn toggle(id: &'static str, label: &'static str, checked: bool, enabled: bool) -
 
 use super::theme::ButtonStyle as Style;
 
-fn control(id: &'static str, label: &'static str, enabled: bool) -> Button {
+fn control(id: impl Into<SharedString>, label: &'static str, enabled: bool) -> Button {
     button(id, label, enabled, Style::Control)
 }
 
-fn button(id: &'static str, label: &'static str, enabled: bool, style: Style) -> Button {
+fn button(id: impl Into<SharedString>, label: &'static str, enabled: bool, style: Style) -> Button {
     button_with_hover(id, label, enabled, style, true)
 }
 
 fn button_with_hover(
-    id: &'static str,
+    id: impl Into<SharedString>,
     label: &'static str,
     enabled: bool,
     style: Style,
@@ -2517,8 +2540,9 @@ fn button_with_hover(
         ),
     };
     let label = super::preferences::translate(label);
+    let id = id.into();
     let element = div()
-        .id(id)
+        .id(id.clone())
         .when(interactive, |button| {
             button
                 .accessibility_id(id)

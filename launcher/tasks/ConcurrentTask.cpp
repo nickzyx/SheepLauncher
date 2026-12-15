@@ -203,6 +203,7 @@ void ConcurrentTask::subTaskSucceeded(Task::Ptr task)
 
 void ConcurrentTask::subTaskFailed(Task::Ptr task, [[maybe_unused]] const QString& msg)
 {
+    m_downloadFailures.append(task->downloadFailures());
     subTaskFinished(task, TaskStepState::Failed);
 }
 
