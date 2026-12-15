@@ -132,8 +132,6 @@ impl Workspace {
         let Some(raw) = self.pending_imports.pop_front() else {
             return;
         };
-        // A ZIP can contain either an instance or a resource. Inspect only the
-        // directory here. The normal importer revalidates the file on submit.
         self.busy = true;
         let inspect = cx
             .background_executor()
@@ -272,7 +270,6 @@ fn import_target(raw: &str) -> Result<Import, String> {
         if url.host_str() != Some("import") || url.port().is_some() || url.fragment().is_some() {
             return Err(INVALID.into());
         }
-        // This is an encoded URL, not a form. A literal plus may be part of a signature.
         let encoded = url
             .query()
             .and_then(|query| {

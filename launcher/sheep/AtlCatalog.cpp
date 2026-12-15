@@ -2,11 +2,14 @@
 
 #include "PackCatalog.h"
 #include "PackCatalogModel.h"
+#include "PackPrompts.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTextDocumentFragment>
 
 #include <algorithm>
 #include <utility>
@@ -17,6 +20,7 @@
 #include "modplatform/atlauncher/ATLPackInstallTask.h"
 #include "net/ApiRequest.h"
 #include "ui/pages/modplatform/atlauncher/AtlFilterModel.h"
+#include "ui/pages/modplatform/atlauncher/AtlOptionalModDialog.h"
 
 namespace Sheep {
 namespace {
@@ -70,6 +74,115 @@ class AtlInstallDefaults : public ATLauncher::UserInteractionSupport {
     }
 
     void displayMessage(QString message) override { qInfo() << "ATLauncher install message:" << message; }
+};
+
+class AtlOptionalModsPrompt final : public QObject {
+   public:
+    AtlOptionalModsPrompt(ATLauncher::PackInstallTask& task,
+                          PackPrompts& prompts,
+                          const ATLauncher::PackVersion& version,
+                          QList<ATLauncher::VersionMod> mods)
+        : QObject(&task), m_task(task), m_prompts(&prompts), m_model(nullptr, version, std::move(mods))
+    {
+        connect(&m_model, &AtlOptionalModListModel::shareCodeFinished, this, [this](const QString& error) { update(error); });
+        connect(&task, &Task::finished, this, [this] {
+            dismiss();
+            deleteLater();
+        });
+        m_id = prompts.show(state(), [self = QPointer(this)](const QJsonObject& response) {
+            return self ? self->respond(response) : tr("This ATLauncher decision is no longer pending.");
+        });
+    }
+
+    ~AtlOptionalModsPrompt() override { dismiss(); }
+
+   private:
+    QJsonObject state(const QString& error = {}) const
+    {
+        QJsonArray items;
+        for (int row = 0; row < m_model.rowCount({}); ++row) {
+            using Model = AtlOptionalModListModel;
+            const auto name = m_model.data(m_model.index(row, Model::NameColumn), Qt::DisplayRole).toString();
+            const auto description = m_model.data(m_model.index(row, Model::DescriptionColumn), Qt::DisplayRole).toString();
+            const auto warning = m_model.warningAt(row);
+            const auto selected = m_model.data(m_model.index(row, Model::EnabledColumn), Qt::CheckStateRole).toInt() == Qt::Checked;
+            QJsonObject item{ { "name", name }, { "selected", selected } };
+            if (!description.isEmpty()) {
+                item.insert("description", description);
+            }
+            if (!warning.isEmpty()) {
+                const auto plain = QTextDocumentFragment::fromHtml(warning).toPlainText().trimmed();
+                item.insert("warning", plain.isEmpty() ? tr("This mod has an ATLauncher warning.") : plain);
+            }
+            items.append(item);
+        }
+        QJsonObject result{ { "kind", "atlauncher" }, { "items", items }, { "busy", m_model.shareCodePending() } };
+        if (!error.isEmpty()) {
+            result.insert("error", error);
+        }
+        return result;
+    }
+
+    void update(const QString& error = {})
+    {
+        if (m_prompts && !m_id.isEmpty()) {
+            m_prompts->update(m_id, state(error));
+        }
+    }
+
+    void dismiss()
+    {
+        m_model.cancelShareCode();
+        if (m_prompts && !m_id.isEmpty()) {
+            m_prompts->close(m_id);
+        }
+        m_id.clear();
+    }
+
+    QString respond(const QJsonObject& response)
+    {
+        const auto action = response.value("action").toString();
+        if (action == "cancel") {
+            dismiss();
+            m_task.continueWithOptionalMods(std::nullopt);
+            return {};
+        }
+        if (m_model.shareCodePending()) {
+            return tr("Wait for ATLauncher to check the share code.");
+        }
+        if (action == "accept") {
+            dismiss();
+            m_task.continueWithOptionalMods(m_model.getResult());
+            return {};
+        }
+        if (action == "toggle") {
+            const auto row = response.value("index").toInt(-1);
+            if (row < 0 || row >= m_model.rowCount({})) {
+                return tr("Invalid ATLauncher optional mod selection.");
+            }
+            if (!m_model.toggleMod(row, response.value("confirmed").toBool())) {
+                return tr("Review the warning before enabling this mod.");
+            }
+        } else if (action == "none") {
+            m_model.clearAll();
+        } else if (action == "recommended") {
+            m_model.selectRecommended();
+        } else if (action == "share") {
+            if (const auto error = m_model.useShareCode(response.value("code").toString()); !error.isEmpty()) {
+                update(error);
+                return {};
+            }
+        } else {
+            return tr("Invalid ATLauncher optional mod action.");
+        }
+        update();
+        return {};
+    }
+
+    ATLauncher::PackInstallTask& m_task;
+    QPointer<PackPrompts> m_prompts;
+    AtlOptionalModListModel m_model;
+    QString m_id;
 };
 
 bool validAtlVersion(const QString& version)
@@ -147,6 +260,15 @@ void readAtlCatalog(const QByteArray& response,
 }
 
 }  // namespace
+
+void enableAtlPrompt(InstanceTask* task, PackPrompts& prompts)
+{
+    if (auto* atlTask = qobject_cast<ATLauncher::PackInstallTask*>(task)) {
+        atlTask->setOptionalModsPrompt([atlTask, &prompts](const ATLauncher::PackVersion& version, QList<ATLauncher::VersionMod> mods) {
+            new AtlOptionalModsPrompt(*atlTask, prompts, version, std::move(mods));
+        });
+    }
+}
 
 void atlCatalog(const QJsonObject& params, QObject* context, const PackReply& reply)
 {

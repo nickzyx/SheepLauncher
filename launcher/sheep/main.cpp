@@ -39,6 +39,7 @@
 #include "MMCTime.h"
 #include "PackCatalog.h"
 #include "SkinLibrary.h"
+#include "net/HttpMetaCache.h"
 #include "settings/SettingsObject.h"
 #include "tools/BaseProfiler.h"
 
@@ -120,7 +121,7 @@ bool validOpenRequest(const QJsonObject& params, bool legacyShortcut = false)
     const auto worldName = world.toString();
     if ((!server.isUndefined() && !validOpenText(server, 2048)) ||
         (!world.isUndefined() && (!server.isUndefined() || !validOpenText(world, 2048) || worldName == "." || worldName == ".." ||
-                                 worldName.contains('/') || worldName.contains('\\')))) {
+                                  worldName.contains('/') || worldName.contains('\\')))) {
         return false;
     }
     const auto profile = field(u"profile");
@@ -158,8 +159,7 @@ class Server final : public QObject {
             }
             const auto params = QJsonDocument::fromJson(message).object();
             if (!params.contains("command")) {
-                return message.size() <= g_maxShortcut && validOpenRequest(params, true) &&
-                       sendOpen("shortcut.open", params);
+                return message.size() <= g_maxShortcut && validOpenRequest(params, true) && sendOpen("shortcut.open", params);
             }
             return validOpenRequest(params) && sendOpen("launcher.open", params);
         });
@@ -188,6 +188,7 @@ class Server final : public QObject {
             connect(m_peer, &QLocalSocket::disconnected, this, [this] {
                 m_closing = true;
                 m_accounts.disconnectFrontend();
+                m_library.prompts.disconnectFrontend();
                 for (auto* session : m_sessions.values()) {
                     session->frontendDisconnected();
                 }
@@ -382,6 +383,15 @@ class Server final : public QObject {
             QString failure;
             const auto skins = Sheep::skinLibrary(method, params, failure);
             reply(skins, failure);
+            return;
+        } else if (method == "metadata.clear") {
+            if (!m_active.isEmpty() || m_library.staging() || m_library.catalog.managingJava()) {
+                reply({}, tr("Finish active games, launches and installations before clearing metadata."));
+            } else if (!APPLICATION->metacache()->clearMetadata()) {
+                reply({}, tr("Could not clear metadata. Close Sheep and check the meta folder and metacache file permissions."));
+            } else {
+                reply({}, {});
+            }
             return;
         } else if (method == "settings.get") {
             reply(Sheep::globalSettings(), {});
@@ -585,6 +595,11 @@ class Server final : public QObject {
 #else
             reply({}, QObject::tr("Managed modpack updates are unavailable on this platform."));
 #endif
+            return;
+        } else if (method == "packs.prompt") {
+            result = m_library.prompts.state();
+        } else if (method == "packs.respond") {
+            reply({}, m_library.prompts.respond(params));
             return;
         } else if (method == "instances.template") {
             result.insert("revision", Sheep::Library::templateRevision());

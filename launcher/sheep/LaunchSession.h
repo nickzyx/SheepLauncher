@@ -41,6 +41,7 @@ class LaunchSession : public QObject {
     Accounts& m_accounts;
     QJsonObject m_options;
     LaunchController* m_controller = nullptr;
+    QPointer<Task> m_step;
     QPointer<LaunchTask> m_launch;
     QJsonObject m_accountRecovery;
     QString m_promptId;

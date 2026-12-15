@@ -200,8 +200,6 @@ fn main() {
         }
     });
     application.run(move |cx| {
-        // Finder can deliver documents before applicationDidFinishLaunching.
-        // Forward those as well, without ever creating a secondary window.
         let Some(owner) = owner else {
             let mut request = requests.try_recv().unwrap_or(OpenRequest::Activate);
             loop {

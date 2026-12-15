@@ -242,8 +242,6 @@ impl Invocation {
 }
 
 impl Configuration {
-    // The backend takes its own data lock later. Elect a frontend before creating
-    // any windows, including when two processes start before either backend exists.
     pub fn claim_frontend(&mut self, invocation: &mut Invocation) -> Result<Option<File>, String> {
         self.data = self.prepare_data()?;
         invocation.data = Some(self.data.clone());
@@ -273,7 +271,6 @@ impl Configuration {
 }
 
 fn claim(data: &Path) -> std::io::Result<Option<File>> {
-    // Match the backend isolation checks before creating anything in an existing root.
     if ["prismlauncher.cfg", "multimc.cfg", "polymc.cfg"]
         .iter()
         .any(|name| data.join(name).exists())
@@ -321,8 +318,6 @@ mod single_instance {
         assert!(claim(&alias).unwrap().is_none());
         assert!(claim(&second).unwrap().is_some());
         drop(owner);
-        // A concurrent test can fork while we own the lock. Its copy of
-        // the descriptor closes on exec, briefly after the parent drops it.
         let start = std::time::Instant::now();
         while claim(&alias).unwrap().is_none() {
             assert!(start.elapsed() < std::time::Duration::from_secs(1));

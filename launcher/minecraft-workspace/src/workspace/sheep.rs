@@ -9,30 +9,13 @@ use std::{
 use gpui::{Context, PromptLevel};
 use serde_json::json;
 
-use super::{Workspace, tabs::Direction};
+use super::{Dialog, DownloadFailureDialog, Workspace, tabs::Direction};
 use crate::{
     backend::{self, Backend, Event, LaunchEvent, LaunchState, Library},
     client::{Instance, WorkspaceStore, setting},
     launch::{self, RunningGame},
     macos::TabTarget,
 };
-
-fn archive_for_confirmation(path: &str) -> std::io::Result<tempfile::NamedTempFile> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut source = std::fs::File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    let metadata = source.metadata()?;
-    if !metadata.is_file() {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    }
-    let mut snapshot = tempfile::Builder::new().suffix(".mrpack").tempfile()?;
-    if std::io::copy(&mut source, &mut snapshot)? != metadata.len() {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    Ok(snapshot)
-}
 
 #[derive(Default)]
 pub(super) struct Connection {
@@ -59,6 +42,7 @@ pub(super) struct Connection {
     pub(super) demo_selected: bool,
     select_instance: Option<String>,
     prompts: VecDeque<Prompt>,
+    download_failures: VecDeque<DownloadFailureDialog>,
     pub(super) prompt_open: bool,
 }
 
@@ -323,8 +307,8 @@ impl Workspace {
         created: bool,
         cx: &mut Context<Self>,
     ) {
-        let creating_in_window = matches!(method, "instances.create" | "instances.import")
-            && self.creation_window.is_some();
+        let interactive = matches!(method, "instances.create" | "instances.import");
+        let creating_in_window = interactive && self.creation_window.is_some();
         let Some(backend) = self.sheep_backend().cloned() else {
             if creating_in_window {
                 self.creation_error("The Sheep backend is unavailable.".into(), cx);
@@ -350,7 +334,12 @@ impl Workspace {
             self.launcher_error = None;
         }
         cx.notify();
-        let import_window = self.creation_window.as_ref().and_then(|draft| draft.handle);
+        let parent = self
+            .creation_window
+            .as_ref()
+            .and_then(|draft| draft.handle)
+            .map(Into::into)
+            .or_else(|| cx.active_window());
         let transfer = if method == "instances.import" && params.get("url").is_some() {
             let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
             if let Some(draft) = &mut self.creation_window {
@@ -388,52 +377,12 @@ impl Workspace {
                         request.as_object_mut().unwrap().remove("url");
                         request["path"] = json!(path);
                         request["remote"] = json!(true);
-                        backend.request(method, request).await
+                        super::pack_prompt::run(&backend, method, request, workspace.clone(), parent, cx).await
                     }
                     Err(error) => Err(error),
                 }
-            } else if method == "instances.import" {
-                let result = backend.request(method, params.clone()).await;
-                if matches!(&result, Err(error) if error == "BUNDLED_MODS_CONFIRMATION_REQUIRED") {
-                    let path = params["path"].as_str().unwrap_or_default().to_owned();
-                    let snapshot = cx.background_executor().spawn(async move {
-                        archive_for_confirmation(&path)
-                    }).await;
-                    let Ok(snapshot) = snapshot else {
-                        let _ = workspace.update(cx, |this, cx| {
-                            this.busy = false;
-                            this.notice = None;
-                            this.creation_error("Could not prepare the local archive for confirmation.".into(), cx);
-                        });
-                        return;
-                    };
-                    let answer = import_window.and_then(|handle| handle.update(cx, |_, window, cx| {
-                        window.prompt(PromptLevel::Warning, "Import bundled mods?",
-                            Some("This local archive includes mods that can run code when you launch Minecraft. Import only if you trust the source."),
-                            &["Cancel", "Import"], cx)
-                    }).ok());
-                    let confirmed = match answer {
-                        Some(choice) => choice.await.ok() == Some(1),
-                        None => false,
-                    };
-                    if !confirmed {
-                        let _ = workspace.update(cx, |this, cx| {
-                            this.busy = false;
-                            this.notice = None;
-                            if let Some(draft) = &mut this.creation_window {
-                                draft.submitting = false;
-                            }
-                            cx.notify();
-                        });
-                        return;
-                    }
-                    let mut approved = params;
-                    approved["path"] = json!(snapshot.path());
-                    approved["allowBundledMods"] = json!(true);
-                    backend.request(method, approved).await
-                } else {
-                    result
-                }
+            } else if interactive {
+                super::pack_prompt::run(&backend, method, params, workspace.clone(), parent, cx).await
             } else {
                 backend.request(method, params).await
             };
@@ -493,6 +442,11 @@ impl Workspace {
                             );
                         }
                         workspace.discover_sheep(cx);
+                    }
+                    Err(error) if interactive && error == "Aborted" => {
+                        if let Some(draft) = &mut workspace.creation_window {
+                            draft.submitting = false;
+                        }
                     }
                     Err(error) if creating_in_window => workspace.creation_error(error, cx),
                     Err(error) => workspace.report_error(error, cx),
@@ -887,6 +841,7 @@ impl Workspace {
             LaunchState::Exited {
                 exit_code,
                 error,
+                mut download_failures,
                 account_recovery,
             } => {
                 if let Some(game) = &mut session.game {
@@ -901,6 +856,19 @@ impl Workspace {
                         ),
                         None => format!("{} stopped before its game window opened.", session.name),
                     });
+                    if !download_failures.is_empty() {
+                        download_failures.sort_by(|a, b| {
+                            (&a.file, &a.url, &a.reason).cmp(&(&b.file, &b.url, &b.reason))
+                        });
+                        self.sheep
+                            .download_failures
+                            .push_back(DownloadFailureDialog {
+                                name: session.name.clone(),
+                                failures: download_failures,
+                                copied: None,
+                                focus: cx.focus_handle(),
+                            });
+                    }
                     self.finish_start(&key, Err(error.clone()), cx);
                     if let Some(recovery) = account_recovery {
                         self.prompt_launch_recovery(recovery, error, cx);
@@ -908,6 +876,15 @@ impl Workspace {
                 }
             }
             LaunchState::Started { .. } => {}
+        }
+    }
+
+    pub(super) fn show_next_download_failure(&mut self, cx: &mut Context<Self>) {
+        if !self.busy
+            && self.dialog.is_none()
+            && let Some(failure) = self.sheep.download_failures.pop_front()
+        {
+            self.show_dialog(Dialog::DownloadFailure(failure), cx);
         }
     }
 

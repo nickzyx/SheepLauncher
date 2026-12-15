@@ -284,7 +284,10 @@ void LaunchSession::observeLaunch(LaunchTask* launch)
                 reply(false);
             }
         });
-    connect(launch, &LaunchTask::stepStarted, this, &LaunchSession::observeStep);
+    connect(launch, &LaunchTask::stepStarted, this, [this](Task* step) {
+        m_step = step;
+        observeStep(step);
+    });
     connect(launch, &LaunchTask::processStarted, this, [this](qint64 pid) {
         emit launchEvent({
             { "type", "started" },
@@ -347,7 +350,20 @@ void LaunchSession::finish(const QString& error)
     m_promptId.clear();
     const int exitCode = m_launch ? m_launch->processExitCode() : -1;
     QJsonObject payload{ { "type", "exited" }, { "exitCode", exitCode } };
-    if (!error.isEmpty()) {
+    QJsonArray failures;
+    if (m_launch && m_launch->getState() == Task::State::Failed && m_step && m_step->getState() == Task::State::Failed) {
+        for (const auto& failure : m_step->downloadFailures()) {
+            failures.append(QJsonObject{
+                { "file", m_launch->censorPrivateInfo(failure.file) },
+                { "url", m_launch->censorPrivateInfo(failure.url) },
+                { "reason", m_launch->censorPrivateInfo(failure.reason) },
+            });
+        }
+    }
+    if (!failures.isEmpty()) {
+        payload.insert("downloadFailures", failures);
+        payload.insert("error", tr("Minecraft could not download all required files."));
+    } else if (!error.isEmpty()) {
         payload.insert("error", error);
     }
     if (!m_accountRecovery.isEmpty()) {
