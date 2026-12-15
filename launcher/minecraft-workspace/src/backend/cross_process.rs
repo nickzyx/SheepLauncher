@@ -420,7 +420,6 @@ fn wardrobe_uses_prism_skin_directory() {
     assert!(complete(backend.request("skins.export", export)).is_err());
     let mut rename = imported.clone();
     rename["name"] = json!("Renamed");
-    // If the model index cannot be updated, both edits must preserve the original.
     let index = wardrobe.join("index.json");
     fs::write(&index, b"invalid index").unwrap();
     assert!(complete(backend.request("skins.rename", rename.clone())).is_err());
@@ -447,7 +446,6 @@ fn wardrobe_uses_prism_skin_directory() {
         json!([renamed])
     );
 
-    // A stale selection or missing confirmation must leave the file untouched.
     let mut deletion = renamed.clone();
     assert!(complete(backend.request("skins.delete", deletion.clone())).is_err());
     deletion["confirmed"] = json!(true);

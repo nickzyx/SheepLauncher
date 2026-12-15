@@ -102,8 +102,8 @@ QString skinName(const QString& filename)
 {
     const QFileInfo info(filename);
     auto name = info.completeBaseName();
-    if (info.fileName() != filename || info.suffix().compare("png", Qt::CaseInsensitive) != 0 || name.trimmed().isEmpty() || name.startsWith('.') ||
-        name.toUtf8().size() > 200 || name.contains('\\') || name.contains(':')) {
+    if (info.fileName() != filename || info.suffix().compare("png", Qt::CaseInsensitive) != 0 || name.trimmed().isEmpty() ||
+        name.startsWith('.') || name.toUtf8().size() > 200 || name.contains('\\') || name.contains(':')) {
         return {};
     }
     for (const auto character : name) {
@@ -337,7 +337,12 @@ void downloadBytes(const QObject* owner, const QUrl& url, std::function<void(QBy
     });
 }
 
-void downloadTexture(const QObject* owner, const QUrl& url, const QString& name, const QString& model, const QString& directory, const SkinReply& reply)
+void downloadTexture(const QObject* owner,
+                     const QUrl& url,
+                     const QString& name,
+                     const QString& model,
+                     const QString& directory,
+                     const SkinReply& reply)
 {
     downloadBytes(owner, url, [directory, name, model, reply](QByteArray data) {
         if (data.isEmpty()) {
