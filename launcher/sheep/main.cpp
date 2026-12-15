@@ -74,7 +74,7 @@ class Server final : public QObject {
                 m_libraryChanged.start(0);
             }
         };
-        auto* instances = APPLICATION->instances();
+        const auto* instances = APPLICATION->instances();
         connect(instances, &InstanceList::rowsInserted, this, scheduleLibraryChanged);
         connect(instances, &InstanceList::rowsRemoved, this, scheduleLibraryChanged);
     }
