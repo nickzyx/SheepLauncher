@@ -119,6 +119,24 @@ frames. Only on explicit request use a disposable signed-out diagnostic with
 Only a reviewer-requested offline reproduction may use `--review-screenshots`.
 Remove its files after review.
 
+### Offline profiles and skins
+
+The `accounts` group checks offline name validation, local skin files, invalid
+download inputs and confirmation cancellation. Select the following cases
+explicitly to exercise additional workflows.
+
+- `accounts.offline_profile` creates a temporary profile, restarts Sheep,
+  checks duplicate rejection and removes the fixture. Get permission before
+  each run or include reruns in the original request.
+- `accounts.skin_import_url` and `accounts.skin_import_player` use the public
+  MHF_Steve texture. They verify the downloaded bytes after restart and
+  refuse to overwrite existing files.
+- `accounts.skin_apply` and `accounts.skin_reset` run together. They temporarily
+  change the public Minecraft appearance of the default profile. With explicit
+  permission for apply, reset and restoration, set `SHEEP_QA_LIVE_SKIN=1`
+  for the run and select either ID. Stop if the original appearance cannot be
+  verified. Keep recovery material inside the guest.
+
 ### Guest accessibility controls
 
 Run `build/qa/venv/bin/python -B qa/run.py --authorize-ax` once before testing

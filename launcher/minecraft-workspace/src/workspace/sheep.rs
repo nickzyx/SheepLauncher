@@ -50,6 +50,8 @@ pub(super) struct Connection {
     agent: Option<tempfile::TempDir>,
     next_launch: u64,
     discovery: u64,
+    discovery_pending: bool,
+    renaming_instance: bool,
     library_loaded: bool,
     pub(super) can_undo_trash: bool,
     pub(super) selection_dirty: bool,
@@ -209,20 +211,35 @@ impl Workspace {
     }
 
     pub(super) fn discover_sheep(&mut self, cx: &mut Context<Self>) {
+        self.request_sheep_discovery(false, cx);
+    }
+
+    fn request_sheep_discovery(&mut self, library_event: bool, cx: &mut Context<Self>) {
         let state = &mut self.sheep;
         let Some(backend) = state.backend.clone() else {
             return;
         };
+        if library_event && state.renaming_instance {
+            state.discovery_pending = true;
+            return;
+        }
+        state.discovery_pending = false;
         state.discovery += 1;
         let revision = state.discovery;
         cx.spawn(async move |workspace, cx| {
             let instances = backend.instances().await;
             let _ = workspace.update(cx, |workspace, cx| {
-                if workspace.sheep.discovery == revision {
-                    match instances {
-                        Ok(instances) => workspace.set_sheep_instances(instances, cx),
-                        Err(error) => workspace.report_error(error, cx),
-                    }
+                let state = &mut workspace.sheep;
+                if state.discovery != revision {
+                    return;
+                }
+                if library_event && state.renaming_instance {
+                    state.discovery_pending = true;
+                    return;
+                }
+                match instances {
+                    Ok(instances) => workspace.set_sheep_instances(instances, cx),
+                    Err(error) => workspace.report_error(error, cx),
                 }
             });
         })
@@ -318,6 +335,8 @@ impl Workspace {
         if self.busy {
             return;
         }
+        let renaming = method == "instances.rename";
+        self.sheep.renaming_instance |= renaming;
         self.busy = true;
         if method == "instances.import" {
             self.notice = Some(super::preferences::translate("Importing instance…").to_string());
@@ -341,7 +360,7 @@ impl Workspace {
             None
         };
         cx.spawn(async move |workspace, cx| {
-            let renamed = (method == "instances.rename")
+            let renamed = renaming
                 .then(|| params["instanceId"].as_str().map(str::to_owned))
                 .flatten();
             let result = if let Some(cancel) = transfer {
@@ -476,6 +495,12 @@ impl Workspace {
                     }
                     Err(error) if creating_in_window => workspace.creation_error(error, cx),
                     Err(error) => workspace.report_error(error, cx),
+                }
+                if renaming {
+                    workspace.sheep.renaming_instance = false;
+                    if workspace.sheep.discovery_pending {
+                        workspace.discover_sheep(cx);
+                    }
                 }
                 cx.notify();
             });
@@ -811,6 +836,7 @@ impl Workspace {
 
     fn sheep_event(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
+            Event::LibraryChanged => self.request_sheep_discovery(true, cx),
             Event::Shortcut(request) => {
                 self.sheep.pending_shortcuts.push_back(request);
                 self.discover_sheep(cx);
@@ -824,6 +850,7 @@ impl Workspace {
                 state.active_id.clear();
                 state.account_error = None;
                 state.discovery += 1;
+                state.discovery_pending = false;
                 self.instances.clear();
                 self.groups.clear();
                 self.group_icons.clear();

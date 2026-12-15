@@ -65,6 +65,18 @@ class Server final : public QObject {
             }
         });
         m_shortcutPeer = shortcuts;
+
+        m_libraryChanged.setSingleShot(true);
+        connect(&m_libraryChanged, &QTimer::timeout, this, [this] { send({ { "method", "instances.changed" } }); });
+        const auto scheduleLibraryChanged = [this] {
+            // Wait until the model has finished updating all affected rows.
+            if (m_ready && !m_closing && !m_libraryChanged.isActive()) {
+                m_libraryChanged.start(0);
+            }
+        };
+        const auto* instances = APPLICATION->instances();
+        connect(instances, &InstanceList::rowsInserted, this, scheduleLibraryChanged);
+        connect(instances, &InstanceList::rowsRemoved, this, scheduleLibraryChanged);
     }
 
     bool listen(const QString& path)
@@ -321,6 +333,7 @@ class Server final : public QObject {
             m_library.catalog.downloadJava(params, reply);
             return;
         } else if (method == "instances.list") {
+            m_libraryChanged.stop();
             auto* const settings = APPLICATION->settings();
             const bool withoutDays = settings->get("ShowGameTimeWithoutDays").toBool();
             result.insert("instances", Sheep::Library::instances(withoutDays));
@@ -592,6 +605,7 @@ class Server final : public QObject {
     QLocalServer m_listener;
     Sheep::Accounts m_accounts;
     Sheep::Library m_library;
+    QTimer m_libraryChanged;
     QLocalSocket* m_peer = nullptr;
     QHash<QString, Sheep::LaunchSession*> m_sessions;
     QSet<QString> m_active;

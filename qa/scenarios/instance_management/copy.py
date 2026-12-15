@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise the actual copy dialogs on a disposable, tagged instance."""
+import re
 import subprocess
 import time
 import uuid
@@ -8,8 +9,12 @@ from contextlib import contextmanager
 SOURCE = "WoolSource"
 
 
+def destination(root):
+    return "woollink" + re.search(r"tag=copy-check-([0-9a-f]{32})", root)[1][-6:]
+
+
 @contextmanager
-def fixture(ui, app, mode):
+def fixture(ui, app, mode, *, unique=False):
     if app != "sheep":
         raise ValueError(f"Unknown launcher {app!r}")
     # A unique marker identifies the fixture and its copies, including copies
@@ -64,8 +69,8 @@ def fixture(ui, app, mode):
             printf 'original' > ".minecraft/$path"
         done
     '''
-    if mode in ("hard", "symbolic", "shortcut", "shortcut_game", "appearance"):
-        setup = setup.replace("wooltwin", "woollink" + tag[-6:])
+    if unique or mode in ("hard", "symbolic", "shortcut", "shortcut_game", "appearance"):
+        setup = setup.replace("wooltwin", destination(root))
     try:
         ui.shell(setup)
     except subprocess.CalledProcessError as error:
@@ -93,7 +98,7 @@ def fixture(ui, app, mode):
 
 @contextmanager
 def copy_fixture(ui, app, mode):
-    with fixture(ui, app, mode) as root:
+    with fixture(ui, app, mode, unique=True) as root:
         if mode != "group":
             yield root
             return
@@ -120,59 +125,46 @@ def copy_fixture(ui, app, mode):
                     cp -p "$backup.groups" ../instgroups.json
                     cmp -s "$backup.groups" ../instgroups.json
                 elif test -f ../instgroups.json; then
-                    test "$(plutil -extract groups.$team.instances.0 raw ../instgroups.json)" = wooltwin
+                    test "$(plutil -extract groups.$team.instances.0 raw ../instgroups.json)" = "woollink${tag: -6}"
                     rm -- ../instgroups.json
                 fi
             """)
 
 
+def open_copy(ui, app, name, *, palette=False):
+    ui.launch(app)
+    ax = ui.ax(app)
+    ax.get_by_id("instance/WoolSource", name=SOURCE).click(45)
+    ax.get_by_id("instance-sidebar", name="Selected instance: WoolSource").wait_until_visible()
+    if palette:
+        ax.get_by_id("open-command-palette").click()
+        ax.get_by_id("command-palette").wait_until_visible()
+        ui.type("copy")
+        ax.get_by_id("palette-copy-instance").click()
+        ui.type("woolsource")
+        ax.get_by_id("palette-instance/WoolSource").click()
+    else:
+        ax.get_by_id("sidebar-copy").click()
+    field = ax.get_by_name("Instance name")
+    field.run("value", value=SOURCE + " - Copy")
+    ui.key("end")
+    for _ in SOURCE + " - Copy":
+        ui.screen.keyPress("bsp")
+    ui.type(name)
+    field.run("value", value=name)
+    return ax
+
+
 def exercise(ui, app, mode):
     with copy_fixture(ui, app, mode) as root:
-        name = "wooltwin"
-        if mode in ("hard", "symbolic"):
-            import re
-            name = "woollink" + re.search(r"tag=copy-check-([0-9a-f]{32})", root)[1][-6:]
-        ui.launch(app)
-        if mode == "group":
-            ax = ui.ax(app)
-            ax.get_by_id("instance/WoolSource").click(45)
-            ax.get_by_id("open-command-palette").click()
-            ax.get_by_id("command-palette").wait_until_visible()
-            print("Icon copy palette opened", flush=True)
-            ui.type("copy")
-            ax.get_by_id("palette-copy-instance").click()
-            ui.type("woolsource")
-            ax.get_by_id("palette-instance/WoolSource").click()
-            ax.get_by_id("copy-content/keepPlaytime").wait_until_visible()
-            print("Icon tagged palette copy opened", flush=True)
-        elif mode in ("hard", "symbolic"):
-            ax = ui.ax(app)
-            ax.get_by_id("instance/WoolSource").click(45)
-            ax.get_by_id("sidebar-copy").click()
-            field = ax.get_by_name("Instance name")
-            field.wait_until_visible()
-            ui.key("end")
-            for _ in range(len(SOURCE + " - Copy")):
-                ui.screen.keyPress("bsp")
-            ui.type(name)
-            field.run("value", value=name)
-        else:
-            ui.click(SOURCE, timeout=45, leftmost=True)
-            ui.click("Copy Instance", sidebar=True)
-            ui.wait("Keep play time")
-        # Replace the full suggested name regardless of its selection state.
-        if mode not in ("hard", "symbolic"):
-            ui.key("end")
-            for _ in range(len(SOURCE + " - Copy")):
-                ui.screen.keyPress("bsp")
-            ui.type(name)
-            ui.wait(name)
+        name = destination(root)
+        ax = open_copy(ui, app, name, palette=mode == "group")
         if mode == "selective":
-            ui.click("Copy saves")
-            ui.click("Copy mods")
-            ui.click("Keep play time")
+            for key in ("copySaves", "copyMods", "keepPlaytime"):
+                toggle = ax.get_by_id("copy-content/" + key)
+                toggle.expect_checked()
+                toggle.click()
         elif mode in ("hard", "symbolic"):
-            ax = ui.ax(app)
             choice = ax.get_by_id(f"copy-{mode}-links", name=f"Use {mode} links")
             choice.click()
             choice.expect_checked()
@@ -180,7 +172,8 @@ def exercise(ui, app, mode):
             ax.get_by_id("copy-recursive").expect_checked()
             ax.get_by_id("copy-content/keepPlaytime").expect_checked()
         elif mode == "clone":
-            ui.click("Clone instead of copying")
+            ax.get_by_id("copy-clone").click()
+            ax.get_by_id("copy-clone").expect_checked()
         elif mode == "group":
             ax.get_by_id("copy-icon").click()
             ui.click("Stone", exact=True)
@@ -192,25 +185,20 @@ def exercise(ui, app, mode):
                 raise AssertionError("Invalid synthetic group fixture")
             ui.type(team)
             ui.wait("woolteam")
-        if mode in ("hard", "symbolic"):
-            field.run("value", value=name)
-        elif mode != "files":
-            ui.click(name)
+            ui.click("woollink")
+        ax.get_by_name("Instance name").run("value", value=name)
         ui.key("enter")
         deadline = time.monotonic() + 18
         while ui.shell(root + f'test -f {name}/instance.cfg && echo yes || echo no') != "yes":
             if time.monotonic() > deadline:
                 raise TimeoutError("No committed instance with the requested copy name")
             time.sleep(.4)
-        if mode in ("hard", "symbolic"):
-            ax.get_by_id("instance/" + name).wait_until_visible()
-        else:
-            ui.wait(name)
+        ui.ax(app).get_by_id("instance/" + name).wait_until_visible()
         ui.stop(app, menu=False)
         if mode == "group":
-            if ui.shell(root + 'plutil -extract groups.$team.instances.0 raw ../instgroups.json 2>/dev/null || true') != "wooltwin":
+            if ui.shell(root + 'plutil -extract groups.$team.instances.0 raw ../instgroups.json 2>/dev/null || true') != name:
                 raise AssertionError("Copy was not added to the chosen group")
-            if ui.shell(root + 'grep -qx iconKey=stone wooltwin/instance.cfg && echo yes || echo no') != "yes":
+            if ui.shell(root + f'grep -qx iconKey=stone {name}/instance.cfg && echo yes || echo no') != "yes":
                 raise AssertionError("The new icon did not persist")
         verify(ui, root, mode, name)
 

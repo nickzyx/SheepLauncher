@@ -272,8 +272,13 @@ def sidebar_details(ui, app):
         if label == "Export Instance…":
             check_download(ui, x-42, round(y + index*(bottom-y)/5))
     for key, label, target, name in rows:
+        print("Checking sidebar dialog", key, flush=True)
         sidebar.get_by_id("sidebar-" + key, name=label).click()
+        if key == "group":
+            ax.get_by_role("AXRadioButton", name="Ungrouped").expect_checked()
+            print("Glyph group picker confirmed ungrouped Seed", flush=True)
         dialog = ax.get_by_id(target, name=name).wait_until_visible()
+        print("Glyph confirmed dialog", key, flush=True)
         if key == "delete":
             ax.get_by_id("delete-instance-cancel").click()
         elif key == "export-instance":

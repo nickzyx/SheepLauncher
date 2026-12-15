@@ -6,14 +6,14 @@ use super::{
     preview,
     skins::{self, BUNDLED, Model, Skin},
     stage,
-    view::account_button,
+    view::{account_button, control},
 };
 use crate::{
     backend::{Account, Backend},
     icons::glyph,
     workspace::{preferences::translate, scrollbar::with_scrollbar, theme::color},
 };
-use actions::{Action, Prompt, control};
+use actions::{Action, Prompt};
 use gpui::{
     App, Context, CursorStyle, DispatchPhase, Div, FontWeight, IntoElement, MouseButton,
     MouseMoveEvent, ObjectFit, Pixels, Point, RenderImage, Role, ScrollHandle, Task, Window,
@@ -140,7 +140,9 @@ impl Capes {
 
 pub(super) struct Wardrobe {
     gallery: Vec<Tile>,
-    imported: Vec<Tile>,
+    imported: Vec<(usize, Tile)>,
+    next_import_id: usize,
+    loading_imports: bool,
     directory: Option<PathBuf>,
     imports_backend: Option<Weak<Backend>>,
     picker_directory: Option<PathBuf>,
@@ -168,6 +170,8 @@ impl Wardrobe {
         Self {
             gallery: BUNDLED.into_iter().map(Tile::new).collect(),
             imported: Vec::new(),
+            next_import_id: 0,
+            loading_imports: false,
             directory: None,
             imports_backend: None,
             picker_directory: None,
@@ -206,6 +210,7 @@ impl Wardrobe {
 
     fn clear_imports(&mut self, cx: &mut App) {
         self.imports_backend = None;
+        self.loading_imports = false;
         self.prompt = None;
         self.revision += 1;
         if self.working {
@@ -217,7 +222,11 @@ impl Wardrobe {
             self.model_override = None;
         }
         self.picker_directory = None;
-        for image in self.imported.drain(..).filter_map(|tile| tile.thumbnail) {
+        for image in self
+            .imported
+            .drain(..)
+            .filter_map(|(_, tile)| tile.thumbnail)
+        {
             cx.drop_image(image, None);
         }
     }
@@ -277,9 +286,25 @@ impl Wardrobe {
         self.reset_view();
     }
 
-    fn add_import(&mut self, skin: Skin) {
-        if !self.imported.iter().any(|tile| tile.skin == skin) {
-            self.imported.insert(0, Tile::new(skin));
+    fn update_import(&mut self, previous: Option<&str>, skin: Option<Skin>, cx: &mut App) {
+        let filename = previous.or_else(|| skin.as_ref()?.filename.as_deref());
+        if let Some(index) = self
+            .imported
+            .iter()
+            .position(|(_, tile)| filename == tile.skin.filename.as_deref())
+        {
+            if let Some(image) = self.imported[index].1.thumbnail.take() {
+                cx.drop_image(image, None);
+            }
+            if let Some(skin) = skin {
+                self.imported[index].1 = Tile::new(skin);
+            } else {
+                self.imported.remove(index);
+            }
+        } else if let Some(skin) = skin {
+            self.imported
+                .insert(0, (self.next_import_id, Tile::new(skin)));
+            self.next_import_id += 1;
         }
     }
 
@@ -315,7 +340,11 @@ impl Wardrobe {
             .take()
             .into_iter()
             .chain(self.profile_tile.take().and_then(|tile| tile.thumbnail))
-            .chain(self.imported.drain(..).filter_map(|tile| tile.thumbnail))
+            .chain(
+                self.imported
+                    .drain(..)
+                    .filter_map(|(_, tile)| tile.thumbnail),
+            )
             .chain(
                 self.gallery
                     .iter_mut()
@@ -426,6 +455,7 @@ impl AccountsWindow {
             self.wardrobe.clear_imports(cx);
         }
         self.wardrobe.imports_backend = Some(connection);
+        self.wardrobe.loading_imports = true;
         let revision = self.wardrobe.revision;
         let directory = self.wardrobe.directory.clone();
         cx.spawn(async move |view, cx| {
@@ -441,11 +471,12 @@ impl AccountsWindow {
                 {
                     return;
                 }
+                this.wardrobe.loading_imports = false;
                 match result {
                     Ok((folder, imported)) => {
                         this.wardrobe.picker_directory = Some(folder);
                         for skin in imported.into_iter().rev() {
-                            this.wardrobe.add_import(skin);
+                            this.wardrobe.update_import(None, Some(skin), cx);
                         }
                     }
                     Err(error) => this.wardrobe.notice = Some(error),
@@ -466,6 +497,9 @@ impl AccountsWindow {
         self.load_capes(profile, cx);
         self.load_skins(cx);
         if let Some(prompt) = &self.wardrobe.prompt {
+            if self.focus.is_focused(window) {
+                window.focus(&prompt.focus(cx), cx);
+            }
             return self.skin_prompt(profile, prompt, cx);
         }
         let compact = window.viewport_size().width < px(905.);
@@ -536,18 +570,19 @@ impl AccountsWindow {
                             .text_size(px(12.))
                             .child(translate("Drag to rotate")),
                     )
-                    .child(
+                    .child(control(
                         account_button("reset-view", "Reset View", can_reset, false)
                             .h(px(25.))
                             .px(px(8.))
-                            .text_size(px(11.))
-                            .when(can_reset, |button| {
-                                button.on_click(cx.listener(|this, _, _, cx| {
-                                    this.wardrobe.reset_view();
-                                    cx.notify();
-                                }))
-                            }),
-                    ),
+                            .text_size(px(11.)),
+                        "reset-view",
+                        can_reset,
+                        cx,
+                        |this, _, cx| {
+                            this.wardrobe.reset_view();
+                            cx.notify();
+                        },
+                    )),
             )
             .child(self.model_controls(model, compact, cx));
         div()
@@ -669,7 +704,7 @@ impl AccountsWindow {
 
     fn library_toolbar(&self, compact: bool, cx: &Context<Self>) -> Div {
         let picker = self.wardrobe.picker_directory.is_some();
-        let available = picker && !self.wardrobe.working;
+        let available = picker && !self.wardrobe.working && !self.session.busy;
         div()
             .flex()
             .items_center()
@@ -832,56 +867,50 @@ impl AccountsWindow {
                 }
             }
         } else {
-            for (index, entry) in self
+            let entries = self
                 .wardrobe
                 .profile_tile
                 .iter()
-                .chain(&self.wardrobe.imported)
-                .chain(&self.wardrobe.gallery)
-                .enumerate()
-            {
+                .map(|tile| ("skin-profile".to_owned(), tile))
+                .chain(
+                    self.wardrobe
+                        .imported
+                        .iter()
+                        .map(|(id, tile)| (format!("skin-saved/{id}"), tile)),
+                )
+                .chain(
+                    self.wardrobe
+                        .gallery
+                        .iter()
+                        .enumerate()
+                        .map(|(id, tile)| (format!("skin-bundled/{id}"), tile)),
+                );
+            for (index, (id, entry)) in entries.enumerate() {
                 let choice = entry.skin.clone();
                 let selected = skin == &choice;
-                let start = usize::from(self.wardrobe.profile_tile.is_some());
-                let id = if index < start {
-                    "skin-profile".to_owned()
-                } else if index - start < self.wardrobe.imported.len() {
-                    format!("skin-saved/{}", index - start)
-                } else {
-                    format!(
-                        "skin-bundled/{}",
-                        index - start - self.wardrobe.imported.len()
-                    )
-                };
-                let view = cx.weak_entity();
-                let activate = move |this: &mut Self, cx: &mut Context<Self>| {
-                    this.wardrobe.choose_skin(choice.clone());
-                    cx.notify();
-                };
-                let click = activate.clone();
-                tiles.push(
+                let enabled = !self.wardrobe.working && !self.session.busy;
+                tiles.push(control(
                     tile(
                         index,
                         &entry.skin.name,
                         entry.thumbnail.clone(),
                         selected,
-                        true,
+                        enabled,
                     )
-                    .accessibility_id(id)
                     .role(Role::RadioButton)
                     .aria_toggled(if selected {
                         gpui::Toggled::True
                     } else {
                         gpui::Toggled::False
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| click(this, cx)))
-                    .on_a11y_action(
-                        gpui::AccessibleAction::Click,
-                        move |_, _, cx| {
-                            let _ = view.update(cx, |this, cx| activate(this, cx));
-                        },
-                    ),
-                );
+                    }),
+                    id,
+                    enabled,
+                    cx,
+                    move |this, _, cx| {
+                        this.wardrobe.choose_skin(choice.clone());
+                        cx.notify();
+                    },
+                ));
             }
         }
         let mut grid = div()
@@ -941,16 +970,8 @@ impl AccountsWindow {
                         .child(self.skin_action(Action::Delete, cx)),
                 )
             })
-            .when_some(self.wardrobe.notice.clone(), |panel, notice| {
-                panel.child(
-                    div()
-                        .id("skin-notice")
-                        .accessibility_id("skin-notice")
-                        .role(Role::Status)
-                        .aria_label(notice.clone())
-                        .text_color(color("window.mutedText"))
-                        .child(notice),
-                )
+            .when_some(self.wardrobe.skin_notice(), |panel, notice| {
+                panel.child(notice)
             })
             .when_some(cape_notice, |panel, notice| {
                 panel.child(div().text_color(color("window.mutedText")).child(notice))
@@ -963,7 +984,7 @@ impl AccountsWindow {
     }
 
     fn browse_skin(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let directory = self.wardrobe.directory.clone();
+        let revision = self.wardrobe.revision;
         let Some(folder) = &self.wardrobe.picker_directory else {
             return;
         };
@@ -981,7 +1002,7 @@ impl AccountsWindow {
                 && let [path] = paths.as_slice()
             {
                 let _ = view.update(cx, |this, cx| {
-                    if directory == this.wardrobe.directory {
+                    if revision == this.wardrobe.revision {
                         this.import_skin(path.clone(), cx);
                     }
                 });
@@ -991,6 +1012,9 @@ impl AccountsWindow {
     }
 
     fn import_skin(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.wardrobe.picker_directory.is_none() || self.wardrobe.capes {
+            return;
+        }
         self.edit_skin("skins.import", serde_json::json!({"path": path}), cx);
     }
 
@@ -1036,6 +1060,7 @@ impl AccountsWindow {
         self.wardrobe.frame = frame.clone();
         div()
             .id("skin-preview")
+            .accessibility_id("skin-preview")
             .flex_1()
             .min_w_0()
             .relative()

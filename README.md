@@ -21,6 +21,14 @@ Right-click an empty area of the instance pane and choose **New Instance** to cr
 
 You can group and copy instances, set memory limits, edit notes, open saved worlds, and watch the live console. Use the instance editor to manage installed mods and screenshots. Browse Modrinth, ATLauncher, FTB and Technic packs from Create Instance.
 
+## Offline profiles and skins
+
+Once you sign in with a Microsoft account that owns Minecraft Java Edition, choose **Accounts → Manage Accounts → Add Offline Profile**. Enter a 3–16 character name using A–Z, a–z, 0–9 or underscores and press Return. Creating a profile keeps your current default. Select the new profile from Accounts to use it for offline play.
+
+To manage skins, select a Microsoft profile in **Manage Accounts** and open **Skins**. Use **Import Skin** for a 64×64 or 64×32 PNG, **URL** for a direct HTTPS image link, or **Player** for a Minecraft username. Select a saved skin to rename it or permanently delete its local file. Sheep protects skins in use by saved profiles.
+
+Choose Classic or Slim and preview the result before choosing **Apply**. **Reset skin** restores the default Minecraft skin. Both actions ask for confirmation before changing the online profile and keep your cape.
+
 ## Import and export instances
 
 Right-click the instance pane and choose **New Instance → Import**. Choose a local Prism, MultiMC or CurseForge ZIP or a Modrinth `.mrpack`, or paste a direct HTTPS link (up to 2 GiB, no redirects). CurseForge imports require a local ZIP. Review the name, group and destination folder, then choose **Import Instance**. You can cancel while the archive downloads. Only import files from sources you trust. Mods can run code when you launch the game.
