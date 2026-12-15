@@ -24,10 +24,10 @@
 | modpacks.ftb_details | Read FTB pack description and version details | `ui/pages/modplatform/ftb/FtbPage.cpp` | `gpui/workspace/view/add.rs` Shows a short description and version choices. | Partial | Not run |
 | modpacks.ftb_versions | Select a current FTB pack version | `ui/pages/modplatform/ftb/FtbPage.cpp` | `sheep/FtbCatalog.cpp` | Present | Not run |
 | modpacks.ftb_install | Install a current FTB modpack | `ui/pages/modplatform/ftb/FtbPage.cpp` | `sheep/FtbCatalog.cpp` | Present | Not run |
-| modpacks.ftb_legacy_catalog | Browse and search the legacy FTB catalog | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Missing | Not run |
-| modpacks.ftb_legacy_versions | Select and install a legacy FTB pack version | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Missing | Not run |
-| modpacks.ftb_private_code | Add a legacy private FTB pack by code | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Missing | Not run |
-| modpacks.ftb_private_remove | Remove a saved legacy private pack code | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Missing | Not run |
+| modpacks.ftb_legacy_catalog | Browse and search the legacy FTB catalog | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — Sheep supports the current FTB catalog only. | Unavailable | Not run |
+| modpacks.ftb_legacy_versions | Select and install a legacy FTB pack version | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — Sheep supports the current FTB catalog only. | Unavailable | Not run |
+| modpacks.ftb_private_code | Add a legacy private FTB pack by code | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — Sheep supports the current FTB catalog only. | Unavailable | Not run |
+| modpacks.ftb_private_remove | Remove a saved legacy private pack code | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — Sheep supports the current FTB catalog only. | Unavailable | Not run |
 | modpacks.ftb_app_import | Discover and import installations from the FTB App | `ui/pages/modplatform/import_ftb/ImportFTBPage.cpp` | — | Missing | Not run |
 | modpacks.open_technic_catalog | Open the Technic catalog | `ui/pages/modplatform/technic/TechnicPage.cpp` | `gpui/workspace/view/add.rs` | Present | Not run |
 | modpacks.technic_search | Search Technic packs | `ui/pages/modplatform/technic/TechnicPage.cpp` | `sheep/TechnicCatalog.cpp` | Present | Not run |

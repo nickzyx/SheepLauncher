@@ -495,15 +495,6 @@ set(API_SOURCES
 )
 
 set(FTB_SOURCES
-    modplatform/legacy_ftb/PackFetchTask.h
-    modplatform/legacy_ftb/PackFetchTask.cpp
-    modplatform/legacy_ftb/PackInstallTask.h
-    modplatform/legacy_ftb/PackInstallTask.cpp
-    modplatform/legacy_ftb/PrivatePackManager.h
-    modplatform/legacy_ftb/PrivatePackManager.cpp
-
-    modplatform/legacy_ftb/PackHelpers.h
-
     modplatform/import_ftb/PackInstallTask.h
     modplatform/import_ftb/PackInstallTask.cpp
     modplatform/import_ftb/PackHelpers.h
@@ -977,11 +968,6 @@ SET(LAUNCHER_SOURCES
     ui/pages/modplatform/ftb/FtbPage.cpp
     ui/pages/modplatform/ftb/FtbPage.h
 
-    ui/pages/modplatform/legacy_ftb/Page.cpp
-    ui/pages/modplatform/legacy_ftb/Page.h
-    ui/pages/modplatform/legacy_ftb/ListModel.h
-    ui/pages/modplatform/legacy_ftb/ListModel.cpp
-
     ui/pages/modplatform/import_ftb/ImportFTBPage.cpp
     ui/pages/modplatform/import_ftb/ImportFTBPage.h
     ui/pages/modplatform/import_ftb/ListModel.h
@@ -1127,8 +1113,6 @@ SET(LAUNCHER_SOURCES
     ui/widgets/MinecraftSettingsWidget.cpp
     ui/widgets/JavaSettingsWidget.h
     ui/widgets/JavaSettingsWidget.cpp
-    ui/widgets/EditableLabel.h
-    ui/widgets/EditableLabel.cpp
 
     # GUI - instance group view
     ui/instanceview/InstanceProxyModel.cpp
@@ -1189,8 +1173,10 @@ qt_add_resources(LAUNCHER_RESOURCES
     resources/flat_white/flat_white.qrc
     resources/documents/documents.qrc
     resources/shaders/shaders.qrc
-    "${CMAKE_CURRENT_BINARY_DIR}/../${Launcher_Branding_LogoQRC}"
 )
+
+# The Qt desktop launcher owns its logo. Keep it out of the shared backend.
+qt_add_resources(DESKTOP_LOGO "${CMAKE_CURRENT_BINARY_DIR}/../${Launcher_Branding_LogoQRC}")
 
 ######## Windows resource files ########
 if(WIN32)
@@ -1350,7 +1336,7 @@ if(SHEEP_BACKEND)
     add_dependencies(sheep-backend NewLaunchLegacy JavaCheck)
 endif()
 
-add_executable(${Launcher_Name} MACOSX_BUNDLE WIN32 main.cpp ${LAUNCHER_RCS})
+add_executable(${Launcher_Name} MACOSX_BUNDLE WIN32 main.cpp ${LAUNCHER_RCS} ${DESKTOP_LOGO})
 target_link_options(${Launcher_Name} PRIVATE
     # /MANIFEST:NO disables generating a manifest file, we instead provide our own
     $<$<STREQUAL:${CMAKE_CXX_COMPILER_FRONTEND_VARIANT},MSVC>:/MANIFEST:NO>
@@ -1615,6 +1601,12 @@ if(CLANG_FORMAT)
     )
 else()
     message(WARNING "Unable to find `clang-format`. Not creating custom target")
+endif()
+
+if(TARGET sheep-backend)
+    qt_add_resources(sheep-backend "sheep_logo" PREFIX "/"
+        BASE "${CMAKE_SOURCE_DIR}/branding/artwork"
+        FILES "${CMAKE_SOURCE_DIR}/branding/artwork/blue.svg")
 endif()
 
 if(APPLE AND TARGET sheep-backend)

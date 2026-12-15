@@ -69,9 +69,7 @@
 #include <QShortcut>
 #include <QStatusBar>
 #include <QTextEdit>
-#include <QToolButton>
 #include <QWidget>
-#include <QWidgetAction>
 #include <memory>
 
 #include <BaseInstance.h>
@@ -107,7 +105,6 @@
 #include "ui/instanceview/InstanceView.h"
 #include "ui/themes/ITheme.h"
 #include "ui/themes/ThemeManager.h"
-#include "ui/widgets/EditableLabel.h"
 
 #include "minecraft/PackProfile.h"
 #include "minecraft/VersionFile.h"
@@ -152,67 +149,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     setAccessibleName(BuildConfig.LAUNCHER_DISPLAYNAME);
 #endif
 
-    // instance toolbar stuff
-    {
-        // FIXME: why doesn't this work when done in the UI file?
-        ui->instanceToolBar->setMinimumWidth(120);
-
-        // if you try to add a widget to a toolbar in a .ui file
-        // qt designer will delete it when you save the file >:(
-        // HACK: the toolbar interferes with the sizing for some reason
-        auto* infoWidget = new QWidget(this);
-        auto* infoLayout = new QVBoxLayout(infoWidget);
-        infoLayout->setContentsMargins(2, 0, 2, 0);
-
-        m_changeIconButton = new QToolButton(infoWidget);
-        m_changeIconButton->setObjectName(QStringLiteral("changeIconButton"));
-        m_changeIconButton->setIconSize({ ui->instanceToolBar->minimumWidth(), 80 });
-        m_changeIconButton->setAutoRaise(true);
-        updateInstanceToolIcon("default");
-        m_changeIconButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        connect(m_changeIconButton, &QToolButton::clicked, this, &MainWindow::on_actionChangeInstIcon_triggered);
-        infoLayout->addWidget(m_changeIconButton);
-
-        m_nameLabel = new EditableLabel(infoWidget);
-        m_nameLabel->setObjectName(QStringLiteral("nameLabel"));
-        m_nameLabel->setText(tr("No Instance Selected"));
-        connect(m_nameLabel, &EditableLabel::textChanged, this, [this](const QString& newName) {
-            if (m_selectedInstance == nullptr) {
-                return;
-            }
-            auto* instances = APPLICATION->instances();
-            const auto oldName = m_selectedInstance->name();
-            const bool ok = instances->setData(instances->index(instances->getInstIndex(m_selectedInstance)), newName, Qt::EditRole);
-            if (!ok) {
-                m_nameLabel->setText(m_selectedInstance->name());
-                return;
-            }
-
-            handleInstanceRename(oldName, m_selectedInstance->name());
-            m_nameLabel->setText(m_selectedInstance->name());
-        });
-
-        infoLayout->addWidget(m_nameLabel);
-
-        ui->instanceToolBar->insertWidgetBefore(ui->actionLaunchInstance, infoWidget);
-        ui->instanceToolBar->insertSeparator(ui->actionLaunchInstance);
-    }
-
     // set action menus
     {
-        auto foldersMenuButton = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(ui->actionFoldersButton));
-        ui->actionFoldersButton->setMenu(ui->foldersMenu);
-        foldersMenuButton->setPopupMode(QToolButton::InstantPopup);
-
-        helpMenuButton = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(ui->actionHelpButton));
-        ui->actionHelpButton->setMenu(new QMenu(this));
-        ui->actionHelpButton->menu()->addActions(ui->helpMenu->actions());
-        ui->actionHelpButton->menu()->removeAction(ui->actionCheckUpdate);
-        helpMenuButton->setPopupMode(QToolButton::InstantPopup);
-
-        auto accountMenuButton = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(ui->actionAccountsButton));
-        accountMenuButton->setPopupMode(QToolButton::InstantPopup);
-
         auto* instanceFolderMenu = new QMenu(this);
         instanceFolderMenu->addAction(ui->actionViewInstanceDataFolder);
         instanceFolderMenu->addAction(ui->actionViewInstanceDotMinecraftFolder);
@@ -237,15 +175,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 #endif
 
         // disabled until we have an instance selected
-        ui->instanceToolBar->setEnabled(false);
         setInstanceActionsEnabled(false);
-
-        // add a close button at the end of the main toolbar when running on gamescope / steam deck
-        // this is only needed on gamescope because it defaults to an X11/XWayland session and
-        // does not implement decorations
-        if (qgetenv("XDG_CURRENT_DESKTOP") == "gamescope") {
-            ui->mainToolBar->addAction(ui->actionCloseWindow);
-        }
 
         ui->actionViewJavaFolder->setEnabled(BuildConfig.JAVA_DOWNLOADER_ENABLED);
     }
@@ -255,8 +185,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     }
 
     updateThemeMenu();
-    // OSX magic.
-    setUnifiedTitleAndToolBarOnMac(true);
 
     // Global shortcuts
     {
@@ -313,10 +241,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     // start instance when double-clicked
     connect(view, &InstanceView::activated, this, &MainWindow::instanceActivated);
 
-    // track the selection -- update the instance toolbar
+    // Update instance actions when the selection changes.
     connect(view->selectionModel(), &QItemSelectionModel::currentChanged, this, &MainWindow::instanceChanged);
 
-    // track icon changes and update the toolbar!
     connect(APPLICATION->icons(), &IconList::iconUpdated, this, &MainWindow::iconUpdated);
 
     // handle newly added instances
@@ -332,26 +259,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     statusBar()->addPermanentWidget(m_statusLeft, 1);
     statusBar()->addPermanentWidget(m_statusCenter, 0);
 
-    // Add "manage accounts" button, right align
-    QWidget* spacer = new QWidget();
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    ui->mainToolBar->insertWidget(ui->actionAccountsButton, spacer);
-
     // Use undocumented property... https://stackoverflow.com/questions/7121718/create-a-scrollbar-in-a-submenu-qt
     ui->accountsMenu->setStyleSheet("QMenu { menu-scrollable: 1; }");
 
-    repopulateAccountsMenu();
     connect(ui->actionNoDefaultAccount, &QAction::triggered, this, &MainWindow::changeActiveAccount);
 
-    // Update the menu when the active account changes.
-    // Shouldn't have to use lambdas here like this, but if I don't, the compiler throws a fit.
-    // Template hell sucks...
-    connect(APPLICATION->accounts(), &AccountList::defaultAccountChanged, this, [this] { defaultAccountChanged(); });
-    connect(APPLICATION->accounts(), &AccountList::listActivityChanged, this, [this] { defaultAccountChanged(); });
-    connect(APPLICATION->accounts(), &AccountList::listChanged, this, [this] { defaultAccountChanged(); });
+    connect(APPLICATION->accounts(), &AccountList::defaultAccountChanged, this, &MainWindow::repopulateAccountsMenu);
+    connect(APPLICATION->accounts(), &AccountList::listActivityChanged, this, &MainWindow::repopulateAccountsMenu);
+    connect(APPLICATION->accounts(), &AccountList::listChanged, this, &MainWindow::repopulateAccountsMenu);
 
-    // Show initial account
-    defaultAccountChanged();
+    repopulateAccountsMenu();
 
     // TODO: refresh accounts here?
     // auto accounts = APPLICATION->accounts();
@@ -386,23 +303,11 @@ void MainWindow::retranslateUi()
         m_statusLeft->setText(m_selectedInstance->getStatusbarDescription());
     } else {
         m_statusLeft->setText(tr("No instance selected"));
-        m_nameLabel->setText(tr("No Instance Selected"));
     }
 
     ui->retranslateUi(this);
 
-    MinecraftAccountPtr defaultAccount = APPLICATION->accounts()->defaultAccount();
-    if (defaultAccount) {
-        auto profileLabel = profileInUseFilter(defaultAccount->displayName(), defaultAccount->isInUse());
-        ui->actionAccountsButton->setText(profileLabel);
-    }
-
-    m_changeIconButton->setToolTip(ui->actionChangeInstIcon->toolTip());
-
     // replace the %1 with the launcher display name in some actions
-    if (helpMenuButton->toolTip().contains("%1"))
-        helpMenuButton->setToolTip(helpMenuButton->toolTip().arg(BuildConfig.LAUNCHER_DISPLAYNAME));
-
     for (auto action : ui->helpMenu->actions()) {
         if (action->text().contains("%1"))
             action->setText(action->text().arg(BuildConfig.LAUNCHER_DISPLAYNAME));
@@ -541,13 +446,9 @@ void MainWindow::repopulateAccountsMenu()
 {
     ui->accountsMenu->clear();
 
-    // NOTE: this is done so the accounts button text is not set to the accounts menu title
-    QMenu* accountsButtonMenu = ui->actionAccountsButton->menu();
-    if (accountsButtonMenu) {
-        accountsButtonMenu->deleteLater();
+    if (auto* previousGroup = ui->actionNoDefaultAccount->actionGroup()) {
+        previousGroup->deleteLater();
     }
-    accountsButtonMenu = new QMenu(this);
-    ui->actionAccountsButton->setMenu(accountsButtonMenu);
 
     auto* accounts = APPLICATION->accounts();
     auto defaultAccount = accounts->defaultAccount();
@@ -555,16 +456,7 @@ void MainWindow::repopulateAccountsMenu()
     bool canChangeSkin = defaultAccount && (defaultAccount->accountType() == AccountType::MSA) && !defaultAccount->isActive();
     ui->actionManageSkins->setEnabled(canChangeSkin);
 
-    QString activeProfileId = "";
-    if (defaultAccount) {
-        // this can be called before accountMenuButton exists
-        if (ui->actionAccountsButton) {
-            auto profileLabel = profileInUseFilter(defaultAccount->displayName(), defaultAccount->isInUse());
-            ui->actionAccountsButton->setText(profileLabel);
-        }
-    }
-
-    auto* accountsGroup = new QActionGroup(accountsButtonMenu);
+    auto* accountsGroup = new QActionGroup(ui->accountsMenu);
 
     if (accounts->count() <= 0) {
         ui->actionNoAccountsAdded->setEnabled(false);
@@ -609,8 +501,6 @@ void MainWindow::repopulateAccountsMenu()
     ui->accountsMenu->addSeparator();
     ui->accountsMenu->addAction(ui->actionManageSkins);
     ui->accountsMenu->addAction(ui->actionManageAccounts);
-
-    accountsButtonMenu->addActions(ui->accountsMenu->actions());
 }
 
 void MainWindow::updatesAllowedChanged(bool allowed)
@@ -640,31 +530,7 @@ void MainWindow::changeActiveAccount()
     }
     auto accounts = APPLICATION->accounts();
     accounts->setDefaultAccount(index == -1 ? nullptr : accounts->at(index));
-    defaultAccountChanged();
-}
-
-void MainWindow::defaultAccountChanged()
-{
     repopulateAccountsMenu();
-
-    MinecraftAccountPtr account = APPLICATION->accounts()->defaultAccount();
-
-    // FIXME: this needs adjustment for MSA
-    if (account && account->profileName() != "") {
-        auto profileLabel = profileInUseFilter(account->displayName(), account->isInUse());
-        ui->actionAccountsButton->setText(profileLabel);
-        auto face = account->getFace();
-        if (face.isNull()) {
-            ui->actionAccountsButton->setIcon(QIcon::fromTheme("noaccount"));
-        } else {
-            ui->actionAccountsButton->setIcon(face);
-        }
-        return;
-    }
-
-    // Set the icon to the "no account" icon.
-    ui->actionAccountsButton->setIcon(QIcon::fromTheme("noaccount"));
-    ui->actionAccountsButton->setText(tr("Accounts"));
 }
 
 bool MainWindow::eventFilter(QObject* obj, QEvent* ev)
@@ -797,7 +663,7 @@ void MainWindow::processURLs(QList<QUrl> urls)
                 } else {
                     CustomMessageBox::selectable(
                         this, tr("Error"),
-                        tr("Unsupported Modrinth link.\n\nPrism Launcher currently only supports modpack links such as "
+                        tr("Unsupported Modrinth link.\n\nUse a modpack link such as "
                            "modrinth://modpack/fabulously-optimized."),
                         QMessageBox::Critical)
                         ->show();
@@ -1048,25 +914,20 @@ void MainWindow::on_actionChangeInstIcon_triggered()
     dlg.execWithSelection(m_selectedInstance->iconKey());
     if (dlg.result() == QDialog::Accepted) {
         m_selectedInstance->setIconKey(dlg.selectedIconKey);
-        auto icon = APPLICATION->icons()->getIcon(dlg.selectedIconKey);
-        ui->actionChangeInstIcon->setIcon(icon);
-        m_changeIconButton->setIcon(icon);
+        updateInstanceIconAction(dlg.selectedIconKey);
     }
 }
 
 void MainWindow::iconUpdated(QString icon)
 {
-    if (icon == m_currentInstIcon) {
-        updateInstanceToolIcon(icon);
+    if (m_selectedInstance && icon == m_selectedInstance->iconKey()) {
+        updateInstanceIconAction(icon);
     }
 }
 
-void MainWindow::updateInstanceToolIcon(QString new_icon)
+void MainWindow::updateInstanceIconAction(const QString& iconKey)
 {
-    m_currentInstIcon = new_icon;
-    auto icon = APPLICATION->icons()->getIcon(m_currentInstIcon);
-    ui->actionChangeInstIcon->setIcon(icon);
-    m_changeIconButton->setIcon(icon);
+    ui->actionChangeInstIcon->setIcon(APPLICATION->icons()->getIcon(iconKey));
 }
 
 void MainWindow::setSelectedInstanceById(const QString& id)
@@ -1529,16 +1390,14 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
     QString id = current.data(InstanceList::InstanceIDRole).toString();
     m_selectedInstance = APPLICATION->instances()->getInstanceById(id);
     if (m_selectedInstance) {
-        ui->instanceToolBar->setEnabled(true);
         setInstanceActionsEnabled(true);
         ui->actionLaunchInstance->setEnabled(m_selectedInstance->canLaunch());
 
         ui->actionKillInstance->setEnabled(m_selectedInstance->isRunning());
         ui->actionExportInstance->setEnabled(m_selectedInstance->canExport());
-        m_nameLabel->setText(m_selectedInstance->name());
         m_statusLeft->setText(m_selectedInstance->getStatusbarDescription());
         updateStatusCenter();
-        updateInstanceToolIcon(m_selectedInstance->iconKey());
+        updateInstanceIconAction(m_selectedInstance->iconKey());
 
         updateLaunchButton();
 
@@ -1574,11 +1433,8 @@ void MainWindow::selectionBad()
     m_statusLeft->setText(tr("No instance selected"));
 
     statusBar()->clearMessage();
-    ui->instanceToolBar->setEnabled(false);
     setInstanceActionsEnabled(false);
     updateLaunchButton();
-    m_nameLabel->setText(tr("No Instance Selected"));
-    updateInstanceToolIcon("default");
 
     // ...and then see if we can enable the previously selected instance
     setSelectedInstanceById(APPLICATION->settings()->get("SelectedInstance").toString());

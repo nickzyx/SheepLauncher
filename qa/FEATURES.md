@@ -3,8 +3,8 @@
 These tables track user-facing behavior against Prism Launcher
 [`2dc9d80eb`](https://github.com/PrismLauncher/PrismLauncher/tree/2dc9d80eb8054303bc6b96161897448997ab1511/launcher).
 Prism is a source reference only. The desktop runner verifies Sheep.
-Rows for Prism cat controls and the Modrinth custom URL scheme describe
-excluded behavior. Direct HTTPS archive imports are covered separately.
+Prism toolbar layouts, cat packs, legacy FTB and private codes, and the
+Modrinth custom URL scheme are excluded. Direct HTTPS archive imports are covered separately.
 CurseForge support is limited to local ZIP import and export. Catalog,
 download, update and install-link workflows remain unavailable.
 

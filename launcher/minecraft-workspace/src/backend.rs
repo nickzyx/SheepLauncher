@@ -46,7 +46,7 @@ impl Configuration {
         };
         if !executable.is_file() {
             return Err(format!(
-                "Couldn’t find the Prism backend at {}. Place sheep-backend beside SheepLauncher or set SHEEP_BACKEND.",
+                "Couldn’t find the Sheep backend at {}. Place sheep-backend beside SheepLauncher or set SHEEP_BACKEND.",
                 executable.display()
             ));
         }

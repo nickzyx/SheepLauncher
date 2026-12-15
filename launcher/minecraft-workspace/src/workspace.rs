@@ -981,7 +981,7 @@ impl Workspace {
             return;
         }
         if self.sheep_backend().is_none() {
-            self.report_error("The Prism backend is unavailable.".into(), cx);
+            self.report_error("The Sheep backend is unavailable.".into(), cx);
             return;
         }
         let Some(launcher) = self.launcher.clone() else {

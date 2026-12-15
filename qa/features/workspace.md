@@ -8,12 +8,12 @@
 | workspace.quit | Quit the launcher through its application command | `ui/MainWindow.cpp` | `gpui/main.rs` | Present | Not run |
 | workspace.window_geometry | Restore main-window position and size on startup | `Application.cpp` | — | Missing | Not run |
 | workspace.status_bar | Show or hide the main-window status bar | `ui/MainWindow.cpp` | — | Missing | Not run |
-| workspace.instance_toolbar | Show or hide the instance actions toolbar | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` · Toggle for Sheep’s instance sidebar | Partial | Not run |
-| workspace.news_toolbar | Show or hide the news toolbar | `ui/MainWindow.cpp` | — | Missing | Not run |
-| workspace.lock_toolbars | Lock movable launch and instance toolbars | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.instance_toolbar | Show or hide the instance actions toolbar | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` · Sheep has a separate sidebar toggle and no movable toolbar. | Unavailable | Not run |
+| workspace.news_toolbar | Show or hide the news toolbar | `ui/MainWindow.cpp` | — Sheep uses workspace panes and native menus. | Unavailable | Not run |
+| workspace.lock_toolbars | Lock movable launch and instance toolbars | `ui/MainWindow.cpp` | — Sheep uses workspace panes and native menus. | Unavailable | Not run |
 | workspace.theme_menu | Select a theme through the main-window View menu | `ui/MainWindow.cpp` | `gpui/workspace/preferences/appearance.rs` · Theme selector is in Settings | Partial | Not run |
 | workspace.cat_background | Toggle the installed cat background from the main toolbar | `ui/MainWindow.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
-| workspace.cat_easter_egg | Trigger the cat easter egg with the Konami code | `KonamiCode.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
+| workspace.cat_easter_egg | Toggle rainbow toolbar styles with the Konami code | `KonamiCode.cpp`, `ui/MainWindow.cpp` | — Sheep does not include this toolbar effect. | Unavailable | Not run |
 | workspace.news_headline | Display the current launcher news headline and open its link | `ui/MainWindow.cpp` | — | Missing | Not run |
 | workspace.news_listing | Open the launcher’s news list from the main window | `ui/dialogs/NewsDialog.cpp` | — | Missing | Not run |
 | workspace.help_wiki | Open the project wiki from the Help menu | `ui/MainWindow.cpp` | — | Missing | Not run |
@@ -62,7 +62,7 @@
 | workspace.link_curseforge | Handle a CurseForge install link from the operating system | `ui/MainWindow.cpp` | — Only local ZIP import is supported. | Unavailable | Not run |
 | workspace.link_launcher_import | Handle a launcher protocol import URL | `ui/MainWindow.cpp` | — | Missing | Not run |
 | workspace.bundled_tab_icons | Ignore local tab card additions and replacements, preserve built-in selection and fall back from stale keys | — | `gpui/workspace/tab_icons.rs`, `gpui/workspace/sheep.rs`, `gpui/workspace/view.rs` | Different | Passed 2026-12-14 |
-| workspace.application_icon | Verify both embedded icon variants and compare the running app icon with the approved artwork | `Application.cpp`, `ui/MainWindow.cpp` · Static logo | `gpui/macos.rs`, `gpui/macos.m`, `gpui/workspace/view.rs` · The live icon matched the light variant. Switching the Dock to dark icons remains unverified. | Different | Passed 2026-12-14 |
+| workspace.application_icon | Verify the app icon variants, backend branding and absence of retired Prism controls | `Application.cpp`, `ui/MainWindow.cpp`, `ui/widgets/AppearanceWidget.cpp`, `ui/pages/modplatform/legacy_ftb/Page.cpp` | `gpui/macos.rs`, `gpui/macos.m`, `gpui/workspace/view.rs`, `gpui/workspace/sheep.rs` · Switching the Dock to dark icons remains unverified. | Different | Passed 2026-12-15 |
 | workspace.library_icon | Transparent library and General artwork and plain Java glyph in light and dark modes | `ui/MainWindow.cpp`, `Application.cpp` · Static application logo | `gpui/workspace/view.rs`, `gpui/workspace/tab_icons.rs`, `gpui/icons.rs` | Different | Not run |
 | workspace.new_tab | Open a new library tab | — | `gpui/workspace/tabs.rs` | Different | Passed 2026-12-13 |
 | workspace.select_tab | Switch directly to a library or game tab | — | `gpui/workspace/view.rs` | Different | Not run |

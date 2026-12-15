@@ -245,7 +245,7 @@ CASES = (
     Scenario("modpacks.curseforge_notice", "Sheep only, check the unavailable notice", modpacks.curseforge_notice),
     Scenario("workspace.bundled_tab_icons", "Ignore local additions and replacements, restore a built-in choice and fall back from stale IDs", bundled_tabs.exercise, manages_app=True),
     Scenario("instance_management.details", "Check six sidebar glyphs, actions, cancellation and restart", workspace.sidebar_details, manages_app=True),
-    Scenario("workspace.application_icon", "Check compiled appearance stacks, embedded icons, guest bundle and AppKit rendering", application_icon.exercise, manages_app=True),
+    Scenario("workspace.application_icon", "Check Sheep icons, guest bundle, AppKit rendering, backend status and absent Prism controls", application_icon.exercise, manages_app=True),
     Scenario("workspace.library_icon", "Check library and General artwork in light and dark appearances", workspace.library_icon, manages_app=True),
     Scenario("workspace.library_background_menu", "Open the pane menu, cancel instance creation and persist only a confirmed empty group", library_actions.exercise, manages_app=True),
     Scenario("workspace.new_tab", "Sheep only, open and close a second library tab", workspace.new_tab),

@@ -13,7 +13,7 @@
 | launcher_settings.rename_physical | Always rename the instance directory when renaming an instance | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs` | Present | Not run |
 | launcher_settings.rename_metadata | Rename instance metadata and preserve the directory | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs` | Present | Not run |
 | launcher_settings.double_click_edit | Open the instance editor on double-click | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs` | Present | Not run |
-| launcher_settings.menu_bar | Replace the launcher toolbar with a menu bar | `ui/pages/global/LauncherPage.cpp` | — | Missing | Not run |
+| launcher_settings.menu_bar | Replace the launcher toolbar with a menu bar | `ui/pages/global/LauncherPage.cpp` | — Sheep uses workspace panes and native menus. | Unavailable | Not run |
 | launcher_settings.update_automatic | Enable automatic launcher update checks | `ui/pages/global/LauncherPage.cpp` | — | Missing | Not run |
 | launcher_settings.update_interval | Set launcher update check frequency or check on startup only | `ui/pages/global/LauncherPage.cpp` | — | Missing | Not run |
 | launcher_settings.instance_folder | Set the default instance folder | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs`, `sheep/GlobalSettings.cpp` Sheep limits instance roots to its data directory. | Different | Not run |
@@ -57,7 +57,7 @@
 | launcher_settings.appearance_open | Open application appearance settings | `ui/pages/global/AppearancePage.h` | `gpui/workspace/preferences/launcher.rs` | Present | Not run |
 | launcher_settings.application_theme | Choose an application widget theme | `ui/widgets/AppearanceWidget.cpp` | `gpui/workspace/preferences/custom_theme.rs`, `gpui/workspace/preferences/themes.rs` Only Sheep pack definitions are supported. | Different | Not run |
 | launcher_settings.widget_themes_folder | Open the folder for application themes | `ui/widgets/AppearanceWidget.cpp` | `gpui/workspace/preferences/themes.rs` Opens the Sheep theme directory. | Different | Not run |
-| launcher_settings.appearance_reload | Reload installed application, icon and cat packs | `ui/widgets/AppearanceWidget.cpp` | `gpui/workspace/preferences/themes.rs`, `gpui/workspace/preferences/icon_themes.rs` Sheep offers separate theme and icon refresh actions. | Partial | Not run |
+| launcher_settings.appearance_reload | Reload installed application, icon and cat packs | `ui/widgets/AppearanceWidget.cpp` | `gpui/workspace/preferences/themes.rs`, `gpui/workspace/preferences/icon_themes.rs` Sheep offers separate theme and icon refresh actions. Cat packs are unavailable. | Different | Not run |
 | launcher_settings.icon_theme | Choose the application icon theme | `ui/widgets/AppearanceWidget.cpp` | `gpui/workspace/preferences/custom_theme.rs`, `gpui/workspace/preferences/icon_themes.rs` Only Sheep pack definitions are supported. | Different | Not run |
 | launcher_settings.icon_themes_folder | Open the folder for application icon themes | `ui/widgets/AppearanceWidget.cpp` | `gpui/workspace/preferences/icon_themes.rs` | Present | Not run |
 | launcher_settings.cat_enable | Enable the cat in the instance library | `ui/widgets/AppearanceWidget.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
