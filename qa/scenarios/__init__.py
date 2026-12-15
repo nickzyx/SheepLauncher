@@ -15,9 +15,10 @@ from .accounts import instance_profile, launch_account, order
 from .instance_content import open_resource_target, resource_updates, resource_optional_dependencies, resource_dependencies, resource_bulk_queue, resource_install_loader_prompt, resource_project_details, resource_filters, resource_search_sort, download_world_data_packs, download_texture_packs, change_version_texture_packs, mod_verify_dependencies, mod_metadata_export, resource_homepage, resource_columns, sort_installed, resource_details, resource_drag_drop, archived_log_upload, screenshot_upload, server_refresh, notes_long, archived_log_refresh, reset_metadata_resource_types, world_refresh, resource_count, reset_metadata_resource_packs
 from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
+from .launching import progress
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
-from .launching import progress, stop
+from .launching import stop
 from .workspace import bundled_tabs, application_icon, library_actions
 
 

@@ -37,9 +37,9 @@ class LaunchSession : public QObject {
    private:
     void observeLaunch(LaunchTask* launch);
     void observeStep(Task* step);
+    void requestConfirmation(const QString& title, const QString& message, std::function<void(bool)> reply);
     void reportProgress();
     QString progressText(QString text) const;
-    void requestConfirmation(const QString& title, const QString& message, std::function<void(bool)> reply);
     void finish(const QString& error = {});
 
     QPointer<MinecraftInstance> m_instance;

@@ -271,6 +271,11 @@ bool LaunchSession::respond(const QString& promptId, const QJsonValue& response)
 void LaunchSession::observeLaunch(LaunchTask* launch)
 {
     m_launch = launch;
+    connect(launch, &LaunchTask::processStarted, this, [this] {
+        m_processStarted = true;
+        m_progressTimer.stop();
+        m_subtasks.clear();
+    });
     launch->setConfirmationHandler(
         [session = QPointer(this)](const QString& title, const QString& message, std::function<void(bool)> reply) {
             if (session) {
@@ -281,9 +286,6 @@ void LaunchSession::observeLaunch(LaunchTask* launch)
         });
     connect(launch, &LaunchTask::stepStarted, this, &LaunchSession::observeStep);
     connect(launch, &LaunchTask::processStarted, this, [this](qint64 pid) {
-        m_processStarted = true;
-        m_progressTimer.stop();
-        m_subtasks.clear();
         emit launchEvent({
             { "type", "started" },
             { "pid", pid },
