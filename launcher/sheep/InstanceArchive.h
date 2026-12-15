@@ -14,7 +14,13 @@ namespace Sheep {
 
 class LocalInstanceImport final : public InstanceTask {
    public:
-    LocalInstanceImport(QString archivePath, bool modrinth);
+    struct Options {
+        bool modrinth = false;
+        bool remote = false;
+        std::optional<bool> allowBundledMods;
+    };
+
+    LocalInstanceImport(QString archivePath, Options options);
     bool abort() override;
 
    protected:
@@ -24,12 +30,16 @@ class LocalInstanceImport final : public InstanceTask {
     void unpacked();
 
     QString m_archivePath;
-    bool m_modrinth;
+    Options m_options;
     struct ImportResult {
         bool modrinth = false;
         qsizetype references = 0;
     };
-    static Result<ImportResult> unpackArchive(const QString&, const QString&, const QString&, const QString&, bool);
+    static Result<ImportResult> unpackArchive(const QString& path,
+                                              const QString& staging,
+                                              const QString& name,
+                                              const QString& icon,
+                                              Options options);
     QFutureWatcher<Result<ImportResult>> m_unpack;
     Task::Ptr m_install;
 };

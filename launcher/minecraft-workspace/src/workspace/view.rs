@@ -225,7 +225,7 @@ impl Render for Workspace {
                     this.command_palette_key(event, window, cx);
                     return;
                 }
-                if this.dialog.is_none() || this.busy {
+                if this.dialog.is_none() || (this.busy && event.keystroke.key != "escape") {
                     return;
                 }
                 match event.keystroke.key.as_str() {
@@ -925,7 +925,18 @@ impl Workspace {
                     "Import a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.",
                 ));
         }
-        let remote = action("import-url", "Import URL…", Style::Control);
+        let mut remote = button_with_hover(
+            "import-url",
+            "Import URL…",
+            ready && self.dialog.is_none() && self.palette.is_none(),
+            Style::Control,
+            cx.is_some(),
+        );
+        if cx.is_some() && pane != 0 {
+            remote.element = remote
+                .element
+                .accessibility_id(format!("import-url/pane/{pane}"));
+        }
         let add = action("add-instance", "Add Instance…", Style::Primary);
         let settings = button_with_hover(
             "settings",
@@ -950,14 +961,24 @@ impl Workspace {
                         let url = cx.new(|cx| {
                             super::TextInput::new("", "https://…", cx)
                                 .accessible_label("Archive URL")
+                                .accessible_id("import-url-address")
+                                .hide_accessible_value()
                         });
                         let name = cx.new(|cx| {
                             super::TextInput::new("", "Instance name", cx)
                                 .accessible_label("Instance name")
+                                .accessible_id("import-url-name")
                         });
                         cx.observe(&url, |_, _, cx| cx.notify()).detach();
                         cx.observe(&name, |_, _, cx| cx.notify()).detach();
-                        this.show_dialog(Dialog::ImportUrl { url, name }, cx);
+                        this.show_dialog(
+                            Dialog::ImportUrl {
+                                url,
+                                name,
+                                download: None,
+                            },
+                            cx,
+                        );
                     }
                 }),
                 import.on_workspace_action(cx, |this, _, cx| {
@@ -1644,6 +1665,14 @@ impl Workspace {
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
+        let importing = matches!(dialog, Dialog::ImportUrl { .. });
+        let downloading = matches!(
+            dialog,
+            Dialog::ImportUrl {
+                download: Some(_),
+                ..
+            }
+        );
         let export_dialog = matches!(dialog, Dialog::Export(_));
         let use_accessible_actions = shortcut_dialog
             || destructive_dialog
@@ -1651,6 +1680,7 @@ impl Workspace {
             || icon_dialog
             || group_icon_dialog
             || resource_target_dialog
+            || importing
             || export_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
@@ -1728,11 +1758,10 @@ impl Workspace {
                 (!target.installed && !matches!(target.result, Some(Err(_))))
                     .then(|| ("Import", ready && target.chosen(cx).is_some(), false)),
             ),
-            Dialog::ImportUrl { url, name } => (
+            Dialog::ImportUrl { url, name, .. } => (
                 "Import from URL",
                 form()
-                    .child(field("Direct HTTPS link", url.clone()))
-                    .child(field("Instance name", name.clone()))
+                    .when(ready, |body| body.child(field("Direct HTTPS link", url.clone())).child(field("Instance name", name.clone())))
                     .child(super::preferences::translate("Only import trusted archives. Mods can run code. Use a direct ZIP or .mrpack link without redirects (2 GiB maximum). For CurseForge, choose a local ZIP.")).into_any_element(),
                 Some(("Import", ready && !url.read(cx).value().trim().is_empty() && !name.read(cx).value().trim().is_empty(), false)),
             ),
@@ -1846,6 +1875,7 @@ impl Workspace {
             || group_icon_dialog
             || fallback_dialog
             || resource_target_dialog
+            || importing
             || export_dialog
         {
             (
@@ -1861,6 +1891,7 @@ impl Workspace {
         let (close_id, submit_id) = match dialog {
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
             Dialog::ResourceTarget(_) => ("resource-target-cancel", "resource-target-submit"),
+            Dialog::ImportUrl { .. } => ("import-url-cancel", "import-url-submit"),
             Dialog::Export(_) => ("export-instance-cancel", "export-instance-confirm"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
             Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
@@ -1879,6 +1910,7 @@ impl Workspace {
         let accessible_dialog = match dialog {
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::ResourceTarget(_) => Some(("resource-target-dialog", title.to_owned())),
+            Dialog::ImportUrl { .. } => Some(("import-url-dialog", title.to_owned())),
             Dialog::Export(export) => Some((
                 "export-instance-dialog",
                 format!("{title}: {}", export.name),
@@ -1986,6 +2018,8 @@ impl Workspace {
                             "launch-account-error"
                         } else if resource_target_dialog {
                             "resource-target-error"
+                        } else if importing {
+                            "import-url-error"
                         } else if export_dialog {
                             "export-instance-error"
                         } else {
@@ -2015,6 +2049,10 @@ impl Workspace {
                             .border_color(color("window.border"))
                             .when(!ready, |footer| {
                                 let status = match dialog {
+                                    Dialog::ImportUrl { .. } if downloading => {
+                                        "Downloading archive…"
+                                    }
+                                    Dialog::ImportUrl { .. } => "Importing instance…",
                                     Dialog::Export(export) => export.status(),
                                     _ => "Working…",
                                 };
@@ -2046,6 +2084,12 @@ impl Workspace {
                                                 .role(Role::Status)
                                                 .aria_label("Importing resource…")
                                         })
+                                        .when(importing, |element| {
+                                            element
+                                                .accessibility_id("import-url-status")
+                                                .role(Role::Status)
+                                                .aria_label(status.clone())
+                                        })
                                         .when(export_dialog, |element| {
                                             element
                                                 .accessibility_id("export-instance-status")
@@ -2057,7 +2101,7 @@ impl Workspace {
                             })
                             .child({
                                 let label = if confirm.is_some() { "Cancel" } else { "Done" };
-                                let close = control(close_id, label, ready);
+                                let close = control(close_id, label, ready || downloading);
                                 if use_accessible_actions {
                                     close.on_workspace_action(cx, |this, _, cx| {
                                         this.close_dialog(cx)

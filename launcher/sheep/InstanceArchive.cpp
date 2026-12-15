@@ -373,25 +373,27 @@ struct LoaderMapping {
     const char* curse;
     const char* modrinth;
 };
-constexpr LoaderMapping g_loaders[] = {
-    { "net.minecraftforge", "forge", "forge" },
-    { "net.neoforged", "neoforge", "neoforge" },
-    { "net.fabricmc.fabric-loader", "fabric", "fabric-loader" },
-    { "org.quiltmc.quilt-loader", "quilt", "quilt-loader" },
+constexpr std::array g_loaders{
+    LoaderMapping{ .uid = "net.minecraftforge", .curse = "forge", .modrinth = "forge" },
+    LoaderMapping{ .uid = "net.neoforged", .curse = "neoforge", .modrinth = "neoforge" },
+    LoaderMapping{ .uid = "net.fabricmc.fabric-loader", .curse = "fabric", .modrinth = "fabric-loader" },
+    LoaderMapping{ .uid = "org.quiltmc.quilt-loader", .curse = "quilt", .modrinth = "quilt-loader" },
 };
 
 Result<QJsonArray> curseReferences(const QJsonValue& value)
 {
-    if (!value.isArray() || value.toArray().size() > 10000)
+    if (!value.isArray() || value.toArray().size() > 10000) {
         return std::unexpected(tr("Invalid CurseForge file list."));
+    }
     QJsonArray files;
     for (const auto& item : value.toArray()) {
         const auto obj = item.toObject();
         const auto project = obj.value("projectID").toInteger();
         const auto file = obj.value("fileID").toInteger();
         const auto required = obj.value("required");
-        if (project <= 0 || file <= 0 || !required.isBool())
+        if (project <= 0 || file <= 0 || !required.isBool()) {
             return std::unexpected(tr("Invalid CurseForge file reference."));
+        }
         files.append(QJsonObject{ { "projectID", project }, { "fileID", file }, { "required", required } });
     }
     return files;
@@ -403,42 +405,49 @@ Result<qsizetype> unpackCurse(int descriptor, const QDir& staging, const QString
     const auto loaders = minecraft.value("modLoaders");
     const auto overrides = manifest.value("overrides").toString();
     if (manifest.value("manifestType") != QJsonValue("minecraftModpack") || manifest.value("manifestVersion") != QJsonValue(1) ||
-        !loaders.isArray() || loaders.toArray().size() > 1 || !validComponent(overrides) || privateDirectory(overrides))
+        !loaders.isArray() || loaders.toArray().size() > 1 || !validComponent(overrides) || privateDirectory(overrides)) {
         return std::unexpected(tr("Choose a CurseForge v1 modpack with one overrides folder and at most one loader."));
+    }
     TRY_INTO(const auto files, curseReferences(manifest.value("files")));
     QJsonArray components{ QJsonObject{ { "uid", "net.minecraft" }, { "version", minecraft.value("version") } } };
     for (const auto& loader : loaders.toArray()) {
         const auto id = loader.toObject().value("id").toString();
-        const auto match =
+        const auto* const match =
             std::ranges::find_if(g_loaders, [&](const auto& mapping) { return id.startsWith(QString::fromLatin1(mapping.curse) + "-"); });
-        if (match == std::end(g_loaders))
+        if (match == std::end(g_loaders)) {
             return std::unexpected(tr("Unsupported CurseForge mod loader."));
+        }
         auto version = id.mid(id.indexOf('-') + 1);
-        if (id.startsWith("neoforge-1.20.1-") && minecraft.value("version") == QJsonValue("1.20.1"))
+        if (id.startsWith("neoforge-1.20.1-") && minecraft.value("version") == QJsonValue("1.20.1")) {
             version.remove(0, 7);
-        if (version == "latest" || version == "recommended")
+        }
+        if (version == "latest" || version == "recommended") {
             return std::unexpected(tr("Offline imports need an exact loader version."));
+        }
         components.append(QJsonObject{ { "uid", match->uid }, { "version", version } });
     }
     TRY_INTO(const auto profile,
              portableProfile(QJsonDocument(QJsonObject{ { "formatVersion", 1 }, { "components", components } }).toJson()));
     qint64 expanded = 0;
     TRY(scanZip(descriptor, [&](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
-        if (parts.first() != overrides || parts.size() < 2 || std::ranges::any_of(parts, privateDirectory) || excludedFile(parts.last()))
+        if (parts.first() != overrides || parts.size() < 2 || std::ranges::any_of(parts, privateDirectory) || excludedFile(parts.last())) {
             return entry->skip();
+        }
         auto relative = parts;
         relative.first() = "minecraft";
         return unpackEntry(entry, staging, relative, expanded);
     }));
     QFile target(staging.filePath("mmc-pack.json"));
     if (!staging.mkpath("minecraft") || !target.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
-        target.write(profile) != profile.size() || !target.flush() || !writeConfig(staging.filePath("instance.cfg"), name, icon, true))
+        target.write(profile) != profile.size() || !target.flush() || !writeConfig(staging.filePath("instance.cfg"), name, icon, true)) {
         return std::unexpected(tr("Could not save the imported instance metadata."));
+    }
     if (!files.isEmpty()) {
         QFile list(staging.filePath("curseforge-files.json"));
         const auto data = QJsonDocument(files).toJson(QJsonDocument::Compact);
-        if (!list.open(QIODevice::WriteOnly | QIODevice::NewOnly) || list.write(data) != data.size() || !list.flush())
+        if (!list.open(QIODevice::WriteOnly | QIODevice::NewOnly) || list.write(data) != data.size() || !list.flush()) {
             return std::unexpected(tr("Could not save the CurseForge dependency list."));
+        }
     }
     return files.size();
 }
@@ -494,7 +503,7 @@ Result<QStringList> namesInDirectory(int folder)
 class ArchiveContents {
    public:
     ArchiveContents(MMCZip::ArchiveWriter* writer, const InstanceExportOptions& options, QJsonArray* preview)
-        : m_writer(writer), m_options(options), m_preview(preview)
+        : m_writer(writer), m_options(&options), m_preview(preview)
     {}
 
     Result<> addOptionalFile(int folder, const char* name, const QString& path)
@@ -533,7 +542,7 @@ class ArchiveContents {
         if (S_ISDIR(info.st_mode)) {
             const Descriptor child(openFileAt(folder, encoded.constData(), g_folderOpenFlags));
             TRY_INTO(const auto names, namesInDirectory(child.get()));
-            if (m_writer && !m_options.selected) {
+            if (m_writer && !m_options->selected) {
                 TRY(m_writer->addDirectory(path));
             }
             for (const auto& file : names) {
@@ -543,13 +552,17 @@ class ArchiveContents {
         }
 
         const auto relative = path.mid(path.indexOf('/') + 1);
-        if (m_options.selected && !m_options.selected->contains(relative))
+        if (m_options->selected && !m_options->selected->contains(relative)) {
             return {};
+        }
         if (m_preview) {
-            if (!S_ISREG(info.st_mode) || info.st_nlink != 1)
+            if (!S_ISREG(info.st_mode) || info.st_nlink != 1) {
                 return std::unexpected(tr("A selected instance file is linked or is not a regular file."));
-            if (m_preview->size() >= 5000 || (m_previewBytes += relative.toUtf8().size()) > 500000)
+            }
+            m_previewBytes += relative.toUtf8().size();
+            if (m_preview->size() >= 5000 || m_previewBytes > 500000) {
                 return std::unexpected(tr("Too many files to preview. Select fewer categories."));
+            }
             m_preview->append(relative);
             return {};
         }
@@ -560,15 +573,26 @@ class ArchiveContents {
             return std::unexpected(tr("A selected instance file is linked, unreadable, or exceeds the archive size limit."));
         }
         m_expanded += info.st_size;
-        return m_writer->addFile(path, file, info.st_size, QDateTime::fromSecsSinceEpoch(info.st_mtime));
+        TRY(m_writer->addFile(path, file, info.st_size, QDateTime::fromSecsSinceEpoch(info.st_mtime)));
+        ++m_written;
+        return {};
+    }
+
+    Result<> verifySelection() const
+    {
+        if (m_writer && m_options->selected && m_written != m_options->selected->size()) {
+            return std::unexpected(tr("Some selected files are no longer available. Refresh the file list and try again."));
+        }
+        return {};
     }
 
    private:
     MMCZip::ArchiveWriter* m_writer;
-    const InstanceExportOptions& m_options;
+    const InstanceExportOptions* m_options;
     QJsonArray* m_preview;
     qsizetype m_previewBytes = 0;
     qsizetype m_count = 3;
+    qsizetype m_written = 0;
     qint64 m_expanded = 0;
     QSet<QString> m_paths;
 };
@@ -584,26 +608,32 @@ Result<> writePackIndex(MMCZip::ArchiveWriter& writer,
     const auto components = QJsonDocument::fromJson(profile).object().value("components").toArray();
     for (const auto& item : components) {
         const auto component = item.toObject();
-        if (component.value("uid") == QJsonValue("net.minecraft"))
+        if (component.value("uid") == QJsonValue("net.minecraft")) {
             dependencies.insert("minecraft", component.value("version"));
+        }
     }
     for (const auto& item : components) {
         const auto component = item.toObject();
-        if (component.value("disabled").toBool())
+        if (component.value("disabled").toBool()) {
             continue;
+        }
         const auto uid = component.value("uid").toString();
         const auto version = component.value("version").toString();
-        if (uid == "com.mumfrey.liteloader")
+        if (uid == "com.mumfrey.liteloader") {
             return std::unexpected(tr("Use an instance ZIP to export LiteLoader."));
+        }
         for (const auto& loader : g_loaders) {
-            if (uid != loader.uid)
+            if (uid != loader.uid) {
                 continue;
-            if (version.isEmpty() || !loaders.isEmpty())
+            }
+            if (version.isEmpty() || !loaders.isEmpty()) {
                 return std::unexpected(tr("Choose one loader with an exact version."));
+            }
             dependencies.insert(loader.modrinth, version);
             auto id = QString::fromLatin1(loader.curse) + "-" + version;
-            if (uid == "net.neoforged" && dependencies.value("minecraft") == QJsonValue("1.20.1"))
+            if (uid == "net.neoforged" && dependencies.value("minecraft") == QJsonValue("1.20.1")) {
                 id = "neoforge-1.20.1-" + version;
+            }
             loaders.append(QJsonObject{ { "id", id }, { "primary", true } });
         }
     }
@@ -618,8 +648,9 @@ Result<> writePackIndex(MMCZip::ArchiveWriter& writer,
     if (options.references) {
         TRY_INTO(const auto data, readMetadata(instance, "curseforge-files.json"));
         TRY_INTO(const auto files, curseReferences(QJsonDocument::fromJson(data).array()));
-        if (files.isEmpty())
+        if (files.isEmpty()) {
             return std::unexpected(tr("No saved CurseForge file references were found."));
+        }
         index.insert("files", files);
     }
     index.insert("manifestType", "minecraftModpack");
@@ -639,9 +670,9 @@ Result<> walkContent(int instance,
 {
     const QString prefix = options.format == "instance" ? "minecraft/" : "overrides/";
     const Descriptor gameFolder(openFileAt(instance, QFile::encodeName(game).constData(), g_folderOpenFlags));
+    ArchiveContents contents(writer, options, preview);
     if (gameFolder.get() >= 0) {
         TRY_INTO(const auto names, namesInDirectory(gameFolder.get()));
-        ArchiveContents contents(writer, options, preview);
         for (const auto& entry : names) {
             if (options.includesFolder(entry)) {
                 TRY(contents.add(gameFolder.get(), entry, prefix + entry, EntryType::Directory));
@@ -660,7 +691,7 @@ Result<> walkContent(int instance,
     } else if (errno != ENOENT) {
         return std::unexpected(tr("Could not open the Minecraft folder."));
     }
-    return {};
+    return contents.verifySelection();
 }
 
 Result<> writeArchive(int descriptor,
@@ -709,7 +740,7 @@ Result<LocalInstanceImport::ImportResult> LocalInstanceImport::unpackArchive(con
                                                                              const QString& staging,
                                                                              const QString& name,
                                                                              const QString& icon,
-                                                                             bool modrinth)
+                                                                             Options options)
 {
     const Descriptor source(openFile(QFile::encodeName(path).constData(), g_fileFlags));
     struct stat info = {};
@@ -728,7 +759,11 @@ Result<LocalInstanceImport::ImportResult> LocalInstanceImport::unpackArchive(con
                 index |= parts == QStringList{ "modrinth.index.json" };
                 prism |= parts.last() == "instance.cfg" && parts.size() <= 2;
                 if (parts == QStringList{ "manifest.json" }) {
-                    TRY_INTO(manifest, entry->readAll());
+                    auto data = entry->readAll();
+                    if (!data) {
+                        return std::unexpected(data.error());
+                    }
+                    manifest = std::move(*data);
                     return {};
                 }
             }
@@ -737,28 +772,32 @@ Result<LocalInstanceImport::ImportResult> LocalInstanceImport::unpackArchive(con
         g_maxModrinthIndex));
     const auto curse = QJsonDocument::fromJson(manifest).object();
     const bool hasCurse = curse.contains("manifestType");
-    if (int(index) + int(prism) + int(hasCurse) > 1 || (modrinth && !index))
+    if (hasCurse && options.remote) {
+        return std::unexpected(tr("CurseForge modpacks can only be imported from local archive files."));
+    }
+    if (static_cast<int>(index) + static_cast<int>(prism) + static_cast<int>(hasCurse) > 1 || (options.modrinth && !index)) {
         return std::unexpected(tr("The archive has conflicting or missing pack metadata."));
+    }
     if (index) {
         TRY(unpackModrinth(source.get(), QDir(staging)));
-        return ImportResult{ true, 0 };
+        return ImportResult{ .modrinth = true, .references = 0 };
     }
     if (hasCurse) {
         TRY_INTO(const auto references, unpackCurse(source.get(), QDir(staging), name, icon, curse));
-        return ImportResult{ false, references };
+        return ImportResult{ .modrinth = false, .references = references };
     }
     TRY(unpackInstance(source.get(), QDir(staging), name, icon));
     return ImportResult{};
 }
 
-LocalInstanceImport::LocalInstanceImport(QString archivePath, bool modrinth) : m_archivePath(std::move(archivePath)), m_modrinth(modrinth)
+LocalInstanceImport::LocalInstanceImport(QString archivePath, Options options) : m_archivePath(std::move(archivePath)), m_options(options)
 {}
 
 void LocalInstanceImport::executeTask()
 {
     setStatus(tr("Extracting instance archive"));
     connect(&m_unpack, &QFutureWatcher<Result<ImportResult>>::finished, this, &LocalInstanceImport::unpacked);
-    m_unpack.setFuture(QtConcurrent::run(unpackArchive, m_archivePath, m_stagingPath, name(), m_instIcon, m_modrinth));
+    m_unpack.setFuture(QtConcurrent::run(unpackArchive, m_archivePath, m_stagingPath, name(), m_instIcon, m_options));
 }
 
 bool LocalInstanceImport::abort()
@@ -773,7 +812,7 @@ void LocalInstanceImport::unpacked()
         emitFailed(result.error());
         return;
     }
-    if (result->references) {
+    if (result->references != 0) {
         logWarning(tr("Imported overrides only. %1 CurseForge files were not downloaded. Check curseforge-files.json in the instance "
                       "folder and install required files before playing.")
                        .arg(result->references));
@@ -784,6 +823,9 @@ void LocalInstanceImport::unpacked()
     }
 
     const auto install = makeShared<ModrinthCreationTask>(m_stagingPath, false, m_globalSettings, nullptr, QString());
+    if (!m_options.remote && m_options.allowBundledMods.has_value()) {
+        install->setLocalBundledModsConsent(*m_options.allowBundledMods);
+    }
     install->setName(modifiedName());
     install->setIcon(m_instIcon);
     install->setGroup(m_instGroup);
@@ -816,23 +858,28 @@ Result<InstanceExportOptions> InstanceExportOptions::parse(const QJsonValue& val
         { "gameOptions", &InstanceExportOptions::gameOptions },
     };
     auto fields = value.toObject();
-    if (fields.contains("format"))
+    if (fields.contains("format")) {
         options.format = fields.take("format").toString();
-    if (fields.contains("version"))
+    }
+    if (fields.contains("version")) {
         options.version = fields.take("version").toString().trimmed();
+    }
     options.author = fields.take("author").toString().trimmed();
     options.references = fields.take("references").toBool();
     if ((options.format != "instance" && options.format != "modrinth" && options.format != "curseforge") || options.version.isEmpty() ||
-        options.version.size() > 128 || options.author.size() > 128 || (options.references && options.format != "curseforge"))
+        options.version.size() > 128 || options.author.size() > 128 || (options.references && options.format != "curseforge")) {
         return std::unexpected(tr("Invalid pack format, author or version."));
+    }
     if (fields.contains("selected")) {
         const auto selected = fields.take("selected");
-        if (!selected.isArray() || selected.toArray().size() > 5000)
+        if (!selected.isArray() || selected.toArray().size() > 5000) {
             return std::unexpected(tr("Invalid file selection."));
+        }
         options.selected.emplace();
         for (const auto& item : selected.toArray()) {
-            if (!item.isString())
+            if (!item.isString()) {
                 return std::unexpected(tr("Invalid file selection."));
+            }
             options.selected->insert(item.toString());
         }
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 
 #include <QByteArray>
@@ -47,6 +48,10 @@ class ModrinthCreationTask final : public InstanceTask {
 
     bool abort() override;
     void setExpectedUpdateManifest(const QByteArray& hash) { m_expectedUpdateManifest = hash; }
+    void setLocalBundledModsConsent(bool confirmed)
+    {
+        m_bundledModsPolicy = confirmed ? BundledModsPolicy::Allow : BundledModsPolicy::RequireConfirmation;
+    }
 
     void createInstance();
     void executeTask() override;
@@ -61,11 +66,13 @@ class ModrinthCreationTask final : public InstanceTask {
     void prepareHeadlessReplacement();
     void setManagedPack(BaseInstance* instance);
 
-    [[nodiscard]] bool promptForUntrustedMods();
+    [[nodiscard]] bool checkUntrustedMods();
 
    private:
     QWidget* m_parent = nullptr;
     bool m_trustedSource;
+    enum class BundledModsPolicy : std::uint8_t { Block, RequireConfirmation, Allow };
+    BundledModsPolicy m_bundledModsPolicy = BundledModsPolicy::Block;
     QByteArray m_expectedUpdateManifest;
     QString m_manifestVersion;
 

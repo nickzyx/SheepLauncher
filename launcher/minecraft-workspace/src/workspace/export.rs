@@ -2,7 +2,10 @@ use gpui::{AppContext, Context, FocusHandle};
 use serde_json::json;
 
 use super::{Dialog, TextInput, Workspace};
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 pub(super) struct ExportCategory {
     pub(super) id: &'static str,
@@ -64,11 +67,67 @@ pub(super) const CATEGORIES: [ExportCategory; 7] = [
     },
 ];
 
-#[derive(Default)]
 pub(super) struct Selection {
     pub(super) files: Vec<String>,
+    pub(super) nodes: Vec<(String, Range<usize>)>,
     pub(super) selected: BTreeSet<String>,
-    pub(super) expanded: BTreeSet<String>,
+    expanded: BTreeSet<String>,
+}
+
+impl Selection {
+    fn new(mut files: Vec<String>) -> Self {
+        files.sort_unstable();
+        files.dedup();
+        let mut nodes = BTreeMap::<String, Range<usize>>::new();
+        for (index, path) in files.iter().enumerate() {
+            for end in path
+                .match_indices('/')
+                .map(|(slash, _)| slash + 1)
+                .chain(std::iter::once(path.len()))
+            {
+                nodes
+                    .entry(path[..end].to_owned())
+                    .and_modify(|range| range.end = index + 1)
+                    .or_insert(index..index + 1);
+            }
+        }
+        Self {
+            selected: files.iter().cloned().collect(),
+            files,
+            nodes: nodes.into_iter().collect(),
+            expanded: BTreeSet::new(),
+        }
+    }
+
+    pub(super) fn visible(&self, path: &str) -> bool {
+        path.trim_end_matches('/')
+            .match_indices('/')
+            .all(|(slash, _)| self.expanded.contains(&path[..=slash]))
+    }
+
+    pub(super) fn expanded(&self, path: &str) -> bool {
+        self.expanded.contains(path)
+    }
+
+    pub(super) fn set_expanded(&mut self, index: usize, expanded: bool) {
+        let (path, _) = &self.nodes[index];
+        if expanded {
+            self.expanded.insert(path.clone());
+        } else {
+            self.expanded.remove(path);
+        }
+    }
+
+    pub(super) fn toggle_selected(&mut self, index: usize) {
+        let files = &self.files[self.nodes[index].1.clone()];
+        if files.iter().all(|file| self.selected.contains(file)) {
+            for file in files {
+                self.selected.remove(file);
+            }
+        } else {
+            self.selected.extend(files.iter().cloned());
+        }
+    }
 }
 
 pub(super) struct ExportDialog {
@@ -106,15 +165,36 @@ impl ExportDialog {
 }
 
 impl Workspace {
+    pub(super) fn change_export(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut ExportDialog),
+    ) {
+        if !self.busy
+            && let Some(Dialog::Export(export)) = &mut self.dialog
+        {
+            change(export);
+            self.dialog_error = None;
+            cx.notify();
+        }
+    }
+
     pub(super) fn open_instance_export(
         &mut self,
         id: String,
         name: String,
         cx: &mut Context<Self>,
     ) {
-        let version = cx
-            .new(|cx| TextInput::new("1.0.0", "Pack version", cx).accessible_label("Pack version"));
-        let author = cx.new(|cx| TextInput::new("", "Author", cx).accessible_label("Pack author"));
+        let version = cx.new(|cx| {
+            TextInput::new("1.0.0", "Pack version", cx)
+                .accessible_id("export-version")
+                .accessible_label(super::preferences::translate("Pack version"))
+        });
+        let author = cx.new(|cx| {
+            TextInput::new("", "Author", cx)
+                .accessible_id("export-author")
+                .accessible_label(super::preferences::translate("Pack author"))
+        });
         self.show_dialog(
             Dialog::Export(ExportDialog {
                 id,
@@ -134,13 +214,18 @@ impl Workspace {
     }
 
     pub(super) fn preview_export(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(backend) = self.sheep_backend().cloned() else {
+            self.report_error("The Sheep backend is unavailable.".into(), cx);
             return;
         };
         let Some(Dialog::Export(export)) = &mut self.dialog else {
             return;
         };
         if export.selection.take().is_some() {
+            self.dialog_error = None;
             cx.notify();
             return;
         }
@@ -162,13 +247,7 @@ impl Workspace {
                 if let Some(Dialog::Export(export)) = &mut workspace.dialog {
                     export.loading = false;
                     match result {
-                        Ok(files) => {
-                            export.selection = Some(Selection {
-                                selected: files.iter().cloned().collect(),
-                                files,
-                                ..Default::default()
-                            })
-                        }
+                        Ok(files) => export.selection = Some(Selection::new(files)),
                         Err(error) => workspace.dialog_error = Some(error),
                     }
                 }

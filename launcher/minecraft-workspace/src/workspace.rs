@@ -141,6 +141,7 @@ enum GroupChoice {
 
 enum Dialog {
     ImportUrl {
+        download: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
         url: Entity<TextInput>,
         name: Entity<TextInput>,
     },
@@ -1255,6 +1256,15 @@ impl Workspace {
     }
 
     fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(Dialog::ImportUrl {
+            download: Some(cancel),
+            ..
+        }) = &self.dialog
+        {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.busy = false;
+            self.notice = None;
+        }
         if !self.busy {
             let was_overlay = self.game_overlay_open();
             let finished_palette = self.has_palette_form();
@@ -1539,9 +1549,12 @@ impl Workspace {
                 }), false, cx);
             }
             Some(Dialog::Copy(_)) => self.submit_copy(cx),
-            Some(Dialog::ImportUrl { url, name }) => {
+            Some(Dialog::ImportUrl { url, name, .. }) => {
                 let url = url.read(cx).value().trim().to_owned();
                 let name = name.read(cx).value().trim().to_owned();
+                if name.is_empty() || url.is_empty() {
+                    return;
+                }
                 self.mutate_sheep(
                     "instances.import",
                     serde_json::json!({"url":url,"name":name}),

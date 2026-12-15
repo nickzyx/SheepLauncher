@@ -1,6 +1,7 @@
 use std::{
     io::Write,
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
 };
 use tempfile::TempDir;
 use url::Url;
@@ -13,6 +14,8 @@ fn direct_url(input: &str) -> Result<Url, String> {
         || !url.username().is_empty()
         || url.password().is_some()
         || url.as_str().contains(['"', '\\', '\n', '\r'])
+        || host == "forgecdn.net"
+        || host.ends_with(".forgecdn.net")
         || host == "curseforge.com"
         || host.ends_with(".curseforge.com")
     {
@@ -21,11 +24,10 @@ fn direct_url(input: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-pub(super) fn download(input: &str) -> Result<TempDir, String> {
+pub(super) fn download(input: &str, cancelled: &AtomicBool) -> Result<TempDir, String> {
     let url = direct_url(input)?;
     let directory =
         tempfile::tempdir().map_err(|_| "Could not create a temporary download folder.")?;
-    // Keep signed URLs out of process arguments and diagnostics. Only accept direct responses.
     let mut child = Command::new("/usr/bin/curl")
         .args([
             "-q",
@@ -51,10 +53,26 @@ pub(super) fn download(input: &str) -> Result<TempDir, String> {
         .spawn()
         .map_err(|_| "Could not start the HTTPS download.")?;
     let sent = writeln!(child.stdin.take().unwrap(), "url = \"{url}\"");
+    loop {
+        if cancelled.load(Ordering::Relaxed) || sent.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Download interrupted.".into());
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Could not finish the HTTPS download.".into());
+            }
+        }
+    }
     let output = child
         .wait_with_output()
         .map_err(|_| "Could not finish the HTTPS download.")?;
-    if sent.is_err() || !output.status.success() || output.stdout != b"200" {
+    if !output.status.success() || output.stdout != b"200" {
         return Err(
             "Download failed. Use a direct HTTPS link without redirects (up to 2 GiB).".into(),
         );
@@ -73,6 +91,7 @@ mod tests {
             "http://example.com",
             "https://u:p@example.com",
             "https://api.curseforge.com./a",
+            "https://edge.forgecdn.net/pack.zip",
         ] {
             assert!(direct_url(url).is_err());
         }
