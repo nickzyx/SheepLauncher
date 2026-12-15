@@ -46,6 +46,7 @@
 #include "net/NetJob.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 namespace ATLauncher {
@@ -90,6 +91,10 @@ class PackInstallTask : public InstanceTask {
     bool canAbort() const override { return true; }
     bool abort() override;
 
+    using OptionalModsPrompt = std::function<void(const PackVersion&, QList<VersionMod>)>;
+    void setOptionalModsPrompt(OptionalModsPrompt prompt);
+    void continueWithOptionalMods(std::optional<QList<QString>> selectedMods);
+
    protected:
     void executeTask() override;
 
@@ -112,7 +117,8 @@ class PackInstallTask : public InstanceTask {
     void deleteExistingFiles();
     void installConfigs();
     void extractConfigs();
-    void downloadMods();
+    void selectOptionalMods();
+    void downloadMods(const QList<QString>& selectedMods);
     Result<> extractMods(const QMap<QString, VersionMod>& toExtract,
                      const QMap<QString, VersionMod>& toDecomp,
                      const QMap<QString, QString>& toCopy);
@@ -120,6 +126,8 @@ class PackInstallTask : public InstanceTask {
 
    private:
     UserInteractionSupport* m_support;
+    OptionalModsPrompt m_optionalModsPrompt;
+    bool m_waitingForOptionalMods = false;
 
     bool m_abortable = false;
 

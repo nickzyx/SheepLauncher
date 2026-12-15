@@ -91,6 +91,7 @@ class Server final : public QObject {
             connect(m_peer, &QLocalSocket::disconnected, this, [this] {
                 m_closing = true;
                 m_accounts.disconnectFrontend();
+                m_library.prompts.disconnectFrontend();
                 for (auto* session : m_sessions.values()) {
                     session->frontendDisconnected();
                 }
@@ -481,6 +482,11 @@ class Server final : public QObject {
 #else
             reply({}, QObject::tr("Managed modpack updates are unavailable on this platform."));
 #endif
+            return;
+        } else if (method == "packs.prompt") {
+            result = m_library.prompts.state();
+        } else if (method == "packs.respond") {
+            reply({}, m_library.prompts.respond(params));
             return;
         } else if (method == "instances.template") {
             result.insert("revision", Sheep::Library::templateRevision());

@@ -455,6 +455,7 @@ void InstanceImportTask::processModrinth()
     }
 
     const auto updateManifest = m_extraInfo.value("update_manifest_sha256").toLatin1();
+    instCreationTask->modrinthPrompt = modrinthPrompt;
     instCreationTask->setExpectedUpdateManifest(updateManifest);
     instCreationTask->setName(modifiedName());
     instCreationTask->setOriginalName(originalName(), version());

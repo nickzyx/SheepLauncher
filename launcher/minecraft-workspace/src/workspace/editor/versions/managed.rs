@@ -150,8 +150,11 @@ impl Editor {
         self.versions.busy = true;
         self.versions.notice = Some("Verifying and installing the selected modpack…".into());
         cx.notify();
+        let parent = cx.active_window();
         cx.spawn(async move |editor, cx| {
-            let result = backend.request("instances.modpack.apply", params).await;
+            let result = crate::workspace::pack_prompt::run(
+                &backend, "instances.modpack.apply", params, editor.clone(), parent, cx,
+            ).await;
             let profile = if result.is_ok() {
                 Some(backend.request("instances.versions", json!({ "instanceId": id })).await
                     .and_then(|value| serde_json::from_value::<Profile>(value).map_err(|e| e.to_string())))
@@ -159,6 +162,7 @@ impl Editor {
             let _ = editor.update(cx, |editor, cx| {
                 editor.versions.busy = false;
                 editor.versions.notice = match result {
+                    Err(error) if error == "Aborted" => None,
                     Err(error) => Some(error),
                     Ok(result) => {
                         editor.versions.pack_picker = None;

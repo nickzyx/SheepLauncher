@@ -28,8 +28,9 @@
 #include <QAbstractButton>
 #include <QDirListing>
 #include <QFileInfo>
-#include <QTemporaryDir>
 #include <QHash>
+#include <QPointer>
+#include <QTemporaryDir>
 #include <vector>
 
 namespace {
@@ -240,13 +241,43 @@ void ModrinthCreationTask::executeTask()
 // https://docs.modrinth.com/docs/modpacks/format_definition/
 void ModrinthCreationTask::createInstance()
 {
-    QString parentFolder(FS::PathCombine(m_stagingPath, "mrpack"));
-
-    QString indexPath = FS::PathCombine(m_stagingPath, "modrinth.index.json");
-    if (m_minecraftVersion.isEmpty() && !parseManifest(indexPath, m_files, true, !APPLICATION->isHeadless())) {
+    const auto indexPath = FS::PathCombine(m_stagingPath, "modrinth.index.json");
+    if (m_minecraftVersion.isEmpty() && !parseManifest(indexPath, m_files, true, modrinthPrompt || !APPLICATION->isHeadless())) {
+        return;
+    }
+    if (m_optionalFiles.empty()) {
+        applyOverrides();
         return;
     }
 
+    QStringList paths;
+    for (const auto& file : m_optionalFiles) {
+        paths.append(file.path);
+    }
+    modrinthPrompt(PackDecision::OptionalMods, paths, [self = QPointer(this)](const std::optional<QStringList>& selected) {
+        if (!self || !self->isRunning()) {
+            return;
+        }
+        if (!selected) {
+            self->emitAborted();
+            return;
+        }
+        for (auto& file : self->m_optionalFiles) {
+            file.required = selected->contains(file.path);
+            if (!file.required) {
+                file.path += ".disabled";
+            }
+            self->m_files.push_back(std::move(file));
+        }
+        self->m_optionalFiles.clear();
+        self->applyOverrides();
+    });
+}
+
+void ModrinthCreationTask::applyOverrides()
+{
+    const auto parentFolder = FS::PathCombine(m_stagingPath, "mrpack");
+    const auto indexPath = FS::PathCombine(m_stagingPath, "modrinth.index.json");
     // Keep index file in case we need it some other time (like when changing versions)
     QString newIndexPlace(FS::PathCombine(parentFolder, "modrinth.index.json"));
     FS::ensureFilePathExists(newIndexPlace);
@@ -293,10 +324,13 @@ void ModrinthCreationTask::createInstance()
         std::erase_if(m_files, [](const File& file) { return isSavePath(file.path); });
     }
 
-    if (!checkUntrustedMods()) {
-        return;
+    if (checkUntrustedMods()) {
+        installFiles();
     }
+}
 
+void ModrinthCreationTask::installFiles()
+{
     QString configPath = FS::PathCombine(m_stagingPath, "instance.cfg");
     auto instanceSettings = std::make_unique<INISettingsObject>(configPath);
     m_newInstance = std::make_unique<MinecraftInstance>(m_globalSettings, std::move(instanceSettings), m_stagingPath);
@@ -355,7 +389,7 @@ void ModrinthCreationTask::createInstance()
             emitFailed(tr("The file '%1' is missing a download link. This is invalid in the pack format.").arg(fileName));
             return;
         }
-        qDebug() << "Will try to download" << file.downloads.front() << "to" << filePath;
+        qDebug() << "Downloading pack file" << fileName;
 
         Net::ModrinthDownloadMeta meta{ .reason = m_oldInstance.has_value() ? "update" : "modpack",
                                         .gameVersion = m_minecraftVersion,
@@ -455,11 +489,15 @@ bool ModrinthCreationTask::parseManifest(const QString& indexPath, std::vector<F
 
             auto downloadArr = modInfo["downloads"].toArray();
             for (auto download : downloadArr) {
-                qWarning() << download.toString();
                 bool isLast = download.toString() == downloadArr.last().toString();
 
                 auto downloadUrl = QUrl(download.toString());
 
+                if (APPLICATION->isHeadless() && downloadUrl.isValid() &&
+                    ((downloadUrl.scheme() != "https" && downloadUrl.scheme() != "http") || downloadUrl.host().isEmpty() ||
+                     !downloadUrl.userInfo().isEmpty())) {
+                    return std::unexpected(tr("Invalid network download for %1.").arg(file.path));
+                }
                 if (!downloadUrl.isValid()) {
                     qDebug() << QString("Download URL (%1) for %2 is not a correctly formatted URL").arg(downloadUrl.toString(), file.path);
                     if (isLast && file.downloads.isEmpty()) {
@@ -507,7 +545,9 @@ bool ModrinthCreationTask::parseManifest(const QString& indexPath, std::vector<F
         return false;
     }
     if (!optionalFiles.empty()) {
-        if (showOptionalDialog) {
+        if (showOptionalDialog && modrinthPrompt) {
+            m_optionalFiles = std::move(optionalFiles);
+        } else if (showOptionalDialog) {
             QStringList oFiles;
             for (const auto& file : optionalFiles) {
                 oFiles.push_back(file.path);
@@ -590,6 +630,20 @@ bool ModrinthCreationTask::checkUntrustedMods()
 
     if (untrustedMods.empty()) {
         return true;
+    }
+
+    if (modrinthPrompt) {
+        modrinthPrompt(PackDecision::Trust, untrustedMods, [self = QPointer(this)](const std::optional<QStringList>& consent) {
+            if (!self || !self->isRunning()) {
+                return;
+            }
+            if (consent) {
+                self->installFiles();
+            } else {
+                self->emitAborted();
+            }
+        });
+        return false;
     }
 
     if (APPLICATION->isHeadless()) {
