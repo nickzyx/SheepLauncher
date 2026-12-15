@@ -799,7 +799,8 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
                 exit_code: Some(-1),
                 error: Some(error),
                 account_recovery: Some(AccountRecovery::Reauthenticate { account_id }),
-            } if error.contains("signed in again") && account_id == OWNER
+                download_failures,
+            } if error.contains("signed in again") && account_id == OWNER && download_failures.is_empty()
         ));
     }
     complete(backend.accounts("accounts.select", json!({"accountId": ""}))).unwrap();

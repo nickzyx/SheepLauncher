@@ -215,8 +215,8 @@ void LaunchController::completeHeadlessLogin(bool authenticated)
     const bool explicitOffline = m_wantedLaunchMode == LaunchMode::Offline;
     const bool offline = explicitOffline || m_accountToUse->accountType() == AccountType::Offline;
     const auto* data = m_headlessOwner->accountData();
-    if (data->msaClientID != APPLICATION->getMSAClientID() || data->msaToken.refresh_token.isEmpty() ||
-        state == AccountState::Disabled || state == AccountState::Expired || state == AccountState::Gone) {
+    if (data->msaClientID != APPLICATION->getMSAClientID() || data->msaToken.refresh_token.isEmpty() || state == AccountState::Disabled ||
+        state == AccountState::Expired || state == AccountState::Gone) {
         failHeadlessAccount(tr("The Microsoft account needs to be signed in again before launching Minecraft."), m_headlessOwner);
         return;
     }

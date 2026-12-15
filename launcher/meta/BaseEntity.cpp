@@ -19,8 +19,8 @@
 
 #include "FileSystem.h"
 #include "Json.h"
-#include "meta/Version.h"
 #include "Result.h"
+#include "meta/Version.h"
 #include "modplatform/helpers/HashUtils.h"
 #include "net/ApiRequest.h"
 #include "net/ChecksumValidator.h"
@@ -175,6 +175,7 @@ void BaseEntityLoadTask::executeTask()
     dl->addValidator(new ParsingValidator(m_entity));
     m_task->addNetAction(dl);
     m_task->setAskRetry(false);
+    collectDownloadFailuresFrom(m_task.get());
     connect(m_task.get(), &Task::failed, this, &BaseEntityLoadTask::emitFailed);
     connect(m_task.get(), &Task::succeeded, this, [this]() {
         m_entity->m_loadStatus = BaseEntity::LoadStatus::Remote;

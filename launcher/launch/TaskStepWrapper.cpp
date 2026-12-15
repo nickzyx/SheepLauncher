@@ -22,6 +22,7 @@ void TaskStepWrapper::executeTask()
         emitFailed(tr("Task aborted."));
         return;
     }
+    collectDownloadFailuresFrom(m_task.get());
     connect(m_task.get(), &Task::finished, this, &TaskStepWrapper::updateFinished);
     propagateFromOther(m_task.get());
     emit progressReportingRequest();
