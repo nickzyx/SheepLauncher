@@ -25,5 +25,5 @@ else
   set -- -DCMAKE_PREFIX_PATH="$(brew --prefix libarchive)" "$@"
 fi
 cmake -S . -B build/sheep -G Ninja \
-  -DSHEEP_BACKEND=ON -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release \
+  -DSHEEP_BACKEND=ON -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "$@"

@@ -124,13 +124,16 @@ jobs:
           path: ${{ runner.temp }}/sheep-ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ccache.outputs.toolchain }}-${{ github.sha }}
           restore-keys: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ccache.outputs.toolchain }}-
-      - name: Build the Sheep backend
+      - name: Build the Sheep backend and its tests
         run: |
           if [[ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" == ccache ]]; then
             set -- -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
           fi
           bash .github/scripts/configure-backend.sh "$@"
-          cmake --build build/sheep --target sheep-backend --parallel 4
+          cmake --build build/sheep --target sheep-backend LauncherTests --parallel 4
+
+      - name: Run backend tests
+        run: ctest --test-dir build/sheep -L '^backend$' --no-tests=error --output-on-failure
 
       - name: Prepare Rust and Metal
         run: |
@@ -225,7 +228,7 @@ jobs:
           fi
           # Homebrew LLVM cannot read Apple Clang's precompiled headers.
           bash .github/scripts/configure-backend.sh -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
-          cmake --build build/sheep --target Launcher_logic_autogen sheep-backend_autogen --parallel 4
+          cmake --build build/sheep --target Launcher_logic_autogen sheep-backend_autogen LauncherTests_autogen --parallel 4
 
       - name: Lint every Sheep source and header
         shell: bash

@@ -91,9 +91,16 @@ Mixed changes combine the applicable checks. Every run checks the source diff fo
 
 Pushes to `main` run relevant linters on macOS and verify the app bundle for non-documentation changes. A single merge can reuse a successful PR bundle job for the identical base and Git tree. Missing evidence triggers a fresh build. CI caches Cargo downloads and macOS compiler outputs. Manual dispatch runs all macOS checks. Every Saturday at 05:17 UTC, CI runs the same checks without caches.
 
+Each fresh macOS bundle job runs the shared C++ backend tests before building the GPUI client. To run just those tests locally, configure the Sheep build with `-DBUILD_TESTING=ON`, then run
+
+```sh
+cmake --build build/sheep --target LauncherTests
+ctest --test-dir build/sheep -L '^backend$' --no-tests=error --output-on-failure
+```
+
 **CodeQL** scans Actions, C/C++, Java, Python and Rust on Mondays at 06:23 UTC and on manual dispatch. Keep GitHub's CodeQL default setup disabled to avoid conflicting uploads.
 
-Review sensitive material before pushing because Actions runs after commits reach GitHub. Application tests stay local. Release packaging, signing and publishing remain disabled in CI. Inherited workflows are archived in `.github/disabled-workflows`.
+Review sensitive material before pushing because Actions runs after commits reach GitHub. Rust and signed-in VM tests stay local. Release packaging, signing and publishing remain disabled in CI. Inherited workflows are archived in `.github/disabled-workflows`.
 
 ## How it works
 

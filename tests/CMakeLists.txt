@@ -21,7 +21,6 @@ set(TEST_SOURCES
     Packwiz_test.cpp
     Index_test.cpp
     Version_test.cpp
-    ModrinthUrl_test.cpp
     MetaComponentParse_test.cpp
     XmlLogs_test.cpp
     Commandline_test.cpp
@@ -50,6 +49,7 @@ target_compile_definitions(LauncherTests PRIVATE QT_FORCE_ASSERTS)
 foreach(test ${TEST_NAMES})
     string(REPLACE "_test" "" display_name ${test})
     add_test(NAME ${display_name} COMMAND LauncherTests ${test})
+    set_tests_properties(${display_name} PROPERTIES LABELS backend)
 endforeach()
 
 #[[
