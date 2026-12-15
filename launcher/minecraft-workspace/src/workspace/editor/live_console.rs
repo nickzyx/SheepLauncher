@@ -475,7 +475,13 @@ impl Editor {
                                 (
                                     start - row.range.start..end - row.range.start,
                                     HighlightStyle {
-                                        background_color: Some(color("window.selection").into()),
+                                        color: theme::override_color("controls.selectedLogText")
+                                            .map(Into::into),
+                                        background_color: Some(
+                                            theme::override_color("controls.logSelection")
+                                                .unwrap_or_else(|| color("window.selection"))
+                                                .into(),
+                                        ),
                                         ..Default::default()
                                     },
                                 )

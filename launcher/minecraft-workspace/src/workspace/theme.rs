@@ -1,6 +1,12 @@
 mod registry;
+mod rex;
 use registry::{DefaultValue, Shade};
 pub(super) use registry::{FIELDS, Field, Kind};
+pub(super) use rex::BuiltinPalette;
+#[cfg(test)]
+pub(super) fn contrast(ink: Rgba, fill: Rgba) -> f32 {
+    rex::contrast(u32::from(ink) >> 8, u32::from(fill) >> 8)
+}
 
 use gpui::{
     App, Div, Rgba, SharedString, Window, WindowAppearance, WindowBackgroundAppearance, div,
@@ -8,6 +14,29 @@ use gpui::{
 };
 use serde_json::Value;
 use std::{cell::RefCell, collections::BTreeMap};
+
+pub(super) const DISABLED_OPACITY: f32 = 0.52;
+
+#[derive(Clone, Copy)]
+pub(super) enum ButtonStyle {
+    Control,
+    Primary,
+    Danger,
+}
+
+impl ButtonStyle {
+    pub(super) fn interactive(self, button: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+        let (hover, pressed) = match self {
+            Self::Control => ("controls.buttonHover", "window.selection"),
+            Self::Primary => ("controls.primaryHover", "controls.primaryPressed"),
+            Self::Danger => ("controls.dangerHover", "controls.dangerPressed"),
+        };
+        let (hover, pressed) = (color(hover), color(pressed));
+        button
+            .hover(move |style| style.bg(hover))
+            .active(move |style| style.bg(pressed))
+    }
+}
 
 type Palette = BTreeMap<String, u32>;
 
@@ -28,10 +57,12 @@ struct Current {
 #[derive(Default, PartialEq)]
 pub(crate) struct Resolved {
     palette: Palette,
+    ansi: Option<[u32; 8]>,
     logs: Option<Palette>,
     light: bool,
     accent: Option<u32>,
     colors: BTreeMap<&'static str, Rgba>,
+    preset_colors: BTreeMap<&'static str, Rgba>,
     overrides: BTreeMap<&'static str, Rgba>,
     numbers: BTreeMap<&'static str, f32>,
     toggles: BTreeMap<&'static str, bool>,
@@ -64,15 +95,122 @@ pub(super) fn resolve_with_accent(
     light: bool,
     accent: Option<u32>,
 ) -> Resolved {
+    resolve_palette(palette, launcher, light, accent, None)
+}
+
+pub(super) fn resolve_builtin(
+    palette: &BuiltinPalette,
+    light: bool,
+    accent: Option<u32>,
+) -> Resolved {
+    resolve_palette(
+        &palette.widget_palette(),
+        &Value::Null,
+        light,
+        accent,
+        Some(palette),
+    )
+    .with_log_palette(palette.log_palette())
+}
+
+#[cfg(test)]
+pub(super) fn registered_colors() -> impl Iterator<Item = &'static str> {
+    FIELDS
+        .iter()
+        .filter_map(|field| matches!(field.default, DefaultValue::Color(..)).then_some(field.path))
+        .chain(registry::SHADES.iter().map(|(key, _, _)| *key))
+}
+
+pub(super) fn preset_document(palette: &BuiltinPalette) -> Value {
+    let mut defaults = serde_json::Map::new();
+    for path in FIELDS
+        .iter()
+        .map(|field| field.path)
+        .chain(registry::SHADES.iter().map(|(key, _, _)| *key))
+    {
+        if let Some(color) = palette.color(path, None) {
+            defaults.insert(path.to_owned(), color_value(color));
+        }
+    }
+    serde_json::json!({
+        "version": 1,
+        "presetDefaults": defaults,
+        "presetWidgets": palette.widget_palette(),
+        "presetAnsi": palette.ansi.map(|rgb| format!("#{rgb:06X}")),
+    })
+}
+
+fn resolve_palette(
+    palette: &Palette,
+    launcher: &Value,
+    light: bool,
+    accent: Option<u32>,
+    builtin: Option<&BuiltinPalette>,
+) -> Resolved {
+    let supported = launcher
+        .get("version")
+        .is_none_or(|v| v.as_u64() == Some(1));
+    let stored = supported.then(|| launcher.get("presetDefaults")).flatten();
+    let stored_color = |path: &str| stored?.get(path)?.as_str().and_then(parse_color);
+    let stored_accent = accent.and_then(|rgb| {
+        let canvas = u32::from(stored_color("window.background")?) >> 8;
+        Some((rgb, canvas))
+    });
+    let ansi = builtin.map(|palette| palette.ansi).or_else(|| {
+        stored?;
+        let colors = launcher.get("presetAnsi")?.as_array()?;
+        let mut ansi = [0; 8];
+        let target = match colors.len() {
+            8 => &mut ansi[..],
+            6 => {
+                ansi[0] = u32::from(stored_color("window.text")?) >> 8;
+                ansi[7] = u32::from(stored_color("window.control")?) >> 8;
+                &mut ansi[1..7]
+            }
+            _ => return None,
+        };
+        for (dst, src) in target.iter_mut().zip(colors) {
+            *dst = u32::from(parse_color(src.as_str()?)?) >> 8;
+        }
+        Some(ansi)
+    });
+    let widget_defaults = launcher.get("presetWidgets");
+    let changed = |role: &str| {
+        widget_defaults
+            .and_then(|values| values.get(role))
+            .and_then(Value::as_u64)
+            .map(|value| value as u32)
+            != palette.get(role).copied()
+    };
     let mut result = Resolved {
         palette: palette.clone(),
+        ansi,
         light,
         accent,
         ..Default::default()
     };
-    let supported = launcher
-        .get("version")
-        .is_none_or(|v| v.as_u64() == Some(1));
+    result.preset_colors = FIELDS
+        .iter()
+        .filter_map(|field| match field.default {
+            DefaultValue::Color(shade, _) => Some((field.path, shade)),
+            _ => None,
+        })
+        .chain(registry::SHADES.iter().map(|&(key, _, shade)| (key, shade)))
+        .filter_map(|(path, shade)| {
+            let color = builtin
+                .and_then(|palette| palette.color(path, accent))
+                .or_else(|| {
+                    let color = stored_color(path)?;
+                    if widget_defaults.is_some() && widget_changed(shade, changed) {
+                        return Some(result.fallback(shade));
+                    }
+                    stored_accent
+                        .and_then(|(rgb, canvas)| rex::accent_color(path, rgb, canvas))
+                        .or(Some(color))
+                })?;
+            Some((path, color))
+        })
+        .collect();
     for field in FIELDS {
         let (group, key) = field.path.split_once('.').expect("registered theme key");
         let input = supported.then(|| launcher.get(group)?.get(key)).flatten();
@@ -86,6 +224,10 @@ pub(super) fn resolve_with_accent(
                     result.overrides.insert(field.path, color);
                     color
                 } else {
+                    if let Some(&color) = result.preset_colors.get(field.path) {
+                        result.colors.insert(field.path, color);
+                        continue;
+                    }
                     let base = result.fallback(shade);
                     if field.path == "tabs.inactiveText" {
                         base.blend(gpui::rgba(0x0000001a))
@@ -126,13 +268,70 @@ pub(super) fn resolve_with_accent(
             .overrides
             .get(parent)
             .copied()
+            .or_else(|| result.preset_colors.get(key).copied())
             .unwrap_or_else(|| result.fallback(shade));
         result.colors.insert(key, color);
+    }
+    // Pair state colors with the final fills, including compact palettes and
+    // launcher overrides applied after the source preset was resolved.
+    let custom_accent =
+        result.is_overridden("window.accent") || (widget_defaults.is_some() && changed("Link"));
+    if custom_accent || !result.preset_colors.contains_key("window.accent") {
+        let fill = u32::from(result.color("window.accent")) >> 8;
+        let canvas = u32::from(result.color("window.background")) >> 8;
+        for role in [
+            "controls.primaryHover",
+            "controls.primaryPressed",
+            "controls.primaryText",
+            "sidebar.launchText",
+        ] {
+            if result.is_overridden(role) {
+                continue;
+            }
+            if matches!(role, "controls.primaryText" | "sidebar.launchText")
+                && !custom_accent
+                && accent.is_none()
+                && palette.contains_key("HighlightedText")
+            {
+                continue;
+            }
+            if let Some(value) = rex::accent_color(role, fill, canvas) {
+                result.colors.insert(role, value);
+            }
+        }
+    }
+    for (fill, label) in [
+        ("commandPalette.selection", "commandPalette.selectedText"),
+        ("controls.switchActive", "controls.activeSwitchKnob"),
+        ("settings.switchActive", "settings.activeSwitchKnob"),
+    ] {
+        let overridden = result.is_overridden(fill)
+            || (fill != "commandPalette.selection" && result.is_overridden("window.accent"));
+        if !result.is_overridden(label)
+            && (overridden || (accent.is_some() && !result.preset_colors.contains_key(fill)))
+        {
+            let background = u32::from(result.color(fill)) >> 8;
+            result
+                .colors
+                .insert(label, gpui::rgb(rex::contrasting_text(background)));
+        }
     }
     result
 }
 
 impl Resolved {
+    pub(super) fn ansi(&self) -> Option<[Rgba; 8]> {
+        self.ansi.map(|colors| colors.map(gpui::rgb))
+    }
+
+    pub(super) fn preset_color(&self, path: &str, fallback: &str) -> Rgba {
+        self.color(if self.preset_colors.contains_key(path) {
+            path
+        } else {
+            fallback
+        })
+    }
+
     pub(super) fn is_overridden(&self, path: &str) -> bool {
         self.overrides.contains_key(path)
     }
@@ -141,7 +340,11 @@ impl Resolved {
         let mut color = self.colors[path];
         if matches!(
             path,
-            "window.background" | "window.settingsBackground" | "panes.background"
+            "window.background"
+                | "window.settingsBackground"
+                | "settings.background"
+                | "workspace.canvas"
+                | "panes.background"
         ) {
             color.a *= self.number("window.opacity");
         }
@@ -154,12 +357,7 @@ impl Resolved {
 
     pub(super) fn value(&self, path: &str) -> Value {
         if let Some(&color) = self.colors.get(path) {
-            let rgba = u32::from(color);
-            return Value::String(if rgba & 0xff == 255 {
-                format!("#{:06X}", rgba >> 8)
-            } else {
-                format!("#{rgba:08X}")
-            });
+            return color_value(color);
         }
         if let Some(&number) = self.numbers.get(path) {
             return Value::from(number);
@@ -212,7 +410,11 @@ impl Resolved {
                     .map_or_else(|| default(d, l), |(base, accent)| mix(base, accent, 1, 4)),
             },
             Focus(d, l) | Highlight(d, l) => highlight.unwrap_or_else(|| default(d, l)),
-            OnHighlight(d, l) => palette("HighlightedText").unwrap_or_else(|| default(d, l)),
+            OnHighlight(d, l) => self
+                .accent
+                .map(rex::contrasting_text)
+                .or_else(|| palette("HighlightedText"))
+                .unwrap_or_else(|| default(d, l)),
             Link(d, l) => self
                 .accent
                 .map(|accent| mix(accent, default(0xffffff, 0), 1, 3))
@@ -225,6 +427,31 @@ impl Resolved {
         };
         gpui::rgb(picked)
     }
+}
+
+fn widget_changed(shade: Shade, changed: impl Fn(&str) -> bool) -> bool {
+    use Shade::*;
+    match shade {
+        Background(..) => changed("Window"),
+        Surface(..) => changed("Base"),
+        Alternate(..) => changed("AlternateBase"),
+        Button(..) => changed("Button"),
+        Text(..) | Muted(..) => changed("WindowText"),
+        Selection(..) | Hover(..) | Focus(..) | Highlight(..) => changed("Highlight"),
+        OnHighlight(..) => changed("HighlightedText"),
+        Link(..) => changed("Link"),
+        Alert(..) => changed("BrightText"),
+        Border(..) | Fixed(..) | Backdrop(..) => false,
+    }
+}
+
+fn color_value(color: Rgba) -> Value {
+    let rgba = u32::from(color);
+    Value::String(if rgba & 0xff == 255 {
+        format!("#{:06X}", rgba >> 8)
+    } else {
+        format!("#{rgba:08X}")
+    })
 }
 
 fn current<T>(f: impl FnOnce(&Resolved) -> T) -> T {
@@ -257,7 +484,16 @@ pub(super) fn preview(theme: Option<Resolved>, cx: &mut App) {
 }
 
 pub(super) fn override_color(path: &str) -> Option<Rgba> {
-    current(|t| t.overrides.get(path).copied())
+    current(|t| {
+        t.overrides
+            .get(path)
+            .or_else(|| t.preset_colors.get(path))
+            .copied()
+    })
+}
+
+pub(super) fn preset_color(path: &str, fallback: &str) -> Rgba {
+    current(|theme| theme.preset_color(path, fallback))
 }
 
 pub(super) fn mode_color(light: bool, path: &str) -> Rgba {
@@ -348,7 +584,7 @@ pub(super) fn launcher_background() -> WindowBackgroundAppearance {
 pub(super) fn launcher_color() -> Rgba {
     let (glass, neutral) = CURRENT.with_borrow(|state| (state.glass, state.neutral));
     current(|theme| {
-        let mut fill = theme.color("window.background");
+        let mut fill = theme.preset_color("workspace.canvas", "window.background");
         if neutral {
             let gray = if theme.light { 0.94 } else { 0.095 };
             fill.r = gray;

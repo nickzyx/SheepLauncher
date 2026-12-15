@@ -9,7 +9,7 @@ use crate::{
     workspace::{
         input::TextInput,
         palette, scrollbar,
-        theme::{self, color},
+        theme::{self, color, preset_color},
     },
 };
 
@@ -103,7 +103,39 @@ pub(in crate::workspace) fn sidebar(
     scroll: &ScrollHandle,
     navigation: impl IntoElement,
 ) -> Div {
-    theme::settings_sidebar()
+    sidebar_content(
+        theme::settings_sidebar(),
+        color("controls.search"),
+        search,
+        scroll,
+        navigation,
+    )
+}
+
+pub(super) fn preferences_sidebar(
+    search: Entity<TextInput>,
+    scroll: &ScrollHandle,
+    navigation: impl IntoElement,
+) -> Div {
+    sidebar_content(
+        theme::settings_sidebar()
+            .bg(preset_color("settings.sidebar", "sidebar.background"))
+            .border_color(preset_color("settings.sidebarBorder", "sidebar.border")),
+        preset_color("settings.search", "controls.search"),
+        search,
+        scroll,
+        navigation,
+    )
+}
+
+fn sidebar_content(
+    panel: Div,
+    search_fill: gpui::Rgba,
+    search: Entity<TextInput>,
+    scroll: &ScrollHandle,
+    navigation: impl IntoElement,
+) -> Div {
+    panel
         .child(
             div()
                 .h(px(50.))
@@ -117,7 +149,7 @@ pub(in crate::workspace) fn sidebar(
                 .flex_none()
                 .px(px(10.))
                 .rounded_full()
-                .bg(color("controls.search"))
+                .bg(search_fill)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -137,6 +169,48 @@ pub(in crate::workspace) fn row(
     icon: &'static str,
     active: bool,
 ) -> Stateful<Div> {
+    nav_row(
+        id,
+        label,
+        icon,
+        active,
+        color(if active {
+            "sidebar.text"
+        } else {
+            "sidebar.mutedText"
+        }),
+        color("sidebar.selection"),
+    )
+}
+
+pub(super) fn preferences_row(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    icon: &'static str,
+    active: bool,
+) -> Stateful<Div> {
+    nav_row(
+        id,
+        label,
+        icon,
+        active,
+        if active {
+            preset_color("settings.navText", "sidebar.text")
+        } else {
+            preset_color("settings.inactiveNavText", "sidebar.mutedText")
+        },
+        preset_color("settings.selectedNav", "sidebar.selection"),
+    )
+}
+
+fn nav_row(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    icon: &'static str,
+    active: bool,
+    text: gpui::Rgba,
+    selected_fill: gpui::Rgba,
+) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Button)
@@ -145,11 +219,7 @@ pub(in crate::workspace) fn row(
         .focusable()
         .tab_stop(true)
         .cursor_pointer()
-        .text_color(color(if active {
-            "sidebar.text"
-        } else {
-            "sidebar.mutedText"
-        }))
+        .text_color(text)
         .border_1()
         .border_color(gpui::transparent_black())
         .focus_visible(|d| d.border_color(color("controls.focus")))
@@ -160,8 +230,7 @@ pub(in crate::workspace) fn row(
         .items_center()
         .gap_2()
         .when(active, |d| {
-            d.bg(color("sidebar.selection"))
-                .font_weight(FontWeight::SEMIBOLD)
+            d.bg(selected_fill).font_weight(FontWeight::SEMIBOLD)
         })
         .child(settings_icon(icon))
         .child(label)
@@ -199,6 +268,10 @@ pub(in crate::workspace) fn card() -> Div {
     div().rounded(px(10.)).bg(color("controls.card")).px_3()
 }
 
+pub(super) fn preferences_card() -> Div {
+    card().bg(preset_color("settings.card", "controls.card"))
+}
+
 pub(in crate::workspace) fn card_row(divided: bool) -> Div {
     div().py(px(5.)).when(divided, |row| {
         row.border_t_1().border_color(color("controls.divider"))
@@ -218,6 +291,36 @@ pub(in crate::workspace) fn toggle(
     key: &'static str,
     label: SharedString,
     on: bool,
+) -> Stateful<Div> {
+    switch(
+        key,
+        label,
+        on,
+        color("controls.switchActive"),
+        color("controls.activeSwitchKnob"),
+    )
+}
+
+pub(super) fn preferences_toggle(
+    key: &'static str,
+    label: SharedString,
+    on: bool,
+) -> Stateful<Div> {
+    switch(
+        key,
+        label,
+        on,
+        preset_color("settings.switchActive", "controls.switchActive"),
+        preset_color("settings.activeSwitchKnob", "controls.activeSwitchKnob"),
+    )
+}
+
+fn switch(
+    key: &'static str,
+    label: SharedString,
+    on: bool,
+    active_track: gpui::Rgba,
+    active_knob: gpui::Rgba,
 ) -> Stateful<Div> {
     div()
         .id(key)
@@ -243,16 +346,15 @@ pub(in crate::workspace) fn toggle(
                 .border_color(color("controls.focus"))
                 .px(px(1.))
         })
-        .bg(color(if on {
-            "controls.switchActive"
+        .bg(if on {
+            active_track
         } else {
-            "controls.switchTrack"
-        }))
+            color("controls.switchTrack")
+        })
         .when(on, |d| d.justify_end())
-        .child(
-            div()
-                .size(px(14.))
-                .rounded_full()
-                .bg(color("controls.switchKnob")),
-        )
+        .child(div().size(px(14.)).rounded_full().bg(if on {
+            active_knob
+        } else {
+            color("controls.switchKnob")
+        }))
 }

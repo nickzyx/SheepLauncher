@@ -268,7 +268,7 @@ impl Element for Track {
         let dragging = interaction
             .as_ref()
             .is_some_and(|(_, drag)| drag.get().is_some());
-        let (track, handle, corner, field, thumb_color) = match self.axis {
+        let (track, handle, corner) = match self.axis {
             Axis::Horizontal => (
                 *bounds,
                 Bounds::new(
@@ -276,8 +276,6 @@ impl Element for Track {
                     size(thumb.length, bounds.size.height),
                 ),
                 px(HORIZONTAL_TRACK_HEIGHT / 2.),
-                "controls.field",
-                "controls.scrollbarThumb",
             ),
             Axis::Vertical => {
                 let inset = px(TRACK_INSET * scale);
@@ -289,15 +287,15 @@ impl Element for Track {
                     point(track.left(), track.top() + thumb.start * scale),
                     size(track.size.width, thumb.length * scale),
                 );
-                let thumb_color = if dragging {
-                    "window.mutedText"
-                } else {
-                    "controls.subdued"
-                };
-                (track, handle, px(3. * scale), "window.border", thumb_color)
+                (track, handle, px(3. * scale))
             }
         };
-        window.paint_quad(fill(track, color(field)).corner_radii(corner));
+        let thumb_color = if dragging {
+            "controls.scrollbarDrag"
+        } else {
+            "controls.scrollbarThumb"
+        };
+        window.paint_quad(fill(track, color("controls.scrollbarTrack")).corner_radii(corner));
         window.paint_quad(fill(handle, color(thumb_color)).corner_radii(corner));
         let Some((hitbox, drag)) = interaction else {
             return;

@@ -225,7 +225,7 @@ fn export_action(
             move |this, _, cx| this.change_export(cx, &update),
         )
     } else {
-        disabled_control(element.opacity(0.52))
+        disabled_control(element.opacity(crate::workspace::theme::DISABLED_OPACITY))
     }
 }
 
@@ -255,7 +255,7 @@ fn export_input(
             .bg(color("window.background"))
             .px_2()
             .py_1()
-            .opacity(0.52)
+            .opacity(crate::workspace::theme::DISABLED_OPACITY)
             .child(value),
     )
     .into_any_element()

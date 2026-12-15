@@ -172,7 +172,7 @@ impl Workspace {
         };
         let button = dropdown_trigger(id, translate(title), value, menu.is_some());
         let button = if self.busy {
-            disabled_control(button.opacity(0.52))
+            disabled_control(button.opacity(crate::workspace::theme::DISABLED_OPACITY))
         } else {
             workspace_button_action(button, cx, move |this, _, cx| {
                 if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
@@ -306,7 +306,7 @@ impl Workspace {
                         .justify_center()
                         .border_color(gpui::transparent_black());
                     if self.busy {
-                        return disabled_control(option.opacity(0.52));
+                        return disabled_control(option.opacity(crate::workspace::theme::DISABLED_OPACITY));
                     }
                     workspace_button_action(option, cx, move |this, _, cx| {
                         if !this.busy
@@ -542,7 +542,7 @@ impl Workspace {
                 )
             });
         if self.busy {
-            return disabled_control(tile.opacity(0.52));
+            return disabled_control(tile.opacity(crate::workspace::theme::DISABLED_OPACITY));
         }
         workspace_button_action(
             tile.hover(|s| s.bg(color("window.hover"))),

@@ -261,7 +261,7 @@ impl Workspace {
                     .border_color(gpui::transparent_black())
                     .child(glyph(icon, color("controls.text").into()).size(px(14.)));
                 if !enabled {
-                    return disabled_control(button.opacity(0.27));
+                    return disabled_control(button.opacity(crate::workspace::theme::DISABLED_OPACITY));
                 }
                 workspace_button_action(
                     button.hover(|s| s.bg(color("controls.navHover"))),

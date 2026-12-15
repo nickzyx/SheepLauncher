@@ -613,18 +613,22 @@ impl Preferences {
             let label = translate(page.label);
             let index = count;
             count += 1;
-            let row = shell::row(page.label, label, page.icon, active).on_click(cx.listener(
-                move |this, _, _, cx| {
+            let row = shell::action(
+                shell::preferences_row(page.label, label, page.icon, active),
+                format!("preferences-navigation/{}", page.label),
+                true,
+                cx,
+                move |this, _, cx| {
                     this.select(page, matching_section, cx);
                     this.navigation.scroll_to_item(index);
                 },
-            ));
+            );
             navigation = navigation.child(row);
         }
         if count == 0 {
             navigation = navigation.child(div().p_2().child("No matching settings"));
         }
-        shell::sidebar(self.search.clone(), &self.navigation, navigation)
+        shell::preferences_sidebar(self.search.clone(), &self.navigation, navigation)
     }
 
     fn control(&mut self, field: Field, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -771,7 +775,7 @@ impl Render for Preferences {
                 if visible.is_empty() {
                     return div().id(("preference-group", i)).invisible().h(px(0.));
                 }
-                section.child(shell::card().children(visible.iter().enumerate().map(
+                section.child(shell::preferences_card().children(visible.iter().enumerate().map(
                     |(idx, &field)| {
                         shell::card_row(idx > 0)
                             .id(("preference-control", idx))
@@ -785,7 +789,10 @@ impl Render for Preferences {
             body,
         );
         shell::shortcuts(
-            shell::root(&self.focus),
+            shell::root(&self.focus).bg(super::theme::preset_color(
+                "settings.background",
+                "window.settingsBackground",
+            )),
             cx,
             self.search.clone(),
             Self::navigate_history,

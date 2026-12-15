@@ -36,14 +36,38 @@ Modrinth and CurseForge exports bundle selected files directly as overrides, inc
 - Sheep includes mods, mod configuration and scripts, resource packs, shader packs, and modpack data by default. **Modpack data** includes recipes and other data packs in `datapacks`, menu assets in `fancymenu_data`, and files in `resources` and `asm`. **Mods** also includes `bin/modpack.jar` and `bin/version.json` when present.
 - Select **Game options** to include `options.txt` or **World saves** to include your worlds. Both are off by default.
 
-## Custom themes
+## Color themes and icon packs
 
-Open **Settings → Appearance** to create a color theme, preview an icon pack, or import a Sheep theme ZIP. Put one theme folder in each ZIP.
+Open **Settings → Appearance** and click a theme card to apply it. Sheep remembers separate light and dark choices. In **Auto**, macOS determines which choice is visible. The gallery includes 41 palettes adapted from Rex and three Sheep originals. They work without Rex installed.
+
+For the closest match to Rex, use **Classic** with **Tint with theme** and **Use extended theme palette** enabled. Each pane header shares the pane’s background. The active tab uses the focused tab color, and instance tiles use the selected navigation color. You can still override individual colors in a copy of a theme.
+
+You can also create a color theme, preview an icon pack, or import a Sheep theme ZIP. Put one theme folder in each ZIP.
 
 - For a color theme, save a copy in the editor and use **More → Export Theme** as a starting point. Sheep writes `theme.json` with `"format": "sheep-theme-v1"`. Earlier Sheep themes with `"launcher": {"version": 1}` also load. If you created an older Sheep palette without either marker, add the `format` field to the top-level JSON object.
 - For an icon pack, put `sheep-icons.json` beside your artwork folders. For example, `{"name":"Meadow","directories":["scalable","instances"],"inherits":["workspace"]}` searches the listed folders in order for SVG or PNG files, then falls back to the built-in workspace icons. Use `scalable/settings.svg` for the settings icon and `instances/grass.png` for the grass instance icon.
 
 Sheep skips Prism widget themes and `index.theme` icon definitions. Existing files stay on disk.
+
+<details>
+<summary>How Sheep maps Rex colors to launcher components</summary>
+
+| Sheep component | Color source |
+| --- | --- |
+| Workspace and Settings window | Rex canvas |
+| Library, pane headers and pane contents | Rex pane fill |
+| Active tab and its outline | Focused Rex tab fill and border |
+| Instance and Settings sidebars | Rex sidebar fill and outline |
+| Group bars, instance tiles and selected navigation rows | Rex navigation selection |
+| Search field, Settings cards and active switches | Corresponding Rex Settings controls |
+| Command palette and dialogs | Raised surface, overlay controls and accent selection |
+| Launch buttons and checkmarks | Accent fill and its paired foreground |
+| Destructive buttons | Danger surface and danger text |
+| Game logs | Terminal background, selection and log-level colors |
+
+To add a built-in theme, give it a stable ID and fill in one [palette](launcher/minecraft-workspace/src/workspace/preferences/schemes/presets.rs). To style a new component, reuse a [registered color](launcher/minecraft-workspace/src/workspace/theme/registry.rs) or add a role and [map it once](launcher/minecraft-workspace/src/workspace/theme/rex.rs) for all themes. The catalog tests check each role and its value in a saved copy. Native window buttons, illustration artwork and game assets keep their own colors.
+
+</details>
 
 ## Build and run on macOS
 

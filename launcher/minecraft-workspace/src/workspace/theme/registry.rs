@@ -318,6 +318,97 @@ pub(crate) const FIELDS: &[Field] = &[
 
 pub(super) const SHADES: &[(&str, &str, Shade)] = &[
     (
+        "workspace.canvas",
+        "window.background",
+        Background(0x15131d, 0xf3f3f3),
+    ),
+    (
+        "workspace.library",
+        "sidebar.background",
+        Alternate(0x16121f, 0xecebed),
+    ),
+    (
+        "workspace.libraryBorder",
+        "sidebar.border",
+        Border(0x332b40, 0xcfc9d7),
+    ),
+    (
+        "workspace.sidebar",
+        "sidebar.background",
+        Alternate(0x16121f, 0xecebed),
+    ),
+    (
+        "workspace.sidebarBorder",
+        "sidebar.border",
+        Border(0x332b40, 0xcfc9d7),
+    ),
+    (
+        "workspace.tile",
+        "window.surface",
+        Surface(0x201d2b, 0xffffff),
+    ),
+    (
+        "settings.background",
+        "window.settingsBackground",
+        Background(0x100d19, 0xf3f3f3),
+    ),
+    (
+        "settings.card",
+        "window.surface",
+        Surface(0x1a1624, 0xffffff),
+    ),
+    (
+        "settings.sidebar",
+        "sidebar.background",
+        Alternate(0x16121f, 0xecebed),
+    ),
+    (
+        "settings.sidebarBorder",
+        "sidebar.border",
+        Border(0x332b40, 0xcfc9d7),
+    ),
+    (
+        "settings.selectedNav",
+        "sidebar.selection",
+        Selection(0x282230, 0xe9e3f1),
+    ),
+    ("settings.navText", "sidebar.text", Text(0xeee8f6, 0x211b28)),
+    (
+        "settings.inactiveNavText",
+        "sidebar.mutedText",
+        Text(0xeee8f6, 0x211b28),
+    ),
+    (
+        "settings.search",
+        "window.control",
+        Button(0x272230, 0xf7f5f9),
+    ),
+    (
+        "settings.switchActive",
+        "window.accent",
+        Focus(0x875296, 0x875296),
+    ),
+    (
+        "settings.activeSwitchKnob",
+        "",
+        OnHighlight(0xf2eff7, 0xf2eff7),
+    ),
+    (
+        "preview.background",
+        "window.background",
+        Background(0x15131d, 0xf3f3f3),
+    ),
+    (
+        "preview.selection",
+        "window.selection",
+        Selection(0x41345e, 0xdfd3f4),
+    ),
+    (
+        "preview.selectedText",
+        "window.text",
+        Text(0xeeeaf6, 0x211b28),
+    ),
+    (
         "controls.logBackground",
         "window.surface",
         Surface(0x14121b, 0xf3f3f3),
@@ -352,11 +443,7 @@ pub(super) const SHADES: &[(&str, &str, Shade)] = &[
         "window.hover",
         Hover(0x231d2f, 0xe9e3f1),
     ),
-    (
-        "controls.primaryText",
-        "window.settingsBackground",
-        OnHighlight(0x241a3a, 0xffffff),
-    ),
+    ("controls.primaryText", "", OnHighlight(0x241a3a, 0xffffff)),
     ("controls.successBackground", "", Fixed(0x24392d, 0xdcefe2)),
     (
         "controls.insetInput",
@@ -461,6 +548,17 @@ pub(super) const SHADES: &[(&str, &str, Shade)] = &[
         "window.border",
         Border(0x504d59, 0xcfc9d7),
     ),
+    (
+        "commandPalette.hover",
+        "window.hover",
+        Fixed(0x393345, 0xece9f2),
+    ),
+    (
+        "controls.primaryPressed",
+        "window.accent",
+        Focus(0xa995ef, 0x7952bb),
+    ),
+    ("controls.dangerPressed", "", Fixed(0x70394a, 0xeeb7c3)),
     ("controls.dangerHover", "", Fixed(0x5d3443, 0xf4c9d2)),
     (
         "controls.inputBorder",
@@ -473,6 +571,16 @@ pub(super) const SHADES: &[(&str, &str, Shade)] = &[
         Focus(0x6a53a3, 0x7952bb),
     ),
     ("controls.dangerBorder", "", Fixed(0x6b424f, 0xb78189)),
+    (
+        "controls.scrollbarTrack",
+        "window.control",
+        Button(0x302a3c, 0xeeeaf3),
+    ),
+    (
+        "controls.scrollbarDrag",
+        "window.mutedText",
+        Muted(0xa39aae, 0x62596b),
+    ),
     (
         "controls.scrollbarThumb",
         "window.mutedText",
@@ -510,6 +618,11 @@ pub(super) const SHADES: &[(&str, &str, Shade)] = &[
         Link(0xdfd4ff, 0x6b4fa0),
     ),
     (
+        "controls.logSelection",
+        "window.selection",
+        Selection(0x41345e, 0xdfd3f4),
+    ),
+    (
         "controls.selectedLogText",
         "window.accentText",
         Link(0xe4d7ff, 0x52408a),
@@ -518,6 +631,7 @@ pub(super) const SHADES: &[(&str, &str, Shade)] = &[
     ("controls.text", "window.text", Text(0xeee8f6, 0x211b28)),
     ("controls.toggleKnob", "", Fixed(0xeee9f0, 0xeee9f0)),
     ("controls.switchKnob", "", Fixed(0xf2eff7, 0xf2eff7)),
+    ("controls.activeSwitchKnob", "", Fixed(0xf2eff7, 0xf2eff7)),
     (
         "controls.errorText",
         "window.danger",

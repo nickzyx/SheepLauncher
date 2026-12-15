@@ -16,7 +16,10 @@ use crate::{
     client::Instance,
     icons::{glyph, library_icon},
     macos,
-    workspace::{Workspace, preferences::translate, theme::color},
+    workspace::{
+        Workspace, preferences::translate,
+        theme::{color, preset_color},
+    },
 };
 
 #[derive(Clone)]
@@ -31,7 +34,7 @@ impl Render for InstanceDrag {
             .rounded_md()
             .border_1()
             .border_color(color("window.accent"))
-            .bg(color("window.surface"))
+            .bg(preset_color("workspace.tile", "window.surface"))
             .text_color(color("window.text"))
             .px_3()
             .py_1()
@@ -295,7 +298,7 @@ impl Workspace {
                 div()
                     .flex()
                     .items_center()
-                    .bg(color("window.surface"))
+                    .bg(preset_color("workspace.tile", "window.surface"))
                     .rounded_md()
                     .child(header)
                     .child(

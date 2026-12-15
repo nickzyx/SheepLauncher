@@ -44,22 +44,19 @@ impl Strip {
             id: default_id(light).to_owned(),
             name: translate(if light { "Merino Light" } else { "Merino Dark" }),
             group: "Default",
-            colors: theme::resolve(&BTreeMap::new(), &serde_json::Value::Null, light),
+            colors: schemes::DEFAULT_PRESETS[light as usize].sample(),
         });
-        for (i, preset) in schemes::PRESETS
+        let mut presets: Vec<_> = schemes::PRESETS
             .iter()
             .filter(|p| p.light == light)
-            .enumerate()
-        {
+            .collect();
+        presets.sort_unstable_by_key(|preset| preset.name);
+        for (i, preset) in presets.into_iter().enumerate() {
             self.items.push(ThemeSample {
                 id: preset.id.to_owned(),
                 name: preset.name.into(),
                 group: if i == 0 { "Built-in" } else { "" },
-                colors: theme::resolve(
-                    &preset.definition().palette(),
-                    &serde_json::Value::Null,
-                    light,
-                ),
+                colors: preset.sample(),
             });
         }
         for (i, (id, d)) in installed
@@ -113,27 +110,22 @@ impl ThemeAction {
     }
 }
 
-fn palette_preview(colors: &theme::Resolved, light: bool) -> Div {
+fn palette_preview(colors: &theme::Resolved) -> Div {
     let ink = colors.color("window.text");
-    let paper = colors.color("window.background");
+    let paper = colors.preset_color("preview.background", "window.background");
     let accent = colors.color("window.accent");
-    let tones = if light {
-        [0xcf493c, 0x368c49, 0xb47810, 0x326dca, 0x9a58ac, 0x118994]
-    } else {
-        [0xff7686, 0x8bd196, 0xffc16d, 0x78aaff, 0xca8ae9, 0x67ccdd]
-    };
-    let [red, green, gold, blue, violet, cyan] =
-        tones.map(|tone| gpui::rgb(tone).blend(accent.opacity(0.14)));
-    let swatches = [
-        ink,
-        red,
-        green,
-        gold,
-        blue,
-        violet,
-        cyan,
-        colors.color("window.control"),
-    ];
+    let swatches = colors.ansi().unwrap_or_else(|| {
+        [
+            ink,
+            colors.color("window.danger"),
+            colors.color("window.success"),
+            colors.color("window.warning"),
+            accent,
+            colors.color("controls.link"),
+            colors.color("window.mutedText"),
+            colors.color("window.control"),
+        ]
+    });
     div()
         .size_full()
         .flex()
@@ -167,7 +159,10 @@ fn palette_preview(colors: &theme::Resolved, light: bool) -> Div {
                             div()
                                 .rounded(px(4.))
                                 .px_1()
-                                .bg(colors.color("window.selection"))
+                                .bg(colors.preset_color("preview.selection", "window.selection"))
+                                .text_color(
+                                    colors.preset_color("preview.selectedText", "window.text"),
+                                )
                                 .font_weight(FontWeight::BOLD)
                                 .text_size(px(14.))
                                 .child("~/"),
@@ -339,7 +334,7 @@ impl Preferences {
             .child(
                 div()
                     .rounded(px(10.))
-                    .bg(theme::color("controls.card"))
+                    .bg(theme::preset_color("settings.card", "controls.card"))
                     .overflow_hidden()
                     .child(cards)
                     .child(div().px_1().child(track))
@@ -354,17 +349,19 @@ impl Preferences {
                             .justify_between()
                             .min_h(px(38.))
                             .child(label.clone())
-                            .child(
-                                shell::toggle(extended_key(light), label, extended).on_click(
-                                    cx.listener(move |p, _, _, cx| {
-                                        p.set(
-                                            extended_key(light),
-                                            if extended { "false" } else { "true" },
-                                            cx,
-                                        )
-                                    }),
-                                ),
-                            ),
+                            .child(shell::action(
+                                shell::preferences_toggle(extended_key(light), label, extended),
+                                extended_key(light),
+                                true,
+                                cx,
+                                move |p, _, cx| {
+                                    p.set(
+                                        extended_key(light),
+                                        if extended { "false" } else { "true" },
+                                        cx,
+                                    )
+                                },
+                            )),
                     ),
             )
             .into_any_element()
@@ -386,6 +383,7 @@ impl Preferences {
         let card_id = SharedString::from(format!("theme-card/{id}"));
         let card = div()
             .id(card_id.clone())
+            .accessibility_id(card_id.clone())
             .role(Role::ListBoxOption)
             .aria_label(name.clone())
             .aria_selected(selected)
@@ -433,7 +431,7 @@ impl Preferences {
                                 .bg(theme::color("controls.divider")),
                         )
                     })
-                    .child(palette_preview(colors, light)),
+                    .child(palette_preview(colors)),
             )
             .child(
                 div()
@@ -464,7 +462,7 @@ impl Preferences {
                 .items
                 .iter()
                 .any(|item| item.id == selected);
-        shell::card()
+        shell::preferences_card()
             .child(
                 div()
                     .py_3()

@@ -287,8 +287,10 @@ impl Workspace {
             .aria_label(label.clone())
             .font_weight(FontWeight::MEDIUM)
             .when(danger && enabled, |row| {
-                row.bg(color("commandPalette.danger"))
-                    .text_color(color("commandPalette.selectedText"))
+                crate::workspace::theme::ButtonStyle::Danger.interactive(
+                    row.bg(color("controls.dangerButton"))
+                        .text_color(color("commandPalette.danger")),
+                )
             })
             .when(!enabled, |row| {
                 row.bg(color("commandPalette.input"))

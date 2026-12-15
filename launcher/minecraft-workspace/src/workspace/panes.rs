@@ -2,13 +2,13 @@ mod header;
 
 use gpui::{
     Context, CursorStyle, DispatchPhase, Div, ElementId, HoverListenerMode, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window, canvas, div, prelude::*, px, relative,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Rgba, Window, canvas, div, prelude::*, px, relative,
 };
 
 use super::{
     Session, TAB_BAR_HEIGHT, Tab, Workspace,
     tabs::{Axis, Direction, Divider, PaneLayout, PaneRect, Tabs},
-    theme::color,
+    theme::{color, preset_color},
     view::{INSTANCE_PANEL_INSET, INSTANCE_PANEL_TOP_INSET, instance_panel},
 };
 use crate::{
@@ -376,13 +376,13 @@ impl Workspace {
                             (super::theme::number("sidebar.borderRadius") - BORDER).max(0.)
                         ))
                     })
-                    .bg(color("panes.background").alpha(1.))
+                    .bg(game_pane_background())
                     .child(self.session_body(leaf, Some(cx))),
             };
             let show_controls =
                 focused || (!resizing && pid.is_some_and(|pid| self.hovered_game == Some(pid)));
             area = area.child(
-                pane_frame(rect, transparent, split, focused)
+                pane_frame(rect, transparent, split, focused, leaf)
                     .when(pid.is_some(), |pane| {
                         pane.rounded_b(px(GAME_RADIUS + BORDER))
                     })
@@ -541,8 +541,29 @@ fn native_pane_rect(rect: PaneRect, [w, h]: [f32; 2], [full_w, full_h]: [f32; 2]
     ]
 }
 
-pub(super) fn pane_frame(rect: PaneRect, transparent: bool, split: bool, focused: bool) -> Div {
+pub(super) fn game_pane_background() -> Rgba {
+    color("panes.background").alpha(1.)
+}
+
+fn pane_background(leaf: &Tab) -> Rgba {
+    match leaf {
+        Tab::Library(_) => preset_color("workspace.library", "sidebar.background").alpha(1.),
+        Tab::Game(_) => game_pane_background(),
+    }
+}
+
+pub(super) fn pane_frame(
+    rect: PaneRect,
+    transparent: bool,
+    split: bool,
+    focused: bool,
+    leaf: &Tab,
+) -> Div {
     position(instance_panel(), rect)
+        .bg(pane_background(leaf))
+        .when(matches!(leaf, Tab::Library(_)), |pane| {
+            pane.border_color(preset_color("workspace.libraryBorder", "sidebar.border"))
+        })
         .when(transparent, |pane| pane.bg(gpui::transparent_black()))
         .when(split, |pane| {
             pane.border_color(color(if focused {

@@ -24,6 +24,14 @@ def new_tab(ui, app):
     tab_count(ui, 1)
 
 
+def library_tab_center(ui):
+    _, top = ui.wait("Installed instances")
+    titles = [(x, y) for title, x, y in ui.labels if "sheep launcher" in title.casefold() and top - 105 < y < top - 65]
+    if len(titles) != 1:
+        raise RuntimeError("Expected one visible library tab label")
+    return titles[0]
+
+
 def icon_match(ui, light, general=False):
     """Compare only the pixels left of a fixed label. Never save guest frames."""
     from io import BytesIO
@@ -37,11 +45,7 @@ def icon_match(ui, light, general=False):
         paths = ("noir-light@3x.png", "dark@3x.png")
         offsets, sizes = range(26, 61), range(13, 22)
     else:
-        _, top = ui.wait("Installed instances")
-        titles = [(x, y) for title, x, y in ui.labels if "sheep launcher" in title.casefold() and top - 105 < y < top - 65]
-        if len(titles) != 1:
-            raise RuntimeError("Expected one visible library tab label")
-        x, y = titles[0]
+        x, y = library_tab_center(ui)
         artwork = root / "launcher/minecraft-workspace/resources/tab-icons/launcher"
         paths = ("noir-light@3x.png", "dark@3x.png")
         offsets, sizes = range(42, 93), [18]

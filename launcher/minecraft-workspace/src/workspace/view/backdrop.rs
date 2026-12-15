@@ -1,5 +1,5 @@
 use super::{Workspace, theme};
-use crate::workspace::panes::GAME_RADIUS;
+use crate::workspace::panes::{GAME_RADIUS, game_pane_background};
 use gpui::{Bounds, IntoElement, PathBuilder, canvas, fill, point, prelude::*, px};
 
 type Rect = [f32; 4];
@@ -58,6 +58,7 @@ fn strips(width: f32, height: f32, openings: &[Rect]) -> Vec<Rect> {
 
 pub(super) fn chrome(openings: Vec<Rect>) -> impl IntoElement {
     let color = theme::launcher_color();
+    let game_header = game_pane_background();
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
@@ -79,10 +80,7 @@ pub(super) fn chrome(openings: Vec<Rect>) -> impl IntoElement {
                 if r <= 0. {
                     continue;
                 }
-                for (y, sy, fill) in [
-                    (top, 1., theme::color("sidebar.background").alpha(1.)),
-                    (bottom, -1., color),
-                ] {
+                for (y, sy, fill) in [(top, 1., game_header), (bottom, -1., color)] {
                     let mut corners = PathBuilder::fill();
                     for (x, sx) in [(left, 1.), (right, -1.)] {
                         let at = |dx: f32, dy: f32| {

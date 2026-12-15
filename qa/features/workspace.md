@@ -62,7 +62,7 @@
 | workspace.link_launcher_import | Handle a launcher protocol import URL | `ui/MainWindow.cpp` | — | Missing | Not run |
 | workspace.bundled_tab_icons | Ignore local tab card additions and replacements, preserve built-in selection and fall back from stale keys | — | `gpui/workspace/tab_icons.rs`, `gpui/workspace/sheep.rs`, `gpui/workspace/view.rs` | Different | Passed 2026-12-14 |
 | workspace.application_icon | Verify both embedded icon variants and compare the running app icon with the approved artwork | `Application.cpp`, `ui/MainWindow.cpp` · Static logo | `gpui/macos.rs`, `gpui/macos.m`, `gpui/workspace/view.rs` · The live icon matched the light variant. Switching the Dock to dark icons remains unverified. | Different | Passed 2026-12-14 |
-| workspace.library_icon | Transparent library and General artwork and plain Java glyph in light and dark modes | `ui/MainWindow.cpp`, `Application.cpp` · Static application logo | `gpui/workspace/view.rs`, `gpui/workspace/tab_icons.rs`, `gpui/icons.rs` | Different | Passed 2026-12-14 |
+| workspace.library_icon | Transparent library and General artwork and plain Java glyph in light and dark modes | `ui/MainWindow.cpp`, `Application.cpp` · Static application logo | `gpui/workspace/view.rs`, `gpui/workspace/tab_icons.rs`, `gpui/icons.rs` | Different | Not run |
 | workspace.new_tab | Open a new library tab | — | `gpui/workspace/tabs.rs` | Different | Passed 2026-12-13 |
 | workspace.select_tab | Switch directly to a library or game tab | — | `gpui/workspace/view.rs` | Different | Not run |
 | workspace.next_tab | Select the next workspace tab | — | `gpui/workspace.rs` | Different | Not run |

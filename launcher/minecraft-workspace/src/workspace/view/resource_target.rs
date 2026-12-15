@@ -94,7 +94,7 @@ impl Workspace {
                             } else {
                                 color("window.control")
                             })
-                            .when(!available, |row| row.opacity(0.55))
+                            .when(!available, |row| row.opacity(crate::workspace::theme::DISABLED_OPACITY))
                             .when(available, |row| {
                                 row.hover(|row| row.bg(color("window.hover")))
                             })

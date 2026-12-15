@@ -437,7 +437,7 @@ impl Workspace {
                 cx,
             );
             if !can_cycle && matches!(shortcut, GameShortcut::PreviousTab | GameShortcut::NextTab) {
-                return button.cursor_default().opacity(0.45);
+                return button.cursor_default().opacity(crate::workspace::theme::DISABLED_OPACITY);
             }
             workspace_action(
                 button,
@@ -582,6 +582,7 @@ impl Workspace {
         let drag_owner = cx.weak_entity();
         let tab = tab_pill(active)
             .id(("workspace-tab", id))
+            .accessibility_id(format!("workspace-tab/{id}"))
             .group("launcher-tab")
             .role(Role::Tab)
             .aria_label(label.title.clone())
@@ -938,13 +939,18 @@ impl Workspace {
                 .accessibility_id(format!("import-url/pane/{pane}"));
         }
         let add = action("add-instance", "Add Instance…", Style::Primary);
-        let settings = button_with_hover(
+        let mut settings = button_with_hover(
             "settings",
             "Settings…",
             self.workspace_store().is_some(),
             Style::Control,
             cx.is_some(),
         );
+        if cx.is_some() && pane != 0 {
+            settings.element = settings
+                .element
+                .accessibility_id(format!("settings/pane/{pane}"));
+        }
         let actions = if let Some(cx) = cx {
             [
                 new_group.on_workspace_action(cx, |this, _, cx| {
@@ -989,7 +995,7 @@ impl Workspace {
                         this.open_add(cx);
                     }
                 }),
-                settings.on_click(cx.listener(|this, _, _, cx| this.open_preferences(cx))),
+                settings.on_workspace_action(cx, |this, _, cx| this.open_preferences(cx)),
             ]
         } else {
             [
@@ -1185,7 +1191,7 @@ impl Workspace {
             .rounded_lg()
             .border_1()
             .border_color(color("window.border"))
-            .bg(color("window.surface"))
+            .bg(theme::preset_color("workspace.tile", "window.surface"))
             .when(selected, |tile| {
                 tile.bg(color("window.selection"))
                     .border_color(color("window.accent"))
@@ -1206,7 +1212,7 @@ impl Workspace {
                 )
             });
         let Some(cx) = cx else {
-            return tile.when(!ready, |tile| tile.opacity(0.52));
+            return tile.when(!ready, |tile| tile.opacity(crate::workspace::theme::DISABLED_OPACITY));
         };
         let details = instance
             .version
@@ -1225,7 +1231,7 @@ impl Workspace {
                 tile.tooltip(instance_tooltip(name.clone(), details, id.clone(), cx))
             });
         if !ready {
-            return disabled_control(tile.opacity(0.52));
+            return disabled_control(tile.opacity(crate::workspace::theme::DISABLED_OPACITY));
         }
         let menu_id = id.clone();
         let keyboard_id = id.clone();
@@ -1555,7 +1561,6 @@ impl Workspace {
                 let selected = current_icon == icon_key;
                 let active = enabled && !selected;
                 let activate = activate.clone();
-                let gradient_start = [0x23364a, 0x263348, 0x24453f, 0x34334e, 0x4a3149][index % 5];
                 let tile = div()
                     .id(format!("general-icon/{icon_key}"))
                     .when(matches!(self.dialog, Some(Dialog::Icon(_))), |tile| {
@@ -1593,7 +1598,7 @@ impl Workspace {
                             }))
                             .bg(gpui::linear_gradient(
                                 130.0,
-                                gpui::linear_color_stop(gpui::rgb(gradient_start), 0.0),
+                                gpui::linear_color_stop(color("controls.selectedItem"), 0.0),
                                 gpui::linear_color_stop(color("controls.iconTile"), 1.0),
                             ))
                             .child(library_icon(self.launcher.as_ref(), &icon_key).size(px(35.0))),
@@ -2339,7 +2344,7 @@ fn group_choice(
         }))
         .child(div().min_w_0().truncate().child(label));
     if !enabled {
-        return row.opacity(0.52);
+        return row.opacity(crate::workspace::theme::DISABLED_OPACITY);
     }
     let keyboard_choice = choice.clone();
     workspace_action(
@@ -2547,7 +2552,7 @@ impl Button {
         if self.enabled {
             self.element.cursor_pointer().on_click(listener)
         } else {
-            self.element.opacity(0.52)
+            self.element.opacity(crate::workspace::theme::DISABLED_OPACITY)
         }
     }
 
@@ -2565,7 +2570,7 @@ impl Button {
 
     fn visual(self) -> Stateful<Div> {
         self.element
-            .when(!self.enabled, |button| button.opacity(0.52))
+            .when(!self.enabled, |button| button.opacity(crate::workspace::theme::DISABLED_OPACITY))
     }
 }
 
@@ -2595,19 +2600,14 @@ fn toggle(id: &'static str, label: &'static str, checked: bool, enabled: bool) -
                     "window.surface"
                 }))
                 .when(checked, |toggle| {
-                    toggle.child(glyph("check", color("window.surface").into()).size(px(12.)))
+                    toggle.child(glyph("check", color("controls.primaryText").into()).size(px(12.)))
                 }),
         )
         .child(super::preferences::translate(label));
     Button::new(element, enabled)
 }
 
-#[derive(Clone, Copy)]
-enum Style {
-    Control,
-    Primary,
-    Danger,
-}
+use super::theme::ButtonStyle as Style;
 
 fn control(id: &'static str, label: &'static str, enabled: bool) -> Button {
     button(id, label, enabled, Style::Control)
@@ -2624,24 +2624,21 @@ fn button_with_hover(
     style: Style,
     interactive: bool,
 ) -> Button {
-    let (fill, text, border, hover) = match style {
+    let (fill, text, border) = match style {
         Style::Control => (
             color("window.control"),
             color("window.text"),
             color("window.border"),
-            color("controls.controlHover"),
         ),
         Style::Primary => (
             color("window.accent"),
             color("controls.primaryText"),
             color("window.accent"),
-            color("controls.primaryHover"),
         ),
         Style::Danger => (
             color("controls.dangerButton"),
             color("window.danger"),
             color("controls.dangerBorder"),
-            color("controls.dangerHover"),
         ),
     };
     let label = super::preferences::translate(label);
@@ -2674,7 +2671,7 @@ fn button_with_hover(
             button.font_weight(FontWeight::SEMIBOLD)
         })
         .when(enabled && interactive, |button| {
-            button.hover(move |button| button.bg(hover))
+            style.interactive(button)
         })
         .child(label);
     Button::new(element, enabled)

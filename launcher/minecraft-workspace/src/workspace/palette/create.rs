@@ -205,7 +205,7 @@ impl Workspace {
                 list.child(div().p_2().child(error.clone()))
             })
             .child(if loading || self.busy {
-                super::super::view::disabled_control(refresh.opacity(0.65))
+                super::super::view::disabled_control(refresh.opacity(crate::workspace::theme::DISABLED_OPACITY))
             } else {
                 palette_action(
                     refresh.focusable().tab_stop(true).on_key_down(cx.listener(
@@ -571,7 +571,7 @@ impl Workspace {
                 )
             })
             .when(!enabled, |row| {
-                super::super::view::disabled_control(row.opacity(0.65))
+                super::super::view::disabled_control(row.opacity(crate::workspace::theme::DISABLED_OPACITY))
             })
             .when(enabled, |row| {
                 palette_action(

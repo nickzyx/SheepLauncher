@@ -45,14 +45,14 @@ pub(super) fn button(
     label: impl Into<SharedString>,
     enabled: bool,
 ) -> Stateful<Div> {
-    styled_button(id, label, enabled, "controls.buttonHover")
+    styled_button(id, label, enabled, super::theme::ButtonStyle::Control)
 }
 
 fn styled_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
-    hover: &'static str,
+    style: super::theme::ButtonStyle,
 ) -> Stateful<Div> {
     let label = super::preferences::translate(&label.into());
     div()
@@ -73,14 +73,11 @@ fn styled_button(
         .border_1()
         .border_color(color("controls.divider"))
         .when(enabled, |b| {
-            b.focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .hover(|s| s.bg(color(hover)))
-                .focus_visible(|s| s.border_color(color("controls.link")))
+            style.interactive(b.focusable().tab_stop(true).cursor_pointer())
+                .focus_visible(|s| s.border_color(color("controls.focus")))
         })
         .when(!enabled, |b| {
-            b.opacity(0.45)
+            b.opacity(crate::workspace::theme::DISABLED_OPACITY)
                 .capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
                 .capture_any_mouse_up(|_, _, cx| cx.stop_propagation())
         })
@@ -91,7 +88,7 @@ pub(super) fn primary(
     label: impl Into<SharedString>,
     enabled: bool,
 ) -> Stateful<Div> {
-    styled_button(id, label, enabled, "controls.primaryHover")
+    styled_button(id, label, enabled, super::theme::ButtonStyle::Primary)
         .bg(color("window.accent"))
         .text_color(color("controls.primaryText"))
 }
@@ -257,7 +254,7 @@ pub(in crate::workspace) fn history_buttons<V: 'static>(
                 .items_center()
                 .justify_center()
                 .flex()
-                .when(!enabled, |b| b.opacity(0.27))
+                .when(!enabled, |b| b.opacity(crate::workspace::theme::DISABLED_OPACITY))
                 .when(enabled, |b| {
                     b.cursor_pointer()
                         .focusable()
