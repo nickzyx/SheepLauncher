@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import PurePosixPath
 import subprocess
 import time
+import traceback
 import uuid
 
 from ax import AXError
@@ -57,11 +58,17 @@ def sample(ui, app):
             ax.get_by_id("instance/WoolSource").click(50)
             ax.get_by_id("instance-sidebar", name="Selected instance: WoolSource").wait_until_visible()
             yield ax, base, key
-        except AXError:
+        except AXError as error:
+            source = next((frame for frame in reversed(traceback.extract_tb(error.__traceback__))
+                           if "scenarios/modpacks/" in frame.filename), None)
+            if source is not None:
+                print(f"Archive AX failure at {PurePosixPath(source.filename).name}:{source.lineno}", flush=True)
             if ui.process and ui.process.poll() is None:
                 for control in ("export-instance-dialog", "export-instance-error", "export-instance-status",
                                 "library-status", "launcher-error", "creation-error",
-                                "creation-working", "import-instance"):
+                                "creation-working", "import-instance", "creation-dialog",
+                                "pack-prompt", "pack-prompt-cancel", "pack-prompt-accept",
+                                "pack-prompt-trust", "pane/0/library"):
                     try:
                         state = ax.get_by_id(control).inspect()
                     except AXError as error:
@@ -116,9 +123,12 @@ def held_fixture_backend(ui):
         check(ui, guard + 'kill -CONT "$pid"', "Cannot resume synthetic fixture backend")
 
 
-def native(ui, path=None, *, confirm=True):
+def native(ui, path=None, *, confirm=True, chooser=None):
     # Use guest keyboard navigation only for the native file chooser.
-    time.sleep(1)
+    if chooser is None:
+        time.sleep(1)
+    else:
+        chooser.wait_until_visible(20)
     if path is None:
         ui.key("esc")
         return
@@ -130,7 +140,10 @@ def native(ui, path=None, *, confirm=True):
     ui.key("enter")
     time.sleep(.8)
     if confirm:
-        ui.key("enter")
+        if chooser is None:
+            ui.key("enter")
+        else:
+            chooser.click(20)
 
 
 def action(ax, key, label, role="AXButton"):
@@ -154,14 +167,15 @@ def open_import(ax):
     return dialog
 
 
-def choose_import_file(ui, dialog, path):
+def choose_import_file(ui, dialog, path, *, wait_for_picker=False):
     action(dialog, "import-instance", "Choose File…").click()
-    native(ui, path)
+    chooser = dialog.within(None).get_by_role("AXButton", name="Choose File") if wait_for_picker else None
+    native(ui, path, chooser=chooser)
 
 
-def import_file(ui, ax, path):
+def import_file(ui, ax, path, *, wait_for_picker=False):
     dialog = open_import(ax)
-    choose_import_file(ui, dialog, path)
+    choose_import_file(ui, dialog, path, wait_for_picker=wait_for_picker)
     file = PurePosixPath(path)
     dialog.get_by_id("import-file-name", name=file.name).wait_until_visible()
     dialog.get_by_id("import-url-name", name="Instance name").run("value", value=file.stem)
@@ -245,13 +259,19 @@ def local_import(ui, app, *, mrpack):
             ax.get_by_id("creation-dialog", name="Create Instance").wait_until_visible()
             dialog = ax.within("creation-dialog")
             action(dialog, "import-instance", "Choose File…").click()
-            native(ui)
+            ax.get_by_role("AXButton", name="Choose File").wait_until_visible(20)
+            ax.get_by_role("AXButton", name="Cancel").click()
             dialog.get_by_id("import-instance", name="Choose File…").wait_until_actionable()
             dialog.get_by_id("confirm-dialog", name="Import Instance").expect_disabled()
             unchanged(ui, base)
             choose_import_file(ui, dialog, f"/tmp/{key}/{key}.zip")
             selected = dialog.get_by_id("import-file-name", name=key + ".zip").wait_until_visible()
             dialog.get_by_id("confirm-dialog", name="Import Instance").wait_until_actionable()
+            unchanged(ui, base)
+            choose_import_file(ui, dialog, f"/tmp/{key}/unsupported.txt")
+            dialog.get_by_id("creation-error", name="Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.").wait_until_visible()
+            selected.wait_until_visible()
+            dialog.get_by_id("import-url-name", name="Instance name").run("value", value=key)
             unchanged(ui, base)
             action(dialog, "import-use-url", "Use URL").click()
             selected.expect_absent()

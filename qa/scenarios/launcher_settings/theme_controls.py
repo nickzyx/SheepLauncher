@@ -28,19 +28,9 @@ def rendered(ui, rgb):
     raise AssertionError("Synthetic color absent from rendered pack preview")
 
 
-def cancel_native_import(ui):
-    # The native sheet can take several seconds to open on a cold VM.
-    # It belongs to macOS, outside Sheep's AX tree.
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        labels = {word.strip().casefold() for word, _, _ in ui.words()}
-        if "cancel" in labels and any(
-                "select a theme zip" in word or word in {"downloads", "recents", "open"}
-                for word in labels):
-            ui.key("esc")
-            return
-        time.sleep(.25)
-    raise AssertionError("Native theme import sheet did not appear")
+def cancel_native_import(ax):
+    ax.get_by_role("AXButton", name="Select a Theme ZIP").wait_until_visible(20)
+    ax.get_by_role("AXButton", name="Cancel").click()
 
 
 def exercise(ui, app):
@@ -61,7 +51,7 @@ def exercise(ui, app):
         time.sleep(.5)
         ui.key("esc")
         press(ax, "import-theme", "Import Theme…")
-        cancel_native_import(ui)
+        cancel_native_import(ax)
         press(ax, "edit-theme", "Edit Theme…")
         name = ax.get_by_id("theme-name", name="Theme name").wait_until_visible()
         name.run("value", value="Wool Night")
@@ -101,7 +91,7 @@ def exercise(ui, app):
         time.sleep(.5)
         ui.key("esc")
         press(ax, "import-icon-theme", "Import Theme…")
-        cancel_native_import(ui)
+        cancel_native_import(ax)
         card.expect_selected()
         press(ax, "cancel-icon-theme", "Cancel")
         ax.get_by_id("apply-icon-theme").expect_disabled()

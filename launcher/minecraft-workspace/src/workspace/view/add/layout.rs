@@ -236,7 +236,6 @@ impl Workspace {
                 .flex_col()
                 .child(header)
                 .child(if importing && draft.submitting {
-                    // Keep the editable fields out of both keyboard and accessibility focus.
                     div()
                         .flex_1()
                         .flex()

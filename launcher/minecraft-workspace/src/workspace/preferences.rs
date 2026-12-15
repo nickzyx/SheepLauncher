@@ -739,48 +739,49 @@ impl Render for Preferences {
             self.load_theme_gallery();
         }
         let sections = self.page.sections;
-        let body = editor::section_scroll("launcher-preference-sections", &self.scroll)
-            .when(self.page.label == launcher::APPEARANCE_PAGE, |page| {
-                page.restrict_scroll_to_axis()
-            })
-            .children(sections.iter().enumerate().map(|(i, group)| {
-                let section = div()
-                    .id(("preference-group", i))
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .when(
-                        !group.label.is_empty()
-                            && !matches!(group.fields, [Field::ThemeGallery(_)]),
-                        |section| section.child(editor::section_title(translate(group.label))),
-                    );
-                if let [
-                    field @ (Field::ThemeGallery(_)
-                    | Field::Appearance
-                    | Field::ThemeTools
-                    | Field::IconThemes),
-                ] = group.fields
-                {
-                    return section.child(self.control(*field, window, cx));
-                }
-                let visible: Vec<_> = group
-                    .fields
-                    .iter()
-                    .copied()
-                    .filter(|field| self.runtime_field_visible(*field, cx))
-                    .collect();
-                if visible.is_empty() {
-                    return div().id(("preference-group", i)).invisible().h(px(0.));
-                }
-                section.child(shell::preferences_card().children(visible.iter().enumerate().map(
-                    |(idx, &field)| {
-                        shell::card_row(idx > 0)
-                            .id(("preference-control", idx))
-                            .child(self.control(field, window, cx))
-                    },
-                )))
-            }));
+        let body =
+            editor::section_scroll("launcher-preference-sections", &self.scroll)
+                .when(self.page.label == launcher::APPEARANCE_PAGE, |page| {
+                    page.restrict_scroll_to_axis()
+                })
+                .children(sections.iter().enumerate().map(|(i, group)| {
+                    let section = div()
+                        .id(("preference-group", i))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .when(
+                            !group.label.is_empty()
+                                && !matches!(group.fields, [Field::ThemeGallery(_)]),
+                            |section| section.child(editor::section_title(translate(group.label))),
+                        );
+                    if let [
+                        field @ (Field::ThemeGallery(_)
+                        | Field::Appearance
+                        | Field::ThemeTools
+                        | Field::IconThemes),
+                    ] = group.fields
+                    {
+                        return section.child(self.control(*field, window, cx));
+                    }
+                    let visible: Vec<_> = group
+                        .fields
+                        .iter()
+                        .copied()
+                        .filter(|field| self.runtime_field_visible(*field, cx))
+                        .collect();
+                    if visible.is_empty() {
+                        return div().id(("preference-group", i)).invisible().h(px(0.));
+                    }
+                    section.child(shell::preferences_card().children(
+                        visible.iter().enumerate().map(|(idx, &field)| {
+                            shell::card_row(idx > 0)
+                                .id(("preference-control", idx))
+                                .child(self.control(field, window, cx))
+                        }),
+                    ))
+                }));
         let body = super::scrollbar::with_scrollbar(
             "launcher-preferences-scrollbar",
             &self.scroll.handle,

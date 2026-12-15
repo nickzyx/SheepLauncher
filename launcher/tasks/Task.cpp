@@ -111,6 +111,7 @@ void Task::start()
         }
     }
     // NOTE: only fall through to here in end states
+    m_downloadFailures.clear();
     m_state = State::Running;
     emit started();
     executeTask();
@@ -199,6 +200,11 @@ bool Task::wasSuccessful() const
 QString Task::failReason() const
 {
     return m_failReason;
+}
+
+void Task::collectDownloadFailuresFrom(Task* other)
+{
+    connect(other, &Task::failed, this, [this, other] { m_downloadFailures.append(other->downloadFailures()); });
 }
 
 void Task::propagateFromOther(Task* other)

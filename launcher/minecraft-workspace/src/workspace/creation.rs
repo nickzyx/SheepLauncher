@@ -863,7 +863,6 @@ impl Workspace {
         if importing {
             if let Some(path) = &creation.archive.file {
                 params["path"] = json!(path);
-                params["allowBundledMods"] = json!(false);
             } else {
                 params["url"] = json!(creation.archive.url.read(cx).value().trim());
             }

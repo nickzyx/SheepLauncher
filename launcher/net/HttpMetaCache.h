@@ -117,6 +117,7 @@ class HttpMetaCache : public QObject {
     // evict selected entry from cache
     auto evictEntry(MetaEntryPtr entry) -> bool;
     bool evictAll();
+    bool clearMetadata();
 
     void addBase(QString base, QString base_root);
 
@@ -130,6 +131,8 @@ class HttpMetaCache : public QObject {
     void SaveNow();
 
    private:
+    bool writeIndex();
+
     // create a new stale entry, given the parameters
     auto staleEntry(QString base, QString resource_path) -> MetaEntryPtr;
 

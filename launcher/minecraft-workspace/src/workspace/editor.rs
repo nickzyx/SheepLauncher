@@ -73,7 +73,8 @@ fn styled_button(
         .border_1()
         .border_color(color("controls.divider"))
         .when(enabled, |b| {
-            style.interactive(b.focusable().tab_stop(true).cursor_pointer())
+            style
+                .interactive(b.focusable().tab_stop(true).cursor_pointer())
                 .focus_visible(|s| s.border_color(color("controls.focus")))
         })
         .when(!enabled, |b| {
@@ -254,7 +255,9 @@ pub(in crate::workspace) fn history_buttons<V: 'static>(
                 .items_center()
                 .justify_center()
                 .flex()
-                .when(!enabled, |b| b.opacity(crate::workspace::theme::DISABLED_OPACITY))
+                .when(!enabled, |b| {
+                    b.opacity(crate::workspace::theme::DISABLED_OPACITY)
+                })
                 .when(enabled, |b| {
                     b.cursor_pointer()
                         .focusable()

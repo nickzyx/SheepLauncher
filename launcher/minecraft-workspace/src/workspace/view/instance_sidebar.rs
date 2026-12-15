@@ -5,7 +5,10 @@ use InstanceAction::*;
 fn library_sidebar_panel() -> Div {
     instance_panel()
         .bg(theme::preset_color("workspace.sidebar", "sidebar.background").alpha(1.))
-        .border_color(theme::preset_color("workspace.sidebarBorder", "sidebar.border"))
+        .border_color(theme::preset_color(
+            "workspace.sidebarBorder",
+            "sidebar.border",
+        ))
 }
 
 impl Workspace {
@@ -432,25 +435,25 @@ impl Workspace {
         let button = if action == Launch {
             theme::ButtonStyle::Primary.interactive(button)
         } else {
-            button.hover(|b| b.bg(color("controls.rowHover")))
+            button
+                .hover(|b| b.bg(color("controls.rowHover")))
                 .active(|b| b.bg(color("sidebar.selection")))
         };
         workspace_action(
-            button.cursor_pointer()
-                .focus_visible(move |button| {
-                    if action == Launch {
-                        return button.underline().bg(color("controls.primaryHover"));
-                    }
-                    button
-                        .underline()
-                        .bg(color("sidebar.selection"))
-                        .text_color(if action == Delete {
-                            color("window.danger")
-                        } else {
-                            theme::override_color("sidebar.text")
-                                .unwrap_or_else(|| color("window.text"))
-                        })
-                }),
+            button.cursor_pointer().focus_visible(move |button| {
+                if action == Launch {
+                    return button.underline().bg(color("controls.primaryHover"));
+                }
+                button
+                    .underline()
+                    .bg(color("sidebar.selection"))
+                    .text_color(if action == Delete {
+                        color("window.danger")
+                    } else {
+                        theme::override_color("sidebar.text")
+                            .unwrap_or_else(|| color("window.text"))
+                    })
+            }),
             move |this, window, cx| this.run_instance_action(&id, action, window, cx),
             cx,
         )
@@ -480,14 +483,9 @@ fn sidebar_icon(action: InstanceAction) -> Option<AnyElement> {
         Delete => "delete",
         MinecraftFolder | InstanceFolder | ModsFolder | ConfigFolder => {
             return Some(
-                glyph(
-                    "viewfolder",
-                    theme::override_color("sidebar.mutedText")
-                        .unwrap_or_else(|| color("window.mutedText"))
-                        .into(),
-                )
-                .size(pane_units(18.))
-                .into_any_element(),
+                inherited_glyph("viewfolder")
+                    .size(pane_units(18.))
+                    .into_any_element(),
             );
         }
         _ => return None,

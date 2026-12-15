@@ -68,15 +68,14 @@ pub(super) fn thumbnail_shadow() -> impl IntoElement {
 }
 
 fn atmosphere(light: bool, accent: gpui::Rgba) -> Arc<RenderImage> {
-    // Bound the cache even when the theme editor previews many custom colors.
     type Stage = (bool, u32, Arc<RenderImage>);
     static CACHE: Mutex<Option<Stage>> = Mutex::new(None);
     let mut cache = CACHE.lock().unwrap();
     let key = u32::from(accent);
-    if let Some((mode, tint, image)) = cache.as_ref() {
-        if (*mode, *tint) == (light, key) {
-            return image.clone();
-        }
+    if let Some((mode, tint, image)) = cache.as_ref()
+        && (*mode, *tint) == (light, key)
+    {
+        return image.clone();
     }
     const WIDTH: u32 = 544;
     const HEIGHT: u32 = 480;

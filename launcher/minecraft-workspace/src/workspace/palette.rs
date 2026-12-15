@@ -1210,7 +1210,10 @@ impl Workspace {
             Some(Dialog::Shortcut(shortcut)) if shortcut.created.is_none() => {
                 ("shortcut-close", "Cancel")
             }
-            Some(Dialog::Remove { permanent_token: Some(_), .. }) => ("delete-fallback-cancel", "Cancel"),
+            Some(Dialog::Remove {
+                permanent_token: Some(_),
+                ..
+            }) => ("delete-fallback-cancel", "Cancel"),
             Some(Dialog::Remove { .. }) => ("delete-instance-cancel", "Cancel"),
             _ => ("palette-back", "Go back"),
         };

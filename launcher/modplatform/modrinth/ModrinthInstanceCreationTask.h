@@ -62,6 +62,8 @@ class ModrinthCreationTask final : public InstanceTask {
    private:
     bool parseManifest(const QString&, std::vector<File>&, bool setInternalData = true, bool showOptionalDialog = true);
 
+    void applyOverrides();
+    void installFiles();
     void ensureMetaLoop();
     void prepareHeadlessReplacement();
     void setManagedPack(BaseInstance* instance);
@@ -81,6 +83,7 @@ class ModrinthCreationTask final : public InstanceTask {
     QString m_managedId, m_managedVersionId, m_managedName;
 
     std::vector<File> m_files;
+    std::vector<File> m_optionalFiles;
     Task::Ptr m_task;
 
     std::optional<BaseInstance*> m_oldInstance;

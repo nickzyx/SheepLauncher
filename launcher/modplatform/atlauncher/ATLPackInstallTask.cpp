@@ -79,6 +79,10 @@ PackInstallTask::PackInstallTask(UserInteractionSupport* support, QString packNa
 
 bool PackInstallTask::abort()
 {
+    if (m_waitingForOptionalMods && m_optionalModsPrompt) {
+        continueWithOptionalMods(std::nullopt);
+        return true;
+    }
     if (m_abortable) {
         return m_jobPtr->abort();
     }
@@ -167,7 +171,7 @@ void PackInstallTask::onDownloadSucceeded(QByteArray* responsePtr)
     }
 
     if (m_version.noConfigs) {
-        downloadMods();
+        selectOptionalMods();
     } else {
         installConfigs();
     }
@@ -701,15 +705,18 @@ void PackInstallTask::extractConfigs()
     QDir extractDir(m_stagingPath);
     m_extractFuture = QtConcurrent::run(QThreadPool::globalInstance(), QOverload<QString, QString>::of(MMCZip::extractDir), m_archivePath,
                                         extractDir.absolutePath() + "/minecraft");
-    connect(&m_extractFutureWatcher, &QFutureWatcher<QStringList>::finished, this, [this]() { downloadMods(); });
+    connect(&m_extractFutureWatcher, &QFutureWatcher<QStringList>::finished, this, &PackInstallTask::selectOptionalMods);
     connect(&m_extractFutureWatcher, &QFutureWatcher<QStringList>::canceled, this, [this]() { emitAborted(); });
     m_extractFutureWatcher.setFuture(m_extractFuture);
 }
 
-void PackInstallTask::downloadMods()
+void PackInstallTask::setOptionalModsPrompt(OptionalModsPrompt prompt)
 {
-    qDebug() << "PackInstallTask::installMods:" << QThread::currentThreadId();
+    m_optionalModsPrompt = std::move(prompt);
+}
 
+void PackInstallTask::selectOptionalMods()
+{
     QList<ATLauncher::VersionMod> optionalMods;
     for (const auto& mod : m_version.mods) {
         if (mod.optional) {
@@ -718,17 +725,36 @@ void PackInstallTask::downloadMods()
     }
 
     // Select optional mods, if pack contains any
-    QList<QString> selectedMods;
-    if (!optionalMods.isEmpty()) {
-        setStatus(tr("Selecting optional mods..."));
-        auto mods = m_support->chooseOptionalMods(m_version, optionalMods);
-        if (!mods.has_value()) {
-            emitAborted();
-            return;
-        }
-        selectedMods = mods.value();
+    if (optionalMods.isEmpty()) {
+        downloadMods({});
+        return;
     }
 
+    setStatus(tr("Selecting optional mods..."));
+    m_waitingForOptionalMods = true;
+    if (m_optionalModsPrompt) {
+        m_optionalModsPrompt(m_version, std::move(optionalMods));
+    } else {
+        continueWithOptionalMods(m_support->chooseOptionalMods(m_version, std::move(optionalMods)));
+    }
+}
+
+void PackInstallTask::continueWithOptionalMods(std::optional<QList<QString>> selectedMods)
+{
+    if (!isRunning() || !m_waitingForOptionalMods) {
+        return;
+    }
+    m_waitingForOptionalMods = false;
+    if (!selectedMods) {
+        emitAborted();
+        return;
+    }
+    downloadMods(*selectedMods);
+}
+
+void PackInstallTask::downloadMods(const QList<QString>& selectedMods)
+{
+    qDebug() << "PackInstallTask::downloadMods:" << QThread::currentThreadId();
     setStatus(tr("Downloading mods..."));
 
     m_jarmods.clear();

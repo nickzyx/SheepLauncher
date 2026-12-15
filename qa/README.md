@@ -252,3 +252,18 @@ data after copying and cannot measure physical disk block sharing.
 Run `python3 -B qa/theme_audit.py` to check for unreferenced registered colors and literal colors in workspace controls. The check excludes the theme definitions, native window artwork, picker swatches and fixed illustrations. It checks source references and cannot establish runtime visibility.
 
 For local render comparisons, run `python3 -B qa/theme_audit.py --compare BEFORE AFTER` with Pillow installed. Both folders should contain a folder for each built-in theme named after its lowercase display name with spaces replaced by hyphens. Each contains `library.png`, `appearance.png`, `tabs.png`, `palette.png` and `dialog.png` captured with identical synthetic data and geometry. The check compares every RGBA channel. Keep local captures outside Git.
+
+Check compact theme overrides against the final component backgrounds. A
+four-color theme inherits the rest of its palette at runtime. Saving it
+should keep explicit choices separate from inherited colors. A component
+override in v2 affects only that component. Check the foreground after
+changing the fill, including hover and pressed states. An explicit foreground
+should survive those changes.
+
+For visual comparisons, the Rex presets use sampled workspace and Settings
+surfaces alongside the design tokens. Petal Paper, Iris Mist and Plum Dusk
+retain their Sheep palettes. Compare Catppuccin against the
+[upstream palette](https://catppuccin.com/palette/). Its selection blends
+Overlay 2 at 25% over Base. Latte uses white on Blue for contrast. The
+wallpaper illustrations stay fixed while the miniature windows reflect the
+selected light and dark palettes.

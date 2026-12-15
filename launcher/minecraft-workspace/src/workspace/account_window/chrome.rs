@@ -88,7 +88,9 @@ pub(super) fn tool(
                 .active(|s| s.bg(color("window.selection")))
                 .focus_visible(|s| s.border_1().border_color(color("window.accent")))
         })
-        .when(!enabled, |b| b.opacity(crate::workspace::theme::DISABLED_OPACITY))
+        .when(!enabled, |b| {
+            b.opacity(crate::workspace::theme::DISABLED_OPACITY)
+        })
         .child(glyph(key, color("controls.text").into()).size(px(18.)))
         .when(show_label, |b| b.px(px(11.)).child(label.clone()))
         .when(!show_label, |b| b.w(px(34.)).tooltip(hint(label)))

@@ -123,7 +123,9 @@ fn pane_control(
         cx,
     );
     if !enabled {
-        return button.cursor_default().opacity(crate::workspace::theme::DISABLED_OPACITY);
+        return button
+            .cursor_default()
+            .opacity(crate::workspace::theme::DISABLED_OPACITY);
     }
 
     let pane = leaf.clone();

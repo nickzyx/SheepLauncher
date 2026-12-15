@@ -204,6 +204,30 @@ void NetJob::emitFailed(QString reason)
     }
 #endif
 
+    for (const auto* request : getFailedActions()) {
+        if (!request || request->getState() != Task::State::Failed) {
+            continue;
+        }
+        const QUrl source = request->url();
+        const bool webUrl = source.scheme() == QStringLiteral("https") || source.scheme() == QStringLiteral("http");
+        const auto url =
+            webUrl ? source.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::FullyEncoded) : QString{};
+        auto detail = request->failReason();
+        // Qt's network error text can include the original request URL.
+        const auto replacement = url.isEmpty() ? tr("[download location]") : url;
+        for (const auto& original : { source.toString(), source.toString(QUrl::FullyEncoded) }) {
+            if (!original.isEmpty()) {
+                detail.replace(original, replacement);
+            }
+        }
+        const auto file = source.fileName();
+        m_downloadFailures.append({
+            .file = file.isEmpty() ? tr("Unknown file") : file,
+            .url = url,
+            .reason = detail.isEmpty() ? tr("Download failed.") : detail,
+        });
+    }
+
     ConcurrentTask::emitFailed(reason);
 }
 

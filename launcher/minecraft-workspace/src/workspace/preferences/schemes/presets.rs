@@ -1,7 +1,3 @@
-// Opaque sRGB colors. Native Rex surfaces were sampled from focused workspace
-// and Themes windows. Remaining roles use the Rex design token catalog.
-// Petal Paper, Iris Mist and Plum Dusk retain their Sheep base palettes.
-// The renderer maps roles to components in theme/rex.rs, independently of IDs.
 #[rustfmt::skip]
 pub(super) const DEFAULT_PRESETS: [Preset; 2] = [
     Preset { id: "dark", name: "Merino Dark", light: false, palette: BuiltinPalette {
@@ -92,10 +88,8 @@ pub(super) const PRESETS: &[Preset] = &[
         terminal_selection: 0x4a3212, terminal_selected_text: 0xffe8c2,
         ansi: [0x241a0e, 0xe8763f, 0xb8a83f, 0xffb642, 0xc98d4f, 0xcf8a62, 0xd4a852, 0xcfa972],
     } },
-    // https://catppuccin.com/palette/ and the Catppuccin style guide.
-    // Selection uses Overlay 2 at 25% on Base. Latte uses white on Blue for contrast.
     Preset { id: "builtin/catppuccin-latte", name: "Catppuccin Latte", light: true, palette: BuiltinPalette {
-        canvas: 0xdce0e8, pane: 0xeff1f5, border: 0xccd0da, active_tab: 0xeff1f5, active_border: 0x7287fd,
+        canvas: 0xdce0e8, pane: 0xeff1f5, border: 0xccd0da, active_tab: 0xeff1f5, active_border: 0xf8fafe,
         sidebar: 0xe6e9ef, sidebar_border: 0xbcc0cc, selected: 0xccd0da, search: 0xccd0da, card: 0xeff1f5,
         switch_track: 0x1e66f5, switch_knob: 0xffffff, raised: 0xeff1f5, overlay_control: 0xccd0da,
         strong_border: 0xacb0be, scrollbar: 0x9ca0b0, text: 0x4c4f69, secondary: 0x5c5f77, tertiary: 0x8c8fa1,
@@ -107,7 +101,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x5c5f77, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0xacb0be],
     } },
     Preset { id: "builtin/catppuccin-frappe", name: "Catppuccin Frappé", light: false, palette: BuiltinPalette {
-        canvas: 0x232634, pane: 0x303446, border: 0x414559, active_tab: 0x303446, active_border: 0xbabbf1,
+        canvas: 0x232634, pane: 0x303446, border: 0x414559, active_tab: 0x303446, active_border: 0x3d4153,
         sidebar: 0x292c3c, sidebar_border: 0x51576d, selected: 0x414559, search: 0x414559, card: 0x303446,
         switch_track: 0x8caaee, switch_knob: 0x303446, raised: 0x303446, overlay_control: 0x414559,
         strong_border: 0x626880, scrollbar: 0x737994, text: 0xc6d0f5, secondary: 0xb5bfe2, tertiary: 0x838ba7,
@@ -119,7 +113,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x51576d, 0xe78284, 0xa6d189, 0xe5c890, 0x8caaee, 0xf4b8e4, 0x81c8be, 0xa5adce],
     } },
     Preset { id: "builtin/catppuccin-macchiato", name: "Catppuccin Macchiato", light: false, palette: BuiltinPalette {
-        canvas: 0x181926, pane: 0x24273a, border: 0x363a4f, active_tab: 0x24273a, active_border: 0xb7bdf8,
+        canvas: 0x181926, pane: 0x24273a, border: 0x363a4f, active_tab: 0x24273a, active_border: 0x313447,
         sidebar: 0x1e2030, sidebar_border: 0x494d64, selected: 0x363a4f, search: 0x363a4f, card: 0x24273a,
         switch_track: 0x8aadf4, switch_knob: 0x24273a, raised: 0x24273a, overlay_control: 0x363a4f,
         strong_border: 0x5b6078, scrollbar: 0x6e738d, text: 0xcad3f5, secondary: 0xb8c0e0, tertiary: 0x8087a2,
@@ -131,7 +125,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x494d64, 0xed8796, 0xa6da95, 0xeed49f, 0x8aadf4, 0xf5bde6, 0x8bd5ca, 0xa5adcb],
     } },
     Preset { id: "builtin/catppuccin-mocha", name: "Catppuccin Mocha", light: false, palette: BuiltinPalette {
-        canvas: 0x11111b, pane: 0x1e1e2e, border: 0x313244, active_tab: 0x1e1e2e, active_border: 0xb4befe,
+        canvas: 0x11111b, pane: 0x1e1e2e, border: 0x313244, active_tab: 0x1e1e2e, active_border: 0x2b2b3b,
         sidebar: 0x181825, sidebar_border: 0x45475a, selected: 0x313244, search: 0x313244, card: 0x1e1e2e,
         switch_track: 0x89b4fa, switch_knob: 0x1e1e2e, raised: 0x1e1e2e, overlay_control: 0x313244,
         strong_border: 0x585b70, scrollbar: 0x6c7086, text: 0xcdd6f4, secondary: 0xbac2de, tertiary: 0x7f849c,
@@ -142,9 +136,8 @@ pub(super) const PRESETS: &[Preset] = &[
         terminal_selection: 0x3b3d4f, terminal_selected_text: 0xcdd6f4,
         ansi: [0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8],
     } },
-    // Upstream palettes adapted for Sheep. Sources and licenses are in THIRD_PARTY_NOTICES.
     Preset { id: "builtin/tokyo-night", name: "Tokyo Night", light: false, palette: BuiltinPalette {
-        canvas: 0x101014, pane: 0x1a1b26, border: 0x101014, active_tab: 0x16161e, active_border: 0x3d59a1,
+        canvas: 0x101014, pane: 0x1a1b26, border: 0x101014, active_tab: 0x16161e, active_border: 0x23232b,
         sidebar: 0x16161e, sidebar_border: 0x353745, selected: 0x202330, search: 0x14141b, card: 0x1a1b26,
         switch_track: 0x7aa2f7, switch_knob: 0x1a1b26, raised: 0x16161e, overlay_control: 0x14141b,
         strong_border: 0x484b5e, scrollbar: 0x505465, text: 0xa9b1d6, secondary: 0x7c809c, tertiary: 0x787c99,
@@ -156,7 +149,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x363b54, 0xf7768e, 0x73daca, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0x787c99],
     } },
     Preset { id: "builtin/tokyo-night-storm", name: "Tokyo Night Storm", light: false, palette: BuiltinPalette {
-        canvas: 0x1b1e2e, pane: 0x24283b, border: 0x1b1e2e, active_tab: 0x1f2335, active_border: 0x3d59a1,
+        canvas: 0x1b1e2e, pane: 0x24283b, border: 0x1b1e2e, active_tab: 0x1f2335, active_border: 0x2c3042,
         sidebar: 0x1f2335, sidebar_border: 0x3c4157, selected: 0x2c324a, search: 0x1b1e2e, card: 0x24283b,
         switch_track: 0x7aa2f7, switch_knob: 0x24283b, raised: 0x1f2335, overlay_control: 0x1b1e2e,
         strong_border: 0x4f546d, scrollbar: 0x575c75, text: 0xa9b1d6, secondary: 0x818ab4, tertiary: 0x8089b3,
@@ -168,7 +161,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x414868, 0xf7768e, 0x73daca, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0x8089b3],
     } },
     Preset { id: "builtin/tokyo-night-light", name: "Tokyo Night Light", light: true, palette: BuiltinPalette {
-        canvas: 0xd6d8df, pane: 0xe6e7ed, border: 0xc1c2c7, active_tab: 0xdadce3, active_border: 0x2959aa,
+        canvas: 0xd6d8df, pane: 0xe6e7ed, border: 0xc1c2c7, active_tab: 0xdadce3, active_border: 0xe3e5ec,
         sidebar: 0xd6d8df, sidebar_border: 0xb4b7c3, selected: 0xe6e7ed, search: 0xe6e7ed, card: 0xe6e7ed,
         switch_track: 0x2959aa, switch_knob: 0xffffff, raised: 0xd6d8df, overlay_control: 0xe6e7ed,
         strong_border: 0xadb0be, scrollbar: 0x9296a7, text: 0x343b59, secondary: 0x5b5c68, tertiary: 0x707280,
@@ -180,7 +173,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x343b58, 0x8c4351, 0x33635c, 0x8f5e15, 0x2959aa, 0x7b43ba, 0x006c86, 0x707280],
     } },
     Preset { id: "builtin/rose-pine", name: "Rosé Pine", light: false, palette: BuiltinPalette {
-        canvas: 0x191724, pane: 0x191724, border: 0x403d52, active_tab: 0x26233a, active_border: 0xebbcba,
+        canvas: 0x191724, pane: 0x191724, border: 0x403d52, active_tab: 0x26233a, active_border: 0x333047,
         sidebar: 0x1f1d2e, sidebar_border: 0x484658, selected: 0x26233a, search: 0x21202e, card: 0x1f1d2e,
         switch_track: 0xebbcba, switch_knob: 0x191724, raised: 0x1f1d2e, overlay_control: 0x21202e,
         strong_border: 0x595767, scrollbar: 0x6d6b7b, text: 0xe0def4, secondary: 0x908caa, tertiary: 0x908caa,
@@ -192,7 +185,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x26233a, 0xeb6f92, 0x9ccfd8, 0xf6c177, 0x31748f, 0xc4a7e7, 0xebbcba, 0xe0def4],
     } },
     Preset { id: "builtin/rose-pine-moon", name: "Rosé Pine Moon", light: false, palette: BuiltinPalette {
-        canvas: 0x232136, pane: 0x232136, border: 0x44415a, active_tab: 0x393552, active_border: 0xc4a7e7,
+        canvas: 0x232136, pane: 0x232136, border: 0x44415a, active_tab: 0x393552, active_border: 0x46425f,
         sidebar: 0x2a273f, sidebar_border: 0x504d65, selected: 0x393552, search: 0x2a283e, card: 0x2a273f,
         switch_track: 0xc4a7e7, switch_knob: 0x232136, raised: 0x2a273f, overlay_control: 0x2a283e,
         strong_border: 0x5f5d73, scrollbar: 0x727086, text: 0xe0def4, secondary: 0x938fad, tertiary: 0x908caa,
@@ -204,7 +197,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x393552, 0xeb6f92, 0x9ccfd8, 0xf6c177, 0x3e8fb0, 0xc4a7e7, 0xea9a97, 0xe0def4],
     } },
     Preset { id: "builtin/rose-pine-dawn", name: "Rosé Pine Dawn", light: true, palette: BuiltinPalette {
-        canvas: 0xfaf4ed, pane: 0xfaf4ed, border: 0xdfdad9, active_tab: 0xf2e9e1, active_border: 0x286983,
+        canvas: 0xfaf4ed, pane: 0xfaf4ed, border: 0xdfdad9, active_tab: 0xf2e9e1, active_border: 0xfbf2ea,
         sidebar: 0xfffaf3, sidebar_border: 0xdcd7d9, selected: 0xf2e9e1, search: 0xf4ede8, card: 0xfffaf3,
         switch_track: 0x286983, switch_knob: 0xffffff, raised: 0xfffaf3, overlay_control: 0xf4ede8,
         strong_border: 0xc6c0c8, scrollbar: 0xb6b0bc, text: 0x575279, secondary: 0x736f8c, tertiary: 0x797593,
@@ -216,7 +209,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0xf2e9e1, 0xb4637a, 0x56949f, 0xea9d34, 0x286983, 0x907aa9, 0xd7827e, 0x575279],
     } },
     Preset { id: "builtin/gruvbox-dark", name: "Gruvbox Dark", light: false, palette: BuiltinPalette {
-        canvas: 0x1d2021, pane: 0x282828, border: 0x504945, active_tab: 0x3c3836, active_border: 0xfe8019,
+        canvas: 0x1d2021, pane: 0x282828, border: 0x504945, active_tab: 0x3c3836, active_border: 0x494543,
         sidebar: 0x32302f, sidebar_border: 0x59544b, selected: 0x3c3836, search: 0x3c3836, card: 0x32302f,
         switch_track: 0xfe8019, switch_knob: 0x282828, raised: 0x3c3836, overlay_control: 0x3c3836,
         strong_border: 0x666154, scrollbar: 0x746f5e, text: 0xebdbb2, secondary: 0xa89984, tertiary: 0xa89984,
@@ -228,7 +221,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x282828, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2],
     } },
     Preset { id: "builtin/gruvbox-light", name: "Gruvbox Light", light: true, palette: BuiltinPalette {
-        canvas: 0xf9f5d7, pane: 0xfbf1c7, border: 0xd5c4a1, active_tab: 0xebdbb2, active_border: 0xaf3a03,
+        canvas: 0xf9f5d7, pane: 0xfbf1c7, border: 0xd5c4a1, active_tab: 0xebdbb2, active_border: 0xf4e4bb,
         sidebar: 0xf2e5bc, sidebar_border: 0xccc1a0, selected: 0xebdbb2, search: 0xebdbb2, card: 0xf2e5bc,
         switch_track: 0xaf3a03, switch_knob: 0xffffff, raised: 0xebdbb2, overlay_control: 0xebdbb2,
         strong_border: 0xbeb699, scrollbar: 0xaaa693, text: 0x3c3836, secondary: 0x6e6359, tertiary: 0x7c6f64,
@@ -240,7 +233,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x282828, 0x9d0006, 0x79740e, 0xb57614, 0x076678, 0x8f3f71, 0x427b58, 0xebdbb2],
     } },
     Preset { id: "builtin/solarized-dark", name: "Solarized Dark", light: false, palette: BuiltinPalette {
-        canvas: 0x073642, pane: 0x002b36, border: 0x22464f, active_tab: 0x002b36, active_border: 0x268bd2,
+        canvas: 0x073642, pane: 0x002b36, border: 0x22464f, active_tab: 0x002b36, active_border: 0x0d3843,
         sidebar: 0x073642, sidebar_border: 0x214a54, selected: 0x18434e, search: 0x002b36, card: 0x002b36,
         switch_track: 0x268bd2, switch_knob: 0x002028, raised: 0x002b36, overlay_control: 0x002b36,
         strong_border: 0x2a4d55, scrollbar: 0x3b5d65, text: 0x839496, secondary: 0x8d9da3, tertiary: 0x657b83,
@@ -252,7 +245,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5],
     } },
     Preset { id: "builtin/solarized-light", name: "Solarized Light", light: true, palette: BuiltinPalette {
-        canvas: 0xeee8d5, pane: 0xfdf6e3, border: 0xd5d6ca, active_tab: 0xfdf6e3, active_border: 0x268bd2,
+        canvas: 0xeee8d5, pane: 0xfdf6e3, border: 0xd5d6ca, active_tab: 0xfdf6e3, active_border: 0xffffec,
         sidebar: 0xeee8d5, sidebar_border: 0xd1d1c4, selected: 0xdbd9ca, search: 0xfdf6e3, card: 0xfdf6e3,
         switch_track: 0x268bd2, switch_knob: 0x1c1b19, raised: 0xfdf6e3, overlay_control: 0xfdf6e3,
         strong_border: 0xcccfc4, scrollbar: 0xb4bab3, text: 0x657b83, secondary: 0x606969, tertiary: 0x93a1a1,
@@ -264,7 +257,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5],
     } },
     Preset { id: "builtin/nord-polar-night", name: "Nord Polar Night", light: false, palette: BuiltinPalette {
-        canvas: 0x2e3440, pane: 0x3b4252, border: 0x4c566a, active_tab: 0x434c5e, active_border: 0x81a1c1,
+        canvas: 0x2e3440, pane: 0x3b4252, border: 0x4c566a, active_tab: 0x434c5e, active_border: 0x50596b,
         sidebar: 0x2e3440, sidebar_border: 0x525863, selected: 0x434c5e, search: 0x3b4252, card: 0x3b4252,
         switch_track: 0x81a1c1, switch_knob: 0x2f3441, raised: 0x3b4252, overlay_control: 0x3b4252,
         strong_border: 0x6d7482, scrollbar: 0x757b87, text: 0xd8dee9, secondary: 0x81a1c1, tertiary: 0x81a1c1,
@@ -276,7 +269,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0],
     } },
     Preset { id: "builtin/nord-snow-storm", name: "Nord Snow Storm", light: true, palette: BuiltinPalette {
-        canvas: 0xd8dee9, pane: 0xeceff4, border: 0xd8dee9, active_tab: 0xeceff4, active_border: 0x5e81ac,
+        canvas: 0xd8dee9, pane: 0xeceff4, border: 0xd8dee9, active_tab: 0xeceff4, active_border: 0xf5f8fd,
         sidebar: 0xe5e9f0, sidebar_border: 0xbfc3cb, selected: 0xd8dee9, search: 0xeceff4, card: 0xeceff4,
         switch_track: 0x5e81ac, switch_knob: 0x131314, raised: 0xeceff4, overlay_control: 0xeceff4,
         strong_border: 0xafb3ba, scrollbar: 0x9197a2, text: 0x2e3440, secondary: 0x4c566a, tertiary: 0x4c566a,
@@ -288,7 +281,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0],
     } },
     Preset { id: "builtin/nord-frost", name: "Nord Frost", light: false, palette: BuiltinPalette {
-        canvas: 0x3b4252, pane: 0x2e3440, border: 0x4c566a, active_tab: 0x434c5e, active_border: 0x88c0d0,
+        canvas: 0x3b4252, pane: 0x2e3440, border: 0x4c566a, active_tab: 0x434c5e, active_border: 0x50596b,
         sidebar: 0x3b4252, sidebar_border: 0x606674, selected: 0x434c5e, search: 0x2e3440, card: 0x2e3440,
         switch_track: 0x88c0d0, switch_knob: 0x2e3440, raised: 0x3b4252, overlay_control: 0x2e3440,
         strong_border: 0x6b707a, scrollbar: 0x858b96, text: 0xeceff4, secondary: 0x8fbcbb, tertiary: 0x8fbcbb,
@@ -300,7 +293,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0],
     } },
     Preset { id: "builtin/nord-aurora", name: "Nord Aurora", light: false, palette: BuiltinPalette {
-        canvas: 0x2e3440, pane: 0x2e3440, border: 0x434c5e, active_tab: 0x4c566a, active_border: 0xb48ead,
+        canvas: 0x2e3440, pane: 0x2e3440, border: 0x434c5e, active_tab: 0x4c566a, active_border: 0x596377,
         sidebar: 0x3b4252, sidebar_border: 0x5f6573, selected: 0x434c5e, search: 0x434c5e, card: 0x3b4252,
         switch_track: 0xb48ead, switch_knob: 0x2b313c, raised: 0x3b4252, overlay_control: 0x434c5e,
         strong_border: 0x696e78, scrollbar: 0x7b808a, text: 0xe5e9f0, secondary: 0xc4a7bf, tertiary: 0xb48ead,
@@ -408,7 +401,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x1a2233, 0xde6e7c, 0x7cbf8e, 0xd9b06e, 0x6f96e8, 0xa687e0, 0x67b7cf, 0xaab8d0],
     } },
     Preset { id: "builtin/iris", name: "Iris Mist", light: true, palette: BuiltinPalette {
-        canvas: 0xf4f0ff, pane: 0xfcfaff, border: 0xd9d4e6, active_tab: 0xe7e0f8, active_border: 0xc3b7e6,
+        canvas: 0xf4f0ff, pane: 0xfcfaff, border: 0xd9d4e6, active_tab: 0xe7e0f8, active_border: 0xf0e9ff,
         sidebar: 0xfcfaff, sidebar_border: 0xd0c6ec, selected: 0xe7e1f4, search: 0xedeaf1, card: 0xfcfaff,
         switch_track: 0x6449b4, switch_knob: 0xffffff, raised: 0xe7e0f8, overlay_control: 0xe7e0f8,
         strong_border: 0xc5c0d3, scrollbar: 0xa8a2b8, text: 0x3f3655, secondary: 0x7d758f, tertiary: 0x948da5,
@@ -564,7 +557,7 @@ pub(super) const PRESETS: &[Preset] = &[
         ansi: [0x4d3a33, 0xc44f36, 0x578c42, 0xab7c1c, 0x4472ac, 0x9c5589, 0x3a8878, 0xf0ddd0],
     } },
     Preset { id: "builtin/petal", name: "Petal Paper", light: true, palette: BuiltinPalette {
-        canvas: 0xfff3f6, pane: 0xfffafa, border: 0xe3d6db, active_tab: 0xf5e1e6, active_border: 0xe3b6c7,
+        canvas: 0xfff3f6, pane: 0xfffafa, border: 0xe3d6db, active_tab: 0xf5e1e6, active_border: 0xfeeaef,
         sidebar: 0xfffafa, sidebar_border: 0xeac6d4, selected: 0xf3e0e6, search: 0xf0eaeb, card: 0xfffafa,
         switch_track: 0xac406c, switch_knob: 0xffffff, raised: 0xf5e1e6, overlay_control: 0xf5e1e6,
         strong_border: 0xcfc1c7, scrollbar: 0xb1a2aa, text: 0x463240, secondary: 0x85747e, tertiary: 0x9d8d96,

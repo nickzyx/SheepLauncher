@@ -169,11 +169,9 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
         return img(path).size_full().into_any_element();
     }
     if matches!(key, "providers/ftb" | "providers/atlauncher") {
-        // Preserve the lettering and outlines in multicolor marks.
         return img(key).size_full().into_any_element();
     }
     let colors = match key {
-        // Platform colors from Modrinth Discover, light then dark.
         "loaders/fabric" => Some((0x8a7b71, 0xdbb69b)),
         "loaders/forge" => Some((0x5b6197, 0x959eef)),
         "loaders/neoforge" => Some((0xdc895c, 0xf99e6b)),
@@ -196,7 +194,6 @@ pub(crate) fn glyph(key: &'static str, color: Hsla) -> Div {
     })
 }
 
-/// Creation uses component IDs, while Modrinth filters use loader slugs.
 pub(crate) fn loader_icon(loader: &str) -> Option<Div> {
     let key = match loader {
         "fabric" | "net.fabricmc.fabric-loader" => "loaders/fabric",

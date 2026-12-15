@@ -296,8 +296,6 @@ fn resolve_palette(
             .unwrap_or_else(|| result.fallback(shade));
         result.colors.insert(key, color);
     }
-    // Flat v2 overrides are final and specific to one component. Unlike v1
-    // widget overrides they do not cascade to unrelated children.
     if stored.is_some()
         && let Some(map) = launcher.get("mappedOverrides").and_then(Value::as_object)
     {
@@ -308,8 +306,6 @@ fn resolve_palette(
         }
         return result;
     }
-    // Pair state colors with the final fills, including compact palettes and
-    // launcher overrides applied after the source preset was resolved.
     let custom_accent =
         result.is_overridden("window.accent") || (widget_defaults.is_some() && changed("Link"));
     if custom_accent || !result.preset_colors.contains_key("window.accent") {
