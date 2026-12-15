@@ -220,8 +220,10 @@ void NetJob::emitFailed(QString reason)
                 detail.replace(original, replacement);
             }
         }
-        auto file = source.fileName();
-        m_downloadFailures.append({ file.isEmpty() ? tr("Unknown file") : file, url, detail.isEmpty() ? tr("Download failed.") : detail });
+        const auto file = source.fileName();
+        m_downloadFailures.append({ .file = file.isEmpty() ? tr("Unknown file") : file,
+                                    .url = url,
+                                    .reason = detail.isEmpty() ? tr("Download failed.") : detail });
     }
 
     ConcurrentTask::emitFailed(reason);
