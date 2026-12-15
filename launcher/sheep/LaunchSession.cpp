@@ -272,7 +272,10 @@ void LaunchSession::observeLaunch(LaunchTask* launch)
                 reply(false);
             }
         });
-    connect(launch, &LaunchTask::stepStarted, this, &LaunchSession::observeStep);
+    connect(launch, &LaunchTask::stepStarted, this, [this](Task* step) {
+        m_step = step;
+        observeStep(step);
+    });
     connect(launch, &LaunchTask::processStarted, this, [this](qint64 pid) {
         emit launchEvent({
             { "type", "started" },
@@ -289,7 +292,6 @@ void LaunchSession::observeLaunch(LaunchTask* launch)
 
 void LaunchSession::observeStep(Task* step)
 {
-    m_step = step;
     const auto report = [this, step] {
         if (!m_launch || m_finished) {
             return;

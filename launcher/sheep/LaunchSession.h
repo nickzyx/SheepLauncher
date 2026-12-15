@@ -41,8 +41,8 @@ class LaunchSession : public QObject {
     Accounts& m_accounts;
     QJsonObject m_options;
     LaunchController* m_controller = nullptr;
-    QPointer<LaunchTask> m_launch;
     QPointer<Task> m_step;
+    QPointer<LaunchTask> m_launch;
     QString m_promptId;
     std::function<void(bool)> m_promptReply;
     bool m_finished = false;
