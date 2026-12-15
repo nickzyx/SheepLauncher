@@ -1,66 +1,44 @@
 #include "JProfiler.h"
 
 #include <QDir>
+#include <QFileInfo>
 
 #include "BaseInstance.h"
 #include "launch/LaunchTask.h"
 #include "settings/SettingsObject.h"
+
+namespace {
+
+QString attachProgram(const QString& path)
+{
+#ifdef Q_OS_WIN
+    return QDir(path).absoluteFilePath("bin/jpenable.exe");
+#else
+    return QDir(path).absoluteFilePath("bin/jpenable");
+#endif
+}
+
+}  // namespace
 
 class JProfiler : public BaseProfiler {
     Q_OBJECT
    public:
     JProfiler(SettingsObject* settings, BaseInstance* instance, QObject* parent = 0);
 
-   private slots:
-    void profilerStarted();
-    void profilerFinished(int exit, QProcess::ExitStatus status);
-
    protected:
-    void beginProfilingImpl(LaunchTask* process);
-
-   private:
-    int listeningPort = 0;
+    void beginProfilingImpl(LaunchTask* process) override;
 };
 
 JProfiler::JProfiler(SettingsObject* settings, BaseInstance* instance, QObject* parent) : BaseProfiler(settings, instance, parent) {}
 
-void JProfiler::profilerStarted()
-{
-    emit readyToLaunch(tr("Listening on port: %1").arg(listeningPort));
-}
-
-void JProfiler::profilerFinished([[maybe_unused]] int exit, QProcess::ExitStatus status)
-{
-    if (status == QProcess::CrashExit) {
-        emit abortLaunch(tr("Profiler aborted"));
-    }
-    if (m_profilerProcess) {
-        m_profilerProcess->deleteLater();
-        m_profilerProcess = 0;
-    }
-}
-
 void JProfiler::beginProfilingImpl(LaunchTask* process)
 {
-    listeningPort = globalSettings->get("JProfilerPort").toInt();
+    const int listeningPort = globalSettings->get("JProfilerPort").toInt();
     QProcess* profiler = new QProcess(this);
     QStringList profilerArgs = { "-d", QString::number(process->pid()), "--gui", "-p", QString::number(listeningPort) };
-    auto basePath = globalSettings->get("JProfilerPath").toString();
-
-#ifdef Q_OS_WIN
-    QString profilerProgram = QDir(basePath).absoluteFilePath("bin/jpenable.exe");
-#else
-    QString profilerProgram = QDir(basePath).absoluteFilePath("bin/jpenable");
-#endif
-
     profiler->setArguments(profilerArgs);
-    profiler->setProgram(profilerProgram);
-
-    connect(profiler, &QProcess::started, this, &JProfiler::profilerStarted);
-    connect(profiler, &QProcess::finished, this, &JProfiler::profilerFinished);
-
-    m_profilerProcess = profiler;
-    profiler->start();
+    profiler->setProgram(attachProgram(globalSettings->get("JProfilerPath").toString()));
+    startProfilerProcess(profiler, tr("JProfiler port: %1").arg(listeningPort));
 }
 
 void JProfilerFactory::registerSettings(SettingsObject* settings)
@@ -78,6 +56,24 @@ BaseExternalTool* JProfilerFactory::createTool(BaseInstance* instance, QObject* 
 bool JProfilerFactory::check(QString* error)
 {
     return check(globalSettings->get("JProfilerPath").toString(), error);
+}
+
+bool JProfilerFactory::checkForLaunch(QString* error)
+{
+    if (!check(error)) {
+        return false;
+    }
+    const int port = globalSettings->get("JProfilerPort").toInt();
+    if (port < 1 || port > 65535) {
+        *error = QObject::tr("Enter a JProfiler port between 1 and 65535 in Settings.");
+        return false;
+    }
+    const QFileInfo helper(attachProgram(globalSettings->get("JProfilerPath").toString()));
+    if (!helper.isFile() || !helper.isExecutable()) {
+        *error = QObject::tr("JProfiler's attachment helper is missing or is not executable.");
+        return false;
+    }
+    return true;
 }
 
 bool JProfilerFactory::check(const QString& path, QString* error)

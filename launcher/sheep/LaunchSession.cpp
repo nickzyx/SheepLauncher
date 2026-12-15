@@ -187,6 +187,15 @@ QString LaunchSession::start()
         }
     }
 
+    const auto profilerKey = m_instance->settings()->get("Profiler").toString();
+    const auto profiler = profilerKey == "jprofiler" || profilerKey == "jvisualvm" ? APPLICATION->profilers().value(profilerKey) : nullptr;
+    if (profiler) {
+        QString error;
+        if (!profiler->checkForLaunch(&error)) {
+            return tr("Couldn't start %1: %2").arg(profiler->name(), error);
+        }
+    }
+
     if (remember.toBool() && pinnedAccount) {
         if (const auto error = m_accounts.select(*pinnedAccount); !error.isEmpty()) {
             return error;
@@ -196,6 +205,17 @@ QString LaunchSession::start()
     m_controller = new LaunchController;
     m_controller->setParent(this);
     m_controller->setInstance(m_instance);
+    m_controller->setProfiler(profiler.get());
+    m_profiled = bool(profiler);
+    connect(m_controller, &LaunchController::waitingForProfiler, this, [this](const QString& name, const QString& message) {
+        m_promptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        emit launchEvent({
+            { "type", "profiler_wait" },
+            { "promptId", m_promptId },
+            { "name", name },
+            { "message", message },
+        });
+    });
     m_controller->setHeadlessAccount(account, owner, pinnedAccount.has_value());
     m_controller->setOfflineName(demoUsername);
     m_controller->setLaunchOptions(std::move(options));
@@ -225,7 +245,7 @@ QString LaunchSession::start()
 
 void LaunchSession::frontendDisconnected()
 {
-    if (m_launch && m_launch->pid() > 0 && m_options.contains("agentPath")) {
+    if (m_reportedStarted && m_launch && m_launch->pid() > 0 && m_options.contains("agentPath")) {
         // The native agent observes the frontend's exit and asks Minecraft to
         // close normally so it can save. Bound the wait for a stalled JVM.
         QTimer::singleShot(20000, this, [this] { cancel(); });
@@ -249,7 +269,22 @@ bool LaunchSession::cancel()
 bool LaunchSession::respond(const QString& promptId, const QJsonValue& response)
 {
     const auto choice = response.toString();
-    if (!m_promptReply || promptId != m_promptId || (choice != "continue" && choice != "cancel")) {
+    if (m_promptId.isEmpty() || promptId != m_promptId) {
+        return false;
+    }
+    if (!m_promptReply) {
+        if (choice == "cancel") {
+            return cancel();
+        }
+        if ((choice != "continue" && choice != "continue_without_profiler") ||
+            !m_controller->proceedWithProfiler(choice == "continue_without_profiler")) {
+            return false;
+        }
+        m_promptId.clear();
+        reportStarted(m_launch->pid());
+        return true;
+    }
+    if (choice != "continue" && choice != "cancel") {
         return false;
     }
     if (choice == "cancel") {
@@ -274,17 +309,25 @@ void LaunchSession::observeLaunch(LaunchTask* launch)
         });
     connect(launch, &LaunchTask::stepStarted, this, &LaunchSession::observeStep);
     connect(launch, &LaunchTask::processStarted, this, [this](qint64 pid) {
-        emit launchEvent({
-            { "type", "started" },
-            { "pid", pid },
-            { "hideLauncher", m_instance->settings()->get("CloseAfterLaunch").toBool() },
-            { "quitAfterGameStop", m_instance->settings()->get("QuitAfterGameStop").toBool() },
-        });
+        if (!m_profiled) {
+            reportStarted(pid);
+        }
     });
     connect(launch, &LaunchTask::logMessage, this, [this, launch](const QString& line, MessageLevel level) {
         emit launchEvent({ { "type", "log" }, { "message", launch->censorPrivateInfo(line) }, { "level", level.toString() } });
     });
     emit launchEvent({ { "type", "progress" }, { "message", tr("Preparing Minecraft") }, { "current", 0 }, { "total", -1 } });
+}
+
+void LaunchSession::reportStarted(qint64 pid)
+{
+    m_reportedStarted = true;
+    emit launchEvent({
+        { "type", "started" },
+        { "pid", pid },
+        { "hideLauncher", m_instance->settings()->get("CloseAfterLaunch").toBool() },
+        { "quitAfterGameStop", m_instance->settings()->get("QuitAfterGameStop").toBool() },
+    });
 }
 
 void LaunchSession::observeStep(Task* step)

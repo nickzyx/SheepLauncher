@@ -2,7 +2,7 @@
 
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
-| launching.launch_control | Show Launch and Edit in the action list for the selected instance | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` | Present | Passed 2026-12-14 |
+| launching.launch_control | Show Launch and Edit in the action list for the selected instance | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` | Present | Not run |
 | launching.launch_availability | Enable the Launch control for an eligible selected instance and disable or hide it with no selection | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` | Present | Not run |
 | launching.activate_card | Launch an instance by activating its library card | `ui/MainWindow.cpp` | `gpui/workspace/view.rs` | Present | Not run |
 | launching.edit_on_activate | Open the instance editor instead of launching when the double-click preference is enabled | `ui/MainWindow.cpp` | `gpui/workspace/view.rs` | Present | Not run |
@@ -38,7 +38,9 @@
 | launching.console_colors | Toggle message coloring in the live console | `ui/pages/instance/LogPage.cpp` | `gpui/workspace/editor/live_console.rs` | Present | Not run |
 | launching.console_upload | Upload the live console log to the configured paste service | `ui/pages/instance/LogPage.cpp` | — | Missing | Not run |
 | launching.console_limits | Apply line limits and overflow behavior to the live console | `ui/pages/instance/LogPage.cpp` | `gpui/launch/console.rs` | Present | Not run |
-| launching.profiler | Pause launch for an attached profiler and let the user proceed | `LaunchController.cpp` | — | Missing | Not run |
+| launching.profiler | Select and remember a profiler, pause before Minecraft startup and optionally disable profiling on confirmation | `minecraft/MinecraftInstance.cpp`, `LaunchController.cpp`, `tools/JVisualVM.cpp` | `gpui/workspace/profiler.rs`, `gpui/workspace/view.rs`, `sheep/LaunchSession.cpp`, `LaunchController.cpp`, `tools/JVisualVM.cpp` | Present | Not run |
+| launching.profiler_cancel | Cancel while waiting for JProfiler and keep the saved selection | `LaunchController.cpp`, `tools/JProfiler.cpp` | `gpui/workspace/profiler.rs`, `gpui/workspace/view.rs`, `sheep/LaunchSession.cpp`, `LaunchController.cpp`, `tools/JProfiler.cpp` · Sheep gives the user a dedicated cancellation action while waiting. | Different | Not run |
+| launching.profiler_failure | Release the suspended game process and show the cause when a profiler cannot start | `LaunchController.cpp`, `tools/JProfiler.cpp`, `tools/JVisualVM.cpp` | `sheep/LaunchSession.cpp`, `LaunchController.cpp`, `tools/BaseProfiler.cpp` | Present | Not run |
 | launching.console_font | Change the live console font and font size | `ui/pages/instance/LogPage.cpp` | `gpui/workspace/editor.rs` | Present | Not run |
 | launching.close_after_launch | Hide the launcher when the game starts if configured | `ui/widgets/MinecraftSettingsWidget.cpp`, `minecraft/MinecraftInstance.cpp`, `minecraft/launch/LauncherPartLaunch.cpp` | `sheep/LaunchSession.cpp`, `sheep/InstanceSettings.cpp`, `gpui/workspace/editor/settings.rs`, `gpui/workspace/preferences.rs`, `gpui/workspace/view.rs`, `gpui/workspace.rs` Sheep hides launcher controls after the embedded client appears and offers Show Launcher in the same window. | Different | Passed 2026-12-13 |
 | launching.quit_after_game | Quit the launcher when the game stops if configured | `Application.cpp` | `gpui/workspace.rs` | Present | Not run |

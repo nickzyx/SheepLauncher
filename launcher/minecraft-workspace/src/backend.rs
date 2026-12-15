@@ -676,6 +676,12 @@ pub enum LaunchState {
         #[serde(default, rename = "quitAfterGameStop")]
         quit_after_game_stop: bool,
     },
+    ProfilerWait {
+        #[serde(rename = "promptId")]
+        prompt_id: String,
+        name: String,
+        message: String,
+    },
     Prompt {
         #[serde(rename = "promptId")]
         prompt_id: String,

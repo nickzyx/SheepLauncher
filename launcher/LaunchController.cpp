@@ -556,7 +556,13 @@ void LaunchController::launchInstance()
     connect(m_launcher, &LaunchTask::readyForLaunch, this, &LaunchController::readyForLaunch);
     connect(m_launcher, &LaunchTask::succeeded, this, &LaunchController::onSucceeded);
     connect(m_launcher, &LaunchTask::failed, this, &LaunchController::onFailed);
-    connect(m_launcher, &LaunchTask::aborted, this, &LaunchController::emitAborted);
+    connect(m_launcher, &LaunchTask::aborted, this, [this] {
+        if (m_profilerFailure.isEmpty()) {
+            emitAborted();
+        } else {
+            emitFailed(m_profilerFailure);
+        }
+    });
     connect(m_launcher, &LaunchTask::requestProgress, this, &LaunchController::onProgressRequested);
 
     // Prepend Online and Auth Status
@@ -592,6 +598,25 @@ void LaunchController::readyForLaunch()
     }
 
     QString error;
+    if (m_options.headless) {
+        m_profilerState = ProfilerState::Starting;
+        if (!m_profiler->checkForLaunch(&error)) {
+            failProfiler(error);
+            return;
+        }
+        auto* profiler = m_profiler->createProfiler(m_instance, this);
+        connect(profiler, &BaseProfiler::readyToLaunch, this, [this](const QString& message) {
+            if (m_profilerState != ProfilerState::Starting) {
+                return;
+            }
+            m_profilerState = ProfilerState::Waiting;
+            emit waitingForProfiler(m_profiler->name(), message);
+        });
+        connect(profiler, &BaseProfiler::abortLaunch, this, &LaunchController::failProfiler);
+        profiler->beginProfiling(m_launcher);
+        return;
+    }
+
     if (!m_profiler->check(&error)) {
         m_launcher->abort();
         emitFailed("Profiler startup failed!");
@@ -632,6 +657,28 @@ void LaunchController::readyForLaunch()
     profilerInstance->beginProfiling(m_launcher);
 }
 
+bool LaunchController::proceedWithProfiler(bool disableOnNextLaunch)
+{
+    if (m_profilerState != ProfilerState::Waiting || !isRunning()) {
+        return false;
+    }
+    m_profilerState = ProfilerState::Idle;
+    if (disableOnNextLaunch) {
+        m_instance->settings()->set("Profiler", "");
+    }
+    m_launcher->proceed();
+    return true;
+}
+
+void LaunchController::failProfiler(const QString& message)
+{
+    if (isRunning() && m_profilerState != ProfilerState::Idle) {
+        m_profilerState = ProfilerState::Idle;
+        m_profilerFailure = tr("Couldn't start %1: %2").arg(m_profiler->name(), message);
+        m_launcher->abort();
+    }
+}
+
 void LaunchController::onSucceeded()
 {
     emitSucceeded();
@@ -670,6 +717,7 @@ bool LaunchController::abort()
         return true;
     }
     if (m_options.headless) {
+        m_profilerState = ProfilerState::Idle;
         return m_launcher->abort();
     }
     if (!m_launcher->canAbort()) {

@@ -13,6 +13,7 @@ mod launch_account;
 mod palette;
 mod panes;
 mod preferences;
+mod profiler;
 mod remote_pack;
 mod resource_target;
 mod scrollbar;
@@ -89,6 +90,7 @@ struct Session {
     game: Option<RunningGame>,
     backend_id: String,
     progress: Option<String>,
+    profiler_wait: Option<profiler::ProfilerWait>,
     replaced_tab: Option<Tab>,
     console: ConsoleBehavior,
     hide_launcher_pending: bool,
@@ -171,6 +173,7 @@ enum Dialog {
     Shortcut(Box<shortcut::ShortcutDialog>),
     ResourceTarget(Box<resource_target::ResourceTarget>),
     LaunchAccount(Box<launch_account::LaunchAccountDialog>),
+    Profiler(profiler::ProfilerDialog),
     StopGame {
         restart: Option<Size<Pixels>>,
         launch_id: String,
@@ -225,6 +228,9 @@ impl Dialog {
 
     fn input_focus(&self, cx: &Context<Workspace>) -> Option<FocusHandle> {
         if let Self::LaunchAccount(dialog) = self {
+            return Some(dialog.focus.clone());
+        }
+        if let Self::Profiler(dialog) = self {
             return Some(dialog.focus.clone());
         }
         if let Self::Icon(dialog) = self {
@@ -1140,6 +1146,7 @@ impl Workspace {
             game: None,
             backend_id: backend_id.clone(),
             progress: None,
+            profiler_wait: None,
             replaced_tab,
             console,
             hide_launcher_pending: false,
@@ -1183,6 +1190,7 @@ impl Workspace {
                 let session = &mut self.sessions[index];
                 session.game = Some(game);
                 session.progress = None;
+                session.profiler_wait = None;
                 session.replaced_tab = None;
                 if self.sheep.refresh_after_launch {
                     self.discover_sheep(cx);
@@ -1649,6 +1657,7 @@ impl Workspace {
                 self.mutate_sheep("instances.remove", params, false, cx);
             }
             Some(Dialog::Icon(_)) => self.close_dialog(cx),
+            Some(Dialog::Profiler(_)) => self.submit_profiler(cx),
             Some(Dialog::GroupIcon(_)) => self.submit_group_icon(cx),
             None => {}
         }

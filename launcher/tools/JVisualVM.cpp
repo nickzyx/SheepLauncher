@@ -1,6 +1,6 @@
 #include "JVisualVM.h"
 
-#include <QDir>
+#include <QFileInfo>
 #include <QStandardPaths>
 
 #include "BaseInstance.h"
@@ -12,31 +12,11 @@ class JVisualVM : public BaseProfiler {
    public:
     JVisualVM(SettingsObject* settings, BaseInstance* instance, QObject* parent = 0);
 
-   private slots:
-    void profilerStarted();
-    void profilerFinished(int exit, QProcess::ExitStatus status);
-
    protected:
-    void beginProfilingImpl(LaunchTask* process);
+    void beginProfilingImpl(LaunchTask* process) override;
 };
 
 JVisualVM::JVisualVM(SettingsObject* settings, BaseInstance* instance, QObject* parent) : BaseProfiler(settings, instance, parent) {}
-
-void JVisualVM::profilerStarted()
-{
-    emit readyToLaunch(tr("VisualVM started"));
-}
-
-void JVisualVM::profilerFinished([[maybe_unused]] int exit, QProcess::ExitStatus status)
-{
-    if (status == QProcess::CrashExit) {
-        emit abortLaunch(tr("Profiler aborted"));
-    }
-    if (m_profilerProcess) {
-        m_profilerProcess->deleteLater();
-        m_profilerProcess = nullptr;
-    }
-}
 
 void JVisualVM::beginProfilingImpl(LaunchTask* process)
 {
@@ -45,13 +25,9 @@ void JVisualVM::beginProfilingImpl(LaunchTask* process)
     auto programPath = globalSettings->get("JVisualVMPath").toString();
 
     profiler->setArguments(profilerArgs);
-    profiler->setProgram(programPath);
+    profiler->setProgram(QFileInfo(programPath).absoluteFilePath());
 
-    connect(profiler, &QProcess::started, this, &JVisualVM::profilerStarted);
-    connect(profiler, &QProcess::finished, this, &JVisualVM::profilerFinished);
-
-    m_profilerProcess = profiler;
-    m_profilerProcess->start();
+    startProfilerProcess(profiler, tr("VisualVM started"));
 }
 
 void JVisualVMFactory::registerSettings(SettingsObject* settings)
@@ -72,6 +48,18 @@ BaseExternalTool* JVisualVMFactory::createTool(BaseInstance* instance, QObject* 
 bool JVisualVMFactory::check(QString* error)
 {
     return check(globalSettings->get("JVisualVMPath").toString(), error);
+}
+
+bool JVisualVMFactory::checkForLaunch(QString* error)
+{
+    if (!check(error)) {
+        return false;
+    }
+    if (!QFileInfo(globalSettings->get("JVisualVMPath").toString()).isFile()) {
+        *error = QObject::tr("Choose the VisualVM executable file in Settings.");
+        return false;
+    }
+    return true;
 }
 
 bool JVisualVMFactory::check(const QString& path, QString* error)

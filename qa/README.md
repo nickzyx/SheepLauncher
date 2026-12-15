@@ -247,6 +247,20 @@ source has a separate file. The fixture removes its own tagged data after
 each case. Sheep protects saves by default. Clone checks verify independent
 data after copying and cannot measure physical disk block sharing.
 
+### Profiler launch
+
+Select `launching.profiler`, `launching.profiler_cancel` and
+`launching.profiler_failure` on the updated host build. These signed-in
+cases use a disposable Minecraft 1.20.1 instance and guest-local profiler
+stand-ins. They check the exact command arguments against the live bootstrap
+JVM, the pause before Minecraft starts, cleanup after cancelling or receiving a
+helper error, and the saved instance selection across restarts. The VisualVM
+case continues to the real Minecraft title screen and checks that the optional
+disable setting persisted. The cases verify the launch protocol and user
+confirmation. Actual attachment and profiler data collection need the vendor
+applications. The same software-rendered GLFW option applies to the title
+screen.
+
 ## Theme color checks
 
 Run `python3 -B qa/theme_audit.py` to check for unreferenced registered colors and literal colors in workspace controls. The check excludes the theme definitions, native window artwork, picker swatches and fixed illustrations. It checks source references and cannot establish runtime visibility.

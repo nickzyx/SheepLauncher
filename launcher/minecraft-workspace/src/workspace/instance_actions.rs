@@ -5,6 +5,7 @@ use gpui::{Context, Window};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum InstanceAction {
     Launch,
+    Profiler,
     Stop,
     Restart,
     Edit,
@@ -111,6 +112,7 @@ impl Workspace {
         match action {
             Launch if self.session_for(id).is_some() => "Show Game",
             Launch => "Launch",
+            Profiler => "Launch Profiler…",
             Stop if self
                 .session_for(id)
                 .is_some_and(|session| session.game.is_none()) =>
@@ -180,6 +182,7 @@ impl Workspace {
         }
         use InstanceAction::*;
         match action {
+            Profiler => self.open_profiler(id, cx),
             Launch => self.launch(id, window.viewport_size(), cx),
             Stop | Restart => self.request_game_stop(id, action, window, cx),
             Edit => self.open_instance_editor(id, window, cx),
