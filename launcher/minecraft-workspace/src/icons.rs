@@ -168,8 +168,8 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
         };
         return img(path).size_full().into_any_element();
     }
-    if key == "providers/ftb" {
-        // FTB has multicolor lettering and needs full-color SVG rendering.
+    if matches!(key, "providers/ftb" | "providers/atlauncher") {
+        // Preserve the lettering and outlines in multicolor marks.
         return img(key).size_full().into_any_element();
     }
     let colors = match key {
@@ -178,9 +178,8 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
         "loaders/forge" => Some((0x5b6197, 0x959eef)),
         "loaders/neoforge" => Some((0xdc895c, 0xf99e6b)),
         "loaders/quilt" => Some((0x8b61b4, 0xc796f9)),
-        "providers/modrinth" => Some((0x08794d, 0x43e398)),
-        "providers/technic" => Some((0x166ca8, 0x5bb3f7)),
-        "providers/atlauncher" => Some((0x507c20, 0xa4d858)),
+        "providers/modrinth" => Some((0x1bd96a, 0x1bd96a)),
+        "providers/technic" => Some((0x1389d2, 0x1389d2)),
         _ => None,
     };
     let brand = colors.map(|(day, night)| gpui::rgb(if light { day } else { night }).into());
