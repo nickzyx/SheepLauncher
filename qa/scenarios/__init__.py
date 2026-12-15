@@ -18,7 +18,7 @@ from .instance_settings import hide_launcher, quick_play, window_maximized, wind
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
 from .launching import account as launch_identity, stop
-from .workspace import bundled_tabs, application_icon, library_actions
+from .workspace import bundled_tabs, application_icon, library_actions, single_instance
 
 
 @dataclass(frozen=True)
@@ -78,6 +78,12 @@ ACCOUNT_OPT_IN = (
 RENAME = Scenario("instance_management.rename", "Rename and verify the original folder after restart", rename.exercise)
 CASES = (
     SESSION,
+    Scenario("workspace.activate_existing", "Check startup forwarding, activation, concurrent senders and the primary PID",
+             single_instance.activate, manages_app=True),
+    Scenario("workspace.forward_import", "Cancel queued archives and a local resource, then verify a forwarded pack after restart",
+             single_instance.forward_import, manages_app=True),
+    Scenario("workspace.forward_launch", "Forward profile, offline world and loopback server launches to one running Sheep",
+             single_instance.forward_launch, manages_app=True, game=True),
     *copy_options.cases(Scenario),
     *groups.cases(Scenario),
     *library.cases(Scenario),

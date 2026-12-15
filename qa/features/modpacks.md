@@ -3,7 +3,7 @@
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | modpacks.curseforge_notice | Show the unavailable notice when selecting the online CurseForge catalog | — | `gpui/workspace/creation.rs` | Different | Not run |
-| modpacks.open_modrinth_catalog | Open the Modrinth modpack catalog | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | `gpui/workspace/view/add.rs` | Present | Not run |
+| modpacks.open_modrinth_catalog | Open the Modrinth modpack catalog | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | `gpui/workspace/view/add.rs` | Present | Passed 2026-12-15 |
 | modpacks.modrinth_search | Search the Modrinth modpack catalog by name or keyword | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | `sheep/ModrinthCatalog.cpp` | Present | Not run |
 | modpacks.modrinth_sort | Change Modrinth catalog sorting | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | — | Missing | Not run |
 | modpacks.modrinth_filter | Filter Modrinth packs by game version, loader and category | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | — | Missing | Not run |
@@ -44,8 +44,8 @@
 | modpacks.curseforge_blocked_files | Continue a CurseForge pack install with manually downloaded blocked files | `ui/dialogs/BlockedModsDialog.cpp` | `sheep/Library.cpp` | Unavailable | Not run |
 | modpacks.catalog_pages | Browse additional search results when a provider supplies more results | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | `gpui/workspace/view/add.rs` | Present | Not run |
 | modpacks.project_id_search | Find a pack by provider project identifier | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | `gpui/workspace/creation.rs` Provider behavior varies. | Partial | Not run |
-| modpacks.local_mrpack_import | Import a local Modrinth .mrpack | `ui/pages/modplatform/ImportPage.cpp`, `InstanceImportTask.cpp`, `modplatform/modrinth/ModrinthInstanceCreationTask.cpp` | `gpui/workspace/view/add/layout.rs`, `gpui/workspace/sheep.rs`, `sheep/InstanceArchive.cpp` | Present | Not run |
-| modpacks.local_instance_zip_import | Import a local Prism or MultiMC instance archive | `ui/pages/modplatform/ImportPage.cpp`, `InstanceImportTask.cpp` | `gpui/workspace/view/add/layout.rs`, `sheep/InstanceArchive.cpp`, `gpui/workspace/sheep.rs` Restores supported game data with a fresh UUID and sanitized instance settings. | Different | Not run |
+| modpacks.local_mrpack_import | Import a local Modrinth .mrpack | `ui/pages/modplatform/ImportPage.cpp`, `InstanceImportTask.cpp`, `modplatform/modrinth/ModrinthInstanceCreationTask.cpp` | `gpui/workspace/view/add/layout.rs`, `gpui/workspace/sheep.rs`, `sheep/InstanceArchive.cpp` | Present | Passed 2026-12-15 |
+| modpacks.local_instance_zip_import | Import a local Prism or MultiMC instance archive | `ui/pages/modplatform/ImportPage.cpp`, `InstanceImportTask.cpp` | `gpui/workspace/view/add/layout.rs`, `sheep/InstanceArchive.cpp`, `gpui/workspace/sheep.rs` Restores supported game data with a fresh UUID and sanitized instance settings. | Different | Passed 2026-12-15 |
 | modpacks.local_curseforge_import | Import a local CurseForge modpack ZIP | `ui/pages/modplatform/ImportPage.cpp`, `InstanceImportTask.cpp` | `gpui/workspace/view/add/layout.rs`, `sheep/InstanceArchive.cpp`, `gpui/workspace/sheep.rs` Local overrides and a dependency list only. No provider downloads. | Different | Not run |
 | modpacks.local_technic_import | Import a local Technic modpack ZIP | `InstanceImportTask.cpp` | `sheep/Library.cpp` Technic catalog installation is available. | Missing | Not run |
 | modpacks.remote_import | Import a pack archive by entering a URL | `ui/pages/modplatform/ImportPage.cpp` | `gpui/workspace/view/add/layout.rs`, `gpui/workspace/remote_pack.rs`, `gpui/workspace/sheep.rs` Only direct HTTPS archives, no redirects or remote CurseForge manifests. | Different | Not run |

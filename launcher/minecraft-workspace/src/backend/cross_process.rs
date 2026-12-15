@@ -382,6 +382,117 @@ fn fixture_backend(executable: &Path, root: &Path) -> (Companion, Backend, Recei
 }
 
 #[test]
+fn single_instance_helper_routes_requests_to_the_matching_data_directory() {
+    let Some(executable) = env::var_os("SHEEP_TEST_BACKEND") else {
+        eprintln!("Set SHEEP_TEST_BACKEND to run the single-instance transport test");
+        return;
+    };
+    let executable = PathBuf::from(executable).canonicalize().unwrap();
+    let fixture = tempfile::Builder::new()
+        .prefix("sheep-peer-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let first = root.join("first");
+    let second = root.join("second");
+    for directory in [&first, &second] {
+        fs::DirBuilder::new().mode(0o700).create(directory).unwrap();
+        fs::create_dir(directory.join("data")).unwrap();
+        fs::create_dir(directory.join("home")).unwrap();
+    }
+    let forward = |directory: &Path, payload: &[u8]| {
+        let mut child = Command::new(&executable)
+            .arg("--forward-open")
+            .arg(directory.join("data"))
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(payload).unwrap();
+        child
+    };
+    let receive = |events: &Receiver<Event>| {
+        let Event::Open(request) = complete(events.recv()).unwrap() else {
+            panic!("Expected a forwarded open request");
+        };
+        serde_json::to_value(request).unwrap()
+    };
+
+    // The secondary already has the data path before the backend lock or peer exists.
+    let mut early = forward(&first, br#"{"command":"activate"}"#);
+    thread::sleep(Duration::from_millis(100));
+    assert!(early.try_wait().unwrap().is_none());
+    let (mut first_companion, first_backend, first_events) = fixture_backend(&executable, &first);
+    assert!(early.wait().unwrap().success());
+    assert_eq!(receive(&first_events), json!({"command": "activate"}));
+
+    let (mut second_companion, second_backend, second_events) =
+        fixture_backend(&executable, &second);
+    let imports = json!({
+        "command":"import",
+        "urls":["file:///synthetic/pack.zip", "https://example.test/pack.mrpack"],
+    });
+    let launch = json!({
+        "command":"launch", "id":"Second Instance", "profile":"FixturePlayer",
+        "world":"Synthetic World", "offline":"FixtureOffline",
+    });
+    let shortcut = json!({
+        "command":"shortcut", "uuid":"11111111111141118111111111111111",
+        "profile":"22222222222242228222222222222222", "server":"example.test",
+    });
+    for (directory, events, expected) in [
+        (&first, &first_events, imports),
+        (&second, &second_events, launch),
+        (&first, &first_events, shortcut),
+    ] {
+        let status = forward(directory, &serde_json::to_vec(&expected).unwrap())
+            .wait()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(receive(events), expected);
+    }
+
+    let legacy = Command::new(&executable)
+        .arg("--forward-shortcut")
+        .arg(second.join("data"))
+        .args([
+            "--request",
+            r#"{"uuid":"33333333333343338333333333333333","profile":null,"world":null,"server":null}"#,
+        ])
+        .status()
+        .unwrap();
+    assert!(legacy.success());
+    assert_eq!(
+        receive(&second_events),
+        json!({"command":"shortcut", "uuid":"33333333333343338333333333333333"})
+    );
+
+    for invalid in [
+        br#"{"command":"activate","extra":true}"#.to_vec(),
+        br#"{"command":"accounts.list"}"#.to_vec(),
+        br#"{"command":"import","urls":["ftp://example.test/pack.zip"]}"#.to_vec(),
+        br#"{"command":"launch","id":"Seed","world":"../Other"}"#.to_vec(),
+        br#"{"command":"shortcut","uuid":"bad"}"#.to_vec(),
+        b"{".to_vec(),
+        vec![b' '; 256 * 1024 + 1],
+    ] {
+        assert_eq!(forward(&first, &invalid).wait().unwrap().code(), Some(2));
+    }
+    for (backend, events, companion) in [
+        (&first_backend, &first_events, &mut first_companion),
+        (&second_backend, &second_events, &mut second_companion),
+    ] {
+        request(backend, "hello", json!({"version": 1}));
+        assert!(matches!(
+            events.try_recv(),
+            Err(async_channel::TryRecvError::Empty)
+        ));
+        backend.disconnect();
+        companion.verify_stopped();
+    }
+}
+
+#[test]
 fn wardrobe_uses_prism_skin_directory() {
     let Some(executable) = env::var_os("SHEEP_TEST_BACKEND") else {
         return;

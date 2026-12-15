@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::macos::TabTarget;
 
 mod shortcut;
-pub use shortcut::{Shortcut, ShortcutLaunch};
+pub use shortcut::{Invocation, OpenRequest, ShortcutLaunch};
 
 type Reply = Result<Value, String>;
 type Pending = Arc<Mutex<HashMap<u64, Sender<Reply>>>>;
@@ -72,12 +72,7 @@ impl Configuration {
         Ok(Self { executable, data })
     }
 
-    pub async fn start(self) -> Result<(Backend, Receiver<Event>, u32), String> {
-        let private = tempfile::Builder::new()
-            .prefix("sheep-")
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in("/tmp")
-            .map_err(|error| format!("Couldn’t create a private backend socket: {error}"))?;
+    fn prepare_data(&self) -> Result<PathBuf, String> {
         let data = resolved_path(&self.data)?;
         let home = crate::client::WorkspaceStore::root_path().map_err(|error| error.to_string())?;
         let legacy = resolved_path(&home.join("library"))?;
@@ -100,6 +95,16 @@ impl Configuration {
             .mode(0o700)
             .create(&data)
             .map_err(|error| format!("Couldn’t open Sheep data: {error}"))?;
+        Ok(data)
+    }
+
+    pub async fn start(self) -> Result<(Backend, Receiver<Event>, u32), String> {
+        let private = tempfile::Builder::new()
+            .prefix("sheep-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .map_err(|error| format!("Couldn’t create a private backend socket: {error}"))?;
+        let data = self.prepare_data()?;
         let socket = private.path().join("rpc");
         let mut child = Command::new(&self.executable)
             .env(
@@ -372,7 +377,13 @@ fn read_messages(
             if let Ok(launch) = serde_json::from_value::<ShortcutLaunch>(message["params"].take())
                 && launch.valid()
             {
-                let _ = events.try_send(Event::Shortcut(launch));
+                let _ = events.try_send(Event::Open(OpenRequest::Shortcut(launch)));
+            }
+        } else if message["method"] == "launcher.open" {
+            if let Ok(request) = serde_json::from_value::<OpenRequest>(message["params"].take())
+                && request.valid()
+            {
+                let _ = events.try_send(Event::Open(request));
             }
         } else if message["method"] == "launch.event" {
             let launch = serde_json::from_value(message["params"].take()).map_err(|error| {
@@ -625,7 +636,7 @@ pub struct InstanceRecord {
 
 pub enum Event {
     LibraryChanged,
-    Shortcut(ShortcutLaunch),
+    Open(OpenRequest),
     Launch(LaunchEvent),
     Disconnected(String),
 }

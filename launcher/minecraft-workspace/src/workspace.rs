@@ -10,6 +10,7 @@ mod instance_actions;
 mod instance_icons;
 mod java_catalog;
 mod launch_account;
+mod open_request;
 mod palette;
 mod panes;
 mod preferences;
@@ -302,7 +303,9 @@ pub struct Workspace {
     _pane_focus: Option<Task<()>>,
     tab_scroll_handle: ScrollHandle,
     selected_instances: HashMap<u64, String>,
-    resource_urls: async_channel::Receiver<String>,
+    _frontend_lock: std::fs::File,
+    open_requests: async_channel::Receiver<crate::backend::OpenRequest>,
+    pending_imports: std::collections::VecDeque<String>,
     sidebar_scroll: ScrollHandle,
     game_sidebar_open: bool,
     library_scrolls: RefCell<HashMap<u64, ScrollHandle>>,
@@ -340,8 +343,9 @@ impl Drop for Workspace {
 impl Workspace {
     pub fn new(
         window: &Window,
-        shortcut: Option<crate::backend::Shortcut>,
-        resource_urls: async_channel::Receiver<String>,
+        owner: std::fs::File,
+        invocation: crate::backend::Invocation,
+        open_requests: async_channel::Receiver<crate::backend::OpenRequest>,
         cx: &mut Context<Self>,
     ) -> Self {
         macos::bind_overview_window(window);
@@ -475,7 +479,9 @@ impl Workspace {
             _pane_focus: pane_focus,
             tab_scroll_handle: ScrollHandle::new(),
             selected_instances: HashMap::new(),
-            resource_urls,
+            _frontend_lock: owner,
+            open_requests,
+            pending_imports: Default::default(),
             sidebar_scroll: ScrollHandle::new(),
             game_sidebar_open: false,
             library_scrolls: RefCell::default(),
@@ -500,10 +506,8 @@ impl Workspace {
             _game_shortcuts: game_shortcuts,
             _shortcut_recorder: shortcut_recorder,
         };
-        if let Some(shortcut) = shortcut {
-            workspace.sheep.data_override = Some(shortcut.data);
-            workspace.sheep.pending_shortcuts.push_back(shortcut.launch);
-        }
+        workspace.sheep.data_override = invocation.data;
+        workspace.receive_open_request(invocation.request, cx);
         workspace.open_library(cx);
         workspace.apply_shortcuts(cx);
         workspace
@@ -557,6 +561,9 @@ impl Workspace {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.show_pending_recovery(cx);
+        while let Ok(request) = self.open_requests.try_recv() {
+            self.receive_open_request(request, cx);
+        }
         self.handle_resource_open(cx);
         if self.game_overlay_open() && self.presented_backdrops != self.game_backdrops() {
             cx.notify();
