@@ -32,6 +32,7 @@ struct Strip {
 struct ThemeSample {
     id: String,
     name: SharedString,
+    caption: Option<&'static str>,
     group: &'static str,
     colors: theme::Resolved,
 }
@@ -43,23 +44,49 @@ impl Strip {
         self.items.push(ThemeSample {
             id: default_id(light).to_owned(),
             name: translate(if light { "Merino Light" } else { "Merino Dark" }),
+            caption: None,
             group: "Default",
             colors: schemes::DEFAULT_PRESETS[light as usize].sample(),
         });
-        let (catppuccin, mut presets): (Vec<_>, Vec<_>) = schemes::PRESETS
-            .iter()
-            .filter(|p| p.light == light)
-            .partition(|p| p.id.starts_with("builtin/catppuccin-"));
-        presets.sort_unstable_by_key(|preset| preset.name);
-        for (group, entries) in [("Catppuccin", catppuccin), ("Built-in", presets)] {
-            for (i, preset) in entries.into_iter().enumerate() {
-                self.items.push(ThemeSample {
-                    id: preset.id.to_owned(),
-                    name: preset.name.into(),
-                    group: if i == 0 { group } else { "" },
-                    colors: preset.sample(),
-                });
-            }
+        // Group related presets in catalog order. The remaining built-ins sort by name.
+        const FAMILIES: [&str; 6] = [
+            "Catppuccin",
+            "Tokyo Night",
+            "Rosé Pine",
+            "Gruvbox",
+            "Solarized",
+            "Nord",
+        ];
+        let mut presets = Vec::new();
+        for preset in schemes::PRESETS.iter().filter(|p| p.light == light) {
+            let family = FAMILIES.iter().position(|&family| {
+                preset.name == family
+                    || preset
+                        .name
+                        .strip_prefix(family)
+                        .is_some_and(|s| s.starts_with(' '))
+            });
+            presets.push((family.unwrap_or(FAMILIES.len()), preset));
+        }
+        presets.sort_by_key(|&(index, preset)| {
+            (index, (index == FAMILIES.len()).then_some(preset.name))
+        });
+        let mut previous = None;
+        for (index, preset) in presets {
+            let family = FAMILIES.get(index).copied().unwrap_or("Built-in");
+            let caption = match preset.name {
+                "Tokyo Night" => Some("Night"),
+                "Rosé Pine" => Some("Main"),
+                name => name.strip_prefix(family).and_then(|s| s.strip_prefix(' ')),
+            };
+            self.items.push(ThemeSample {
+                id: preset.id.to_owned(),
+                name: preset.name.into(),
+                caption,
+                group: if previous == Some(index) { "" } else { family },
+                colors: preset.sample(),
+            });
+            previous = Some(index);
         }
         for (i, (id, d)) in installed
             .iter()
@@ -74,6 +101,7 @@ impl Strip {
             self.items.push(ThemeSample {
                 id: id.clone(),
                 name: name.to_owned().into(),
+                caption: None,
                 group: if i == 0 { "Custom" } else { "" },
                 colors: theme::resolve(&d.palette(), &d.launcher, light),
             });
@@ -350,12 +378,10 @@ impl Preferences {
     ) -> Stateful<Div> {
         let id = sample.id.clone();
         let name = sample.name.clone();
-        // Keep the full accessible name while the strip heading identifies the family.
-        let caption = if id.starts_with("builtin/catppuccin-") {
-            SharedString::from(name.trim_start_matches("Catppuccin ").to_owned())
-        } else {
-            name.clone()
-        };
+        let caption = sample
+            .caption
+            .map(SharedString::from)
+            .unwrap_or_else(|| name.clone());
         let group = sample.group;
         let colors = &sample.colors;
         let ring = colors.color("window.accent");

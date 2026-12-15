@@ -267,7 +267,7 @@ mod tests {
                 sample.color("workspace.canvas")
             );
         }
-        assert_eq!(ids.len(), 48);
+        assert_eq!(ids.len(), 62);
         for id in [
             "bright",
             "dark",

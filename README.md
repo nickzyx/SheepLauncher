@@ -38,9 +38,18 @@ Modrinth and CurseForge exports bundle selected files directly as overrides, inc
 
 ## Color themes and icon packs
 
-Open **Settings → Appearance** and click a theme card to apply it. Sheep remembers separate light and dark choices. In **Auto**, macOS determines which choice is visible. The gallery includes 41 palettes adapted from Rex, four [Catppuccin](https://catppuccin.com/palette/) flavors, and three Sheep originals. They work without Rex installed.
+Open **Settings → Appearance** and click a theme card to apply it. Sheep remembers separate light and dark choices. In **Auto**, macOS determines which choice is visible. The gallery includes 62 themes. All work offline without Rex installed. In addition to 41 palettes adapted from Rex and three Sheep originals, the gallery groups the following themes by family.
 
-Under **Catppuccin**, choose **Latte** in Light Mode or **Frappé**, **Macchiato**, or **Mocha** in Dark Mode. The themes follow the [Catppuccin style guide](https://github.com/catppuccin/catppuccin/blob/main/docs/style-guide.md) with Blue as the default accent.
+| Family | Light Mode | Dark Mode |
+| --- | --- | --- |
+| [Catppuccin](https://github.com/catppuccin/catppuccin/blob/main/docs/style-guide.md) | Latte | Frappé, Macchiato, Mocha |
+| [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme) | Light | Night, Storm |
+| [Rosé Pine](https://github.com/rose-pine/rose-pine-theme) | Dawn | Main, Moon |
+| [Gruvbox](https://github.com/morhetz/gruvbox) | Light | Dark |
+| [Solarized](https://github.com/altercation/solarized) | Light | Dark |
+| [Nord](https://github.com/nordtheme/nord) | Snow Storm | Polar Night, Frost, Aurora |
+
+The Nord variants are Sheep designs based on Nord’s four color groups. Catppuccin uses Blue as its default accent.
 
 For the closest match to Rex, use **Classic** with **Tint with theme** enabled. Each pane header shares the pane’s background. The active tab uses the focused tab color, and instance tiles use the selected navigation color. You can still override individual colors in a copy of a theme.
 
@@ -148,6 +157,6 @@ By default, SheepLauncher stores data under `~/Library/Application Support/Minec
 
 ## License and credits
 
-The launcher code is licensed under [GPL-3.0-only](LICENSE). See [COPYING.md](COPYING.md) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0.
+The launcher code is licensed under [GPL-3.0-only](LICENSE). See [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0.
 
 SheepLauncher ships with empty Microsoft, CurseForge, and Imgur credentials. If you distribute a fork, use your own registrations or leave those integrations disabled. See [CMakeLists.txt](CMakeLists.txt) for the build settings.

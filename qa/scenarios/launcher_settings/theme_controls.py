@@ -232,7 +232,7 @@ def toggle_appearance(ui, ax, base, key, label):
 
 
 def rex_presets(ui, app):
-    """Check both a new Rex ID and a preset with an existing saved ID."""
+    """Check saved theme IDs, gallery selection and restored tab and pane colors."""
     from PIL import Image, ImageStat
     from ..workspace import library_tab_center
 
@@ -262,14 +262,28 @@ def rex_presets(ui, app):
         for mode in ("light", "dark"):
             gallery_mode(mode)
             ax.get_by_id(mode.title() + "ExtendedPalette").expect_absent()
-        for mode, preset, name, expected in (
-            ("dark", "builtin/abyssal-trench", "Abyssal Trench", (30, 48, 66)),
-            ("dark", "builtin/heliotrope", "Heliotrope Haze", (54, 48, 70)),
-            ("light", "builtin/buttercream", "Buttercream Diner", (253, 248, 233)),
-            ("light", "builtin/catppuccin-latte", "Catppuccin Latte", (239, 241, 245)),
-            ("dark", "builtin/catppuccin-frappe", "Catppuccin Frappé", (48, 52, 70)),
-            ("dark", "builtin/catppuccin-macchiato", "Catppuccin Macchiato", (36, 39, 58)),
-            ("dark", "builtin/catppuccin-mocha", "Catppuccin Mocha", (30, 30, 46)),
+        for mode, preset, name, expected, pane in (
+            ("dark", "builtin/abyssal-trench", "Abyssal Trench", (30, 48, 66), None),
+            ("dark", "builtin/heliotrope", "Heliotrope Haze", (54, 48, 70), None),
+            ("light", "builtin/buttercream", "Buttercream Diner", (253, 248, 233), (252, 243, 218)),
+            ("light", "builtin/catppuccin-latte", "Catppuccin Latte", (239, 241, 245), (239, 241, 245)),
+            ("dark", "builtin/catppuccin-frappe", "Catppuccin Frappé", (48, 52, 70), (48, 52, 70)),
+            ("dark", "builtin/catppuccin-macchiato", "Catppuccin Macchiato", (36, 39, 58), (36, 39, 58)),
+            ("dark", "builtin/catppuccin-mocha", "Catppuccin Mocha", (30, 30, 46), (30, 30, 46)),
+            ("dark", "builtin/tokyo-night", "Tokyo Night", (22, 22, 30), (26, 27, 38)),
+            ("dark", "builtin/tokyo-night-storm", "Tokyo Night Storm", (31, 35, 53), (36, 40, 59)),
+            ("light", "builtin/tokyo-night-light", "Tokyo Night Light", (218, 220, 227), (230, 231, 237)),
+            ("dark", "builtin/rose-pine", "Rosé Pine", (38, 35, 58), (25, 23, 36)),
+            ("dark", "builtin/rose-pine-moon", "Rosé Pine Moon", (57, 53, 82), (35, 33, 54)),
+            ("light", "builtin/rose-pine-dawn", "Rosé Pine Dawn", (242, 233, 225), (250, 244, 237)),
+            ("dark", "builtin/gruvbox-dark", "Gruvbox Dark", (60, 56, 54), (40, 40, 40)),
+            ("light", "builtin/gruvbox-light", "Gruvbox Light", (235, 219, 178), (251, 241, 199)),
+            ("dark", "builtin/solarized-dark", "Solarized Dark", (0, 43, 54), (0, 43, 54)),
+            ("light", "builtin/solarized-light", "Solarized Light", (253, 246, 227), (253, 246, 227)),
+            ("dark", "builtin/nord-polar-night", "Nord Polar Night", (67, 76, 94), (59, 66, 82)),
+            ("light", "builtin/nord-snow-storm", "Nord Snow Storm", (236, 239, 244), (236, 239, 244)),
+            ("dark", "builtin/nord-frost", "Nord Frost", (67, 76, 94), (46, 52, 64)),
+            ("dark", "builtin/nord-aurora", "Nord Aurora", (76, 86, 106), (46, 52, 64)),
         ):
             card = gallery_mode(mode).get_by_id("theme-card/" + preset, name=name)
             if not {"AXStaticText", "id", "AXPress"}.issubset(card.wait_until_actionable().inspect()):
@@ -300,10 +314,9 @@ def rex_presets(ui, app):
             actual = ImageStat.Stat(frame.crop((x-35, y+9, x+35, y+12))).median
             if max(abs(a-b) for a, b in zip(actual, expected)) > 4:
                 raise AssertionError(f"{name} active tab RGB {actual} differs from {expected}")
-            if mode == "light" or preset.startswith("builtin/catppuccin-"):
+            if pane is not None:
                 title_x, title_y = ui.wait("Installed instances")
                 frame = Image.open(BytesIO(ui.frame)).convert("RGB")
-                pane = (252, 243, 218) if preset == "builtin/buttercream" else expected
                 library_pane_colors(frame, title_x, title_y, name, pane)
             press(ax, "settings", "Settings…")
             settings_page(ax, "Appearance")
