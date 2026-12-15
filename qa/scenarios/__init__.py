@@ -8,6 +8,7 @@ from typing import Callable
 from . import accounts, instance_settings, java, launcher_settings, launching, mod_loaders, modpacks, workspace
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
+from .launching import console_upload
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
 from .modpacks import archives, live_archives, platform_archives
 from .accounts import avatar, offline, skins
@@ -17,7 +18,7 @@ from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
-from .launching import stop, console_upload
+from .launching import stop
 from .workspace import bundled_tabs, application_icon, library_actions
 
 
@@ -106,7 +107,6 @@ CASES = (
              partial(instance_profile.exercise, mode="launch"), manages_app=True, game=True),
     Scenario("accounts.instance_profile_precedence", "A primary shortcut overrides a secondary instance pin",
              partial(instance_profile.exercise, mode="precedence"), manages_app=True, game=True),
-    Scenario("launching.console_upload", "Confirm a live snapshot against a loopback paste service", console_upload.exercise, manages_app=True, game=True),
     Scenario("launching.stop_confirmation", "Cancel then confirm Force Stop against a single live client", stop.exercise, manages_app=True, game=True),
     Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
     Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),
@@ -141,6 +141,7 @@ CASES = (
     Scenario("instance_content.reset_metadata_resource_packs", "Reset update metadata for selected resource packs", reset_metadata_resource_packs.exercise, manages_app=True),
     Scenario("instance_content.notes_view", "Read and copy long notes, and refuse excessively large notes", partial(notes_long.exercise, view=True), manages_app=True),
     Scenario("instance_content.notes_edit", "Save multiline Unicode notes and reject external changes", notes_long.exercise, manages_app=True),
+    Scenario("launching.console_upload", "Confirm a live snapshot against a loopback paste service", console_upload.exercise, manages_app=True, game=True),
     Scenario("instance_content.archived_log_upload", "Confirm an anonymized synthetic log to a loopback-only paste fixture", archived_log_upload.exercise, manages_app=True),
     Scenario("instance_content.screenshot_upload", "Confirm synthetic images and a local album against a loopback-only fixture", screenshot_upload.exercise, manages_app=True),
     Scenario("instance_content.archived_log_refresh", "Reload plain and compressed archived logs and recover after a missing file", archived_log_refresh.exercise, manages_app=True),
