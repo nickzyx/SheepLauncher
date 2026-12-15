@@ -291,7 +291,7 @@ Result<> unpackInstance(int descriptor, const QDir& staging, const QString& name
             return std::unexpected(tr("Could not read the instance metadata."));
         }
         const auto parent = parts.sliced(0, parts.size() - 1).join('/');
-        metadataFiles.insert(parent, std::move(*data));
+        metadataFiles.insert(parent, *data);
         return {};
     }));
 

@@ -27,7 +27,6 @@
 #include "InstanceCopyTask.h"
 #include "InstanceDownloads.h"
 #include "InstanceIcons.h"
-#include "InstanceImportTask.h"
 #include "InstanceList.h"
 #include "InstanceSettings.h"
 #include "InstanceSort.h"
@@ -47,6 +46,7 @@
 #include "settings/INISettingsObject.h"
 
 #ifdef Q_OS_MACOS
+#include "InstanceImportTask.h"
 #include "Json.h"
 #include "archive/ArchiveReader.h"
 #include "minecraft/ShortcutUtils.h"
