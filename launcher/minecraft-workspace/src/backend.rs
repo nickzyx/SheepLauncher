@@ -366,6 +366,8 @@ fn read_messages(
                 };
                 let _ = reply.try_send(response);
             }
+        } else if message["method"] == "instances.changed" {
+            let _ = events.try_send(Event::LibraryChanged);
         } else if message["method"] == "shortcut.open" {
             if let Ok(launch) = serde_json::from_value::<ShortcutLaunch>(message["params"].take())
                 && launch.valid()
@@ -622,6 +624,7 @@ pub struct InstanceRecord {
 }
 
 pub enum Event {
+    LibraryChanged,
     Shortcut(ShortcutLaunch),
     Launch(LaunchEvent),
     Disconnected(String),

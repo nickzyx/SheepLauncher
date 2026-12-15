@@ -6,7 +6,7 @@ import subprocess
 import time
 
 from ax import AXError
-from . import custom_icon, shortcut_game
+from . import custom_icon, group_icon, restore_selection, shortcut_game
 from .copy import destination, fixture
 from ..accounts.instance_profile import select_instance
 from ..launching.stop import preserve_workspace
@@ -117,12 +117,99 @@ def edit(ui, app):
         ui.stop(app, menu=False)
 
 
+def add_external(ui, root):
+    ui.shell(root + r"""
+        test ! -e "$target" && test ! -L "$target" || exit 61
+        mkdir WoolSource/staged
+        touch "WoolSource/staged/$tag"
+        cp Seed/mmc-pack.json WoolSource/staged/
+        printf 'InstanceType=OneSix\nname=%s\n' "$target" > WoolSource/staged/instance.cfg
+        mv WoolSource/staged "$target"
+    """)
+
+
+def remove_external(ui, root):
+    ui.shell(root + r"""
+        test -f "$target/$tag" && test ! -L "$target" && test ! -e WoolSource/staged || exit 62
+        mv "$target" WoolSource/staged
+    """)
+
+
 def refresh_active(ui, app):
-    """Observe the same library pane after an external addition, without user input."""
-    refresh(ui, app, active=True)
+    """Discover grouped additions and removals in place, preserving only valid selections."""
+    with group_icon.groups(ui, app) as (root, _):
+        name = destination(root)
+        root += f"target={name}\n"
+        # The watcher observes directory entries. Supply group membership before startup.
+        ui.shell(root + r"""
+            plutil -insert groups.WoolPeer.instances.1 -string "$target" "$groups"
+            test ! -e "$target-incomplete" && test ! -L "$target-incomplete" || exit 63
+        """)
+        ax = select_instance(ui, app)
+        card = ax.get_by_id("instance/" + name, name=name)
+        card.expect_absent()
+        ui.shell(root + r"""
+            mkdir "$target-incomplete"
+            touch "$target-incomplete/$tag"
+        """)
+        add_external(ui, root)
+        try:
+            card.wait_until_visible(15)
+        except AXError as error:
+            if error.reason != "missing":
+                raise
+            ax.get_by_id("instance/WoolSource").wait_until_visible()
+            ax.get_by_id("new-tab").click()
+            card.wait_until_visible(15)
+            raise AssertionError("External addition appeared only after opening another library tab") from None
+        ax.get_by_id("instance/" + name + "-incomplete").expect_absent()
+        restore_selection.selected(ax, "WoolSource", "WoolSource")
+        restore_selection.persisted(ui, root, "WoolSource")
+        print("Active library preserved selection and skipped an incomplete folder", flush=True)
+        peer = ax.get_by_id("pane/0/group/WoolPeer")
+        peer.click()
+        card.expect_absent()
+        peer.click()
+        card.wait_until_actionable()
+
+        # A live refresh must not discard an unrelated dialog or its draft.
+        ax.get_by_id("sidebar-copy").click()
+        field = ax.get_by_name("Instance name")
+        field.run("value", value="WoolSource - Copy")
+        ui.key("end")
+        for _ in "WoolSource - Copy":
+            ui.screen.keyPress("bsp")
+        ui.type("draft")
+        field.run("value", value="draft")
+        card.wait_until_visible()
+        remove_external(ui, root)
+        card.expect_absent(15)
+        field.run("value", value="draft")
+        ui.shell(root + r"""
+            test -f "WoolSource/staged/$tag" && test ! -e "$target" || exit 64
+            mv WoolSource/staged "$target"
+        """)
+        card.wait_until_visible(15)
+        field.run("value", value="draft")
+        ui.key("esc")
+        print("Active library updated behind the intact copy draft", flush=True)
+        restore_selection.selected(ax, name, name, click=True)
+        restore_selection.persisted(ui, root, name)
+        remove_external(ui, root)
+        card.expect_absent(15)
+        ax.get_by_id("instance-sidebar", name="Selected instance: " + name).expect_absent()
+        ax.get_by_id("instance/WoolSource").wait_until_actionable()
+        restore_selection.persisted(ui, root, None)
+        ui.stop(app, menu=False)
+        ui.launch(app)
+        ax.get_by_id("instance/WoolSource").wait_until_visible(45)
+        card.expect_absent()
+        restore_selection.persisted(ui, root, None)
+        ui.stop(app, menu=False)
+        ui.shell(root + 'test -f "WoolSource/staged/$tag" && test ! -e "$target"')
 
 
-def refresh(ui, app, *, active=False):
+def refresh(ui, app):
     """Rediscover an external addition and removal on library tab changes."""
     with fixture(ui, app, "refresh", unique=True) as root:
         ax = select_instance(ui, app)
@@ -130,31 +217,11 @@ def refresh(ui, app, *, active=False):
         card = ax.get_by_id("instance/" + name, name=name)
         card.expect_absent()
         root += f"target={name}\n"
-        ui.shell(root + r'''
-            test ! -e $target && test ! -L $target || exit 61
-            mkdir WoolSource/staged
-            touch "WoolSource/staged/$tag"
-            cp Seed/mmc-pack.json WoolSource/staged/
-            printf 'InstanceType=OneSix\nname=%s\n' "$target" > WoolSource/staged/instance.cfg
-            mv WoolSource/staged $target
-        ''')
-        if active:
-            try:
-                card.wait_until_visible(15)
-            except AXError as error:
-                if error.reason != "missing":
-                    raise
-                # Distinguish stale presentation from a fixture the backend cannot load.
-                ax.get_by_id("instance/WoolSource").wait_until_visible()
-                ax.get_by_id("new-tab").click()
-                card.wait_until_visible(15)
-                raise AssertionError("External addition appeared only after opening another library tab") from None
-            ui.stop(app, menu=False)
-            return
+        add_external(ui, root)
         time.sleep(2)
         ax.get_by_id("new-tab").click()
         card.wait_until_visible(20)
-        ui.shell(root + 'test -f "$target/$tag" && test ! -L $target && mv $target WoolSource/staged')
+        remove_external(ui, root)
         time.sleep(2)
         ax.get_by_id("previous-tab").click()
         ax.get_by_id("instance/WoolSource").wait_until_visible()
@@ -242,11 +309,12 @@ def rename_folder(ui, app, *, physical=True):
                 ui.shell(base + 'test -f "$source/$tag" && test ! -e "$target"')
         expected_id = name if physical else source
         old_id = source if physical else name
-        card = ax.get_by_id("instance/" + expected_id, name=name)
-        card.wait_until_visible(20)
+        restore_selection.selected(ax, expected_id, name)
+        restore_selection.persisted(ui, base, expected_id)
         ui.stop(app, menu=False)
         ui.launch(app)
-        card.wait_until_visible(45)
+        restore_selection.selected(ax, expected_id, name)
+        restore_selection.persisted(ui, base, expected_id)
         print("Rename checking previous ID after restart", flush=True)
         ax.get_by_id("instance/" + old_id).expect_absent()
         ui.stop(app, menu=False)
