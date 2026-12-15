@@ -252,15 +252,20 @@ impl CreationWindow {
     ) -> Self {
         let focus = cx.focus_handle();
         if let Some(workspace) = owner.upgrade() {
-            let mut page = ("custom", false);
+            let mut page = ("custom", false, false);
             cx.observe_in(&workspace, window, move |this, workspace, window, cx| {
                 let workspace = workspace.read(cx);
                 if this.current(workspace) {
                     if let Some(Dialog::Add { creation, .. }) = workspace.creation_dialog() {
-                        let next = (creation.source, creation.project.is_some());
+                        let importing = creation.source == archive_import::SOURCE
+                            && workspace
+                                .creation_window
+                                .as_ref()
+                                .is_some_and(|draft| draft.submitting);
+                        let next = (creation.source, creation.project.is_some(), importing);
                         if page != next {
                             page = next;
-                            let focus = if creation.source == archive_import::SOURCE {
+                            let focus = if creation.source == archive_import::SOURCE && !importing {
                                 creation.archive_import.input.read(cx).focus_handle()
                             } else {
                                 this.focus.clone()
@@ -316,7 +321,21 @@ impl CreationWindow {
             });
         })
         .detach();
-        window.focus(&name.read(cx).focus_handle(), cx);
+        let initial_focus =
+            owner
+                .upgrade()
+                .and_then(|workspace| match workspace.read(cx).creation_dialog() {
+                    Some(Dialog::Add { creation, .. })
+                        if creation.source == archive_import::SOURCE =>
+                    {
+                        Some(creation.archive_import.input.read(cx).focus_handle())
+                    }
+                    _ => None,
+                });
+        window.focus(
+            &initial_focus.unwrap_or_else(|| name.read(cx).focus_handle()),
+            cx,
+        );
         cx.activate(true);
         window.activate_window();
         Self {

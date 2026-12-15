@@ -12,6 +12,7 @@ import uuid
 from ax import AXError
 
 from ..instance_management.creation_flow import identified
+from ..workspace import open_creation
 from .archives import held_fixture_backend, native
 
 
@@ -163,10 +164,8 @@ def row(ax, name):
 
 
 def start_form(ax):
-    ax.get_by_id("instance/Seed").wait_until_visible(45)
-    button(ax, "add-instance").click()
+    form = open_creation(ax)
     identified(ax.get_by_id("creation-dialog"), "AXGroup")
-    form = ax.within("creation-dialog")
     form.get_by_id("creation-source/custom", name="Custom, selected").wait_until_visible()
     return form
 

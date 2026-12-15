@@ -24,6 +24,13 @@ impl Workspace {
             translate("Choose an instance folder")
         } else if state.editing_group && state.new_group.read(cx).value().trim().is_empty() {
             translate("Enter a group name")
+        } else if state.roots.as_ref().is_some_and(Vec::is_empty) {
+            translate("No instance folder available")
+        } else if state.roots.is_none()
+            || (!matches!(state.source, ARCHIVE_IMPORT | FTB_APP)
+                && matches!(state.template, Template::Loading))
+        {
+            translate("Checking instance folders…")
         } else if state.source == ARCHIVE_IMPORT {
             return None;
         } else if state.source == FTB_APP {
@@ -31,10 +38,6 @@ impl Workspace {
                 return None;
             }
             translate("Choose an FTB App instance")
-        } else if state.roots.as_ref().is_some_and(Vec::is_empty) {
-            translate("No instance folder available")
-        } else if state.roots.is_none() || matches!(state.template, Template::Loading) {
-            translate("Checking instance folders…")
         } else if state.fetching {
             translate("Loading…")
         } else if state.source == "custom" {
@@ -152,14 +155,14 @@ impl Workspace {
                         body.child(self.creation_picker(state, false, cx))
                     })
                     .child(section("Instance", self.creation_identity(cx)))
-                    .when(!ftb_app && !archive, |body| {
-                        body.child(section(
-                            "Instance Folder",
-                            card()
-                                .child(self.creation_root_control(state, cx))
-                                .child(self.creation_template_control(state, cx)),
-                        ))
-                    })
+                    .child(section(
+                        "Instance Folder",
+                        card()
+                            .child(self.creation_root_control(state, cx))
+                            .when(!ftb_app && !archive, |card| {
+                                card.child(self.creation_template_control(state, cx))
+                            }),
+                    ))
                     .when(custom, |body| {
                         body.child(self.creation_versions_panel(cx))
                             .child(self.creation_loaders_panel(state, cx))
@@ -307,7 +310,9 @@ impl Workspace {
                     .border_color(gpui::transparent_black())
                     .child(glyph(icon, color("controls.text").into()).size(px(14.)));
                 if !enabled {
-                    return disabled_control(button.opacity(0.27));
+                    return disabled_control(
+                        button.opacity(crate::workspace::theme::DISABLED_OPACITY),
+                    );
                 }
                 workspace_button_action(
                     button.hover(|s| s.bg(color("controls.navHover"))),

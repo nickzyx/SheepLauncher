@@ -8,7 +8,7 @@ SheepLauncher is an independent fork of [Prism Launcher](https://prismlauncher.o
 
 ## Using the workspace
 
-Choose **Add Instance** to create a vanilla instance. To play side by side, launch one instance, press `⌘D` to split the pane, then launch a different instance in the new pane.
+Right-click an empty area of the instance pane and choose **New Instance** to create a vanilla instance or **New Group** to organize instances. To play side by side, launch one instance, press `⌘D` to split the pane, then launch a different instance in the new pane.
 
 | Action | Default shortcut |
 | --- | --- |
@@ -31,15 +31,15 @@ Choose Classic or Slim and preview the result before choosing **Apply**. **Reset
 
 ## Import and export instances
 
-To copy a pack you already play in the **FTB App**, close the game and choose **Create Instance → FTB App**. Sheep looks for installed packs in the folder configured by the FTB App. If a pack is missing, browse to the folder containing the individual instance folders. Sheep remembers that location.
+To copy a pack you already play in the **FTB App**, close the game and choose **New Instance → FTB App**. Sheep looks for installed packs in the folder configured by the FTB App. If a pack is missing, browse to the folder containing the individual instance folders. Sheep remembers that location.
 
 Search by pack name or sort by Minecraft version or name. Select a pack, edit its name or group if desired, then choose **Import Instance**. Sheep creates an independent copy in its primary instances folder, including saves, mods, playtime and available artwork. It records the Minecraft and supported loader versions for launch. Changes to the copy stay in Sheep.
 
 Only import installations you trust. Mods and Java arguments can affect what runs at launch. Sheep warns when it skips unsupported Java arguments or cannot identify the specified loader. Check the instance settings before launching if you see a warning. Imports containing file links or special files are rejected. FTB Legacy packs and private codes are unsupported.
 
-Choose **Create Instance → Import** to browse for a Prism, MultiMC, PolyMC, Technic or CurseForge ZIP, or a Modrinth client pack (`.mrpack` or `.zip`). You can also paste an absolute file path, a local `file://` URL or a direct HTTPS download link. Sheep suggests a name from the filename. Edit the name or choose a group, then select **Import Instance**. Only import files from sources you trust. Mods can run code when you launch the game.
+Choose **New Instance → Import** to browse for a Prism, MultiMC, PolyMC, Technic or CurseForge ZIP, or a Modrinth client pack (`.mrpack` or `.zip`). You can also paste an absolute file path, a local `file://` URL or a direct HTTPS download link. Sheep suggests a name from the filename. Edit the name or choose a group, then select **Import Instance**. Only import files from sources you trust. Mods can run code when you launch the game.
 
-HTTPS downloads must be direct links up to 2 GiB without redirects. You can cancel during download and while Sheep extracts the archive. If an import fails, correct the path or link and retry. The separate **Import Instance…** and **Import URL…** commands remain available.
+HTTPS downloads must be direct links up to 2 GiB without redirects. You can cancel during download and while Sheep extracts the archive. If an import fails, correct the path or link and retry.
 
 CurseForge imports require a local ZIP. For v1 archives, Sheep installs the Minecraft and loader profile and bundled overrides. Sheep does not fetch CurseForge files. If the manifest lists dependencies, open **Instance Folder** and review `curseforge-files.json`. Install required files manually before playing. The list records the original project IDs, file IDs and required flags. It does not track subsequent changes.
 
@@ -54,14 +54,59 @@ Modrinth and CurseForge exports bundle selected files directly as overrides, inc
 - Sheep includes mods, mod configuration and scripts, resource packs, shader packs, and modpack data by default. **Modpack data** includes recipes and other data packs in `datapacks`, menu assets in `fancymenu_data`, and files in `resources` and `asm`. **Mods** also includes `bin/modpack.jar` and `bin/version.json` when present.
 - Select **Game options** to include `options.txt` or **World saves** to include your worlds. Both are off by default.
 
-## Custom themes
+## Color themes and icon packs
 
-Open **Settings → Appearance** to create a color theme, preview an icon pack, or import a Sheep theme ZIP. Put one theme folder in each ZIP.
+Open **Settings → Appearance** and click a theme card to apply it. Sheep remembers separate light and dark choices. In **Auto**, macOS determines which choice is visible. The gallery includes 62 themes. All work offline without Rex installed. In addition to 41 palettes adapted from Rex and three Sheep originals, the gallery groups the following themes by family.
 
-- For a color theme, save a copy in the editor and use **More → Export Theme** as a starting point. Sheep writes `theme.json` with `"format": "sheep-theme-v1"`. Earlier Sheep themes with `"launcher": {"version": 1}` also load. If you created an older Sheep palette without either marker, add the `format` field to the top-level JSON object.
+| Family | Light Mode | Dark Mode |
+| --- | --- | --- |
+| [Catppuccin](https://github.com/catppuccin/catppuccin/blob/main/docs/style-guide.md) | Latte | Frappé, Macchiato, Mocha |
+| [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme) | Light | Night, Storm |
+| [Rosé Pine](https://github.com/rose-pine/rose-pine-theme) | Dawn | Main, Moon |
+| [Gruvbox](https://github.com/morhetz/gruvbox) | Light | Dark |
+| [Solarized](https://github.com/altercation/solarized) | Light | Dark |
+| [Nord](https://github.com/nordtheme/nord) | Snow Storm | Polar Night, Frost, Aurora |
+
+The Nord variants are Sheep designs based on Nord’s four color groups. Catppuccin uses Blue as its default accent.
+
+For the closest match to Rex, use **Classic** with **Tint with theme** enabled. Each pane header shares the pane’s background. The active tab uses the focused tab color, and instance tiles use the selected navigation color. You can still override individual colors in a copy of a theme.
+
+### Create a theme
+
+1. In **Settings → Appearance**, click **New** beside Light Mode or Dark Mode. To start with an existing preset, choose it and click **Edit Theme**.
+2. Name the theme. In **Basic**, choose the background, surface, text and accent. Click a swatch or enter a hex color. Sheep derives the other colors and warns when common text and background pairs have low contrast.
+3. Turn on **Live Preview** to try the colors across the launcher. **Cancel** discards the draft and restores the previous appearance. Save to keep it. Editing a built-in preset creates a copy.
+
+**Advanced** changes shared colors such as hover fills, borders, status messages and console colors. **Component Overrides** changes a single element, such as the active tab. **Reset** removes an override and shows the inherited value. Sheep applies the full palette automatically in both light and dark modes. The **Colors** checkbox in the console controls whether log output uses those colors.
+
+### Share a theme
+
+Use **More → Export Theme** and import the ZIP from Appearance. Put one theme folder in each ZIP.
+
+- New color themes use `sheep-theme-v2`. The [Midnight example](launcher/minecraft-workspace/examples/themes/Midnight/theme.json) is a complete four-color theme. Existing `sheep-theme-v1` themes retain their original editor and format. Earlier Sheep files with `"launcher": {"version": 1}` also load.
 - For an icon pack, put `sheep-icons.json` beside your artwork folders. For example, `{"name":"Meadow","directories":["scalable","instances"],"inherits":["workspace"]}` searches the listed folders in order for SVG or PNG files, then falls back to the built-in workspace icons. Use `scalable/settings.svg` for the settings icon and `instances/grass.png` for the grass instance icon.
 
 Sheep skips Prism widget themes and `index.theme` icon definitions. Existing files stay on disk.
+
+<details>
+<summary>How Sheep maps Rex colors to launcher components</summary>
+
+| Sheep component | Color source |
+| --- | --- |
+| Workspace and Settings window | Rex canvas |
+| Library, group headers, pane headers and pane contents | Rex pane fill |
+| Active tab and its outline | Focused Rex tab fill and border |
+| Instance and Settings sidebars | Rex sidebar fill and outline |
+| Instance tiles and selected navigation rows | Rex navigation selection |
+| Search field, Settings cards and active switches | Corresponding Rex Settings controls |
+| Command palette and dialogs | Raised surface, overlay controls and accent selection |
+| Launch buttons and checkmarks | Accent fill and its paired foreground |
+| Destructive buttons | Danger surface and danger text |
+| Game logs | Terminal background, selection and log-level colors |
+
+To add a built-in theme, give it a stable ID and fill in one [palette](launcher/minecraft-workspace/src/workspace/preferences/schemes/presets.rs). To style a new component, reuse a [registered color](launcher/minecraft-workspace/src/workspace/theme/registry.rs) or add a role and [map it once](launcher/minecraft-workspace/src/workspace/theme/rex.rs) for all themes. The catalog tests check each role and its value in a saved copy. Native window buttons, illustration artwork and game assets keep their own colors.
+
+</details>
 
 ## Build and run on macOS
 
@@ -90,6 +135,71 @@ For subsequent launches, run `./build/sheep/SheepLauncher`. Keep `sheep-backend`
 
 JDK 17 builds the launcher’s Java helpers. Minecraft may need a different Java version depending on the instance.
 
+## Parallel development and test builds
+
+Keep `main` as the default branch. Feature and GUI agents each work on a
+topic branch in their own worktree. Each pushes only that branch and opens
+a separate [pull request](.agents/skills/pull-request/SKILL.md) against
+`main`. Keep current PRs on their existing bases. As soon as a change is
+ready to try, send the PR agent the local branch and commit ID, dependencies
+and known issues. Testing can start before the first push.
+
+After a verified, authorized merge into `main`, the PR agent sends both
+developers the merged PR numbers and updated main commit. Each agent
+[checks upstream](.agents/skills/pull-request/SKILL.md#sync-with-main)
+on receipt, before starting work and before submitting or updating a PR.
+Completed topics stay intact. The next task starts on a fresh branch from
+`origin/main`. Active topics incorporate upstream changes at a clean
+checkpoint and repeat affected checks. These are agent responsibilities.
+There is no background pull or automatic merge on build approval.
+
+The PR agent alone owns the local `integration` worktree. Never publish that
+branch or merge the combined snapshot into main. To request a build, name
+the topics to include. The PR agent follows the
+[integration build guide](.agents/skills/integration-build/SKILL.md).
+With the macOS prerequisites installed, a populated Cargo cache, the pinned
+submodule initialized and the public application ID configured, a typical
+run from the tooling checkout looks like this
+
+```sh
+tool="$PWD/tools/integration_build.py"
+cd ../integration
+python3 -B "$tool" --plan "$feature_sha" "$gui_sha"
+python3 -B "$tool" "$feature_sha" "$gui_sha"
+```
+
+Use the actual local commit IDs. The script requires Git with
+`merge-tree --write-tree --merge-base` support. It uses the local
+`origin/main` snapshot by default. Refresh that ref when needed or pass
+`--base` explicitly. No push, GitHub check or merge is required.
+Each invocation recomputes the requested combination and reuses unchanged
+source files and Ninja and Cargo outputs. The private index leaves the
+integration checkout, staged work and topic branches untouched.
+
+Open `build/integration/SheepLauncher.app` in the integration worktree
+after a successful build. The adjacent `inputs.json` records exactly what
+was built. If topics conflict, resolve the conflict separately and retry.
+The previous preview remains available. A preview does not replace
+[signed-in verification](qa/README.md), reviewer signoff or CI.
+
+## Local linting
+
+From a clean checkout, run the following before pushing. Use the PR's actual target branch in place of `origin/main` for stacked changes.
+
+```sh
+python3 -B .github/scripts/quality.py lint --base origin/main
+```
+
+The command checks the committed diff since the merge base for private identifiers, whitespace, conflict markers, workspace comments and formatting. It runs Clippy when the PR would select it and clang-tidy on changed Sheep C++ files and changed lines in shared C++ code. CI still checks the merged tree and the full Sheep backend.
+
+On macOS, install the tools with `rustup component add rustfmt clippy` and `brew install llvm`. For C++ changes, prepare the compilation database and generated headers using the macOS build instructions above. Set `-DBUILD_TESTING=ON` and add `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON` when configuring CMake, then run
+
+```sh
+cmake --build build/sheep --target Launcher_logic_autogen sheep-backend_autogen LauncherTests_autogen --parallel 4
+```
+
+If you use a separate build directory, set `SHEEP_BUILD_DIR` to that directory when running the lint command.
+
 ## GitHub Actions
 
 **CI passed** summarizes the checks selected for each ready PR. For branch protection, replace the four previous required checks with this single check. If a selected job fails or unexpectedly skips, the summary identifies the job to inspect.
@@ -107,7 +217,9 @@ Open a draft for source checks only. Mark it ready to run the [checks selected f
 
 Mixed changes combine the applicable checks. Every run checks the source diff for local identifiers, whitespace errors, conflict markers, workspace comments and formatting. Clippy checks the GPUI client with locked dependencies. Linux uses the `linux-lint` feature and verifies module inclusion. Clang-Tidy checks the Sheep backend and headers plus changed lines elsewhere in C++. Both linters treat warnings as errors.
 
-Pushes to `main` run relevant linters on macOS and verify the app bundle for non-documentation changes. A single merge can reuse a successful PR bundle job for the identical base and Git tree. Missing evidence triggers a fresh build. CI caches Cargo downloads and macOS compiler outputs. Manual dispatch runs all macOS checks. Every Saturday at 05:17 UTC, CI runs the same checks without caches.
+Pushes to `main` select relevant macOS linters and verify the app bundle for non-documentation changes. For a single two-parent merge, CI can reuse the macOS bundle, Clippy and clang-tidy independently. Each requires a successful job from a successful same-repository PR run matching the head, base, Git tree and macOS runner. A Linux result cannot replace a macOS check. Missing evidence or a failed lookup runs the selected checks again. The CI summary identifies reused runs. Squashes, direct pushes and multi-commit updates get fresh selected checks.
+
+CI caches Cargo downloads and macOS compiler outputs. Manual dispatch runs all macOS checks. Every Saturday at 05:17 UTC, CI runs the same checks without caches.
 
 Each fresh macOS bundle job runs the shared C++ backend tests before building the GPUI client. To run just those tests locally, configure the Sheep build with `-DBUILD_TESTING=ON`, then run
 
@@ -130,6 +242,6 @@ By default, SheepLauncher stores data under `~/Library/Application Support/Minec
 
 ## License and credits
 
-The launcher code is licensed under [GPL-3.0-only](LICENSE). See [COPYING.md](COPYING.md) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0.
+The launcher code is licensed under [GPL-3.0-only](LICENSE). See [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0.
 
 SheepLauncher ships with empty Microsoft, CurseForge, and Imgur credentials. If you distribute a fork, use your own registrations or leave those integrations disabled. See [CMakeLists.txt](CMakeLists.txt) for the build settings.

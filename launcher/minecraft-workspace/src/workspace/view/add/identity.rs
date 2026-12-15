@@ -35,7 +35,7 @@ impl Workspace {
         )
         .when(creation.editing_group, |button| button.w(px(32.)).gap_0());
         let trigger = if self.busy {
-            disabled_control(trigger.opacity(0.52))
+            disabled_control(trigger.opacity(crate::workspace::theme::DISABLED_OPACITY))
         } else {
             workspace_button_action(trigger, cx, |this, _, cx| {
                 if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {

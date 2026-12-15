@@ -89,11 +89,12 @@ impl Workspace {
         )
         .text_color(color("window.mutedText"));
         let trigger = if self.busy {
-            disabled_control(trigger.opacity(0.52))
+            disabled_control(trigger.opacity(crate::workspace::theme::DISABLED_OPACITY))
         } else {
             workspace_button_action(trigger, cx, |this, _, cx| {
                 if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
                     creation.choosing_group = false;
+                    creation.ftb_app.choosing_sort = false;
                     creation.choosing_root = !creation.choosing_root;
                     cx.notify();
                 }
@@ -357,7 +358,9 @@ impl Workspace {
             }
             return true;
         }
-        if creation.project.is_some() || matches!(creation.source, "custom" | "curseforge") {
+        if creation.project.is_some()
+            || matches!(creation.source, "custom" | "import" | "curseforge")
+        {
             return false;
         }
         if !input.read(cx).is_composing() {

@@ -5,6 +5,7 @@
 #include <QMap>
 #include <QTimer>
 #include "Component.h"
+#include "ComponentUpdateTask.h"
 #include "tasks/Task.h"
 
 class MinecraftInstance;

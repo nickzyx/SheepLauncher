@@ -1278,7 +1278,7 @@ fn tile(
                 .focus_visible(|d| d.border_color(color("window.accent")))
         })
         .when(selected, |d| {
-            d.bg(color("controls.thumbnail").blend(color("window.selection").opacity(0.52)))
+            d.bg(color("controls.selectedItem"))
                 .border(px(1.5))
                 .border_color(color("window.accent"))
         })
@@ -1317,7 +1317,7 @@ fn tile(
                     .items_center()
                     .justify_center()
                     .bg(color("window.accent"))
-                    .child(glyph("check", color("window.settingsBackground").into()).size(px(18.))),
+                    .child(glyph("check", color("controls.primaryText").into()).size(px(18.))),
             )
         })
 }

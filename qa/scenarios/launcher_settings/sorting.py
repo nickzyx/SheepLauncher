@@ -17,10 +17,13 @@ def preferences(ui, app, root):
         localcfg="$prefs/launcher.cfg"
         test -d "$prefs" && test ! -L "$prefs" && test -f "$localcfg" && test ! -L "$localcfg"
         test -f "WoolSource/$tag"
+        # Keep recovery data outside the disposable instance if shutdown fails.
+        backup="$prefs/.qa-preferences-$tag"
     """
     guest(ui, base + r"""
-        cp -p "$localcfg" WoolSource/local-original
-        sed -En '/^InstSortMode=/p' ../sheeplauncher.cfg > WoolSource/sort-original
+        mkdir -m 700 "$backup"
+        cp -p "$localcfg" "$backup/local-original"
+        sed -En '/^InstSortMode=/p' ../sheeplauncher.cfg > "$backup/sort-original"
     """)
     try:
         yield base
@@ -28,11 +31,13 @@ def preferences(ui, app, root):
         if ui.process and ui.process.poll() is None:
             ui.stop(app, menu=False)
         guest(ui, base + r"""
-            cp -p WoolSource/local-original "$localcfg"
-            cmp -s WoolSource/local-original "$localcfg"
+            cp -p "$backup/local-original" "$localcfg"
+            cmp -s "$backup/local-original" "$localcfg"
             sed -i '' '/^InstSortMode=/d' ../sheeplauncher.cfg
-            sed -i '' '1r WoolSource/sort-original' ../sheeplauncher.cfg
-            sed -En '/^InstSortMode=/p' ../sheeplauncher.cfg | cmp -s - WoolSource/sort-original
+            sed -i '' "1r $backup/sort-original" ../sheeplauncher.cfg
+            sed -En '/^InstSortMode=/p' ../sheeplauncher.cfg | cmp -s - "$backup/sort-original"
+            rm -- "$backup/local-original" "$backup/sort-original"
+            rmdir "$backup"
         """)
 
 

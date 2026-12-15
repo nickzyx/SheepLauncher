@@ -14,6 +14,7 @@
 | launching.quick_play_world | Start the instance and join a selected local world | `ui/pages/instance/WorldListPage.cpp` | `gpui/workspace/editor/content.rs` | Present | Not run |
 | launching.quick_play_server | Start the instance and join a selected multiplayer server | `ui/pages/instance/ServersPage.cpp` | `gpui/workspace/editor/content.rs` | Present | Not run |
 | launching.validation | Fail launch with an actionable error when required instance files, dependencies or settings are invalid | `LaunchController.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |
+| launching.download_failures | Show each failed launch download with its file, URL and reason, and copy the diagnostics | `net/NetJob.cpp`, `ui/dialogs/NetworkJobFailedDialog.cpp` | `net/NetJob.cpp`, `sheep/LaunchSession.cpp`, `gpui/workspace/view/download_failure.rs` · Sheep shows terminal failures and offers per-file URL and full report copy. Prism offers Retry and copies selected URLs. | Different | Passed 2026-12-15 |
 | launching.prepare | Download and prepare Minecraft libraries, assets and metadata before starting the process | `minecraft/MinecraftInstance.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |
 | launching.prelaunch_profile_reload | Resolve profile changes from a pre-launch command without repeating the command | `minecraft/MinecraftInstance.cpp`, `launch/steps/LaunchCommand.cpp`, `minecraft/PackProfile.cpp` | `minecraft/MinecraftInstance.cpp`, `minecraft/MinecraftLoadAndCheck.cpp`, `minecraft/PackProfile.cpp` Sheep protects external edits against deferred saves and resolves the changed profile before continuing. | Different | Passed 2026-12-15 |
 | launching.prelaunch_profile_invalid | Stop launch if a pre-launch command leaves a malformed component profile | `minecraft/MinecraftInstance.cpp`, `minecraft/PackProfile.cpp` | `minecraft/MinecraftInstance.cpp`, `minecraft/MinecraftLoadAndCheck.cpp`, `minecraft/PackProfile.cpp` Sheep surfaces the failure and preserves the external file for repair. | Different | Passed 2026-12-15 |
@@ -39,7 +40,7 @@
 | launching.console_follow | Toggle following of new live console output | `ui/pages/instance/LogPage.cpp` | `gpui/workspace/editor.rs` | Present | Not run |
 | launching.console_search | Search live console text and navigate between matches | `ui/pages/instance/LogPage.cpp` | `gpui/workspace/editor.rs` · Find Next only | Partial | Not run |
 | launching.console_wrap | Toggle wrapping in the live console | `ui/pages/instance/LogPage.cpp` | — | Missing | Not run |
-| launching.console_colors | Toggle message coloring in the live console | `ui/pages/instance/LogPage.cpp` | — | Missing | Not run |
+| launching.console_colors | Toggle message coloring in the live console | `ui/pages/instance/LogPage.cpp` | `gpui/workspace/editor/live_console.rs` | Present | Not run |
 | launching.console_upload | Upload the live console log to the configured paste service | `ui/pages/instance/LogPage.cpp` | — | Missing | Not run |
 | launching.console_limits | Apply line limits and overflow behavior to the live console | `ui/pages/instance/LogPage.cpp` | `gpui/launch/console.rs` | Present | Not run |
 | launching.profiler | Pause launch for an attached profiler and let the user proceed | `LaunchController.cpp` | — | Missing | Not run |

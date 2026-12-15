@@ -231,7 +231,7 @@ impl Render for DraggedTabPill {
                 .rounded(radius)
                 .overflow_hidden()
                 .when(theme::shadows(), |preview| preview.shadow_md())
-                .bg(color("window.background").alpha(1.))
+                .bg(theme::preset_color("workspace.canvas", "window.background").alpha(1.))
                 .border(PREVIEW_BORDER)
                 .border_color(color("tabs.activeBackground"))
                 .child(
@@ -365,7 +365,7 @@ impl TabPreview {
                             }
                         }
                     };
-                    let pane = pane_frame(rect, false, split, leaf == focused)
+                    let pane = pane_frame(rect, false, split, leaf == focused, leaf)
                         .child(workspace.pane_heading(leaf, PREVIEW_SCALE))
                         .child(
                             div()

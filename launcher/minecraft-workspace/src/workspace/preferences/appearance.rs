@@ -53,7 +53,7 @@ impl Preferences {
         let scheme = self.color_scheme(cx);
         let style = self.get("InterfaceStyle", cx);
         let tint = self.get("TintWithTheme", cx) != "false";
-        shell::card()
+        shell::preferences_card()
             .child(
                 div()
                     .flex()
@@ -83,12 +83,19 @@ impl Preferences {
                     .border_t_1()
                     .border_color(color("controls.divider"))
                     .child(translate("Tint with theme"))
-                    .child(
-                        shell::toggle("TintWithTheme", translate("Tint with theme"), tint)
-                            .on_click(cx.listener(move |prefs, _, _, cx| {
-                                prefs.set("TintWithTheme", if tint { "false" } else { "true" }, cx);
-                            })),
-                    ),
+                    .child(shell::action(
+                        shell::preferences_toggle(
+                            "TintWithTheme",
+                            translate("Tint with theme"),
+                            tint,
+                        ),
+                        "TintWithTheme",
+                        true,
+                        cx,
+                        move |prefs, _, cx| {
+                            prefs.set("TintWithTheme", if tint { "false" } else { "true" }, cx);
+                        },
+                    )),
             )
             .into_any_element()
     }
@@ -286,9 +293,10 @@ fn paint_window(preview: Preview, bounds: Bounds<Pixels>, window: &mut Window) {
     let rounded_rect = |x, y, w, h, radius, color: u32| {
         fill(Bounds::new(at(x, y), size(unit(w), unit(h))), rgb(color)).corner_radii(unit(radius))
     };
-    let frame = if light { 0xfdfcfd } else { 0x100e1a };
-    let pane_border = if light { 0xe5e5e7 } else { 0x322a3f };
-    let pane_fill = if light { 0xfffeff } else { 0x181522 };
+    let swatch = |mode, path| u32::from(crate::workspace::theme::mode_color(mode, path)) >> 8;
+    let frame = swatch(light, "window.background");
+    let pane_border = swatch(light, "window.border");
+    let pane_fill = swatch(light, "panes.background");
     window.paint_quad(rounded_rect(0., 1., 44., 40., 7., frame).background(rgba(0x000e2266)));
     window.paint_quad(rounded_rect(0., 0., 44., 40., 7., frame));
     for (x, y, w, h) in [
@@ -313,11 +321,32 @@ fn paint_window(preview: Preview, bounds: Bounds<Pixels>, window: &mut Window) {
         path.curve_to(at(7., 0.), at(0., 0.));
         path.close();
         if let Ok(path) = path.build() {
-            window.paint_path(path, rgb(0xfdfcfd));
+            window.paint_path(path, rgb(swatch(true, "window.background")));
         }
-        window.paint_quad(rounded_rect(3., 10., 20., 0.8, 0.4, 0xe5e5e7));
-        window.paint_quad(rounded_rect(3., 23., 16., 0.8, 0.4, 0xe5e5e7));
-        window.paint_quad(rounded_rect(3., 26., 15., 0.8, 0.4, 0xe5e5e7));
+        window.paint_quad(rounded_rect(
+            3.,
+            10.,
+            20.,
+            0.8,
+            0.4,
+            swatch(true, "window.border"),
+        ));
+        window.paint_quad(rounded_rect(
+            3.,
+            23.,
+            16.,
+            0.8,
+            0.4,
+            swatch(true, "window.border"),
+        ));
+        window.paint_quad(rounded_rect(
+            3.,
+            26.,
+            15.,
+            0.8,
+            0.4,
+            swatch(true, "window.border"),
+        ));
     }
     for (x, color) in [(4., 0xff5e57), (9., 0xffbd2e), (14., 0x27c840)] {
         window.paint_quad(rounded_rect(x, 3., 3.4, 3.4, 1.7, color));

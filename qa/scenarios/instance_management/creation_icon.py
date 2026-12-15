@@ -4,6 +4,8 @@ from contextlib import contextmanager
 import subprocess
 import uuid
 
+from ..workspace import open_creation
+
 
 @contextmanager
 def creation_fixture(ui, *, key_prefix="woolart"):
@@ -74,8 +76,7 @@ def open_form(ui, ax, name, *, palette=False):
         ui.type("new instance")
         ax.get_by_id("create_instance").click()
     else:
-        ax.get_by_id("add-instance").click(45)
-        ax.get_by_id("creation-dialog").wait_until_visible()
+        open_creation(ax)
     ax.get_by_id("creation-icon-open").wait_until_actionable(35)
     ax.get_by_id("creation-instance-name").fill(name)
     submit = ax.get_by_id("palette-form-submit" if palette else "confirm-dialog")

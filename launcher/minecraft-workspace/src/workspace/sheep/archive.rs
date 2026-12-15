@@ -85,15 +85,7 @@ impl Workspace {
                 });
             }
         }
-        if self.sheep.archive_download.is_some()
-            || matches!(
-                self.dialog,
-                Some(super::super::Dialog::ImportUrl {
-                    download: Some(_),
-                    ..
-                })
-            )
-        {
+        if self.sheep.archive_download.is_some() {
             return translate("Downloading archive…");
         }
         translate("Importing instance…")
@@ -172,14 +164,7 @@ impl ArchiveRequest {
             }
             self.workspace
                 .update(cx, |workspace, cx| {
-                    if !self.creating_in_window
-                        && let Some(super::super::Dialog::ImportUrl { download, .. }) =
-                            &mut workspace.dialog
-                    {
-                        *download = None;
-                    } else {
-                        workspace.sheep.archive_download = None;
-                    }
+                    workspace.sheep.archive_download = None;
                     cx.notify();
                 })
                 .map_err(|error| error.to_string())?;
@@ -262,7 +247,6 @@ impl ArchiveRequest {
             })
             .map_err(|error| error.to_string())?;
         params["operationId"] = json!(id);
-        let reply = self.backend.queue_request(IMPORT, params);
         let backend = self.backend.clone();
         let workspace = self.workspace.clone();
         let poll_id = id.clone();
@@ -310,13 +294,15 @@ impl ArchiveRequest {
                 }
             }
         });
-        let result = match reply {
-            Ok(reply) => reply
-                .recv()
-                .await
-                .unwrap_or_else(|_| Err("The Sheep backend disconnected.".into())),
-            Err(error) => Err(error),
-        };
+        let result = super::super::pack_prompt::run(
+            &self.backend,
+            IMPORT,
+            params,
+            self.workspace.clone(),
+            Some(self.prompt_window),
+            cx,
+        )
+        .await;
         let _ = self.workspace.update(cx, |workspace, cx| {
             workspace.sheep.archive_extraction = None;
             cx.notify();

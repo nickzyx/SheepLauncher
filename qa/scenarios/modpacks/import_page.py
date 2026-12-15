@@ -8,8 +8,10 @@ import uuid
 from ax import AXError
 
 from ..instance_management.creation_flow import identified
-from .archives import action, held_fixture_backend, import_file, native
+from .archives import (action, busy, cancel, choose_import_file, expect_error, held_fixture_backend,
+                       name_field, native, open_import, open_palette_import, set_source, submit)
 from .live_archives import wait_done
+from .pack_prompts import TRUST_TITLE, approve, prompt, review_rows
 from .platform_archives import URL
 
 
@@ -204,32 +206,6 @@ def persisted(ui, base, imported=IMPORTED):
         ''', "The selected group changed after import")
 
 
-def open_import(ax):
-    ax.get_by_id("instance/Seed").wait_until_visible(60)
-    ax.get_by_id("add-instance").click(45)
-    identified(ax.get_by_id("creation-dialog"), "AXGroup")
-    form = ax.within("creation-dialog")
-    action(form, "creation-source/import", "Import").click()
-    form.get_by_id("creation-source/import", name="Import, selected").wait_until_visible()
-    source_field(form)
-    form.get_by_id("creation-import-submit", name="Import Instance").expect_disabled()
-    return form
-
-
-def source_field(form):
-    return identified(form.get_by_id("creation-import-source", name="Archive path or HTTPS link"), "AXTextField")
-
-
-def set_source(form, source):
-    field = source_field(form)
-    field.run("fill", value=source)
-    field.run("value", value="")
-
-
-def name_field(form):
-    return identified(form.get_by_id("creation-instance-name", name="Instance name"), "AXTextField")
-
-
 def add_group(ax, form, title):
     action(form, "add-instance-group", "Group").click()
     choices = ax.within("creation-group-choices")
@@ -237,56 +213,11 @@ def add_group(ax, form, title):
     identified(form.get_by_id("creation-new-group-name"), "AXTextField").fill(title)
 
 
-def submit(form):
-    return action(form, "creation-import-submit", "Import Instance")
-
-
-def cancel(ax, form):
-    action(form, "creation-import-cancel", "Cancel").click()
-    ax.get_by_id("creation-dialog").expect_absent(30)
-
-
-def expect_error(form, message, *, input_error=False):
-    key = "creation-import-error" if input_error else "creation-error"
-    identified(form.get_by_id(key, name=message), "AXGroup", timeout=45)
-
-
-def busy(form, message, *, can_cancel=False, new_group=False):
-    identified(form.get_by_id("creation-import-status", name=message), "AXGroup", timeout=60)
-    form.get_by_id("creation-import-submit").expect_disabled()
-    form.get_by_id("creation-import-browse").expect_disabled()
-    close = form.get_by_id("creation-import-cancel")
-    if can_cancel:
-        close.wait_until_actionable()
-    else:
-        close.expect_disabled()
-        form.get_by_id("add-instance-group", name="Group").expect_disabled()
-        fields = [source_field(form), name_field(form)]
-        if new_group:
-            fields.append(identified(form.get_by_id("creation-new-group-name", name="New group name"), "AXTextField"))
-        for field in fields:
-            field.expect_disabled()
-
-
-def success(ui, ax, name, status="Instance imported."):
-    wait_done(ui, ax, "instance/" + name, "creation-error", "Create Instance archive import", 450)
+def success(ui, ax, name, status="Instance imported.", *, optional_provider=None):
+    wait_done(ui, ax, "instance/" + name, "creation-error", "Create Instance archive import", 450,
+              optional_provider=optional_provider, reject_prompt=optional_provider is None)
     ax.get_by_id("creation-dialog").expect_absent(30)
     identified(ax.get_by_id("library-status", name=status), "AXGroup")
-
-
-def prompt_choice(ui, ax, choice):
-    # Match the warning before querying native buttons. The creation form
-    # itself also contains a Cancel button.
-    ui.wait("Import bundled mods", timeout=25)
-    try:
-        button = ax.get_by_role("AXButton", name=choice).wait_until_actionable(2)
-    except AXError as error:
-        if error.reason not in ("missing", "window", "unsupported"):
-            raise
-        print("Bundled trust used an in-memory visual fallback for a native action.", flush=True)
-        ui.click(choice, exact=True)
-    else:
-        button.click()
 
 
 @contextmanager
@@ -326,16 +257,6 @@ def held_connection(ui, base):
             server.terminate()
             server.wait(timeout=5)
         server.stdout.close()
-
-
-def open_palette_import(ui, ax):
-    ax.get_by_id("instance/Seed").wait_until_visible(60)
-    ax.get_by_id("open-command-palette").click()
-    ax.get_by_id("command-palette").wait_until_visible()
-    ui.type("new instance")
-    ax.get_by_id("create_instance").click()
-    action(ax, "creation-source/import", "Import").click()
-    ax.get_by_id("creation-import-submit").expect_disabled()
 
 
 def palette_import(ui, ax, base, tag):
@@ -414,12 +335,16 @@ def local_imports(ui, ax, base, tag):
     with held_fixture_backend(ui):
         submit(form).click()
         busy(form, "Importing instance…", new_group=True)
-    prompt_choice(ui, ax, "Cancel")
+    review = prompt(ax, TRUST_TITLE)
+    review_rows(review, "mods/fixture.jar")
+    action(review, "pack-prompt-cancel", "Cancel").click()
     submit(form).wait_until_actionable(30)
     name_field(form).run("value", value=tag + "local")
     unchanged(ui, base, imported=("zip",))
     submit(form).click()
-    prompt_choice(ui, ax, "Import")
+    review = prompt(ax, TRUST_TITLE)
+    review_rows(review, "mods/fixture.jar")
+    approve(review)
     success(ui, ax, tag + "local")
     print("Create Instance verified the typed Modrinth path, edited name, group and both bundled trust decisions.", flush=True)
 
@@ -448,7 +373,7 @@ def remote_imports(ui, ax, base, tag):
     with held_fixture_backend(ui):
         submit(form).click()
         busy(form, "Importing instance…")
-    success(ui, ax, tag + "remote")
+    success(ui, ax, tag + "remote", optional_provider="modrinth")
     print("Create Instance verified HTTPS download cancellation, a failed-download retry and a successful direct archive import.", flush=True)
 
 
@@ -466,15 +391,12 @@ def extraction_cancel(ui, ax, base, tag):
         shasum "${tag}large.zip" >> sources.sha
     ''', "Could not build the disposable extraction fixture", timeout=120)
     path = f"/tmp/{tag}/{tag}large.zip"
-    import_file(ui, ax, path)
-    standalone = ax.within("archive-import-dialog")
-    standalone.get_by_id("archive-import-progress", name="Archive extraction").run(
-        "visible", timeout=45, role="AXProgressIndicator")
-    action(standalone, "archive-import-cancel", "Cancel").click()
-    ax.get_by_id("archive-import-dialog").expect_absent(45)
-    ax.get_by_id("library-status", name="Import cancelled.").wait_until_visible()
+    form = open_import(ax)
+    choose_import_file(ui, form, path)
+    cancel_creation_extraction(ui, form, base, tag)
+    cancel(ax, form)
     unchanged(ui, base)
-    print("Standalone archive extraction cancelled and staging cleaned.", flush=True)
+    print("Browsed archive extraction cancelled and staging cleaned.", flush=True)
 
     open_palette_import(ui, ax)
     cancel_creation_extraction(ui, ax, base, tag, path)
@@ -489,8 +411,9 @@ def extraction_cancel(ui, ax, base, tag):
     return form
 
 
-def cancel_creation_extraction(ui, form, base, tag, path):
-    set_source(form, path)
+def cancel_creation_extraction(ui, form, base, tag, path=None):
+    if path is not None:
+        set_source(form, path)
     name_field(form).run("value", value=tag + "large")
     submit(form).click()
     progress = form.get_by_id("creation-import-progress", name="Archive extraction")

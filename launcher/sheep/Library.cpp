@@ -29,7 +29,6 @@
 #include "InstanceCopyTask.h"
 #include "InstanceDownloads.h"
 #include "InstanceIcons.h"
-#include "InstanceImportTask.h"
 #include "InstanceList.h"
 #include "InstanceSettings.h"
 #include "InstanceSort.h"
@@ -49,6 +48,7 @@
 #include "settings/INISettingsObject.h"
 
 #ifdef Q_OS_MACOS
+#include "InstanceImportTask.h"
 #include "Json.h"
 #include "archive/ArchiveReader.h"
 #include "minecraft/ShortcutUtils.h"
@@ -1514,7 +1514,8 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
             m_creating = true;
         }
         modrinthUpdates(*instance, params, apply, this,
-                        [this, lock, id, apply, reply = std::move(reply)](QJsonObject result, InstanceTask* task, QString error) {
+                        [this, lock, id, apply, interactive = params.value("interactive").toBool(), reply = std::move(reply)](
+                            QJsonObject result, InstanceTask* task, QString error) {
                             if (!task) {
                                 if (apply) {
                                     m_creating = false;
@@ -1537,7 +1538,7 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
                             stage(
                                 task, target->name(), {},
                                 [lock, reply](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); },
-                                target->iconKey());
+                                target->iconKey(), {}, interactive);
                         });
         return;
     }
@@ -1610,7 +1611,8 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
     m_creating = true;
     stage(
         task, instance->name(), {},
-        [lock, reply = std::move(reply)](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); }, icon);
+        [lock, reply = std::move(reply)](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); }, icon, {},
+        params.value("interactive").toBool());
 }
 #endif
 
@@ -1900,7 +1902,8 @@ void Library::createPack(const QJsonObject& params,
     }
     m_creating = true;
     requestPack(params, this,
-                [this, name, group, icon, templateId, root, reply](const QJsonObject&, InstanceTask* task, const QString& error) {
+                [this, name, group, icon, templateId, root, reply, interactive = params.value("interactive").toBool()](
+                    const QJsonObject&, InstanceTask* task, const QString& error) {
                     if (!task || !error.isEmpty()) {
                         m_creating = false;
                         if (task) {
@@ -1917,7 +1920,7 @@ void Library::createPack(const QJsonObject& params,
                     }
                     task->setCopyTemplateDir(!templateId.isEmpty());
                     task->setProperty("templateId", templateId);
-                    stage(task, name, group, reply, icon, root);
+                    stage(task, name, group, reply, icon, root, interactive);
                 });
 }
 
@@ -2096,7 +2099,7 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
                     reply(result, error);
                 }
             },
-            icon, root);
+            icon, root, params.value("interactive").toBool());
         return;
     }
 
@@ -2142,7 +2145,8 @@ void Library::stage(InstanceTask* task,
                     const QString& group,
                     const Reply& reply,
                     const QString& icon,
-                    const QString& creationRoot)
+                    const QString& creationRoot,
+                    bool interactive)
 {
     auto* list = APPLICATION->instances();
     if (!creationRoot.isEmpty()) {
@@ -2168,6 +2172,10 @@ void Library::stage(InstanceTask* task,
             return templateId == templateRevision() && !destination.isEmpty() && !destination.startsWith(source + '/') &&
                    !QFileInfo(staging).isSymLink() && safeTemplateTree(source, false) && safeTemplateTree(destination, true);
         };
+    }
+    if (interactive) {
+        prompts.attach(task);
+        enableAtlPrompt(task, prompts);
     }
     task->setName(name);
     task->setIcon(icon);

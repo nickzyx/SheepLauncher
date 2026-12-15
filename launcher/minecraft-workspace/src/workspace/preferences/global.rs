@@ -31,8 +31,6 @@ pub(super) fn local_only(key: &str) -> bool {
             | "Theme"
             | "LightTheme"
             | "DarkTheme"
-            | "LightExtendedPalette"
-            | "DarkExtendedPalette"
             | "ColorScheme"
             | "InterfaceStyle"
             | "TintWithTheme"

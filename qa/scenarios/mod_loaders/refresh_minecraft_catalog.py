@@ -5,6 +5,7 @@ import uuid
 from ax import AXError
 
 from ..instance_management.copy import fixture
+from ..workspace import open_creation
 
 
 def sample_refresh(scope, identifier, label):
@@ -29,8 +30,7 @@ def refresh_minecraft_catalog(ui, app):
         name = "WoolCatalog-" + uuid.uuid4().hex[:8]
         ui.launch(app)
         ax = ui.ax(app)
-        ax.get_by_id("add-instance").click(45)
-        dialog = ax.within("creation-dialog")
+        dialog = open_creation(ax)
         draft = dialog.get_by_id("creation-instance-name")
         draft.fill(name)
         refresh = dialog.get_by_id("refresh-minecraft-versions", name="Refresh")

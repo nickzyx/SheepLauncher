@@ -10,6 +10,7 @@ mod instance_actions;
 mod instance_icons;
 mod java_catalog;
 mod launch_account;
+mod pack_prompt;
 mod palette;
 mod panes;
 mod preferences;
@@ -177,12 +178,15 @@ enum GroupChoice {
     New,
 }
 
+struct DownloadFailureDialog {
+    name: String,
+    failures: Vec<crate::backend::DownloadFailure>,
+    copied: Option<String>,
+    focus: FocusHandle,
+}
+
 enum Dialog {
-    ImportUrl {
-        download: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-        url: Entity<TextInput>,
-        name: Entity<TextInput>,
-    },
+    DownloadFailure(DownloadFailureDialog),
     RenameTab {
         tab: u64,
         name: Entity<TextInput>,
@@ -253,7 +257,6 @@ impl Dialog {
                 name,
                 ..
             } => name,
-            Self::ImportUrl { url, .. } => url,
             Self::Rename { value, .. } => value,
             Self::Copy(copy) => &copy.name,
             Self::Shortcut(shortcut) if shortcut.created.is_none() => &shortcut.name,
@@ -268,6 +271,9 @@ impl Dialog {
     }
 
     fn input_focus(&self, cx: &Context<Workspace>) -> Option<FocusHandle> {
+        if let Self::DownloadFailure(dialog) = self {
+            return Some(dialog.focus.clone());
+        }
         if let Self::LaunchAccount(dialog) = self {
             return Some(dialog.focus.clone());
         }
@@ -335,6 +341,7 @@ pub struct Workspace {
     game_sidebar_open: bool,
     library_scrolls: RefCell<HashMap<u64, ScrollHandle>>,
     library_keyboard: RefCell<HashMap<u64, view::LibraryKeyboard>>,
+    library_menu: Option<view::LibraryMenu>,
     notice: Option<String>,
     launcher: Option<WorkspaceStore>,
     sheep: sheep::Connection,
@@ -507,6 +514,7 @@ impl Workspace {
             game_sidebar_open: false,
             library_scrolls: RefCell::default(),
             library_keyboard: RefCell::default(),
+            library_menu: None,
             notice: shortcut_error,
             launcher: None,
             tab_icons: tab_icons::Catalogue::bundled(),
@@ -1394,27 +1402,12 @@ impl Workspace {
     }
 
     fn close_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.busy
-            && matches!(
-                self.dialog,
-                Some(Dialog::ImportUrl { download: None, .. } | Dialog::Add { .. })
-            )
-            && self.archive_can_cancel_extraction()
-        {
-            self.cancel_archive_extraction(cx);
-            return;
-        }
         if matches!(self.dialog, Some(Dialog::Add { .. })) && self.creation_window.is_none() {
+            if self.busy && self.archive_can_cancel_extraction() {
+                self.cancel_archive_extraction(cx);
+                return;
+            }
             self.cancel_archive_download();
-        }
-        if let Some(Dialog::ImportUrl {
-            download: Some(cancel),
-            ..
-        }) = &self.dialog
-        {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.busy = false;
-            self.notice = None;
         }
         if !self.busy {
             let was_overlay = self.game_overlay_open();
@@ -1540,6 +1533,7 @@ impl Workspace {
                             creation.catalog_refresh = Some(Ok(()));
                         }
                     }
+                    Err(_) if creation.source == "import" => {}
                     Err(error) if refresh => creation.catalog_refresh = Some(Err(error)),
                     Err(error) => this.creation_error(error, cx),
                 }
@@ -1608,7 +1602,12 @@ impl Workspace {
     }
 
     fn open_create_group(&mut self, cx: &mut Context<Self>) {
-        let name = cx.new(|cx| TextInput::new("", "Group name", cx).accessible_label("Group name"));
+        let name = cx.new(|cx| {
+            TextInput::new("", "Group name", cx)
+                .accessible_id("new-group-name")
+                .accessible_label("Group name")
+        });
+        cx.observe(&name, |_, _, cx| cx.notify()).detach();
         self.show_dialog(Dialog::CreateGroup { name }, cx);
     }
 
@@ -1700,19 +1699,6 @@ impl Workspace {
                 }), false, cx);
             }
             Some(Dialog::Copy(_)) => self.submit_copy(cx),
-            Some(Dialog::ImportUrl { url, name, .. }) => {
-                let url = url.read(cx).value().trim().to_owned();
-                let name = name.read(cx).value().trim().to_owned();
-                if name.is_empty() || url.is_empty() {
-                    return;
-                }
-                self.mutate_sheep(
-                    "instances.import",
-                    serde_json::json!({"url":url,"name":name}),
-                    true,
-                    cx,
-                );
-            }
             Some(Dialog::Export(_)) => self.submit_export(cx),
             Some(Dialog::Shortcut(_)) => self.submit_shortcut(cx),
             Some(Dialog::ResourceTarget(_)) => self.submit_resource_target(cx),
@@ -1745,6 +1731,9 @@ impl Workspace {
                 );
             }
             Some(Dialog::CreateGroup { name }) => {
+                if name.read(cx).value().trim().is_empty() {
+                    return;
+                }
                 self.mutate_sheep(
                     "groups.create",
                     serde_json::json!({"name": name.read(cx).value().trim()}),
@@ -1816,7 +1805,7 @@ impl Workspace {
                 }
                 self.mutate_sheep("instances.remove", params, false, cx);
             }
-            Some(Dialog::Icon(_)) => self.close_dialog(cx),
+            Some(Dialog::Icon(_) | Dialog::DownloadFailure(_)) => self.close_dialog(cx),
             Some(Dialog::GroupIcon(_)) => self.submit_group_icon(cx),
             None => {}
         }

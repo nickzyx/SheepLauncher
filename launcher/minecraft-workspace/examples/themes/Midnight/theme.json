@@ -1,0 +1,11 @@
+{
+  "format": "sheep-theme-v2",
+  "name": "Midnight",
+  "mode": "dark",
+  "palette": {
+    "background": "#090D13",
+    "surface": "#0D1117",
+    "text": "#E7EEF5",
+    "accent": "#2F81F7"
+  }
+}

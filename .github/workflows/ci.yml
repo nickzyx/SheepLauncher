@@ -31,11 +31,13 @@ jobs:
     timeout-minutes: 10
     outputs:
       build: ${{ steps.plan.outputs.build }}
-      clippy: ${{ steps.plan.outputs.clippy }}
-      tidy: ${{ steps.plan.outputs.tidy }}
+      clippy: ${{ steps.previous.outputs.clippy || steps.plan.outputs.clippy }}
+      tidy: ${{ steps.previous.outputs.tidy || steps.plan.outputs.tidy }}
       tree: ${{ steps.plan.outputs.tree }}
       base: ${{ steps.plan.outputs.base }}
-      reused: ${{ steps.previous.outputs.reused }}
+      build_reused: ${{ steps.previous.outputs.build_reused }}
+      clippy_reused: ${{ steps.previous.outputs.clippy_reused }}
+      tidy_reused: ${{ steps.previous.outputs.tidy_reused }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -61,18 +63,21 @@ jobs:
             echo "tree=$(git rev-parse 'HEAD^{tree}')"
             echo "base=$(git rev-parse HEAD^)"
           } >> "$GITHUB_OUTPUT"
-      - name: Look for an identical verified PR build
+      - name: Look for identical macOS checks verified on the PR
         id: previous
-        if: github.event_name == 'push' && steps.plan.outputs.build == 'true'
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           TREE: ${{ steps.plan.outputs.tree }}
+          BUILD: ${{ steps.plan.outputs.build }}
+          CLIPPY: ${{ steps.plan.outputs.clippy }}
+          TIDY: ${{ steps.plan.outputs.tidy }}
         run: python3 -B .github/scripts/reuse_build.py >> "$GITHUB_OUTPUT"
 
   build:
     name: macOS build (${{ needs.source.outputs.base }} ${{ needs.source.outputs.tree }})
     needs: source
-    if: needs.source.outputs.build == 'true' && !needs.source.outputs.reused
+    if: needs.source.outputs.build == 'true' && !needs.source.outputs.build_reused
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -162,6 +167,7 @@ jobs:
           done
 
   clippy:
+    name: Clippy (${{ matrix.runner }}, ${{ needs.source.outputs.base }} ${{ needs.source.outputs.tree }})
     needs: source
     if: needs.source.outputs.clippy && needs.source.outputs.clippy != '[]'
     strategy:
@@ -206,6 +212,7 @@ jobs:
         run: cargo clippy --locked --manifest-path launcher/minecraft-workspace/Cargo.toml -- -D warnings
 
   clang-tidy:
+    name: clang-tidy (${{ matrix.runner }}, ${{ needs.source.outputs.base }} ${{ needs.source.outputs.tree }})
     needs: source
     if: needs.source.outputs.tidy && needs.source.outputs.tidy != '[]'
     strategy:
@@ -259,9 +266,14 @@ jobs:
           plan = jobs["source"]["outputs"]
           required = {
               "source": True,
-              "build": plan.get("build") != "false" and not plan.get("reused"),
+              "build": plan.get("build") != "false" and not plan.get("build_reused"),
               "clippy": plan.get("clippy") != "[]",
               "clang-tidy": plan.get("tidy") != "[]",
+          }
+          reused = {
+              "build": plan.get("build_reused"),
+              "clippy": plan.get("clippy_reused"),
+              "clang-tidy": plan.get("tidy_reused"),
           }
           failed = []
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
@@ -271,8 +283,9 @@ jobs:
                   if result != ("success" if selected else "skipped"):
                       failed.append(job)
                       print(f"::error::Inspect {job} logs ({result})")
-                  if job == "build" and plan.get("reused"):
-                      result = "verified in PR run " + plan["reused"]
+                  elif reused.get(job):
+                      evidence = "macOS verified in PR run " + reused[job]
+                      result = f"{result}, {evidence}" if selected else evidence
                   print(f"- **{job}** — {result}", file=out)
           raise SystemExit(bool(failed))
           PY

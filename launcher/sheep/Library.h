@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QUrl>
 
+#include "PackPrompts.h"
 #include "RuntimeCatalog.h"
 
 #include "InstanceTask.h"
@@ -34,6 +35,7 @@ class Library : public QObject {
    public:
     using Reply = RuntimeCatalog::Reply;
     RuntimeCatalog catalog;
+    PackPrompts prompts;
     bool staging() const { return m_creating || m_pendingEdits > 0; }
     static QJsonArray instances(bool withoutDays);
     static QJsonArray groups();
@@ -98,7 +100,8 @@ class Library : public QObject {
                const QString& group,
                const Reply& reply,
                const QString& icon = "default",
-               const QString& creationRoot = {});
+               const QString& creationRoot = {},
+               bool interactive = false);
     struct TrashFailure {
         QString instance;
         QString uuid;

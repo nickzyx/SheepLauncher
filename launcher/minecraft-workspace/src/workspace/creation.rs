@@ -558,6 +558,13 @@ impl Creation {
     }
 
     pub fn ready(&self, version: Option<&str>, cx: &Context<Workspace>) -> bool {
+        if matches!(self.source, archive_import::SOURCE | ftb_app::SOURCE)
+            && (self.roots.as_ref().is_none_or(Vec::is_empty)
+                || self.choosing_root
+                || self.icon_picker.is_some())
+        {
+            return false;
+        }
         if self.source == archive_import::SOURCE {
             return !self.archive_import.browsing
                 && self.archive_import.selected(cx).is_some()
@@ -840,27 +847,6 @@ impl Workspace {
                 return;
             }
         };
-        if creation.source == archive_import::SOURCE {
-            if let Some(source) = creation.archive_import.selected(cx) {
-                let mut params = source.location.clone();
-                params["name"] = json!(name);
-                params["group"] = json!(group.unwrap_or_default());
-                self.import_from_creation(params, cx);
-            }
-            return;
-        }
-        if creation.source == ftb_app::SOURCE {
-            if let Some(pack) = creation.ftb_app.selected(cx) {
-                self.mutate_sheep(
-                    "instances.import",
-                    json!({"ftbAppPath": pack.path, "name": name, "group": group.unwrap_or_default()}),
-                    true,
-                    cx,
-                );
-            }
-            return;
-        }
-        let use_template = matches!(creation.template, Template::Ready(true));
         let Some(root) = creation
             .roots
             .as_ref()
@@ -871,13 +857,29 @@ impl Workspace {
         let mut params = json!({
             "name": name,
             "group": group.unwrap_or_default(),
-            "useTemplate": use_template,
-            "templateId": creation.template_id,
             "creationRoot": root.path,
         });
         if let Some(icon) = &creation.icon {
             params["icon"] = json!(icon);
         }
+        if creation.source == archive_import::SOURCE {
+            if let Some(source) = creation.archive_import.selected(cx) {
+                for (key, value) in source.location.as_object().expect("archive import source") {
+                    params[key.as_str()] = value.clone();
+                }
+                self.import_from_creation(params, cx);
+            }
+            return;
+        }
+        if creation.source == ftb_app::SOURCE {
+            if let Some(pack) = creation.ftb_app.selected(cx) {
+                params["ftbAppPath"] = json!(pack.path);
+                self.mutate_sheep("instances.import", params, true, cx);
+            }
+            return;
+        }
+        params["useTemplate"] = json!(matches!(creation.template, Template::Ready(true)));
+        params["templateId"] = json!(creation.template_id);
         if creation.source == "custom" {
             params["version"] = json!(version);
             if let (Some(loader), Some(choice)) = (&creation.loader, creation.choice()) {
@@ -1133,7 +1135,9 @@ impl Workspace {
         let Some(Dialog::Add { creation, .. }) = self.creation_dialog_mut() else {
             return;
         };
-        if matches!(creation.source, "custom" | "curseforge") || creation.project.is_some() {
+        if matches!(creation.source, "custom" | "import" | "curseforge")
+            || creation.project.is_some()
+        {
             return;
         }
         creation.reset_pack_results();
@@ -1165,7 +1169,9 @@ impl Workspace {
         let Some(Dialog::Add { creation, .. }) = self.creation_dialog_mut() else {
             return;
         };
-        if creation.project.is_some() || matches!(creation.source, "custom" | "curseforge") {
+        if creation.project.is_some()
+            || matches!(creation.source, "custom" | "import" | "curseforge")
+        {
             return;
         }
         creation.reset_pack_results();
@@ -1259,7 +1265,7 @@ impl Workspace {
         else {
             return;
         };
-        if creation.fetching || creation.source == "curseforge" {
+        if creation.fetching || matches!(creation.source, "import" | "curseforge") {
             return;
         }
         let searching = creation.source != "custom" && creation.project.is_none();

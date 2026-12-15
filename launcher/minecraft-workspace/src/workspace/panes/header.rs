@@ -27,7 +27,7 @@ impl Workspace {
             .rounded_t(unit(
                 (number("sidebar.borderRadius") - super::BORDER).max(0.),
             ))
-            .bg(color("sidebar.background").alpha(1.))
+            .bg(super::pane_background(leaf))
             .child(
                 div()
                     .flex_1()
@@ -123,7 +123,9 @@ fn pane_control(
         cx,
     );
     if !enabled {
-        return button.cursor_default().opacity(0.45);
+        return button
+            .cursor_default()
+            .opacity(crate::workspace::theme::DISABLED_OPACITY);
     }
 
     let pane = leaf.clone();

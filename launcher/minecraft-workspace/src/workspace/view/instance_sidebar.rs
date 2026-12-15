@@ -2,6 +2,15 @@ use super::*;
 use crate::workspace::{instance_actions::InstanceAction, preferences::translate, theme};
 use InstanceAction::*;
 
+fn library_sidebar_panel() -> Div {
+    instance_panel()
+        .bg(theme::preset_color("workspace.sidebar", "sidebar.background").alpha(1.))
+        .border_color(theme::preset_color(
+            "workspace.sidebarBorder",
+            "sidebar.border",
+        ))
+}
+
 impl Workspace {
     pub(in crate::workspace) fn sidebar_extent(width: f32) -> f32 {
         (width * 0.25)
@@ -147,7 +156,7 @@ impl Workspace {
         if width == 0. {
             return None;
         }
-        let panel = instance_panel()
+        let panel = library_sidebar_panel()
             .mr(pane_units(INSTANCE_PANEL_INSET))
             .mt(pane_units(INSTANCE_PANEL_TOP_INSET))
             .mb(pane_units(INSTANCE_PANEL_INSET + 1.));
@@ -178,7 +187,7 @@ impl Workspace {
     }
 
     pub(super) fn sidebar_preview(&self, scale: f32) -> Div {
-        let panel = instance_panel().ml(pane_units(INSTANCE_PANEL_INSET + 1.));
+        let panel = library_sidebar_panel().ml(pane_units(INSTANCE_PANEL_INSET + 1.));
         self.sidebar_panel(panel, None, scale)
     }
 
@@ -427,32 +436,31 @@ impl Workspace {
             .role(Role::Button)
             .aria_label(translate(self.instance_action_label(id, action)));
         if !enabled {
-            return disabled_control(button.opacity(0.45));
+            return disabled_control(button.opacity(theme::DISABLED_OPACITY));
         }
         let id = id.to_owned();
-        workspace_action(
+        let button = if action == Launch {
+            theme::ButtonStyle::Primary.interactive(button)
+        } else {
             button
-                .cursor_pointer()
-                .hover(move |button| {
-                    if action == Launch {
-                        button.opacity(0.88)
+                .hover(|b| b.bg(color("controls.rowHover")))
+                .active(|b| b.bg(color("sidebar.selection")))
+        };
+        workspace_action(
+            button.cursor_pointer().focus_visible(move |button| {
+                if action == Launch {
+                    return button.underline().bg(color("controls.primaryHover"));
+                }
+                button
+                    .underline()
+                    .bg(color("sidebar.selection"))
+                    .text_color(if action == Delete {
+                        color("window.danger")
                     } else {
-                        button.bg(color("window.hover"))
-                    }
-                })
-                .active(|button| button.opacity(0.75))
-                .focus_visible(move |button| {
-                    button
-                        .underline()
-                        .bg(theme::override_color("sidebar.selection")
-                            .unwrap_or_else(|| color("window.selection")))
-                        .text_color(if action == Delete {
-                            color("window.danger")
-                        } else {
-                            theme::override_color("sidebar.text")
-                                .unwrap_or_else(|| color("window.text"))
-                        })
-                }),
+                        theme::override_color("sidebar.text")
+                            .unwrap_or_else(|| color("window.text"))
+                    })
+            }),
             move |this, window, cx| this.run_instance_action(&id, action, window, cx),
             cx,
         )
@@ -482,14 +490,9 @@ fn sidebar_icon(action: InstanceAction) -> Option<AnyElement> {
         Delete => "delete",
         MinecraftFolder | InstanceFolder | ModsFolder | ConfigFolder => {
             return Some(
-                glyph(
-                    "viewfolder",
-                    theme::override_color("sidebar.mutedText")
-                        .unwrap_or_else(|| color("window.mutedText"))
-                        .into(),
-                )
-                .size(pane_units(18.))
-                .into_any_element(),
+                inherited_glyph("viewfolder")
+                    .size(pane_units(18.))
+                    .into_any_element(),
             );
         }
         _ => return None,

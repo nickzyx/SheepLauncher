@@ -9,16 +9,17 @@ from . import accounts, instance_settings, java, launcher_settings, launching, m
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
-from .modpacks import archive_clients, archives, ftb_app_import, import_page, live_archives, platform_archives, real_archive_import
+from .modpacks import archive_clients, atl_options, managed_review, archives, ftb_app_import, import_page, live_archives, platform_archives, real_archive_import
 from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
+from .launching import download_failures
 from .instance_content import open_resource_target, resource_updates, resource_optional_dependencies, resource_dependencies, resource_bulk_queue, resource_install_loader_prompt, resource_project_details, resource_filters, resource_search_sort, download_world_data_packs, download_texture_packs, change_version_texture_packs, mod_verify_dependencies, mod_metadata_export, resource_homepage, resource_columns, sort_installed, resource_details, resource_drag_drop, archived_log_upload, screenshot_upload, server_refresh, notes_long, archived_log_refresh, reset_metadata_resource_types, world_refresh, resource_count, reset_metadata_resource_packs
 from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl, version_open
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
 from .launching import prelaunch_profile, restart, stop
-from .workspace import bundled_tabs, application_icon
+from .workspace import bundled_tabs, application_icon, library_actions, clear_metadata
 
 
 @dataclass(frozen=True)
@@ -109,7 +110,11 @@ CASES = (
              partial(instance_profile.exercise, mode="launch"), manages_app=True, game=True),
     Scenario("accounts.instance_profile_precedence", "A primary shortcut overrides a secondary instance pin",
              partial(instance_profile.exercise, mode="precedence"), manages_app=True, game=True),
+    Scenario("launching.download_failures", "Inspect and copy failed launch downloads, then cancel a delayed launch",
+             download_failures.exercise, manages_app=True, game=True),
     Scenario("launching.stop_confirmation", "Cancel then confirm Force Stop against a single live client", stop.exercise, manages_app=True, game=True),
+    Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
+    Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),
     Scenario("launching.restart", "Restart from the launch pane, sidebar and editor, then cancel or report failure",
              restart.exercise, manages_app=True, game=True),
     Scenario("launching.prelaunch_profile_reload", "Preserve and resolve an external component profile after the pre-launch command",
@@ -235,7 +240,12 @@ CASES = (
     Scenario("mod_loaders.filter_components", "Filter installed version components and restore the full profile", mod_loaders.filter_components, manages_app=True),
     Scenario("mod_loaders.refresh_minecraft_catalog", "Refresh Minecraft versions in both creation entry points", refresh_minecraft_catalog.refresh_minecraft_catalog, manages_app=True),
     Scenario("mod_loaders.picker", "Find Fabric, Forge and Quilt in the loader picker", mod_loaders.picker, manages_app=True),
-    Scenario("modpacks.modrinth_trust_prompt", "Decline and accept a synthetic bundled mod, then inspect persistent installed bytes", platform_archives.bundled, manages_app=True),
+    Scenario("modpacks.modrinth", "Install COBBLEVERSE 1.8.1 and verify managed IDs, components, bundled mod and indexed downloads after restart", live_archives.cobbleverse, manages_app=True),
+    Scenario("modpacks.modrinth_trust_prompt", "Decline and approve bundled and external fallback files, then verify the reviewed bytes after restart", platform_archives.bundled, manages_app=True),
+    Scenario("modpacks.modrinth_optional_mods", "Cancel or confirm Modrinth selections, approve a bundled file and verify enabled and disabled downloads", platform_archives.optional, manages_app=True),
+    Scenario("modpacks.atlauncher_optional_mods", "Exercise recommendations, exclusive groups, warnings and share-code outcomes, then verify the installed files", atl_options.exercise, manages_app=True),
+    Scenario("modpacks.atlauncher_dependencies", "Select a mod and its dependency, disable the dependency and verify cancellation leaves the library unchanged", atl_options.dependencies, manages_app=True),
+    Scenario("modpacks.managed_modrinth_file", "Cancel and approve a local managed update with a bundled file and verify preserved saves", managed_review.exercise, manages_app=True),
     Scenario("modpacks.local_curseforge_import", "Reject an invalid manifest, import only local overrides and inspect saved references and remote denials", platform_archives.offline, manages_app=True),
     *(Scenario("modpacks.export_" + case, description, partial(platform_archives.platform,mode=mode), manages_app=True)
       for case,mode,description in (
@@ -261,9 +271,11 @@ CASES = (
     Scenario("modpacks.open_modrinth_catalog", "Open the Modrinth catalog and find search controls", modpacks.modrinth, manages_app=True),
     Scenario("modpacks.curseforge_notice", "Sheep only, check the unavailable notice", modpacks.curseforge_notice),
     Scenario("workspace.bundled_tab_icons", "Ignore local additions and replacements, restore a built-in choice and fall back from stale IDs", bundled_tabs.exercise, manages_app=True),
-    Scenario("instance_management.details", "Check six sidebar glyphs, actions, cancellation and restart", workspace.sidebar_details, manages_app=True),
+    Scenario("instance_management.details", "Check four folder glyph colors, six management icons, cancellation and restart", workspace.sidebar_details, manages_app=True),
     Scenario("workspace.application_icon", "Check compiled appearance stacks, embedded icons, guest bundle and AppKit rendering", application_icon.exercise, manages_app=True),
     Scenario("workspace.library_icon", "Check library and General artwork in light and dark appearances", workspace.library_icon, manages_app=True),
+    Scenario("workspace.clear_metadata", "Clear metadata, preserve other caches and reject a linked root", clear_metadata.exercise, manages_app=True),
+    Scenario("workspace.library_background_menu", "Open the pane menu, cancel instance creation and persist only a confirmed empty group", library_actions.exercise, manages_app=True),
     Scenario("workspace.new_tab", "Sheep only, open and close a second library tab", workspace.new_tab),
     Scenario("instance_management.group_remove_icon", "Dismiss and remove built-in and installed group artwork, preserving catalog and members", group_icon.remove, manages_app=True),
     Scenario("instance_management.group_change_icon", "Change a named group icon, preserve peers and verify cancellation and restart", group_icon.exercise, manages_app=True),

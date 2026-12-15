@@ -780,7 +780,7 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
     assert_eq!(event.id, "invalid-session");
     assert!(matches!(
         event.state,
-        LaunchState::Exited { exit_code: Some(-1), error: Some(error) } if error.contains("signed in again")
+        LaunchState::Exited { exit_code: Some(-1), error: Some(error), .. } if error.contains("signed in again")
     ));
     assert!(events.try_recv().is_err());
 

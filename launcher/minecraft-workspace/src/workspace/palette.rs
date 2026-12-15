@@ -1383,7 +1383,7 @@ fn palette_row(id: impl Into<gpui::ElementId>, selected: bool) -> Stateful<Div> 
                 .text_color(color("commandPalette.selectedText"))
         })
         .when(!selected, |row| {
-            row.hover(|style| style.bg(color("commandPalette.input")))
+            row.hover(|style| style.bg(color("commandPalette.hover")))
         })
 }
 
@@ -1435,7 +1435,7 @@ fn footer_action(
                 element
                     .role(Role::Button)
                     .aria_label(label)
-                    .hover(|style| style.bg(color("commandPalette.input"))),
+                    .hover(|style| style.bg(color("commandPalette.hover"))),
                 move |this, window, cx| {
                     if let Some(command) = this.selected_palette_item() {
                         activate(this, command, window, cx);

@@ -437,7 +437,7 @@ Result<bool> unpackInstance(int descriptor,
                 return std::unexpected(tr("Could not read the instance metadata."));
             }
             const auto parent = parts.sliced(0, parts.size() - 1).join('/');
-            metadataFiles.insert(parent, std::move(*data));
+            metadataFiles.insert(parent, *data);
             return {};
         },
         work));
@@ -1122,7 +1122,7 @@ void LocalInstanceImport::unpacked()
         return;
     }
 
-    processStagedArchive(result->type, true, m_options.remote ? std::nullopt : m_options.allowBundledMods);
+    processStagedArchive(result->type, true, (modrinthPrompt || m_options.remote) ? std::nullopt : m_options.allowBundledMods);
 }
 
 void LocalInstanceImport::finishTechnic()

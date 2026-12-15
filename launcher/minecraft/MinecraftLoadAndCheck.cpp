@@ -20,6 +20,7 @@ void MinecraftLoadAndCheck::executeTask()
             // Load the catalog asynchronously so other Sheep sessions stay responsive.
             const auto list = APPLICATION->metadataIndex()->get("net.minecraft");
             m_task = list->getLoadTask();
+            collectDownloadFailuresFrom(m_task.get());
             connect(m_task.get(), &Task::finished, this, [this, list, components, onlyRelease] {
                 const auto completed = std::exchange(m_task, Task::Ptr{});
                 if (!completed->wasSuccessful()) {
@@ -69,6 +70,7 @@ void MinecraftLoadAndCheck::loadComponents()
         return;
     }
     connect(m_task.get(), &Task::succeeded, this, &MinecraftLoadAndCheck::finishLoad);
+    collectDownloadFailuresFrom(m_task.get());
     connect(m_task.get(), &Task::failed, this, &MinecraftLoadAndCheck::emitFailed);
     connect(m_task.get(), &Task::aborted, this, &MinecraftLoadAndCheck::emitAborted);
     propagateFromOther(m_task.get());

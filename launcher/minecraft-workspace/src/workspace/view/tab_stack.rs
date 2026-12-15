@@ -6,7 +6,7 @@ use std::{
 
 use gpui::{
     App, Div, ImageId, ImageSource, IntoElement, RenderImage, SharedString, Window, div, img,
-    prelude::*, px, rgba,
+    prelude::*, px,
 };
 
 use super::Tab;
@@ -56,7 +56,8 @@ fn rear_layer(source: ImageSource, depth: usize) -> Div {
                 .absolute()
                 .inset(px(scale))
                 .rounded(px(4. * scale))
-                .bg(rgba(if depth == 1 { 0x0000002b } else { 0x00000055 })),
+                .bg(crate::workspace::theme::color("window.modalBackdrop")
+                    .opacity(if depth == 1 { 0.28 } else { 0.56 })),
         )
 }
 

@@ -146,6 +146,7 @@ impl Workspace {
                     && creation.source == SOURCE
                 {
                     creation.choosing_group = false;
+                    creation.choosing_root = false;
                     creation.ftb_app.choosing_sort = !creation.ftb_app.choosing_sort;
                     cx.notify();
                 }

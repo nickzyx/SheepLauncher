@@ -370,7 +370,7 @@ impl Workspace {
             )
             .child(div().flex_1().min_w_0().child(label));
         if self.busy || matches!(kind, Filter::Exclusion) && state.saving_exclusions {
-            return disabled_control(row.opacity(0.52));
+            return disabled_control(row.opacity(crate::workspace::theme::DISABLED_OPACITY));
         }
         let key = key.to_owned();
         workspace_button_action(

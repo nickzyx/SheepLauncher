@@ -10,8 +10,10 @@ import uuid
 from ax import AXError
 
 from ..instance_management.creation_flow import identified
-from .import_page import COMMANDS_WARNING, cancel, guest, name_field, open_import, set_source, submit
+from .archives import cancel, name_field, open_import, set_source, submit
+from .import_page import COMMANDS_WARNING, guest
 from .live_archives import present
+from .pack_prompts import MR_TITLE, TRUST_TITLE, approve, default_optional, prompt
 
 
 SAMPLES = (
@@ -166,6 +168,7 @@ def packwiz_decision(ax, scheme, choice):
 def wait_import(ax, form, name, bundled):
     deadline = time.monotonic() + 420
     confirmed = False
+    chose_optional = False
     while time.monotonic() < deadline:
         if present(ax.get_by_id(TRUST_DIALOG)):
             raise AssertionError("Archive displayed an unexpected Packwiz prompt.")
@@ -176,14 +179,15 @@ def wait_import(ax, form, name, bundled):
                 if present(form.get_by_id("creation-error", name=message)):
                     return reason, confirmed
             return "unclassified archive rejection", confirmed
-        if bundled and not confirmed:
-            # The creation form calls its submit control "Import Instance".
-            # The approved native warning uses the distinct "Import" button.
-            confirm = ax.get_by_role("AXButton", name="Import")
-            if present(confirm):
-                confirm.wait_until_actionable(5).click()
-                confirmed = True
-                print("Bundled-mod confirmation accepted via AX for the supplied public archive.", flush=True)
+        if not chose_optional and present(ax.get_by_id("pack-prompt", name=MR_TITLE)):
+            default_optional(ax, "modrinth")
+            chose_optional = True
+        if not confirmed and present(ax.get_by_id("pack-prompt", name=TRUST_TITLE)):
+            if not bundled:
+                raise AssertionError("Archive displayed an unexpected Modrinth trust prompt.")
+            approve(prompt(ax, TRUST_TITLE))
+            confirmed = True
+            print("Reviewed the supplied public archive's bundled mods via AX.", flush=True)
         time.sleep(.5)
     raise TimeoutError("No archive import outcome appeared.")
 

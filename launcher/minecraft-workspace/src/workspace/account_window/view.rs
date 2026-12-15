@@ -99,7 +99,7 @@ impl AccountsWindow {
     }
 
     pub(super) fn account_sidebar(&self, cx: &Context<Self>) -> Div {
-        let hover_fill = color("controls.rowHover").opacity(0.62);
+        let hover_fill = color("controls.rowHover");
         let list = div()
             .id("account-list")
             .flex()
@@ -202,7 +202,9 @@ impl AccountsWindow {
                                     )
                             })
                             .when(!add_enabled, |add| {
-                                crate::workspace::view::disabled_control(add.opacity(0.48))
+                                crate::workspace::view::disabled_control(
+                                    add.opacity(crate::workspace::theme::DISABLED_OPACITY),
+                                )
                             })
                             .child(
                                 glyph("add-account", color("controls.text").into()).size(px(14.)),
@@ -277,14 +279,7 @@ impl AccountsWindow {
             .rounded(px(9.))
             .border_1()
             .border_color(gpui::transparent_black())
-            .when(selected, |row| {
-                row.bg(
-                    theme::override_color("sidebar.selection").unwrap_or_else(|| {
-                        color("sidebar.background")
-                            .blend(color("controls.selectedRow").opacity(0.79))
-                    }),
-                )
-            })
+            .when(selected, |row| row.bg(color("sidebar.selection")))
             .when(self.session.can_navigate(), |row| {
                 let view = cx.weak_entity();
                 let click_page = page.clone();
@@ -292,7 +287,7 @@ impl AccountsWindow {
                     .tab_stop(true)
                     .cursor_pointer()
                     .when(!selected, |row| {
-                        row.hover(|row| row.bg(color("controls.rowHover").opacity(0.62)))
+                        row.hover(|row| row.bg(color("controls.rowHover")))
                     })
                     .focus_visible(|row| row.border_color(color("window.accent")))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -748,23 +743,21 @@ pub(super) fn account_button(
             "controls.button"
         }))
         .when(accent, |button| {
-            button.text_color(color("window.settingsBackground"))
+            button.text_color(color("controls.primaryText"))
         })
         .font_weight(FontWeight::MEDIUM)
         .when(enabled, |button| {
-            button
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .hover(move |button| {
-                    button.bg(color(if accent {
-                        "window.accentText"
-                    } else {
-                        "controls.buttonHover"
-                    }))
-                })
-                .focus_visible(|button| button.border_color(color("controls.text")))
+            let style = if accent {
+                theme::ButtonStyle::Primary
+            } else {
+                theme::ButtonStyle::Control
+            };
+            style
+                .interactive(button.focusable().tab_stop(true).cursor_pointer())
+                .focus_visible(|button| button.border_color(color("controls.focus")))
         })
-        .when(!enabled, |button| button.opacity(0.45))
+        .when(!enabled, |button| {
+            button.opacity(crate::workspace::theme::DISABLED_OPACITY)
+        })
         .child(label)
 }
