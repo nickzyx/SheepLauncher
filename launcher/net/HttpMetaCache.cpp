@@ -41,6 +41,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <filesystem>
 
 #include <QDebug>
 
@@ -285,10 +286,37 @@ void HttpMetaCache::SaveEventually()
     saveBatchingTimer.start(30000);
 }
 
+bool HttpMetaCache::clearMetadata()
+{
+    // Other cache bases include installed libraries and asset indexes used offline.
+    auto it = m_entries.find(QStringLiteral("meta"));
+    if (it == m_entries.end() || it->base_path.isEmpty())
+        return false;
+    const QFileInfo root(it->base_path);
+    if (root.isSymLink() || (root.exists() && !root.isDir()))
+        return false;
+
+    for (const auto& entry : std::as_const(it->entry_list))
+        evictEntry(entry);
+    it->entry_list.clear();
+    bool cleared = false;
+    try {
+        cleared = FS::deleteContents(it->base_path);
+    } catch (const std::filesystem::filesystem_error&) {
+        // An unreadable directory must not terminate the backend.
+    }
+    return writeIndex() && cleared;
+}
+
 void HttpMetaCache::SaveNow()
 {
+    writeIndex();
+}
+
+bool HttpMetaCache::writeIndex()
+{
     if (m_index_file.isNull())
-        return;
+        return false;
 
     qCDebug(taskHttpMetaCacheLogC) << "Saving metacache with" << m_entries.size() << "entries";
 
@@ -326,5 +354,7 @@ void HttpMetaCache::SaveNow()
     auto res = Json::write(toplevel, m_index_file);
     if (!res) {
         qCWarning(taskHttpMetaCacheLogC) << "Error writing cache:" << res.error();
+        return false;
     }
+    return true;
 }
