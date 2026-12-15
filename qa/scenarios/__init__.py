@@ -249,8 +249,8 @@ CASES = (
     Scenario("workspace.library_icon", "Check library and General artwork in light and dark appearances", workspace.library_icon, manages_app=True),
     Scenario("workspace.library_background_menu", "Open the pane menu, cancel instance creation and persist only a confirmed empty group", library_actions.exercise, manages_app=True),
     Scenario("workspace.new_tab", "Sheep only, open and close a second library tab", workspace.new_tab),
-    Scenario("instance_management.group_remove_icon", "Dismiss and remove built-in and installed group artwork, preserving catalog and members", group_icon.remove, manages_app=True),
-    Scenario("instance_management.group_change_icon", "Change a named group icon, preserve peers and verify cancellation and restart", group_icon.exercise, manages_app=True),
+    Scenario("instance_management.group_remove_icon", "Hide group icon removal and retain saved built-in artwork across restart", group_icon.remove, manages_app=True),
+    Scenario("instance_management.group_change_icon", "Hide group icon customization and retain saved custom artwork across restart", group_icon.exercise, manages_app=True),
     Scenario("instance_management.creation_root", "Choose a configured instance folder and verify fallback and persistence", creation_root.exercise, manages_app=True),
     Scenario("instance_management.create_template", "Check creation with and without an instance template", create_template.exercise, manages_app=True),
     Scenario("instance_management.creation_icon", "Choose and cancel creation icons, reject stale custom artwork and verify persisted choices", creation_icon.exercise, manages_app=True),
@@ -314,7 +314,10 @@ def exercise_app(ui, case):
             raise AssertionError("Unexpected persisted display name")
         return
     ui.launch(app)
-    ui.wait(rename.ORIGINAL_NAME, timeout=45)
+    if case.id == "launcher_settings.general":
+        ui.ax(app).get_by_id("instance/Seed", name=rename.ORIGINAL_NAME).wait_until_visible(45)
+    else:
+        ui.wait(rename.ORIGINAL_NAME, timeout=45)
     case.action(ui, app)
     ui.capture(f"{case.id}-{app}")
     ui.stop(app, menu=False)

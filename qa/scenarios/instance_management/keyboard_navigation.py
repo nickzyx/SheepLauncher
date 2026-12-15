@@ -125,6 +125,13 @@ def exercise(ui, app):
             ax.get_by_id("instance-sidebar", name="Selected instance: " + label).wait_until_visible()
 
         selected(1)
+        ui.key("tab")
+        ui.key("right")
+        selected(3)
+        ui.key("shift-tab")
+        ui.key("left")
+        selected(1)
+        print("Tab and Shift-Tab moved keyboard focus between adjacent instances.", flush=True)
         for key, expected in (
             ("right", 2), ("end", 3), ("home", 1), ("end", 3),
             ("down", 4), ("down", 8),
@@ -206,7 +213,7 @@ def context(ui, app):
         ui.wait("Copy Instance", exact=True)
         ui.type("rename")
         ui.key("enter")
-        ui.wait("Rename Instance")
+        ax.get_by_id("confirm-dialog", name="Rename").wait_until_visible()
         ax.get_by_id("close-dialog").click()
         selected.wait_until_visible()
         ui.stop(app, menu=False)

@@ -21,11 +21,16 @@ def open_creation(ax):
     return ax.within("creation-dialog")
 
 
+def window_controls(ui):
+    return tuple(map(int, ui.shell('"$HOME/SheepQA/runtime/window-bounds" fullscreen-control').split()))
+
+
 def tab_count(ui, expected):
     deadline = time.monotonic() + 12
     while time.monotonic() < deadline:
-        _, y = ui.wait("Installed instances")
-        count = sum("sheep launcher" in label.casefold() and y - 105 < row < y - 65
+        _, y = window_controls(ui)
+        ui.words()
+        count = sum("sheep launcher" in label.casefold() and abs(row - y) < 14
                     for label, _, row in ui.labels)
         if count == expected:
             return
@@ -44,8 +49,9 @@ def new_tab(ui, app):
 
 
 def library_tab_center(ui):
-    _, top = ui.wait("Installed instances")
-    titles = [(x, y) for title, x, y in ui.labels if "sheep launcher" in title.casefold() and top - 105 < y < top - 65]
+    _, top = window_controls(ui)
+    ui.words()
+    titles = [(x, y) for title, x, y in ui.labels if "sheep launcher" in title.casefold() and abs(y - top) < 14]
     if len(titles) != 1:
         raise RuntimeError("Expected one visible library tab label")
     return titles[0]

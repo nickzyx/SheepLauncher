@@ -2,10 +2,10 @@
 
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
-| launching.launch_control | Show Launch and Edit in the action list for the selected instance | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` | Present | Passed 2026-12-14 |
+| launching.launch_control | Show Launch and Edit in the action list for the selected instance | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` | Present | Passed 2026-12-15 |
 | launching.launch_availability | Enable the Launch control for an eligible selected instance and disable or hide it with no selection | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` | Present | Not run |
-| launching.activate_card | Launch an instance by activating its library card | `ui/MainWindow.cpp` | `gpui/workspace/view.rs` | Present | Not run |
-| launching.edit_on_activate | Open the instance editor instead of launching when the double-click preference is enabled | `ui/MainWindow.cpp` | `gpui/workspace/view.rs` | Present | Not run |
+| launching.activate_card | Launch an instance by activating its library card | `ui/MainWindow.cpp` | `gpui/workspace/view.rs` | Present | Blocked 2026-12-15 |
+| launching.edit_on_activate | Open the instance editor instead of launching when the double-click preference is enabled | `ui/MainWindow.cpp` | `gpui/workspace/view.rs` | Present | Blocked 2026-12-15 |
 | launching.online | Launch with the active licensed Microsoft Minecraft account | `LaunchController.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |
 | launching.offline | Explicitly launch offline with a chosen player name | `LaunchController.cpp` | — | Missing | Not run |
 | launching.demo | Launch Minecraft in demo mode | `LaunchController.cpp` | `sheep/LaunchSession.cpp` | Present | Not run |

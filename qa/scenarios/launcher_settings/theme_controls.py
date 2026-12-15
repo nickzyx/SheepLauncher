@@ -2,7 +2,7 @@
 """Verify the editor, conflict handling and real pack rendering in the guest."""
 from io import BytesIO
 import time
-from . import open_settings
+from . import open_settings, sort_label
 from .appearance_packs import field, gallery, packs, guest
 
 
@@ -109,13 +109,12 @@ def settings_page(ax, label):
 
 
 def library_pane_colors(frame, x, y, name, expected):
-    """Compare the 34px header and body in one frame anchored to Installed instances."""
+    """Compare the 34px header and body in one frame relative to the window controls."""
     from PIL import ImageStat
 
-    # The heading is above the first row. Sample past the pane title,
-    # and take the dominant fill around the body label to exclude its text.
-    header = ImageStat.Stat(frame.crop((x+110, y-49, x+170, y-39))).median
-    body = ImageStat.Stat(frame.crop((x-35, y-11, x+35, y+11))).median
+    # Sample a blank part of the header and the padding just above the grid.
+    header = ImageStat.Stat(frame.crop((x+110, y+37, x+170, y+47))).median
+    body = ImageStat.Stat(frame.crop((x+110, y+62, x+170, y+66))).median
     if header != body or max(abs(a-b) for a, b in zip(body, expected)) > 1:
         raise AssertionError(f"{name} library header {header}, body {body}, expected {expected}")
     print(name, "library header and body RGB", header, body, flush=True)
@@ -123,7 +122,7 @@ def library_pane_colors(frame, x, y, name, expected):
 
 def merino_launcher(ui, ax):
     from PIL import Image, ImageStat
-    from ..workspace import library_tab_center
+    from ..workspace import library_tab_center, window_controls
 
     ax.get_by_id("workspace-tab/0", name="Sheep Launcher").expect_checked()
     x, y = library_tab_center(ui)
@@ -138,13 +137,13 @@ def merino_launcher(ui, ax):
                 for row in (y + side * offset for offset in range(11, 22))]
         if not any(max(abs(a-b) for a, b in zip(rgb, (58, 61, 65))) <= 1 for rgb in rows):
             raise AssertionError("Merino Dark active tab is missing its #3a3d41 outline")
-    title_x, title_y = ui.wait("Installed instances")
+    title_x, title_y = window_controls(ui)
     frame = Image.open(BytesIO(ui.frame)).convert("RGB")
     library_pane_colors(frame, title_x, title_y, "Merino Dark", (13, 17, 23))
     # The straight left edge separates the outside gutter and the pane.
     expected = [(9, 13, 19), (42, 46, 51), (13, 17, 23)]
-    for edge in range(max(1, title_x-150), title_x-35):
-        strip = [ImageStat.Stat(frame.crop((col, title_y, col+1, title_y+90))).median
+    for edge in range(max(1, title_x-60), title_x-30):
+        strip = [ImageStat.Stat(frame.crop((col, title_y+68, col+1, title_y+148))).median
                  for col in (edge-1, edge, edge+1)]
         if all(max(abs(a-b) for a, b in zip(actual, rgb)) <= 1
                for actual, rgb in zip(strip, expected)):
@@ -158,9 +157,8 @@ def merino_settings(ui, ax):
     from PIL import Image, ImageStat
 
     ax.get_by_id("launcher-settings-page", name="General").wait_until_visible()
-    ax.get_by_id("preferences-instance-sort").wait_until_actionable()
     field(ax, "launcher-settings-search", "Search launcher settings")
-    card_x, card_y = ui.wait("Sort instances by")
+    card_x, card_y = sort_label(ui, ax)
     x, y = ui.wait("General", exact=True, leftmost=True)
     frame = Image.open(BytesIO(ui.frame)).convert("RGB")
 
@@ -225,7 +223,7 @@ def toggle_appearance(ui, ax, base, key, label):
 def rex_presets(ui, app):
     """Check saved theme IDs, gallery selection and restored tab and pane colors."""
     from PIL import Image, ImageStat
-    from ..workspace import library_tab_center
+    from ..workspace import library_tab_center, window_controls
 
     def gallery_mode(mode):
         label = mode.title() + " Mode"
@@ -306,7 +304,7 @@ def rex_presets(ui, app):
             if max(abs(a-b) for a, b in zip(actual, expected)) > 4:
                 raise AssertionError(f"{name} active tab RGB {actual} differs from {expected}")
             if pane is not None:
-                title_x, title_y = ui.wait("Installed instances")
+                title_x, title_y = window_controls(ui)
                 frame = Image.open(BytesIO(ui.frame)).convert("RGB")
                 library_pane_colors(frame, title_x, title_y, name, pane)
             open_settings(ui, ax)

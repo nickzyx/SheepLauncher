@@ -449,7 +449,13 @@ def main():
             if any(case.id == "accounts.skin_reset" for case in cases):
                 textures = Path(__file__).resolve().parents[1] / "launcher/minecraft-workspace/resources/skins/textures"
                 shutil.copytree(textures, payload / "default-skins")
-            if any(case.id.startswith(("instance_settings.window_", "instance_settings.maximized")) or case.id in ("instance_management.details", "instance_settings.hide_launcher", "launching.close_after_launch", "launcher_settings.minecraft_hide_launcher", "java.downloader_abort", "java.instance_download_select", "instance_content.notes_edit", "instance_settings.open_global_minecraft", "instance_settings.open_global_java") for case in cases):
+            library_bounds = {
+                "workspace.library_background_menu", "workspace.new_tab", "workspace.library_icon",
+                "instance_management.restore_selection", "instance_management.total_playtime",
+                "instance_management.playtime", "launcher_settings.minecraft_show_total_playtime",
+                "launcher_settings.minecraft_playtime_hours", "launcher_settings.rex_presets",
+            }
+            if args.account_ui or any(case.id in library_bounds or case.id.startswith(("instance_settings.window_", "instance_settings.maximized")) or case.id in ("instance_management.details", "instance_settings.hide_launcher", "launching.close_after_launch", "launcher_settings.minecraft_hide_launcher", "java.downloader_abort", "java.instance_download_select", "instance_content.notes_edit", "instance_settings.open_global_minecraft", "instance_settings.open_global_java") for case in cases):
                 sp.run(["clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "CoreGraphics",
                         Path(__file__).with_name("window-bounds.m"), "-o", payload / "window-bounds"], check=True)
             if any(case.id == "workspace.application_icon" for case in cases):
