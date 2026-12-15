@@ -45,7 +45,7 @@ def curseforge_notice(ui, app):
     notice.wait_until_visible()
     if "AXGroup" not in notice.inspect():
         raise AssertionError("Missing accessible CurseForge notice")
-    print("Template CurseForge notice verified.", flush=True)
-    ax.get_by_id("creation-icon-open", name="Instance icon: Source default").wait_until_visible()
-    print("Icon CurseForge preview uses source default", flush=True)
+    for key in ("creation-icon-open", "confirm-dialog", "pack-query"):
+        ax.get_by_id(key).expect_absent()
     ui.key("esc")
+    ax.get_by_id("creation-dialog").expect_absent()

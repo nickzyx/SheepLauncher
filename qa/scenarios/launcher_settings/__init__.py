@@ -3,7 +3,10 @@
 
 
 def open_settings(ui, ax):
-    ui.key("meta-,")
+    ax.get_by_id("open-command-palette").click()
+    ax.get_by_id("command-palette").wait_until_visible()
+    ui.type("launcher settings")
+    ax.get_by_id("palette-settings").click()
     ax.get_by_id("launcher-settings-search").wait_until_visible()
 
 
