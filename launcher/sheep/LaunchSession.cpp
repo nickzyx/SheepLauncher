@@ -343,8 +343,8 @@ QString LaunchSession::progressText(QString text) const
 {
     // Request status may contain a private URL. The launch pane only needs the
     // artifact name. Keep credentials, query parameters and directories out.
-    static const QRegularExpression urlPattern(QStringLiteral(R"((?:https?|file)://[^\r\n]+)"));
-    const auto url = urlPattern.match(text);
+    static const QRegularExpression s_urlPattern(QStringLiteral(R"((?:https?|file)://[^\r\n]+)"));
+    const auto url = s_urlPattern.match(text);
     if (url.hasMatch()) {
         const auto file = QUrl(url.captured()).fileName(QUrl::FullyEncoded);
         text.replace(url.capturedStart(), url.capturedLength(), file.isEmpty() ? tr("download") : file);
