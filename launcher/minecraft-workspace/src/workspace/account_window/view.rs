@@ -202,7 +202,9 @@ impl AccountsWindow {
                                     )
                             })
                             .when(!add_enabled, |add| {
-                                crate::workspace::view::disabled_control(add.opacity(crate::workspace::theme::DISABLED_OPACITY))
+                                crate::workspace::view::disabled_control(
+                                    add.opacity(crate::workspace::theme::DISABLED_OPACITY),
+                                )
                             })
                             .child(
                                 glyph("add-account", color("controls.text").into()).size(px(14.)),
@@ -277,9 +279,7 @@ impl AccountsWindow {
             .rounded(px(9.))
             .border_1()
             .border_color(gpui::transparent_black())
-            .when(selected, |row| {
-                row.bg(color("sidebar.selection"))
-            })
+            .when(selected, |row| row.bg(color("sidebar.selection")))
             .when(self.session.can_navigate(), |row| {
                 let view = cx.weak_entity();
                 let click_page = page.clone();
@@ -752,9 +752,12 @@ pub(super) fn account_button(
             } else {
                 theme::ButtonStyle::Control
             };
-            style.interactive(button.focusable().tab_stop(true).cursor_pointer())
+            style
+                .interactive(button.focusable().tab_stop(true).cursor_pointer())
                 .focus_visible(|button| button.border_color(color("controls.focus")))
         })
-        .when(!enabled, |button| button.opacity(crate::workspace::theme::DISABLED_OPACITY))
+        .when(!enabled, |button| {
+            button.opacity(crate::workspace::theme::DISABLED_OPACITY)
+        })
         .child(label)
 }

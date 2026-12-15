@@ -477,7 +477,10 @@ impl Preferences {
             } else if enabled {
                 control.on_click(cx.listener(move |this, _, window, cx| toggle(this, window, cx)))
             } else {
-                control.opacity(crate::workspace::theme::DISABLED_OPACITY).tab_stop(false).cursor_default()
+                control
+                    .opacity(crate::workspace::theme::DISABLED_OPACITY)
+                    .tab_stop(false)
+                    .cursor_default()
             })
     }
 

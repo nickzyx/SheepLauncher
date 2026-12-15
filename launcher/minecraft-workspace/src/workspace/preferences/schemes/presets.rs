@@ -1,7 +1,3 @@
-// Opaque sRGB colors. Native Rex surfaces were sampled from focused workspace
-// and Themes windows. Remaining roles use the Rex design token catalog.
-// Petal Paper, Iris Mist and Plum Dusk retain their Sheep base palettes.
-// The renderer maps roles to components in theme/rex.rs, independently of IDs.
 #[rustfmt::skip]
 pub(super) const DEFAULT_PRESETS: [Preset; 2] = [
     Preset { id: "dark", name: "Merino Dark", light: false, palette: BuiltinPalette {
@@ -92,8 +88,6 @@ pub(super) const PRESETS: &[Preset] = &[
         terminal_selection: 0x4a3212, terminal_selected_text: 0xffe8c2,
         ansi: [0x241a0e, 0xe8763f, 0xb8a83f, 0xffb642, 0xc98d4f, 0xcf8a62, 0xd4a852, 0xcfa972],
     } },
-    // https://catppuccin.com/palette/ and the Catppuccin style guide.
-    // Selection uses Overlay 2 at 25% on Base. Latte uses white on Blue for contrast.
     Preset { id: "builtin/catppuccin-latte", name: "Catppuccin Latte", light: true, palette: BuiltinPalette {
         canvas: 0xdce0e8, pane: 0xeff1f5, border: 0xccd0da, active_tab: 0xeff1f5, active_border: 0x7287fd,
         sidebar: 0xe6e9ef, sidebar_border: 0xbcc0cc, selected: 0xccd0da, search: 0xccd0da, card: 0xeff1f5,
@@ -142,7 +136,6 @@ pub(super) const PRESETS: &[Preset] = &[
         terminal_selection: 0x3b3d4f, terminal_selected_text: 0xcdd6f4,
         ansi: [0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8],
     } },
-    // Upstream palettes adapted for Sheep. Sources and licenses are in THIRD_PARTY_NOTICES.
     Preset { id: "builtin/tokyo-night", name: "Tokyo Night", light: false, palette: BuiltinPalette {
         canvas: 0x101014, pane: 0x1a1b26, border: 0x101014, active_tab: 0x16161e, active_border: 0x3d59a1,
         sidebar: 0x16161e, sidebar_border: 0x353745, selected: 0x202330, search: 0x14141b, card: 0x1a1b26,

@@ -306,7 +306,9 @@ impl Workspace {
                         .justify_center()
                         .border_color(gpui::transparent_black());
                     if self.busy {
-                        return disabled_control(option.opacity(crate::workspace::theme::DISABLED_OPACITY));
+                        return disabled_control(
+                            option.opacity(crate::workspace::theme::DISABLED_OPACITY),
+                        );
                     }
                     workspace_button_action(option, cx, move |this, _, cx| {
                         if !this.busy

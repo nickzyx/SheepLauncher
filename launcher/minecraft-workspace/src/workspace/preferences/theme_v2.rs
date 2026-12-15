@@ -1,5 +1,3 @@
-//! Compact user-authored themes. Expand in memory only, so a saved file keeps
-//! the distinction between inherited colors and the user's explicit choices.
 use super::{custom_theme::Definition, schemes};
 use crate::workspace::theme::{self, BuiltinPalette, contrasting_text, mix, readable_text};
 use serde_json::{Value, json};
@@ -41,9 +39,6 @@ pub(super) const ANSI: &[(&str, &str)] = &[
     ("7", "White"),
 ];
 
-// Keep the editor's role list, inherited swatches and component mapping together.
-// A preset may use different measured fills for members of a family until the
-// author explicitly chooses one semantic color for the entire family.
 macro_rules! families {
     ($($name:literal, $label:literal => [$($path:literal),+];)+) => {
         pub(super) const SEMANTIC: &[(&str, &str)] = &[$(($name, $label)),+];
@@ -313,7 +308,6 @@ pub(super) fn expand(doc: &Value) -> io::Result<Value> {
             mapped[path] = v.clone();
         }
     }
-    // Recompute paired colors using the final fill. Explicit foregrounds win.
     if let Some(accent) = rgb(&mapped["window.accent"]) {
         let ink = rgb(&mapped["controls.primaryText"]).unwrap_or_else(|| contrasting_text(accent));
         for (key, c) in [

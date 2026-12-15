@@ -2,7 +2,8 @@ mod header;
 
 use gpui::{
     Context, CursorStyle, DispatchPhase, Div, ElementId, HoverListenerMode, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Rgba, Window, canvas, div, prelude::*, px, relative,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Rgba, Window, canvas, div, prelude::*, px,
+    relative,
 };
 
 use super::{
@@ -179,8 +180,13 @@ impl Workspace {
         }
         [
             content_width + 2.,
-            height as f32 + 2. * BORDER + HEADER_HEIGHT + INSTANCE_PANEL_TOP_INSET
-                + INSTANCE_PANEL_INSET + TAB_BAR_HEIGHT + 1.,
+            height as f32
+                + 2. * BORDER
+                + HEADER_HEIGHT
+                + INSTANCE_PANEL_TOP_INSET
+                + INSTANCE_PANEL_INSET
+                + TAB_BAR_HEIGHT
+                + 1.,
         ]
     }
 

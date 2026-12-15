@@ -1411,7 +1411,9 @@ impl Editor {
             )
             .child(div().min_w_0().truncate().child(label));
         if !enabled {
-            return crate::workspace::view::disabled_control(row.opacity(crate::workspace::theme::DISABLED_OPACITY));
+            return crate::workspace::view::disabled_control(
+                row.opacity(crate::workspace::theme::DISABLED_OPACITY),
+            );
         }
         let activate = move |editor: &mut Self, cx: &mut Context<Self>| {
             let settings = &mut editor.settings;

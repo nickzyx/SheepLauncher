@@ -1,8 +1,6 @@
 use super::{Palette, mix};
 use gpui::{Rgba, rgb};
 
-/// One set of component colors per built-in theme. Native surfaces are
-/// independent of the terminal palette. Control overlay amounts are per mille.
 #[derive(Clone)]
 pub(in crate::workspace) struct BuiltinPalette {
     pub canvas: u32,
@@ -201,12 +199,9 @@ pub(super) fn accent_color(path: &str, accent: u32, canvas: u32) -> Option<Rgba>
     Some(rgb(color))
 }
 
-// Push the fill away from its label to preserve contrast during interaction.
 pub(in crate::workspace) fn button_state(fill: u32, label: u32, step: u32) -> u32 {
     let target = contrasting_text(label);
     let next = mix(fill, target, step, 10);
-    // At black or white there may be no more contrast to gain. Move
-    // toward the label only if both interaction states stay readable.
     if mix(fill, target, 1, 10) == fill && contrast(mix(fill, label, 2, 10), label) >= 4.5 {
         mix(fill, label, step, 10)
     } else {

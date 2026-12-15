@@ -48,7 +48,6 @@ impl Strip {
             group: "Default",
             colors: schemes::DEFAULT_PRESETS[light as usize].sample(),
         });
-        // Group related presets in catalog order. The remaining built-ins sort by name.
         const FAMILIES: [&str; 6] = [
             "Catppuccin",
             "Tokyo Night",

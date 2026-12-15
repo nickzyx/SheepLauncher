@@ -214,8 +214,6 @@ fn gradient(angle: f32, top: u32, bottom: u32) -> Background {
     )
 }
 
-// The wallpaper and glass illustrations are fixed artwork. The miniature
-// windows inside them show the user's corresponding light and dark palettes.
 fn paint_wallpaper(bounds: Bounds<Pixels>, window: &mut Window) {
     let radius = px(13.0).min(bounds.size.width.min(bounds.size.height) / 2.);
     let corner_x = radius / bounds.size.width;

@@ -368,7 +368,6 @@ impl Workspace {
             .flex_wrap()
             .gap_1()
             .text_size(px(12.))
-            // The compact palette has a dedicated action opening the full Import page.
             .children(
                 SOURCES
                     .into_iter()

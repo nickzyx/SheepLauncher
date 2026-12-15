@@ -83,7 +83,6 @@ impl Workspace {
                     cx.stop_propagation();
                 }
             }));
-        // macOS exposes AXPress, but not AXShowMenu, through this AccessKit adapter.
         for action in [AccessibleAction::ShowContextMenu, AccessibleAction::Click] {
             let workspace = cx.weak_entity();
             let anchor = bounds.clone();
