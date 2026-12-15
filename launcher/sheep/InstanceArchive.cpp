@@ -823,7 +823,8 @@ void LocalInstanceImport::unpacked()
     }
 
     const auto install = makeShared<ModrinthCreationTask>(m_stagingPath, false, m_globalSettings, nullptr, QString());
-    if (!m_options.remote && m_options.allowBundledMods.has_value()) {
+    install->modrinthPrompt = modrinthPrompt;
+    if (!modrinthPrompt && !m_options.remote && m_options.allowBundledMods.has_value()) {
         install->setLocalBundledModsConsent(*m_options.allowBundledMods);
     }
     install->setName(modifiedName());

@@ -657,6 +657,13 @@ pub enum LogLevel {
 }
 
 #[derive(Deserialize)]
+pub struct DownloadFailure {
+    pub file: String,
+    pub url: String,
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LaunchState {
     Progress {
@@ -693,6 +700,8 @@ pub enum LaunchState {
         #[serde(rename = "exitCode")]
         exit_code: Option<i32>,
         error: Option<String>,
+        #[serde(default, rename = "downloadFailures")]
+        download_failures: Vec<DownloadFailure>,
     },
 }
 

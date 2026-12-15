@@ -10,6 +10,7 @@ mod instance_actions;
 mod instance_icons;
 mod java_catalog;
 mod launch_account;
+mod pack_prompt;
 mod palette;
 mod panes;
 mod preferences;
@@ -141,7 +142,15 @@ enum GroupChoice {
     New,
 }
 
+struct DownloadFailureDialog {
+    name: String,
+    failures: Vec<crate::backend::DownloadFailure>,
+    copied: Option<String>,
+    focus: FocusHandle,
+}
+
 enum Dialog {
+    DownloadFailure(DownloadFailureDialog),
     RenameTab {
         tab: u64,
         name: Entity<TextInput>,
@@ -227,6 +236,9 @@ impl Dialog {
     }
 
     fn input_focus(&self, cx: &Context<Workspace>) -> Option<FocusHandle> {
+        if let Self::DownloadFailure(dialog) = self {
+            return Some(dialog.focus.clone());
+        }
         if let Self::LaunchAccount(dialog) = self {
             return Some(dialog.focus.clone());
         }
@@ -1656,7 +1668,7 @@ impl Workspace {
                 }
                 self.mutate_sheep("instances.remove", params, false, cx);
             }
-            Some(Dialog::Icon(_)) => self.close_dialog(cx),
+            Some(Dialog::Icon(_) | Dialog::DownloadFailure(_)) => self.close_dialog(cx),
             Some(Dialog::GroupIcon(_)) => self.submit_group_icon(cx),
             Some(Dialog::Profiler(_)) => self.submit_profiler(cx),
             None => {}

@@ -3,6 +3,7 @@
 #include <QDir>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include "settings/SettingsObject.h"
 #include "tasks/Task.h"
 
@@ -29,6 +30,9 @@ class InstanceTask : public Task {
     void setIcon(const QString& icon) { m_instIcon = icon; }
     void setCopyTemplateDir(const bool copyTemplateDir) { m_copyTemplateDir = copyTemplateDir; };
     std::function<bool(const QString&)> validateTemplate;
+    enum class PackDecision : std::uint8_t { OptionalMods, Trust };
+    using PackAnswer = std::function<void(std::optional<QStringList>)>;
+    std::function<void(PackDecision, const QStringList&, PackAnswer)> modrinthPrompt;
     void setGroup(const QString& group) { m_instGroup = group; }
     QString group() const { return m_instGroup; }
 

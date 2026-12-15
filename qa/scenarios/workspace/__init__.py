@@ -153,6 +153,8 @@ def plain_glyph(ui, label, center, *, danger=False):
     print("Glyph", label, "contrasting pixels", len(ink), "red", red, flush=True)
     if not 24 <= len(ink) <= 224 or (red >= 15) != danger:
         raise AssertionError("Missing, filled or incorrectly tinted glyph for " + label)
+    # Fully covered stroke pixels preserve the foreground despite antialiased edges.
+    return max(ink, key=lambda rgb: sum(abs(a-b) for a, b in zip(rgb, background)))
 
 
 def plain_java(ui, scheme):
@@ -196,7 +198,10 @@ def sidebar_details(ui, app):
         ("create-shortcut", "Create Shortcut", "shortcut-dialog", None),
         ("delete", "Delete", "delete-instance-dialog", "Remove Instance: WoolTest"),
     )
-    for key, label, _, _ in rows:
+    folders = ("Minecraft", "Instance", "Mods", "Config")
+    actions = [(key, label) for key, label, _, _ in rows]
+    actions.extend((name.lower() + "-folder", name + " Folder") for name in folders)
+    for key, label in actions:
         button = sidebar.get_by_id("sidebar-" + key, name=label).wait_until_actionable()
         if not {"AXButton", "id", "AXPress"}.issubset(button.inspect()):
             raise AssertionError("Missing sidebar button semantics for " + label)
@@ -268,7 +273,14 @@ def sidebar_details(ui, app):
     if not any(abs(b-y-112) <= 5 and a>850 and "Create Shortcut" in text for text,a,b in ui.labels+ui.enlarged_words()):
         raise AssertionError("Unexpected spacing of sidebar management rows")
     for index, (_, label, _, _) in enumerate(rows):
-        plain_glyph(ui, label, (x-42, round(y + index*(bottom-y)/5)), danger=index == 5)
+        ink = plain_glyph(ui, label, (x-42, round(y + index*(bottom-y)/5)), danger=index == 5)
+        if label == "Rename":
+            # One 8px divider separates the four folder rows from Rename.
+            for offset, name in enumerate(reversed(folders), 1):
+                center = (x-43, round(y - 8 - offset*(bottom-y)/5))
+                folder = plain_glyph(ui, name + " Folder", center)
+                if max(abs(a-b) for a, b in zip(ink, folder)) > 15:
+                    raise AssertionError(f"{name} Folder ink {folder} differs from Rename {ink}")
         if label == "Export Instance…":
             check_download(ui, x-42, round(y + index*(bottom-y)/5))
     for key, label, target, name in rows:

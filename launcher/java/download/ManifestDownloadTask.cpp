@@ -50,6 +50,7 @@ void ManifestDownloadTask::executeTask()
     }
     download->addNetAction(action);
 
+    collectDownloadFailuresFrom(download.get());
     connect(download.get(), &Task::failed, this, &ManifestDownloadTask::emitFailed);
     connect(download.get(), &Task::aborted, this, &ManifestDownloadTask::emitAborted);
     connect(download.get(), &Task::progress, this, &ManifestDownloadTask::setProgress);
@@ -114,6 +115,7 @@ void ManifestDownloadTask::downloadJava(const QJsonDocument& doc)
         elementDownload->addNetAction(dl);
     }
 
+    collectDownloadFailuresFrom(elementDownload.get());
     connect(elementDownload.get(), &Task::failed, this, &ManifestDownloadTask::emitFailed);
     connect(elementDownload.get(), &Task::aborted, this, &ManifestDownloadTask::emitAborted);
     connect(elementDownload.get(), &Task::progress, this, &ManifestDownloadTask::setProgress);
