@@ -587,6 +587,7 @@ impl Workspace {
         let strip = self.tab_scroll_handle.clone();
         let drag_owner = cx.weak_entity();
         let tab = tab_pill(active)
+            .when(active && theme::shadows(), |tab| tab.shadow_sm())
             .id(("workspace-tab", id))
             .accessibility_id(format!("workspace-tab/{id}"))
             .group("launcher-tab")
