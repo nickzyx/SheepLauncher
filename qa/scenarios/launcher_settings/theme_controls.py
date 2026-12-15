@@ -306,3 +306,65 @@ def rex_presets(ui, app):
             card.expect_selected()
             print(name, "restored selected with active tab RGB", actual, flush=True)
         ui.stop(app, menu=False)
+
+
+def compact_editor(ui, app):
+    """Edit the tagged synthetic pack and verify the sparse v2 document on disk."""
+    with packs(ui, app) as base:
+        guest(ui, base + r"""
+            test -f "themes/WoolPack/$tag"
+            printf '%s\n' '{"format":"sheep-theme-v2","name":"Wool Night","mode":"dark","palette":{"background":"#101820","surface":"#182028","text":"#F0F4FF","accent":"#BADEFF"}}' > themes/WoolPack/theme.json
+        """)
+        ax, card = gallery(ui, app, False)
+        card.click()
+        card.expect_selected()
+        field(ax, "launcher-settings-search", "Search launcher settings").fill("Import Theme")
+        ui.click("Appearance", leftmost=True, exact=True)
+        ax.get_by_id("edit-theme").click()
+        ax.get_by_id("theme-basic").expect_checked()
+        field(ax, "background", "Background").fill("invalid")
+        ax.get_by_id("theme-color-error-background").wait_until_visible()
+        ax.get_by_id("save-theme").click()
+        ax.get_by_id("theme-editor-error").wait_until_visible()
+        guest(ui, base + r"""
+            test "$(plutil -extract palette.background raw themes/WoolPack/theme.json)" = '#101820'
+        """)
+        field(ax, "background", "Background").fill("#120D27")
+        ax.get_by_id("theme-pick-palette-accent").click()
+        ax.get_by_id("theme-swatch-palette-accent-0").click()
+        ax.get_by_id("accent").run("value", value="#FFFFFF")
+        ax.get_by_id("theme-mode-light").click()
+        ax.get_by_id("theme-mode-light").expect_checked()
+        ax.get_by_id("theme-mode-dark").click()
+        ax.get_by_id("theme-mode-dark").expect_checked()
+        ax.get_by_id("theme-advanced").click()
+        ax.get_by_id("theme-advanced").expect_checked()
+        ax.get_by_id("theme-advanced-semantic").click()
+        ax.get_by_id("background.canvas").fill("#233344")
+        ax.get_by_id("theme-reset-semantic-background.canvas").click()
+        ax.get_by_id("background.canvas").run("value", value="")
+        ax.get_by_id("theme-components").click()
+        ax.get_by_id("theme-components").expect_checked()
+        ax.get_by_id("theme-component-tabs").click()
+        tab = ax.get_by_id("tabs.activeBackground")
+        tab.fill("#1B2842")
+        ax.get_by_id("theme-reset-overrides-tabs.activeBackground").click()
+        tab.run("value", value="")
+        tab.fill("#314159")
+        ax.get_by_id("save-theme").click()
+        ax.get_by_id("edit-theme").wait_until_actionable()
+        guest(ui, base + r"""
+            file=themes/WoolPack/theme.json
+            test "$(plutil -extract format raw "$file")" = sheep-theme-v2
+            test "$(plutil -extract mode raw "$file")" = dark
+            grep -Eq '"background" *: *"#120[Dd]27"' "$file"
+            grep -Eq '"tabs[.]activeBackground" *: *"#314159"' "$file"
+            if grep -Eq '"(presetDefaults|background[.]canvas)"' "$file"; then exit 78; fi
+        """)
+        ax.get_by_id("edit-theme").click()
+        ax.get_by_id("theme-components").click()
+        ax.get_by_id("theme-component-tabs").click()
+        ax.get_by_id("tabs.activeBackground").run("value", value="#314159")
+        ax.get_by_id("cancel-theme").click()
+        ax.get_by_id("edit-theme").wait_until_actionable()
+        ui.stop(app, menu=False)

@@ -317,10 +317,10 @@ fn definition_bytes(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) fn read_document(path: &Path) -> io::Result<serde_json::Value> {
+fn parse_document(path: &Path) -> io::Result<serde_json::Value> {
     let document: serde_json::Value = serde_json::from_slice(&definition_bytes(path)?)?;
     let supported = match document.get("format") {
-        Some(format) => format == COLOR_FORMAT,
+        Some(format) => format == COLOR_FORMAT || super::theme_v2::is_v2(&document),
         None => document["launcher"]["version"] == 1,
     };
     if !supported || document.get("widgets").is_some() || document.get("qssFilePath").is_some() {
@@ -329,11 +329,21 @@ pub(super) fn read_document(path: &Path) -> io::Result<serde_json::Value> {
     Ok(document)
 }
 
+pub(super) fn read_document(path: &Path) -> io::Result<serde_json::Value> {
+    let document = parse_document(path)?;
+    if super::theme_v2::is_v2(&document) {
+        super::theme_v2::expand(&document)?;
+    }
+    Ok(document)
+}
+
 pub(super) fn load(root: &Path, id: &str) -> io::Result<Definition> {
     let folder = folder(root, id, Kind::Colors)?;
-    Ok(serde_json::from_value(read_document(
-        &folder.join(DEFINITION),
-    )?)?)
+    let doc = parse_document(&folder.join(DEFINITION))?;
+    if super::theme_v2::is_v2(&doc) {
+        return Ok(serde_json::from_value(super::theme_v2::expand(&doc)?)?);
+    }
+    Ok(serde_json::from_value(doc)?)
 }
 
 pub(super) fn folder(root: &Path, id: &str, kind: Kind) -> io::Result<PathBuf> {
@@ -569,7 +579,9 @@ pub(super) fn duplicate(root: &Path, id: &str, system_light: bool) -> io::Result
     let source = staging.path().join(staged);
     let file = source.join(DEFINITION);
     let mut definition = read_document(&file)?;
-    definition["format"] = COLOR_FORMAT.into();
+    if !super::theme_v2::is_v2(&definition) {
+        definition["format"] = COLOR_FORMAT.into();
+    }
     let label = original
         .name
         .as_deref()
@@ -647,7 +659,9 @@ mod tests {
         let root = data.path().join("themes");
         let id = duplicate(&root, "dark", false)?;
         let document = read_document(&root.join(&id).join(DEFINITION))?;
-        assert_eq!(document["format"], COLOR_FORMAT);
+        assert!(super::super::theme_v2::is_v2(&document));
+        assert_eq!(document["extends"], "dark");
+        assert!(document.get("launcher").is_none());
         let archive = data.path().join("theme.zip");
         export(&root, &id, &archive, Kind::Colors)?;
         let copy = import(&root, &archive, Kind::Colors)?;

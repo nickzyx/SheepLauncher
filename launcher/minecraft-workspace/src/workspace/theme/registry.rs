@@ -456,11 +456,6 @@ pub(super) const SHADES: &[(&str, &str, Shade)] = &[
         Button(0x252130, 0xf7f5f9),
     ),
     (
-        "controls.segmented",
-        "window.control",
-        Button(0x27212f, 0xf7f5f9),
-    ),
-    (
         "controls.search",
         "window.control",
         Button(0x272230, 0xf7f5f9),
@@ -474,11 +469,6 @@ pub(super) const SHADES: &[(&str, &str, Shade)] = &[
         "controls.button",
         "window.control",
         Button(0x292433, 0xf7f5f9),
-    ),
-    (
-        "controls.rowFocus",
-        "window.selection",
-        Selection(0x2d2339, 0xdfd3f4),
     ),
     (
         "controls.fieldHover",
@@ -496,11 +486,6 @@ pub(super) const SHADES: &[(&str, &str, Shade)] = &[
         Border(0x332b40, 0xcfc9d7),
     ),
     (
-        "controls.contentHover",
-        "window.hover",
-        Hover(0x332e42, 0xe9e3f1),
-    ),
-    (
         "controls.buttonHover",
         "window.hover",
         Hover(0x352c40, 0xe9e3f1),
@@ -512,31 +497,15 @@ pub(super) const SHADES: &[(&str, &str, Shade)] = &[
         Selection(0x3a2840, 0xdfd3f4),
     ),
     (
-        "controls.selectedRow",
-        "window.selection",
-        Selection(0x3a3051, 0xdfd3f4),
-    ),
-    (
         "controls.controlHover",
         "window.hover",
         Hover(0x3a314e, 0xe9e3f1),
-    ),
-    (
-        "controls.toggleTrack",
-        "window.control",
-        Fixed(0x3a3346, 0xb2aeb8),
-    ),
-    (
-        "controls.selectedWorld",
-        "window.selection",
-        Selection(0x3b2848, 0xdfd3f4),
     ),
     (
         "controls.insetBorder",
         "window.border",
         Border(0x3c3549, 0xcfc9d7),
     ),
-    ("controls.errorBackground", "", Fixed(0x402735, 0xfae3e9)),
     (
         "controls.switchTrack",
         "window.control",
@@ -629,12 +598,6 @@ pub(super) const SHADES: &[(&str, &str, Shade)] = &[
     ),
     ("controls.link", "window.accent", Link(0xe766cc, 0x942875)),
     ("controls.text", "window.text", Text(0xeee8f6, 0x211b28)),
-    ("controls.toggleKnob", "", Fixed(0xeee9f0, 0xeee9f0)),
     ("controls.switchKnob", "", Fixed(0xf2eff7, 0xf2eff7)),
     ("controls.activeSwitchKnob", "", Fixed(0xf2eff7, 0xf2eff7)),
-    (
-        "controls.errorText",
-        "window.danger",
-        Alert(0xfac3cf, 0x982841),
-    ),
 ];

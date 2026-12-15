@@ -2,8 +2,7 @@ mod registry;
 mod rex;
 use registry::{DefaultValue, Shade};
 pub(super) use registry::{FIELDS, Field, Kind};
-pub(super) use rex::BuiltinPalette;
-#[cfg(test)]
+pub(super) use rex::{BuiltinPalette, button_state, contrasting_text, readable_text};
 pub(super) fn contrast(ink: Rgba, fill: Rgba) -> f32 {
     rex::contrast(u32::from(ink) >> 8, u32::from(fill) >> 8)
 }
@@ -14,6 +13,25 @@ use gpui::{
 };
 use serde_json::Value;
 use std::{cell::RefCell, collections::BTreeMap};
+
+pub(super) const DEFAULT_ACCENT_COLOR: &str = "#d74db4";
+
+pub(super) fn fill_log_defaults(logs: &mut Palette, light: bool) {
+    let [error, warning] = if light {
+        [0xb23742, 0x916000]
+    } else {
+        [0xff848e, 0xf4c17b]
+    };
+    let launcher_foreground = if light { 0x800080 } else { 0xf77af7 };
+    for (key, rgb) in [
+        ("Launcher", launcher_foreground),
+        ("Error", error),
+        ("Warning", warning),
+        ("Fatal", error),
+    ] {
+        logs.entry(key.to_owned()).or_insert(rgb);
+    }
+}
 
 pub(super) const DISABLED_OPACITY: f32 = 0.52;
 
@@ -113,7 +131,6 @@ pub(super) fn resolve_builtin(
     .with_log_palette(palette.log_palette())
 }
 
-#[cfg(test)]
 pub(super) fn registered_colors() -> impl Iterator<Item = &'static str> {
     FIELDS
         .iter()
@@ -201,6 +218,13 @@ fn resolve_palette(
                 .and_then(|palette| palette.color(path, accent))
                 .or_else(|| {
                     let color = stored_color(path)?;
+                    if launcher
+                        .get("mappedOverrides")
+                        .and_then(|map| map.get(path))
+                        .is_some()
+                    {
+                        return Some(color);
+                    }
                     if widget_defaults.is_some() && widget_changed(shade, changed) {
                         return Some(result.fallback(shade));
                     }
@@ -271,6 +295,18 @@ fn resolve_palette(
             .or_else(|| result.preset_colors.get(key).copied())
             .unwrap_or_else(|| result.fallback(shade));
         result.colors.insert(key, color);
+    }
+    // Flat v2 overrides are final and specific to one component. Unlike v1
+    // widget overrides they do not cascade to unrelated children.
+    if stored.is_some()
+        && let Some(map) = launcher.get("mappedOverrides").and_then(Value::as_object)
+    {
+        for (&key, &value) in &result.preset_colors {
+            if map.contains_key(key) {
+                result.overrides.insert(key, value);
+            }
+        }
+        return result;
     }
     // Pair state colors with the final fills, including compact palettes and
     // launcher overrides applied after the source preset was resolved.
@@ -699,6 +735,11 @@ pub(super) fn live_log_colors(
 }
 
 pub(super) fn appearance(palette: &Palette, launcher: &Value) -> WindowAppearance {
+    match launcher.get("paletteMode").and_then(Value::as_str) {
+        Some("light") => return WindowAppearance::Light,
+        Some("dark") => return WindowAppearance::Dark,
+        _ => {}
+    }
     let native = launcher
         .get("version")
         .is_none_or(|v| v.as_u64() == Some(1))
@@ -727,7 +768,7 @@ fn is_light(color: u32) -> bool {
     lightness >= 140_000
 }
 
-fn mix(base: u32, accent: u32, weight: u32, parts: u32) -> u32 {
+pub(super) fn mix(base: u32, accent: u32, weight: u32, parts: u32) -> u32 {
     let component = |shift| {
         let base = (base >> shift) & 0xff_u32;
         let accent = (accent >> shift) & 0xff_u32;

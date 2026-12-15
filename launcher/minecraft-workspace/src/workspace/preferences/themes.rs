@@ -239,7 +239,6 @@ impl Preferences {
     ) -> AnyElement {
         let mode = if light { "Light Mode" } else { "Dark Mode" };
         let active = light == self.light_mode(cx);
-        let default = default_id(light);
         let extended = self.get(extended_key(light), cx) == "true";
         let state = &self.color_themes.strips[light as usize];
         let header = div()
@@ -294,7 +293,7 @@ impl Preferences {
                 },
                 true,
                 cx,
-                move |p, _, cx| p.open_theme_editor(default.to_owned(), cx),
+                move |p, _, cx| p.new_theme_editor(light, cx),
             ));
         let cards = div()
             .id(("theme-strip", light as usize))

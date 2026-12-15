@@ -16,7 +16,7 @@ pub(super) struct Preset {
     pub id: &'static str,
     pub name: &'static str,
     pub light: bool,
-    palette: BuiltinPalette,
+    pub(super) palette: BuiltinPalette,
 }
 
 include!("schemes/presets.rs");
@@ -26,6 +26,7 @@ pub(super) fn preset(id: &str) -> Option<&'static Preset> {
 }
 
 impl Preset {
+    #[cfg(test)]
     pub(super) fn document(&self) -> Value {
         let palette = &self.palette;
         let colors = |palette: BTreeMap<String, u32>| {
@@ -152,24 +153,23 @@ fn resolve_definition(
         .map(|d| (d.palette(), d.log_palette(), d.launcher))
         .unwrap_or_default();
     if extended {
-        let [error, warning] = if light {
-            [0xb23742, 0x916000]
-        } else {
-            [0xff848e, 0xf4c17b]
-        };
-        let launcher_foreground = if light { 0x800080 } else { 0xf77af7 };
-        for (key, rgb) in [
-            ("Launcher", launcher_foreground),
-            ("Error", error),
-            ("Warning", warning),
-            ("Fatal", error),
-        ] {
-            logs.entry(key.to_owned()).or_insert(rgb);
-        }
+        theme::fill_log_defaults(&mut logs, light);
     } else {
         logs.clear();
         if let Some(launcher) = launcher.as_object_mut() {
             launcher.remove("presetDefaults");
+            // Compact mode keeps the core window colors. Component families
+            // and console colors are enabled by the extended palette switch.
+            if let Some(Value::Object(overrides)) = launcher.remove("mappedOverrides") {
+                let window = launcher.entry("window").or_insert_with(|| json!({}));
+                if let Some(window) = window.as_object_mut() {
+                    for (key, value) in overrides {
+                        if let Some(role) = key.strip_prefix("window.") {
+                            window.insert(role.to_owned(), value);
+                        }
+                    }
+                }
+            }
         }
         for group in ["sidebar", "panes", "tabs", "commandPalette"] {
             if let Some(group) = launcher.get_mut(group).and_then(Value::as_object_mut) {
@@ -451,6 +451,20 @@ mod tests {
         assert_ne!(compact.color("tabs.activeBackground"), gpui::rgb(0x1e3042));
         assert_ne!(compact.color("tabs.activeBorder"), gpui::rgba(0));
         assert!(compact.ansi().is_none());
+    }
+
+    #[test]
+    fn compact_mode_retains_v2_window_colors_and_gates_component_overrides() {
+        let mut doc = super::super::theme_v2::new_document("Example", false);
+        doc["semantic"] = json!({"background.canvas":"#102030"});
+        doc["overrides"] = json!({"window.text":"#FFFABC","tabs.activeBackground":"#456789"});
+        let data = super::super::theme_v2::expand(&doc).unwrap();
+        let def = serde_json::from_value(data).unwrap();
+        let t = resolve_definition(Some(def), false, false, None);
+        assert_eq!(t.color("window.background"), gpui::rgb(0x102030));
+        assert_eq!(t.color("window.text"), gpui::rgb(0xfffabc));
+        assert_ne!(t.color("tabs.activeBackground"), gpui::rgb(0x456789));
+        assert!(t.ansi().is_none());
     }
 
     #[test]

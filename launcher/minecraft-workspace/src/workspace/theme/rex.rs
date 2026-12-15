@@ -3,6 +3,7 @@ use gpui::{Rgba, rgb};
 
 /// One set of component colors per built-in theme. Native surfaces are
 /// independent of the terminal palette. Control overlay amounts are per mille.
+#[derive(Clone)]
 pub(in crate::workspace) struct BuiltinPalette {
     pub canvas: u32,
     pub pane: u32,
@@ -113,9 +114,7 @@ impl BuiltinPalette {
             "preview.selection" => self.terminal_selection,
             "preview.selectedText" => self.terminal_selected_text,
             "window.surface" | "tabs.background" | "commandPalette.background" => self.raised,
-            "window.control" | "controls.segmented" | "controls.button" => {
-                overlay(self.pane, self.control)
-            }
+            "window.control" | "controls.button" => overlay(self.pane, self.control),
             "window.text"
             | "tabs.activeText"
             | "sidebar.text"
@@ -137,31 +136,22 @@ impl BuiltinPalette {
             | "controls.divider"
             | "controls.insetBorder" => self.border,
             "window.hover"
-            | "controls.contentHover"
             | "controls.fieldHover"
             | "controls.buttonHover"
             | "controls.controlHover" => overlay(self.pane, self.hover),
-            "window.selection"
-            | "controls.selectedItem"
-            | "controls.selectedRow"
-            | "controls.selectedWorld" => overlay(self.pane, self.pressed),
+            "window.selection" | "controls.selectedItem" => overlay(self.pane, self.pressed),
             "window.accent" | "window.accentText" | "controls.link" => self.accent,
             "panes.activeBorder" | "controls.focus" => self.accent_border,
-            "window.danger"
-            | "commandPalette.danger"
-            | "controls.dangerBorder"
-            | "controls.errorText" => self.danger,
+            "window.danger" | "commandPalette.danger" | "controls.dangerBorder" => self.danger,
             "window.warning" => self.warning,
             "window.success" | "controls.signedIn" => self.success,
             "tabs.hoverBackground" => overlay(self.canvas, self.hover),
-            "controls.rowFocus" => overlay(self.sidebar, self.pressed),
             "controls.navHover" | "controls.rowHover" => overlay(self.sidebar, self.hover),
             "sidebar.launchText" | "controls.primaryText" => self.on_accent,
             "commandPalette.border"
             | "commandPalette.keyBorder"
             | "controls.swatchBorder"
             | "controls.inputBorder"
-            | "controls.toggleTrack"
             | "controls.switchTrack" => self.strong_border,
             "commandPalette.input" | "commandPalette.badge" | "controls.iconTile" => {
                 self.overlay_control
@@ -174,9 +164,7 @@ impl BuiltinPalette {
             "controls.selectedLogText" => self.terminal_selected_text,
             "controls.successBackground" => self.success_container,
             "controls.insetInput" | "controls.field" => overlay(self.canvas, self.control),
-            "controls.deletionBackground"
-            | "controls.errorBackground"
-            | "controls.dangerButton" => self.danger_container,
+            "controls.deletionBackground" | "controls.dangerButton" => self.danger_container,
             "controls.dangerHover" => button_state(self.danger_container, self.danger, 1),
             "controls.scrollbarThumb" => self.scrollbar,
             "controls.scrollbarTrack" => overlay(self.canvas, self.control),
@@ -184,7 +172,7 @@ impl BuiltinPalette {
             "controls.primaryHover" => button_state(self.accent, self.on_accent, 1),
             "controls.primaryPressed" => button_state(self.accent, self.on_accent, 2),
             "controls.dangerPressed" => button_state(self.danger_container, self.danger, 2),
-            "controls.toggleKnob" | "controls.switchKnob" => self.text,
+            "controls.switchKnob" => self.text,
             _ => return None,
         };
         Some(rgb(color))
@@ -214,8 +202,16 @@ pub(super) fn accent_color(path: &str, accent: u32, canvas: u32) -> Option<Rgba>
 }
 
 // Push the fill away from its label to preserve contrast during interaction.
-fn button_state(fill: u32, label: u32, step: u32) -> u32 {
-    mix(fill, contrasting_text(label), step, 10)
+pub(in crate::workspace) fn button_state(fill: u32, label: u32, step: u32) -> u32 {
+    let target = contrasting_text(label);
+    let next = mix(fill, target, step, 10);
+    // At black or white there may be no more contrast to gain. Move
+    // toward the label only if both interaction states stay readable.
+    if mix(fill, target, 1, 10) == fill && contrast(mix(fill, label, 2, 10), label) >= 4.5 {
+        mix(fill, label, step, 10)
+    } else {
+        next
+    }
 }
 
 fn luminance(rgb: u32) -> f32 {
@@ -236,7 +232,7 @@ pub(super) fn contrast(a: u32, b: u32) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-fn readable_text(ink: u32, fill: u32) -> u32 {
+pub(in crate::workspace) fn readable_text(ink: u32, fill: u32) -> u32 {
     let target = contrasting_text(fill);
     (0..20)
         .map(|step| mix(ink, target, step, 20))
@@ -244,7 +240,7 @@ fn readable_text(ink: u32, fill: u32) -> u32 {
         .unwrap_or(target)
 }
 
-pub(super) fn contrasting_text(rgb: u32) -> u32 {
+pub(in crate::workspace) fn contrasting_text(rgb: u32) -> u32 {
     if luminance(rgb) >= 0.179 {
         0x000000
     } else {

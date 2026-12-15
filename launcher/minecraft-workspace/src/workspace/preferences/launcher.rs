@@ -19,6 +19,8 @@ pub(super) use general::{LAUNCHER_PAGE, normalize_preferences};
 mod language;
 #[path = "theme_editor.rs"]
 mod theme_editor;
+#[path = "theme_v2.rs"]
+mod theme_v2;
 #[path = "themes.rs"]
 mod themes;
 pub(super) use themes::ColorThemeCache;
@@ -117,7 +119,7 @@ const ICON_PACKS: &[(&str, &str)] = &[
 
 pub(super) const APPEARANCE_PAGE: &str = "Appearance";
 pub(super) const DEFAULT_THEME: &str = "dark";
-const DEFAULT_ACCENT_COLOR: &str = "#d74db4";
+use crate::workspace::theme::DEFAULT_ACCENT_COLOR;
 
 pub(super) fn validate(values: &BTreeMap<&'static str, String>) -> Result<(), String> {
     general::validate(values)?;

@@ -228,3 +228,9 @@ shutdown and writes only to a disposable copied save once it proves the
 source has a separate file. The fixture removes its own tagged data after
 each case. Sheep protects saves by default. Clone checks verify independent
 data after copying and cannot measure physical disk block sharing.
+
+## Theme color checks
+
+Run `python3 -B qa/theme_audit.py` to check for unreferenced registered colors and literal colors in workspace controls. The check excludes the theme definitions, native window artwork, picker swatches and fixed illustrations. It checks source references and cannot establish runtime visibility.
+
+For local render comparisons, run `python3 -B qa/theme_audit.py --compare BEFORE AFTER` with Pillow installed. Both folders should contain a folder for each built-in theme named after its lowercase display name with spaces replaced by hyphens. Each contains `library.png`, `appearance.png`, `tabs.png`, `palette.png` and `dialog.png` captured with identical synthetic data and geometry. The check compares every RGBA channel. Keep local captures outside Git.
