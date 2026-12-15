@@ -6,6 +6,37 @@ Sheep supports offline import and export of local CurseForge ZIPs only.
 Do not add online CurseForge integration or put provider features in the
 Prism parity backlog. Mark those features as unavailable in QA inventories.
 
+## Branch ownership and immediate testing
+
+`main` stays the default branch and the target for new PRs. Feature and GUI
+agents work in separate worktrees, push only their own topic branches and
+follow the [pull-request skill](.agents/skills/pull-request/SKILL.md).
+Leave existing PRs intact. For a preview, share each trusted local branch,
+commit ID, dependencies and known gaps with the PR agent as soon as it is
+ready. There is no need to wait for a push, PR, CI or merge.
+
+Only the PR agent manages the local `integration` worktree and runs the
+[integration-build skill](.agents/skills/integration-build/SKILL.md).
+Never push integration, configure an upstream for it, base PRs on it,
+merge it into main or publish a combined snapshot. Keep each topic's
+review and verification separate. A preview does not establish a QA pass.
+
+## Keep topic worktrees current
+
+Before starting a task, before submitting or updating a PR, and on each
+confirmed merge notice, follow [Sync with main](.agents/skills/pull-request/SKILL.md#sync-with-main).
+Fetch and compare `origin/main` in your own worktree. Preserve unfinished
+work and report deferred updates. Start the next task after a merged PR
+on a fresh owned branch from the latest `origin/main`. Bring an active
+topic up to date at a clean checkpoint and rerun affected verification.
+Never reset, automatically stash, rewrite shared history or force-push to sync.
+
+After each authorized, verified merge into `main`, the PR agent confirms
+the merged commit is on the remote branch, then notifies both the feature
+and GUI agents and checks their acknowledgements. Include PR numbers and
+the new main SHA. Report outstanding syncs. Build approval alone does not
+trigger a merge or a merge notice.
+
 ## Implementation agents
 
 Spawn implementation agents with `model="gpt-6.2-sol"`,
@@ -40,6 +71,10 @@ passes do not count. Report any missing coverage, failures or blocks and withhol
 verification until resolved. Repeat affected checks after follow-up edits.
 
 ## Public history and staged review
+
+Before pushing, run `python3 -B .github/scripts/quality.py lint --base origin/main`
+from a clean checkout. For an existing stacked PR, use its actual base.
+See [local linting](README.md#local-linting) for setup.
 
 Treat everything pushed as permanently public. Before every commit, the
 committing agent must review the staged file list and contents and run
