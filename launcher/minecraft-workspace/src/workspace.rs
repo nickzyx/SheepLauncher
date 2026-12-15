@@ -10,6 +10,7 @@ mod instance_actions;
 mod instance_icons;
 mod java_catalog;
 mod launch_account;
+mod pack_prompt;
 mod palette;
 mod panes;
 mod preferences;

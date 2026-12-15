@@ -9,7 +9,7 @@ from . import accounts, instance_settings, java, launcher_settings, launching, m
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
-from .modpacks import archives, live_archives, platform_archives
+from .modpacks import archives, atl_options, live_archives, managed_review, platform_archives
 from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
 from .instance_content import open_resource_target, resource_updates, resource_optional_dependencies, resource_dependencies, resource_bulk_queue, resource_install_loader_prompt, resource_project_details, resource_filters, resource_search_sort, download_world_data_packs, download_texture_packs, change_version_texture_packs, mod_verify_dependencies, mod_metadata_export, resource_homepage, resource_columns, sort_installed, resource_details, resource_drag_drop, archived_log_upload, screenshot_upload, server_refresh, notes_long, archived_log_refresh, reset_metadata_resource_types, world_refresh, resource_count, reset_metadata_resource_packs
@@ -224,7 +224,12 @@ CASES = (
     Scenario("mod_loaders.filter_components", "Filter installed version components and restore the full profile", mod_loaders.filter_components, manages_app=True),
     Scenario("mod_loaders.refresh_minecraft_catalog", "Refresh Minecraft versions in both creation entry points", refresh_minecraft_catalog.refresh_minecraft_catalog, manages_app=True),
     Scenario("mod_loaders.picker", "Find Fabric, Forge and Quilt in the loader picker", mod_loaders.picker, manages_app=True),
-    Scenario("modpacks.modrinth_trust_prompt", "Decline and accept a synthetic bundled mod, then inspect persistent installed bytes", platform_archives.bundled, manages_app=True),
+    Scenario("modpacks.modrinth", "Install COBBLEVERSE 1.8.1 and verify managed IDs, components, bundled mod and indexed downloads after restart", live_archives.cobbleverse, manages_app=True),
+    Scenario("modpacks.modrinth_trust_prompt", "Decline and approve bundled and external fallback files, then verify the reviewed bytes after restart", platform_archives.bundled, manages_app=True),
+    Scenario("modpacks.modrinth_optional_mods", "Cancel or confirm Modrinth selections, approve a bundled file and verify enabled and disabled downloads", platform_archives.optional, manages_app=True),
+    Scenario("modpacks.atlauncher_optional_mods", "Exercise recommendations, exclusive groups, warnings and share-code outcomes, then verify the installed files", atl_options.exercise, manages_app=True),
+    Scenario("modpacks.atlauncher_dependencies", "Select a mod and its dependency, disable the dependency and verify cancellation leaves the library unchanged", atl_options.dependencies, manages_app=True),
+    Scenario("modpacks.managed_modrinth_file", "Cancel and approve a local managed update with a bundled file and verify preserved saves", managed_review.exercise, manages_app=True),
     Scenario("modpacks.local_curseforge_import", "Reject an invalid manifest, import only local overrides and inspect saved references and remote denials", platform_archives.offline, manages_app=True),
     *(Scenario("modpacks.export_" + case, description, partial(platform_archives.platform,mode=mode), manages_app=True)
       for case,mode,description in (
