@@ -1,0 +1,116 @@
+# Launcher and workspace
+
+| ID | Behavior | Prism | Sheep | Implementation | Verification |
+| --- | --- | --- | --- | --- | --- |
+| workspace.main_window | Open the main library window and navigate to launcher settings | `ui/MainWindow.cpp` | `gpui/main.rs` | Present | Not run |
+| workspace.close_window | Close the current launcher or auxiliary window | `Application.cpp` | `gpui/main.rs` | Present | Not run |
+| workspace.quit | Quit the launcher through its application command | `ui/MainWindow.cpp` | `gpui/main.rs` | Present | Not run |
+| workspace.window_geometry | Restore main-window position and size on startup | `Application.cpp` | — | Missing | Not run |
+| workspace.status_bar | Show or hide the main-window status bar | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.instance_toolbar | Show or hide the instance actions toolbar | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` · Toggle for Sheep’s instance sidebar | Partial | Not run |
+| workspace.news_toolbar | Show or hide the news toolbar | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.lock_toolbars | Lock movable launch and instance toolbars | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.theme_menu | Select a theme through the main-window View menu | `ui/MainWindow.cpp` | `gpui/workspace/preferences/appearance.rs` · Theme selector is in Settings | Partial | Not run |
+| workspace.cat_background | Toggle the installed cat background from the main toolbar | `ui/MainWindow.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
+| workspace.cat_easter_egg | Trigger the cat easter egg with the Konami code | `KonamiCode.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
+| workspace.news_headline | Display the current launcher news headline and open its link | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.news_listing | Open the launcher’s news list from the main window | `ui/dialogs/NewsDialog.cpp` | — | Missing | Not run |
+| workspace.help_wiki | Open the project wiki from the Help menu | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.help_bug_report | Open the project bug tracker from the Help menu | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.help_discord | Open the project Discord from the Help menu | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.help_matrix | Open the project Matrix community from the Help menu | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.help_reddit | Open the project subreddit from the Help menu | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.about | Open the build, credits and license information dialog | `ui/dialogs/AboutDialog.cpp` | — | Missing | Not run |
+| workspace.launcher_log | Open the launcher’s own application log | `ui/ViewLogWindow.cpp` | — | Missing | Not run |
+| workspace.clear_metadata | Clear cached launcher metadata from the main-window action | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.launcher_data_folder | Open the launcher data folder from the main window | `ui/MainWindow.cpp` | `gpui/workspace/preferences/launcher.rs` · Opens the workspace root from Settings | Partial | Not run |
+| workspace.instances_folder | Open the instances root folder from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.central_mods_folder | Open the central mods folder from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.skins_folder | Open the skins folder from the main window | `ui/MainWindow.cpp` | `gpui/workspace/account_window/wardrobe.rs` · Opens from the wardrobe | Partial | Not run |
+| workspace.icons_folder | Open the instance icons directory from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.launcher_logs_folder | Open the launcher logs directory from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.java_folder | Open the managed Java directory from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.widget_theme_folder | Open the widget theme directory from the main window | `ui/MainWindow.cpp` | `gpui/workspace/preferences/themes.rs` · Theme folder workflow is in Settings | Partial | Not run |
+| workspace.icon_theme_folder | Open the icon theme directory from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.cat_pack_folder | Open the cat-pack directory from the main window | `ui/MainWindow.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
+| workspace.templates_folder | Open the instance templates directory from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.check_updates | Manually check for launcher updates on builds with an updater | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.install_update | Review and install an available launcher upgrade | `updater/MacSparkleUpdater.mm` | — | Missing | Not run |
+| workspace.first_run_language | Select a launcher language during initial setup | `ui/setupwizard/LanguageWizardPage.cpp` | `gpui/workspace/preferences/language.rs` · Language selection is in Settings | Partial | Not run |
+| workspace.first_run_java | Choose or configure Java during initial setup | `ui/setupwizard/JavaWizardPage.cpp` | `gpui/workspace/preferences/runtime.rs` · Java setup is in Settings | Partial | Not run |
+| workspace.first_run_automatic_java | Choose automatic Java management during initial setup | `ui/setupwizard/AutoJavaWizardPage.cpp` | `gpui/workspace/preferences/runtime.rs` · Java management is in Settings | Partial | Not run |
+| workspace.first_run_appearance | Choose appearance during initial setup when theme settings need attention | `Application.cpp` | `gpui/workspace/preferences/appearance.rs` · Appearance is in Settings | Partial | Not run |
+| workspace.first_run_paste | Migrate an obsolete paste-service setting during startup setup | `ui/setupwizard/PasteWizardPage.cpp` | — | Missing | Not run |
+| workspace.first_run_account | Offer Microsoft sign-in during initial setup | `ui/setupwizard/LoginWizardPage.cpp` | `gpui/workspace/account_window.rs` · Sign-in is available through the account manager | Partial | Not run |
+| workspace.cli_help | Print command-line help and exit | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_version | Print the launcher version and exit | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_data_dir | Set the launcher data directory with a command-line option | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_launch | Launch a specified instance ID from the command line | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_server | Join a given server alongside a command-line launch | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_world | Join a given local world alongside a command-line launch | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_profile | Choose the account profile for a command-line launch | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_offline | Use an offline player name for a command-line launch | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_show_window | Show the main window alongside a command-line launch | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_show_instance | Open a specified instance window from the command line | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_import | Accept a local path or URL through the import flag or a positional argument | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_alive | Write a marker after startup when requested on the command line | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_path | Install the launcher as a PATH command on macOS | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.open_file_event | Import a supported resource opened through the operating system | `Application.cpp` | `gpui/main.rs`, `gpui/workspace/resource_target.rs`, `gpui/workspace/view/resource_target.rs`, `sheep/InstanceContent.cpp` Local file events only. The source and chosen destination are revalidated before import. | Different | Passed 2026-12-13 |
+| workspace.drop_resource | Accept an externally dropped resource in the library for import | `ui/instanceview/InstanceView.cpp` | — | Missing | Not run |
+| workspace.link_modrinth | Handle a modrinth://modpack/ link from the operating system | `ui/MainWindow.cpp` | — Direct HTTPS archive import is a separate workflow. | Unavailable | Not run |
+| workspace.link_curseforge | Handle a CurseForge install link from the operating system | `ui/MainWindow.cpp` | — Only local ZIP import is supported. | Unavailable | Not run |
+| workspace.link_launcher_import | Handle a launcher protocol import URL | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.bundled_tab_icons | Ignore local tab card additions and replacements, preserve built-in selection and fall back from stale keys | — | `gpui/workspace/tab_icons.rs`, `gpui/workspace/sheep.rs`, `gpui/workspace/view.rs` | Different | Passed 2026-12-14 |
+| workspace.application_icon | Verify both embedded icon variants and compare the running app icon with the approved artwork | `Application.cpp`, `ui/MainWindow.cpp` · Static logo | `gpui/macos.rs`, `gpui/macos.m`, `gpui/workspace/view.rs` · The live icon matched the light variant. Switching the Dock to dark icons remains unverified. | Different | Passed 2026-12-14 |
+| workspace.library_icon | Transparent library and General artwork and plain Java glyph in light and dark modes | `ui/MainWindow.cpp`, `Application.cpp` · Static application logo | `gpui/workspace/view.rs`, `gpui/workspace/tab_icons.rs`, `gpui/icons.rs` | Different | Passed 2026-12-14 |
+| workspace.new_tab | Open a new library tab | — | `gpui/workspace/tabs.rs` | Different | Passed 2026-12-13 |
+| workspace.select_tab | Switch directly to a library or game tab | — | `gpui/workspace/view.rs` | Different | Not run |
+| workspace.next_tab | Select the next workspace tab | — | `gpui/workspace.rs` | Different | Not run |
+| workspace.previous_tab | Select the previous workspace tab | — | `gpui/workspace.rs` | Different | Not run |
+| workspace.rename_tab | Give a workspace tab a custom name | — | `gpui/workspace.rs` | Different | Not run |
+| workspace.close_tab | Close a workspace tab from its close control or keyboard action | — | `gpui/workspace.rs` | Different | Not run |
+| workspace.reorder_tab | Reorder workspace tabs by dragging them | — | `gpui/workspace/view/tab_motion.rs` | Different | Not run |
+| workspace.tab_preview | Preview a tab by hovering over it in the tab strip | — | `gpui/workspace/view/tab_preview.rs` | Different | Not run |
+| workspace.focus_tab_bar | Focus the tab bar from the launcher or the game with the configured shortcut | — | `gpui/workspace.rs` | Different | Not run |
+| workspace.command_palette | Open the searchable command palette and run a command | — | `gpui/workspace/palette.rs` | Different | Not run |
+| workspace.shortcut_record | Record or replace a workspace shortcut | — | `gpui/workspace.rs` | Different | Not run |
+| workspace.shortcut_reset | Reset a workspace shortcut to its default | — | `gpui/workspace.rs` | Different | Not run |
+| workspace.split_left | Split the focused pane and open a library pane on the left | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.split_right | Split the focused pane and open a library pane on the right | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.split_up | Split the focused pane and open a library pane above | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.split_down | Split the focused pane and open a library pane below | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.split_auto | Split a pane along its larger dimension | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.focus_pane_click | Focus a pane by interacting with it | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.focus_pane_direction | Focus the adjacent pane in a chosen direction | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.next_pane | Cycle focus to the next pane | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.previous_pane | Cycle focus to the previous pane | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.back | Return to the previously focused workspace pane | — | `gpui/workspace/tabs.rs` | Different | Not run |
+| workspace.forward | Go forward through workspace pane focus history | — | `gpui/workspace/tabs.rs` | Different | Not run |
+| workspace.move_pane | Swap the focused pane with its neighbor in a chosen direction | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.move_pane_to_tab | Move the focused pane into a new tab | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.resize_pane_drag | Resize neighboring panes by dragging a divider | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.resize_pane_keyboard | Resize the focused pane with directional commands | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.balance_panes | Reset split pane proportions to a balanced layout | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.zoom_pane | Zoom the focused pane and restore the previous layout | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.close_pane | Close only the focused pane | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.close_other_panes | Close the other panes in the current tab | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.game_pane | Display and interact with the Minecraft process in a workspace pane | — | `gpui/game_window_agent.m` | Different | Not run |
+| workspace.game_sidebar | Toggle the sidebar alongside a game pane | — | `gpui/workspace/view/instance_sidebar.rs` | Different | Not run |
+| workspace.concurrent_game_panes | Display multiple running game panes in the same workspace | — | `gpui/workspace/panes.rs` | Different | Not run |
+| workspace.fullscreen | Use the macOS full-screen window controls | `ui/MainWindow.cpp` | `gpui/workspace/view.rs` | Present | Not run |
+| workspace.fullscreen_tab_bar | Reveal the workspace tabs and controls while in full screen | — | `gpui/workspace/view.rs` | Different | Not run |
+| workspace.macos_only | Run the launcher on Windows or Linux | `Application.cpp` | `gpui/main.rs` · Sheep workspace requires macOS | Unavailable | Not run |
+| workspace.open_workspace_folder | Open the Sheep workspace folder from Settings | — | `gpui/workspace/preferences/launcher.rs` | Different | Not run |
+| workspace.select_pane_tab_strip | Pick a particular pane from the icons on a split tab | — | `gpui/workspace/view.rs` | Different | Not run |
+| workspace.migrate_polymc | Migrate data from a previous PolyMC installation | `Application.cpp`, `DataMigrationTask.cpp` | `Application.cpp` The headless backend skips startup migration. | Unavailable | Not run |
+| workspace.migrate_multimc | Offer startup migration from MultiMC | `Application.cpp`, `DataMigrationTask.cpp` | `Application.cpp` Disabled for the backend. | Unavailable | Not run |
+| workspace.external_update | Review a release with the external updater | `ui/dialogs/UpdateAvailableDialog.ui` | — | Missing | Not run |
+| workspace.release_selection | Pick a specific release in Prism Updater | `updater/prismupdater/SelectReleaseDialog.ui` | — | Missing | Not run |
+| workspace.network_failure | Inspect the URL and cause of a failed download | `ui/dialogs/NetworkJobFailedDialog.cpp` | `sheep/InstanceDownloads.cpp` Task errors only. | Partial | Not run |
+| workspace.copy_failed_url | Copy an individual failed download URL | `ui/dialogs/NetworkJobFailedDialog.cpp` | — | Missing | Not run |
+| workspace.network_retry | Retry or abort a failed network job interactively | `net/NetJob.cpp` | `sheep/ModrinthRequest.h` Interactive Qt retries are disabled. | Unavailable | Not run |
+| workspace.env_data_root | Select the launcher data root with an environment variable | `Application.cpp` | `gpui/backend.rs` Sheep accepts an absolute SHEEP_DATA_DIR for the backend. | Different | Not run |
+| workspace.portable_data | Use the portable installation marker and data folder on supported non-macOS platforms | `Application.cpp` | — | Unavailable | Not run |
+| workspace.activate_existing | Activate an existing launcher on a second invocation for the same data root | `Application.cpp` | — | Missing | Not run |
+| workspace.forward_import | Forward an import request to the running application | `Application.cpp` | — | Missing | Not run |
+| workspace.forward_launch | Forward an instance launch with server, world or profile to an existing process | `Application.cpp` | — | Missing | Not run |

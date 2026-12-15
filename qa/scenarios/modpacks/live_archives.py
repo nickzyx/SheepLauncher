@@ -1,0 +1,295 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Download public catalog packs in Sheep, without ever launching the game."""
+from contextlib import contextmanager
+import subprocess
+import time
+import uuid
+
+from ax import AXError
+from .archives import action, native, checked
+
+
+CANDIDATES = {
+    "modrinth": [("#fabulously-optimized", "Fabulously Optimized"), ("#sop", "Simply Optimized")],
+    "atlauncher": [("Lithium", "Lithium"), ("FilmPack", "FilmPack"), ("3RD LIFE", "3RD LIFE")],
+    "ftb": [("FTB Unstable 1.20: Fabric", "FTB Unstable 1.20: Fabric"), ("FTB Chocolate", "FTB Chocolate"), ("YogCraft Modpack", "YogCraft Modpack")],
+    "technic": [("#tekkit-2", "Tekkit 2"), ("#tekkitmain", "Tekkit")],
+}
+LABEL = {"modrinth":"Modrinth", "atlauncher":"ATLauncher", "ftb":"FTB", "technic":"Technic"}
+
+
+def guest(ui, base, command, step, timeout=180):
+    try:
+        return ui.shell(base + command, timeout=timeout)
+    except subprocess.CalledProcessError as error:
+        raise AssertionError(f"{step} (guest status {error.returncode})") from None
+    except subprocess.TimeoutExpired:
+        raise TimeoutError(step + " timed out") from None
+
+
+@contextmanager
+def sample(ui, app, provider):
+    key = "wool" + uuid.uuid4().hex[:12]
+    base = f"key={key}\nprovider={provider}\n" + r'''
+        set -euo pipefail
+        umask 077
+        cd "$HOME/SheepQA/sheep/instances"
+        test -f ../../.guest-only
+        dir=/tmp/$key
+        archive="$HOME/$key.zip"
+        dst="${key}copy"
+    '''
+    guest(ui,base,r'''
+        for item in "$key" "$dst" "$archive" "$dir"; do [[ ! -e "$item" && ! -L "$item" ]]; done
+        mkdir "$dir"
+        touch "$dir/$key"
+    ''',"Guard new catalog paths")
+    try:
+        ui.launch(app)
+        ax = ui.ax(app)
+        ax.get_by_id("add-instance").wait_until_actionable(60)
+        yield ax, base, key
+    finally:
+        if ui.process and ui.process.poll() is None:
+            ui.key("esc")
+            ui.stop(app, menu=False)
+        guest(ui, base, r'''
+            [[ -d "$dir" && ! -L "$dir" && -f "$dir/$key" ]]
+            if [[ -e "$archive" || -L "$archive" ]]; then
+                [[ -f "$archive" && ! -L "$archive" ]]
+                unzip -p "$archive" instance.cfg | grep -Fxq "name=$key"
+                rm -- "$archive"
+            fi
+            for item in "$key" "$dst"; do
+                if [[ -e "$item" || -L "$item" ]]; then
+                    [[ -d "$item" && ! -L "$item" && ! -L "$item/instance.cfg" ]]
+                    grep -Fxq "name=$item" "$item/instance.cfg"
+                    rm -rf -- "$item"
+                fi
+            done
+            rm -rf -- "$dir"
+        ''',"Could not confirm disposable catalog instance cleanup")
+
+
+def present(locator):
+    try:
+        locator.wait_until_visible(0)
+        return True
+    except AXError as e:
+        if e.reason in ("missing", "window", "starting"):
+            return False
+        raise
+
+
+def wait_done(ui, ax, key, error, stage, timeout):
+    deadline = time.monotonic() + timeout
+    update = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        if present(ax.get_by_id(key)):
+            return
+        if present(ax.get_by_id(error)):
+            # Only print known categories, never arbitrary pack messages, paths or links.
+            words = " ".join(w.lower() for w, _, _ in ui.words())
+            kinds = [w for w in ("failed", "download", "request", "invalid", "blocked", "unsupported",
+                                  "network", "custom launcher", "components", "resolution", "permission",
+                                  "not found", "unavailable", "forbidden", "timeout", "metadata", "manifest",
+                                  "resolve", "optional", "version", "hash", "unknown", "review", "error",
+                                  "rate limit", "429", "403", "404", "500", "502", "503") if w in words]
+            raise RuntimeError(stage + " alert " + ", ".join(kinds))
+        if time.monotonic() > update:
+            print("Still waiting for " + stage, flush=True)
+            update += 45
+        time.sleep(.8)
+    raise TimeoutError(stage + " timed out")
+
+
+def install(ui, ax, key, provider, query, title):
+    print(f"Catalog {provider} query {query} target {title}", flush=True)
+    ax.get_by_id("add-instance").click()
+    panel = ax.within("creation-dialog")
+    confirm = panel.get_by_id("confirm-dialog", name="Create Instance")
+    confirm.wait_until_actionable(60)
+    source = "creation-source/" + provider
+    action(panel, source, LABEL[provider]).click()
+    panel.get_by_id(source, name=LABEL[provider]+", selected").wait_until_visible()
+    search = panel.get_by_id("pack-query", name="Search modpacks").wait_until_visible()
+    confirm.expect_disabled()
+    search.fill(query)
+    result = panel.get_by_id("pack-result/0", name=title)
+    result.wait_until_actionable(28)
+    if not {"AXButton","AXPress","id"}.issubset(result.inspect()):
+        raise AssertionError("Missing actionable project result")
+    result.click()
+    panel.get_by_id("pack-project-name", name=title).wait_until_visible()
+    confirm.wait_until_actionable(60)
+    version = panel.get_by_id("pack-version/0")
+    if provider == "technic":
+        build = {"#tekkit-2":"1.2.6", "#tekkitmain":"1.2.9i"}[query]
+        version = panel.get_by_id("pack-version/0", name=build + "  ·  Recommended")
+        version.wait_until_actionable()
+        print(f"Technic Solder {query} version {build} verified via AX", flush=True)
+    version.wait_until_actionable()
+    version.click()
+    version.expect_checked()
+    if not {"AXRadioButton","AXPress","id"}.issubset(version.inspect()):
+        raise AssertionError("Missing pack version AX selection")
+    panel.get_by_id("creation-instance-name").fill(key)
+    print("Catalog project and first version selected, submitting download", flush=True)
+    confirm.click()
+    if present(confirm) and not present(ax.get_by_id("creation-error")):
+        confirm.expect_disabled()
+    wait_done(ui, ax, "instance/"+key, "creation-error", "pack installation", 650)
+    ax.get_by_id("instance/"+key).click()
+    ax.get_by_id("instance-sidebar", name="Selected instance: "+key).wait_until_visible()
+
+
+COMPARE = r"""
+    /usr/bin/perl - "$key" "$dir/zip" "$dst" "$provider" <<'PERL'
+use strict;
+use warnings;
+use File::Find;
+use Digest::SHA;
+use JSON::PP;
+my ($src,$zip,$copy,$provider)=@ARGV;
+sub text {
+    open my $fh, '<', $_[0] or die;
+    local $/;
+    return <$fh>;
+}
+sub components {
+    my $profile=decode_json(text("$_[0]/mmc-pack.json"));
+    my @parts;
+    for my $c (@{$profile->{components}}) {
+        my $id=$c->{uid};
+        my $v=$c->{version} // "";
+        die unless $id =~ /\A[a-z0-9_.-]+\z/i && $v =~ /\A[a-z0-9_.+-]*\z/i;
+        push @parts,"$id=$v";
+    }
+    return join(" ",sort @parts);
+}
+sub cfg {
+    my $s=text("$_[0]/instance.cfg");
+    my %result=$s =~ /^([A-Za-z0-9]+)=(.*)$/mg;
+    return \%result;
+}
+my $a=cfg($src);
+my $b=cfg($copy);
+my $c=cfg($zip);
+die unless $a->{name} eq $src && $b->{name} eq $copy && $c->{name} eq $src;
+die unless $a->{uuid} && $b->{uuid} && $a->{uuid} ne $b->{uuid} && !$c->{uuid};
+for my $field (qw(ManagedPackID ManagedPackType ManagedPackVersionID ManagedPackURL)) {
+    die if $c->{$field} || $b->{$field};
+}
+if ($provider ne 'technic') {
+    die unless $a->{ManagedPackType} eq $provider && $a->{ManagedPackID} && $a->{ManagedPackVersionID};
+}
+for my $field (qw(ManagedPackName ManagedPackID ManagedPackVersionName ManagedPackVersionID)){
+    my $v=$a->{$field} // "";
+    print "$field=$v " if $v =~ /\A[A-Za-z0-9 ._+()\[\]-]{1,90}\z/;
+}
+my $profile=components($src);
+die unless $profile =~ /net.minecraft=\S+/ && $profile eq components($zip) && $profile eq components($copy);
+print "components: $profile\n";
+sub inventory {
+    my ($root,$source)=@_;
+    my $game=(-d "$root/minecraft") ? "$root/minecraft" : "$root/.minecraft";
+    die unless -d $game;
+    my (%files,%counts);
+    find({no_chdir=>1,wanted=>sub {
+        die if -l $_;
+        return unless -f $_;
+        my $path=substr($_,length($game)+1);
+        my ($folder)=split m{/},$path;
+        # Hash every game file, including content outside previously supported categories.
+        # Never forward file or folder names except fixed public-pack category labels.
+        $folder = "other" unless $folder =~ /\A(?:mods|coremods|nilmods|config|defaultconfigs|kubejs|
+            scripts|resourcepacks|texturepacks|shaderpacks|datapacks|resources|fancymenu_data|asm|bin|options\.txt)\z/x;
+        open my $fh,'<',$_ or die;
+        binmode $fh;
+        $files{$path}=Digest::SHA->new(256)->addfile($fh)->hexdigest;
+        $counts{$folder}++;
+    }},$game);
+    if($source) {
+        print "Source game files: ",join(" ",map {"$_=$counts{$_}"} sort keys %counts),"\n";
+    }
+    return \%files;
+}
+my $files=inventory($src,1);
+die unless grep {m{^(?:mods|coremods|nilmods)/.*\.jar$}i} keys %$files;
+if ($provider eq "technic") {
+    die unless exists $files->{"asm/hammercore.xml"} && exists $files->{"bin/modpack.jar"};
+}
+if ($provider eq "ftb") {
+    for my $dir (qw(datapacks resources fancymenu_data)) {
+        die unless grep {index($_,"$dir/") == 0} keys %$files;
+    }
+}
+if ($provider eq "atlauncher" && $a->{ManagedPackID} eq "Lithium") {
+    die unless exists $files->{"options.txt"};
+}
+for my $root ($zip,$copy) {
+    my $dest=inventory($root,0);
+    die unless scalar(keys %$dest) == scalar(keys %$files);
+    for my $path (keys %$files) {
+        die unless defined $dest->{$path} && $dest->{$path} eq $files->{$path};
+    }
+}
+print "SHA-256 matched ",scalar(keys %$files)," game files across source, ZIP, and restarted import (none omitted)";
+PERL
+"""
+
+
+def roundtrip(ui, app, ax, base, key, provider):
+    print("Real instance installed, opening ZIP export", flush=True)
+    action(ax, "sidebar-export-instance", "Export Instance…").click()
+    ax.get_by_id("export-instance-dialog", name="Export Instance: "+key).wait_until_visible()
+    dialog = ax.within("export-instance-dialog")
+    for suffix in ("mods","config","resource-packs","shader-packs","saves"):
+        checked(dialog.get_by_id("export-instance-"+suffix), suffix != "saves")
+    checked(action(dialog,"export-instance-pack-data","Modpack data","AXCheckBox"), True)
+    options = action(dialog,"export-instance-game-options","Game options","AXCheckBox")
+    checked(options, False)
+    if provider == "atlauncher":
+        options.click()
+        options.expect_checked()
+        print("Opted into Game options for ATLauncher", flush=True)
+    action(dialog,"export-instance-confirm","Save ZIP…").click()
+    ax.get_by_role("AXButton",name="Save").click()
+    wait_done(ui, ax, "library-status", "export-instance-error", "ZIP export", 240)
+    ax.get_by_id("library-status",name="Instance exported.").wait_until_visible()
+    guest(ui,base,r'''
+        [[ -s "$archive" && ! -L "$archive" && -d "$key" && ! -L "$key" ]]
+        unzip -p "$archive" instance.cfg | grep -Fxq "name=$key"
+        mv -n "$archive" "$dir/$dst.zip"
+        mkdir "$dir/zip"
+        ditto -x -k "$dir/$dst.zip" "$dir/zip"
+    ''',"Inspecting exported archive")
+    print("Exported archive unpacked, reimporting separately", flush=True)
+    action(ax,"import-instance","Import Instance…").click()
+    native(ui, f"/tmp/{key}/{key}copy.zip")
+    wait_done(ui,ax,"instance/"+key+"copy","launcher-error","ZIP reimport",240)
+    ui.stop(app, menu=False)
+    ui.launch(app)
+    for item in (key,key+"copy"):
+        ax.get_by_id("instance/"+item).click(55)
+        ax.get_by_id("instance-sidebar",name="Selected instance: "+item).wait_until_visible()
+    ui.stop(app,menu=False)
+    print(guest(ui,base,COMPARE,"Compare identities, managed metadata, components and selected SHA-256 hashes"), flush=True)
+
+
+def exercise(ui, app, *, provider):
+    for i, (query,title) in enumerate(CANDIDATES[provider]):
+        with sample(ui,app,provider) as (ax,base,key):
+            try:
+                install(ui,ax,key,provider,query,title)
+            except (AXError,RuntimeError,TimeoutError) as exc:
+                print(f"{provider} attempt for {title}: {exc}", flush=True)
+                failed_before_install = guest(ui,base,'if [[ ! -e "$key" && ! -L "$key" ]]; then echo absent; fi',
+                                              "Check failed candidate did not commit")
+                if (failed_before_install != "absent" or i+1 == len(CANDIDATES[provider])
+                        or "timed out" in str(exc) or "rate limit" in str(exc)):
+                    raise
+                continue
+            # Once an instance exists, never hide export or persistence failures with a retry.
+            roundtrip(ui,app,ax,base,key,provider)
+            return

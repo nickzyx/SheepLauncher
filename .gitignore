@@ -28,11 +28,9 @@ compile_commands.json
 build
 /build-*
 
-# Local SheepLauncher scripts, GPUI build output and comparison suite
+# Local SheepLauncher scripts, tests and GPUI build output
 /scripts/
 /tests/
-/qa/
-/AGENTS.md
 /launcher/minecraft-workspace/target/
 /launcher/minecraft-workspace/parity/
 

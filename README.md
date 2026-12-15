@@ -100,7 +100,7 @@ ctest --test-dir build/sheep -L '^backend$' --no-tests=error --output-on-failure
 
 **CodeQL** scans Actions, C/C++, Java, Python and Rust on Mondays at 06:23 UTC and on manual dispatch. Keep GitHub's CodeQL default setup disabled to avoid conflicting uploads.
 
-Review sensitive material before pushing because Actions runs after commits reach GitHub. Rust and signed-in VM tests stay local. Release packaging, signing and publishing remain disabled in CI. Inherited workflows are archived in `.github/disabled-workflows`.
+Review sensitive material before pushing because Actions runs after commits reach GitHub. Rust and [signed-in VM tests](qa/README.md) stay local. The [feature checklist](qa/FEATURES.md) tracks desktop coverage. Release packaging, signing and publishing remain disabled in CI. Inherited workflows are archived in `.github/disabled-workflows`.
 
 ## How it works
 
