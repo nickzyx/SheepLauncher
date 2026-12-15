@@ -244,7 +244,6 @@ void projectVersions(const ModPlatform::IndexedPack& project,
                     return;
                 }
                 QMap<QString, QString> info{ { "pack_id", projectId }, { "pack_version_id", selected } };
-                // Only trust files bundled in the exact release selected from the validated catalog.
                 auto* task = new InstanceImportTask(QUrl(version->downloadUrl), true, nullptr, std::move(info));
                 task->setExpectedArchiveHash(*archiveHash(*version), version->hash);
                 task->setOriginalName(projectName, version->version);

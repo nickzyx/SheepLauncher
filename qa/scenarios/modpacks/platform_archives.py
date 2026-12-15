@@ -406,7 +406,7 @@ sub rpc {
 rpc("hello",{version=>1});
 my $local="$root/local.mrpack";
 rpc("instances.import",{name=>"Synthetic",path=>$file,remote=>JSON::PP::true},"only be imported from local archive files");
-rpc("instances.import",{name=>"Synthetic",path=>$local,remote=>JSON::PP::true},"Import the .mrpack from disk");
+rpc("instances.import",{name=>"Synthetic",path=>$local,remote=>JSON::PP::true},"bundled mods or downloads");
 rpc("instances.import",{name=>"Synthetic",path=>$local,remote=>JSON::PP::true,allowBundledMods=>JSON::PP::true},"locally selected archive");
 rpc("instances.import",{name=>"Synthetic",path=>"$root/outside.mrpack",allowBundledMods=>JSON::PP::true},"downloads outside Modrinth");
 rpc("instances.import",{name=>"Synthetic",path=>"$root/fallback.mrpack",allowBundledMods=>JSON::PP::true},"downloads outside Modrinth");
