@@ -54,7 +54,7 @@ tags
 .DS_Store
 
 **/branding/*
-!/branding/sheep/
+!/branding/*
 secrets/
 run/
 

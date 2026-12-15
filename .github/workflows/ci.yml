@@ -151,7 +151,7 @@ jobs:
 
       - name: Assemble and verify the macOS bundle
         run: |
-          make -C branding/sheep/macos BUILD="$PWD/build/sheep" app
+          make -C branding/macos BUILD="$PWD/build/sheep" app
           contents=build/sheep/SheepLauncher.app/Contents
           plutil -lint "$contents/Info.plist"
           for binary in SheepLauncher sheep-backend; do

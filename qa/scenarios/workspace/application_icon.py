@@ -29,7 +29,7 @@ def distance(a,b):
 def exercise(ui,app):
     from PIL import Image
 
-    mac = BUILD.parents[1] / "branding/sheep/macos"
+    mac = BUILD.parents[1] / "branding/macos"
     contents = BUILD / "account-sheep/SheepLauncher.app/Contents"
     catalog = contents / "Resources/Assets.car"
     info = plistlib.loads((contents / "Info.plist").read_bytes())

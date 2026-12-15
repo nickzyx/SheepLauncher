@@ -1,8 +1,8 @@
 # Assemble the local development app with the same backend and JARs as the CLI.
-BUILD ?= $(CURDIR)/../../../build/sheep
+BUILD ?= $(CURDIR)/../../build/sheep
 CONTENTS = $(BUILD)/SheepLauncher.app/Contents
 PLIST = $(CONTENTS)/Info.plist
-VERSION := $(shell awk -F '"' '/^version = / {print $$2; exit}' ../../../launcher/minecraft-workspace/Cargo.toml)
+VERSION := $(shell awk -F '"' '/^version = / {print $$2; exit}' ../../launcher/minecraft-workspace/Cargo.toml)
 
 .PHONY: app
 app: $(BUILD)/SheepLauncher $(BUILD)/sheep-backend

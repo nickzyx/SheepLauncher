@@ -139,7 +139,7 @@ class BuildRiskTest(unittest.TestCase):
             b".gitmodules",
             b"vcpkg-configuration.json",
             b"libraries/javacheck/JavaCheck.java",
-            b"branding/sheep/macos/SheepLauncher.icns",
+            b"branding/macos/SheepLauncher.icns",
             b"program_info/AdhocSignedApp.entitlements",
             b"macos/asset.json",
             b"packaging/installer.json",

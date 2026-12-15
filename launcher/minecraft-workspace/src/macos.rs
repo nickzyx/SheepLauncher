@@ -13,7 +13,9 @@ use std::{
 
 use async_channel::Receiver;
 use block2::{Block, RcBlock};
-use gpui::{App, Image, ImageFormat, ImageSource, Pixels, Point, RenderImage, Size, Window, px, size};
+use gpui::{
+    App, Image, ImageFormat, ImageSource, Pixels, Point, RenderImage, Size, Window, px, size,
+};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tempfile::TempDir;
 
@@ -111,9 +113,9 @@ pub(crate) fn sync_development_icon(light: bool) {
         return;
     }
     let icon: &[u8] = if light {
-        include_bytes!("../../../branding/sheep/macos/SheepLauncher.icns")
+        include_bytes!("../../../branding/macos/SheepLauncher.icns")
     } else {
-        include_bytes!("../../../branding/sheep/macos/SheepLauncher-dark.icns")
+        include_bytes!("../../../branding/macos/SheepLauncher-dark.icns")
     };
     unsafe { mw_set_development_icon(icon.as_ptr(), icon.len()) };
 }

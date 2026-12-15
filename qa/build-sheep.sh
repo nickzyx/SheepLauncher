@@ -28,4 +28,4 @@ cargo build --locked --offline --manifest-path launcher/minecraft-workspace/Carg
     --target-dir build/sheep/cargo --bin minecraft-workspace
 install -m755 build/sheep/cargo/debug/minecraft-workspace "$build/SheepLauncher"
 rm -rf -- "$build/SheepLauncher.app"
-make -s -C branding/sheep/macos BUILD="$build" app
+make -s -C branding/macos BUILD="$build" app
