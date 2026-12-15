@@ -13,6 +13,25 @@ use super::super::{
 
 pub(super) const HEADER_HEIGHT: f32 = 34.;
 
+struct LibraryTime(String);
+
+impl Render for LibraryTime {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("library-total-playtime")
+            .accessibility_id("library-total-playtime")
+            .role(gpui::Role::Status)
+            .aria_label(self.0.clone())
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .text_xs()
+            .bg(color("window.surface"))
+            .text_color(color("window.text"))
+            .child(self.0.clone())
+    }
+}
+
 impl Workspace {
     pub(in crate::workspace) fn pane_heading(&self, leaf: &Tab, scale: f32) -> Div {
         let unit = |value: f32| px(value * scale);
@@ -40,7 +59,24 @@ impl Workspace {
                     .text_size(unit(13.))
                     .text_color(color("sidebar.text"))
                     .child(self.pane_icon(leaf, unit(14.)))
-                    .child(div().min_w_0().truncate().child(title)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(title)
+                            .id("pane-title")
+                            .when_some(
+                                self.global_play_time
+                                    .as_ref()
+                                    .filter(|_| matches!(leaf, Tab::Library(_)) && scale == 1.),
+                                |heading, duration| {
+                                    let label = format!("Total play time · {duration}");
+                                    heading.tooltip(move |_, cx| {
+                                        cx.new(|_| LibraryTime(label.clone())).into()
+                                    })
+                                },
+                            ),
+                    ),
             )
     }
 

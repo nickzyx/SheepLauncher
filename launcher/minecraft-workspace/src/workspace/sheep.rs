@@ -198,18 +198,6 @@ impl Workspace {
             .find(|p| p.id == self.sheep.active_id)
     }
 
-    pub(super) fn account_label(&self) -> String {
-        if self.sheep.account_error.is_some() {
-            "Accounts unavailable · Open Accounts for details".into()
-        } else if let Some(account) = self.active_account() {
-            format!("Prism backend · {}", account.name)
-        } else if self.sheep.demo_selected {
-            "Prism backend · Minecraft demo mode".into()
-        } else {
-            "Prism backend · Ask for an account at launch".into()
-        }
-    }
-
     pub(super) fn discover_sheep(&mut self, cx: &mut Context<Self>) {
         self.request_sheep_discovery(false, cx);
     }
@@ -524,7 +512,6 @@ impl Workspace {
             global_playtime,
             can_undo_trash,
             groups,
-            group_icons,
             mods_directory,
             skins_directory,
             refresh_after_launch,
@@ -599,7 +586,6 @@ impl Workspace {
                 })
             })
             .collect();
-        self.group_icons = group_icons;
         self.groups = groups
             .into_iter()
             .chain(
@@ -853,7 +839,6 @@ impl Workspace {
                 state.discovery_pending = false;
                 self.instances.clear();
                 self.groups.clear();
-                self.group_icons.clear();
                 self.global_play_time = None;
                 self.dialog = None;
                 self.palette = None;

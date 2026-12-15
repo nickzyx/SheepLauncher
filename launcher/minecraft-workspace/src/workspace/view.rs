@@ -4,7 +4,6 @@ mod backdrop;
 mod copy;
 mod creation_icon;
 mod export;
-mod group_icon;
 mod groups;
 mod instance_icons;
 mod instance_sidebar;
@@ -917,63 +916,29 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .flex_none()
-                    .gap_2()
-                    .py_1()
-                    .child(section_title("Installed instances"))
-                    .when_some(
-                        cx.filter(|_| {
-                            self.sheep.can_undo_trash && self.tabs.selected() == &Tab::Library(pane)
+            .when_some(
+                cx.filter(|_| {
+                    self.sheep.can_undo_trash && self.tabs.selected() == &Tab::Library(pane)
+                }),
+                |list, cx| {
+                    let undo = control("undo-instance-trash", "Undo Move to Trash", ready);
+                    list.child(div().flex().justify_end().flex_none().child(
+                        undo.on_workspace_action(cx, |this, _, cx| {
+                            if this.sheep.can_undo_trash
+                                && this.dialog.is_none()
+                                && this.palette.is_none()
+                            {
+                                this.mutate_sheep(
+                                    "instances.undoTrash",
+                                    serde_json::json!({}),
+                                    false,
+                                    cx,
+                                );
+                            }
                         }),
-                        |row, cx| {
-                            let undo = control("undo-instance-trash", "Undo Move to Trash", ready);
-                            row.child(undo.on_workspace_action(cx, |this, _, cx| {
-                                if this.sheep.can_undo_trash
-                                    && this.dialog.is_none()
-                                    && this.palette.is_none()
-                                {
-                                    this.mutate_sheep(
-                                        "instances.undoTrash",
-                                        serde_json::json!({}),
-                                        false,
-                                        cx,
-                                    );
-                                }
-                            }))
-                        },
-                    ),
+                    ))
+                },
             )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(color("window.mutedText"))
-                    .child(self.account_label()),
-            )
-            .when_some(self.global_play_time.as_ref(), |library, duration| {
-                let label = format!("Total play time · {duration}");
-                library.child(
-                    div()
-                        .id("library-total-playtime")
-                        .when(
-                            cx.is_some() && self.tabs.selected() == &Tab::Library(pane),
-                            |status| {
-                                status
-                                    .accessibility_id("library-total-playtime")
-                                    .role(Role::Status)
-                                    .aria_label(label.clone())
-                            },
-                        )
-                        .text_xs()
-                        .text_color(color("window.mutedText"))
-                        .child(label),
-                )
-            })
             .when_some(self.launcher_error.as_ref(), |list, error| {
                 list.child(
                     error_box(error)
@@ -1075,29 +1040,46 @@ impl Workspace {
             })
             .id(tile_id.clone())
             .w(pane_units(116.))
-            .h(pane_units(124.))
+            .max_w_full()
+            .min_w_0()
             .flex_none()
             .flex()
             .flex_col()
-            .items_center()
+            .items_start()
             .gap_1()
-            .px_2()
-            .py_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(color("window.border"))
-            .bg(theme::preset_color("workspace.tile", "window.surface"))
-            .when(selected, |tile| {
-                tile.bg(color("window.selection"))
-                    .border_color(color("window.accent"))
-            })
-            .text_center()
+            .p_1()
+            .group("instance-item")
             .child(
-                self.instance_artwork(instance)
-                    .size(pane_units(48.))
-                    .flex_none(),
+                div()
+                    .size(pane_units(80.))
+                    .max_w_full()
+                    .flex_none()
+                    .child(self.instance_artwork(instance).size_full())
+                    .when(selected, |icon| {
+                        icon.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded_md()
+                                .border_2()
+                                .border_color(color("window.accent")),
+                        )
+                    }),
             )
-            .child(div().w_full().text_sm().line_clamp(2).child(name.clone()))
+            .child(
+                div()
+                    .w_full()
+                    .overflow_hidden()
+                    .text_sm()
+                    .line_clamp(2)
+                    .when(selected, |label| {
+                        label
+                            .text_color(color("window.accentText"))
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .group_hover("instance-item", |label| label.underline())
+                    .child(name.clone()),
+            )
             .when_some(status, |tile, status| {
                 tile.child(
                     div()
@@ -1142,11 +1124,8 @@ impl Workspace {
             .tab_stop(true)
             .aria_keyshortcuts("ArrowLeft ArrowRight ArrowUp ArrowDown Home End Shift+F10")
             .cursor_pointer()
-            .when(!selected, |tile| {
-                tile.hover(|tile| tile.bg(color("window.hover")))
-            })
-            .active(|tile| tile.bg(color("window.selection")))
-            .focus_visible(|tile| tile.border_color(color("window.accent")))
+            .active(|tile| tile.opacity(0.75))
+            .focus_visible(|tile| tile.underline().text_color(color("window.accentText")))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if matches!(
                     event,
@@ -1567,24 +1546,17 @@ impl Workspace {
         );
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
-        let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
         let export_dialog = matches!(dialog, Dialog::Export(_));
         let use_accessible_actions = matches!(dialog, Dialog::CreateGroup { .. })
             || shortcut_dialog
             || destructive_dialog
             || account_dialog
             || icon_dialog
-            || group_icon_dialog
             || resource_target_dialog
             || export_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { .. } => unreachable!("creation uses its own window or the palette"),
-            Dialog::GroupIcon(picker) => (
-                "Change Group Icon",
-                self.group_icon_body(picker, cx).into_any_element(),
-                Some(("Use Icon", ready && picker.selected.is_some(), false)),
-            ),
             Dialog::Icon(picker) => (
                 "Change Icon",
                 form()
@@ -1761,7 +1733,6 @@ impl Workspace {
             || shortcut_dialog
             || account_dialog
             || icon_dialog
-            || group_icon_dialog
             || fallback_dialog
             || resource_target_dialog
             || export_dialog
@@ -1782,7 +1753,6 @@ impl Workspace {
             Dialog::ResourceTarget(_) => ("resource-target-cancel", "resource-target-submit"),
             Dialog::Export(_) => ("export-instance-cancel", "export-instance-confirm"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
-            Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
             Dialog::StopGame {
                 restart: Some(_), ..
@@ -1804,9 +1774,6 @@ impl Workspace {
                 format!("{title}: {}", export.name),
             )),
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
-            Dialog::GroupIcon(picker) => {
-                Some(("group-icon-dialog", format!("{title}: {}", picker.name)))
-            }
             Dialog::LaunchAccount(account) => Some((
                 "launch-account-dialog",
                 format!("{title}: {}", account.instance_name),
@@ -1868,7 +1835,6 @@ impl Workspace {
                         match dialog {
                             Dialog::LaunchAccount(account) => Some(&account.focus),
                             Dialog::Icon(picker) => Some(&picker.focus),
-                            Dialog::GroupIcon(picker) => Some(&picker.focus),
                             Dialog::Export(export) => Some(&export.focus),
                             _ => None,
                         },
@@ -1900,8 +1866,6 @@ impl Workspace {
                             "new-group-error"
                         } else if fallback_dialog {
                             "delete-fallback-error"
-                        } else if group_icon_dialog {
-                            "group-icon-error"
                         } else if icon_dialog {
                             "instance-icon-error"
                         } else if account_dialog {
@@ -1946,14 +1910,6 @@ impl Workspace {
                                         .mr_auto()
                                         .text_color(color("window.mutedText"))
                                         .id("dialog-working-status")
-                                        .when(group_icon_dialog, |status| {
-                                            status
-                                                .accessibility_id("group-icon-status")
-                                                .role(Role::Status)
-                                                .aria_label(super::preferences::translate(
-                                                    "Working…",
-                                                ))
-                                        })
                                         .when(fallback_dialog, |status| {
                                             status
                                                 .accessibility_id("delete-fallback-working")
