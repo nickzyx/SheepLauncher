@@ -35,7 +35,7 @@ while (1) {
         while (my $header = <$client>) {
             last if $header eq "\r\n";
         }
-        if ($request =~ m{^GET /wool-alpha\.jar\?qa=discard HTTP/}) {
+        if ($request =~ m{^GET /wool-alpha\.jar\?qa=discard-this-long-synthetic-query-before-the-request-label-is-shortened HTTP/}) {
             print {$client} "HTTP/1.1 200 OK\r\nContent-Length: ", length($bytes),
                             "\r\nConnection: close\r\n\r\n", substr($bytes, 0, 32768);
             push @held, [$client, "alpha", 32768];
@@ -101,7 +101,7 @@ JSON
         cat > ../patches/qa.sheep.progress.json <<JSON
 {{"formatVersion":1,"uid":"qa.sheep.progress","name":"Launch Progress Fixture","version":"1.0","+libraries":[
 {{"name":"qa.sheep.progress.$tag:alpha:1.0","downloads":{{"artifact":{{
-"url":"http://127.0.0.1:$port/wool-alpha.jar?qa=discard","size":$size,"sha1":"$sha"}}}}}},
+"url":"http://127.0.0.1:$port/wool-alpha.jar?qa=discard-this-long-synthetic-query-before-the-request-label-is-shortened","size":$size,"sha1":"$sha"}}}}}},
 {{"name":"qa.sheep.progress.$tag:beta:1.0","downloads":{{"artifact":{{
 "url":"http://127.0.0.1:$port/wool-beta.jar","size":$size,"sha1":"$sha"}}}}}}]}}
 JSON
