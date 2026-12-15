@@ -7,7 +7,9 @@
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QUrl>
 #include <QUuid>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -25,7 +27,12 @@ namespace Sheep {
 
 LaunchSession::LaunchSession(MinecraftInstance* instance, Accounts& accounts, QJsonObject options, QObject* parent)
     : QObject(parent), m_instance(instance), m_accounts(accounts), m_options(std::move(options))
-{}
+{
+    // Limit IPC and frontend updates when many downloads report at once.
+    m_progressTimer.setSingleShot(true);
+    m_progressTimer.setInterval(80);
+    connect(&m_progressTimer, &QTimer::timeout, this, &LaunchSession::reportProgress);
+}
 
 QString LaunchSession::start()
 {
@@ -276,6 +283,11 @@ bool LaunchSession::respond(const QString& promptId, const QJsonValue& response)
 void LaunchSession::observeLaunch(LaunchTask* launch)
 {
     m_launch = launch;
+    connect(launch, &LaunchTask::processStarted, this, [this] {
+        m_processStarted = true;
+        m_progressTimer.stop();
+        m_subtasks.clear();
+    });
     launch->setConfirmationHandler(
         [session = QPointer(this)](const QString& title, const QString& message, std::function<void(bool)> reply) {
             if (session) {
@@ -299,32 +311,91 @@ void LaunchSession::observeLaunch(LaunchTask* launch)
     connect(launch, &LaunchTask::logMessage, this, [this, launch](const QString& line, MessageLevel level) {
         emit launchEvent({ { "type", "log" }, { "message", launch->censorPrivateInfo(line) }, { "level", level.toString() } });
     });
-    emit launchEvent({ { "type", "progress" }, { "message", tr("Preparing Minecraft") }, { "current", 0 }, { "total", -1 } });
+    reportProgress();
 }
 
 void LaunchSession::observeStep(Task* step)
 {
-    const auto report = [this, step] {
-        if (!m_launch || m_finished) {
-            return;
-        }
-        auto status = step->getStatus();
-        const auto details = step->getDetails();
-        if (!details.isEmpty()) {
-            status += status.isEmpty() ? details : QStringLiteral("\n") + details;
-        }
-        if (!status.isEmpty()) {
-            emit launchEvent({
-                { "type", "progress" },
-                { "message", m_launch->censorPrivateInfo(status) },
-                { "current", step->getProgress() },
-                { "total", step->getTotalProgress() },
-            });
+    m_currentStep = step;
+    m_subtasks.clear();
+    m_stepProgress.reset();
+    if (m_processStarted) {
+        return;
+    }
+    const auto scheduleProgress = [this, step] {
+        if (m_currentStep == step && !m_finished && !m_processStarted && !m_progressTimer.isActive()) {
+            m_progressTimer.start();
         }
     };
-    connect(step, &Task::status, this, report);
-    connect(step, &Task::details, this, report);
-    connect(step, &Task::progress, this, report);
+    connect(step, &Task::status, this, scheduleProgress);
+    connect(step, &Task::details, this, scheduleProgress);
+    connect(step, &Task::progress, this, [this, step, scheduleProgress](qint64 current, qint64 total) {
+        if (m_currentStep == step) {
+            m_stepProgress.emplace(current, total);
+            scheduleProgress();
+        }
+    });
+    connect(step, &Task::stepProgress, this, [this, step, scheduleProgress](const TaskStepProgress& progress) {
+        if (m_currentStep != step || m_finished || m_processStarted) {
+            return;
+        }
+        const auto row = std::ranges::find(m_subtasks, progress.uid, &TaskStepProgress::uid);
+        if (progress.isDone()) {
+            if (row != m_subtasks.end()) {
+                m_subtasks.erase(row);
+            }
+        } else if (row != m_subtasks.end()) {
+            *row = progress;
+        } else {
+            m_subtasks.append(progress);
+        }
+        scheduleProgress();
+    });
+    scheduleProgress();
+}
+
+QString LaunchSession::progressText(QString text) const
+{
+    // Request status may contain a private URL. The launch pane only needs the
+    // artifact name. Keep credentials, query parameters and directories out.
+    static const QRegularExpression s_urlPattern(QStringLiteral(R"((?:https?|file)://[^\r\n]+)"));
+    const auto url = s_urlPattern.match(text);
+    if (url.hasMatch()) {
+        const auto file = QUrl(url.captured()).fileName(QUrl::FullyEncoded);
+        text.replace(url.capturedStart(), url.capturedLength(), file.isEmpty() ? tr("download") : file);
+    }
+    return m_launch->censorPrivateInfo(text);
+}
+
+void LaunchSession::reportProgress()
+{
+    if (!m_launch || m_finished || m_processStarted) {
+        return;
+    }
+    QJsonArray subtasks;
+    for (const auto& task : std::as_const(m_subtasks)) {
+        subtasks.append(QJsonObject{
+            { "id", task.uid.toString(QUuid::WithoutBraces) },
+            { "message", task.status.isEmpty() ? tr("Working…") : progressText(task.status) },
+            { "details", progressText(task.details) },
+            { "current", task.current },
+            { "total", task.total },
+        });
+    }
+    const auto status = m_currentStep ? m_currentStep->getStatus() : QString();
+    const auto [current, total] = m_stepProgress.value_or(std::pair<qint64, qint64>{ 0, -1 });
+    QJsonObject progress{
+        { "type", "progress" },
+        { "message", status.isEmpty() ? tr("Preparing Minecraft") : progressText(status) },
+        { "details", m_currentStep ? progressText(m_currentStep->getDetails()) : QString() },
+        { "current", current },
+        { "total", total },
+        { "subtasks", subtasks },
+    };
+    if (progress != m_lastProgress) {
+        m_lastProgress = std::move(progress);
+        emit launchEvent(m_lastProgress);
+    }
 }
 
 void LaunchSession::requestConfirmation(const QString& title, const QString& message, std::function<void(bool)> reply)
@@ -346,6 +417,7 @@ void LaunchSession::finish(const QString& error)
         return;
     }
     m_finished = true;
+    m_progressTimer.stop();
     m_promptReply = {};
     m_promptId.clear();
     const int exitCode = m_launch ? m_launch->processExitCode() : -1;
