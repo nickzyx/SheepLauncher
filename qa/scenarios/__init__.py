@@ -9,6 +9,7 @@ from . import accounts, instance_settings, java, launcher_settings, launching, m
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
+from .launching import profiler
 from .modpacks import archives, live_archives, platform_archives
 from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
@@ -19,7 +20,6 @@ from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_ca
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
 from .launching import stop
 from .workspace import bundled_tabs, application_icon, library_actions
-from .launching import profiler
 
 
 @dataclass(frozen=True)

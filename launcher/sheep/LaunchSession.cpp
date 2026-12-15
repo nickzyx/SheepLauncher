@@ -206,7 +206,7 @@ QString LaunchSession::start()
     m_controller->setParent(this);
     m_controller->setInstance(m_instance);
     m_controller->setProfiler(profiler.get());
-    m_profiled = bool(profiler);
+    m_profiled = profiler != nullptr;
     connect(m_controller, &LaunchController::waitingForProfiler, this, [this](const QString& name, const QString& message) {
         m_promptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         emit launchEvent({
