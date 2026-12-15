@@ -1,30 +1,41 @@
-name: macOS
+name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review, converted_to_draft]
   push:
     branches: [main]
+  schedule:
+    - cron: '17 5 * * 6'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Unrelated labels must neither cancel active runs nor publish a required check.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ (github.event_name == 'push' || contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'full-build') && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:
-  # A PR merge can use a newer main than the event payload. HEAD^ is its actual base.
   BASE_SHA: ${{ github.event_name == 'push' && github.event.before || 'HEAD^' }}
 
 jobs:
   source:
-    name: Privacy, whitespace, comments and formatting
+    if: ${{ !(contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'full-build') }}
+    name: Source checks and build selection
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      high_risk: ${{ steps.risk.outputs.high_risk }}
+      build: ${{ steps.plan.outputs.build }}
+      clippy: ${{ steps.plan.outputs.clippy }}
+      tidy: ${{ steps.plan.outputs.tidy }}
+      tree: ${{ steps.plan.outputs.tree }}
+      base: ${{ steps.plan.outputs.base }}
+      reused: ${{ steps.previous.outputs.reused }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -37,23 +48,31 @@ jobs:
       - name: Check the source diff
         run: python3 -B .github/scripts/quality.py source
 
-      - name: Test build selection
-        run: python3 -B .github/scripts/test_build_risk.py
-      - name: Check build inputs against the merge commit's first parent
-        id: risk
-        if: github.event_name == 'pull_request'
+      - name: Test CI decisions
+        run: python3 -B -m unittest discover -s .github/scripts
+      - name: Select checks
+        id: plan
+        env:
+          FULL_BUILD: ${{ contains(github.event.pull_request.labels.*.name, 'full-build') }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          high_risk=$(python3 -B .github/scripts/build_risk.py)
-          echo "high_risk=$high_risk" >> "$GITHUB_OUTPUT"
+          {
+            python3 -B .github/scripts/build_risk.py --plan
+            echo "tree=$(git rev-parse 'HEAD^{tree}')"
+            echo "base=$(git rev-parse HEAD^)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Look for an identical verified PR build
+        id: previous
+        if: github.event_name == 'push' && steps.plan.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ steps.plan.outputs.tree }}
+        run: python3 -B .github/scripts/reuse_build.py >> "$GITHUB_OUTPUT"
 
   build:
-    name: macOS build
+    name: macOS build (${{ needs.source.outputs.base }} ${{ needs.source.outputs.tree }})
     needs: source
-    # Skip only a known low-risk PR. Missing output defaults to a full build.
-    if: >-
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'full-build') ||
-      needs.source.outputs.high_risk != 'false'
+    if: needs.source.outputs.build == 'true' && !needs.source.outputs.reused
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -62,9 +81,55 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - &cargo-cache
+        name: Cache Cargo downloads
+        if: github.event_name != 'schedule'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/minecraft-workspace/Cargo.lock') }}
+          restore-keys: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Prepare ccache
+        id: ccache
+        if: github.event_name != 'schedule'
+        shell: bash
+        continue-on-error: true
+        run: |
+          if ! command -v ccache >/dev/null; then
+            brew install ccache
+          fi
+          # The system clang can be a shim, so include the selected Xcode and SDK in the cache key.
+          compiler=$(xcrun clang --version)
+          sdk=$(xcrun --sdk macosx --show-sdk-build-version)
+          toolchain=$(printf '%s\n' "$compiler" "$sdk" | shasum -a 256 | cut -d ' ' -f 1)
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/sheep-ccache"
+            echo "CCACHE_MAXSIZE=500M"
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+
+      - name: Cache C and C++ compiler outputs
+        if: steps.ccache.outputs.toolchain != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/sheep-ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ccache.outputs.toolchain }}-${{ github.sha }}
+          restore-keys: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ccache.outputs.toolchain }}-
       - name: Build the Sheep backend
         run: |
-          bash .github/scripts/configure-backend.sh
+          if [[ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" == ccache ]]; then
+            set -- -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+          fi
+          bash .github/scripts/configure-backend.sh "$@"
           cmake --build build/sheep --target sheep-backend --parallel 4
 
       - name: Prepare Rust and Metal
@@ -92,3 +157,119 @@ jobs:
           for jar in JavaCheck NewLaunch NewLaunchLegacy; do
             test -s "$contents/MacOS/jars/$jar.jar"
           done
+
+  clippy:
+    needs: source
+    if: needs.source.outputs.clippy && needs.source.outputs.clippy != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(needs.source.outputs.clippy || '[]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - *cargo-cache
+      - name: Lint the GPUI client on Linux
+        if: runner.os == 'Linux'
+        env:
+          CC: clang
+          CARGO_TARGET_DIR: build/linux-clippy
+        run: |
+          rustup default stable
+          rustup component add clippy
+          cargo clippy --locked --manifest-path launcher/minecraft-workspace/Cargo.toml --features linux-lint -- -D warnings
+          # A normal Linux build only compiles the unsupported-platform message.
+          shopt -s globstar
+          for module in backend client icons keybindings launch macos workspace; do
+            grep -Fq "src/$module.rs" "$CARGO_TARGET_DIR"/**/minecraft_workspace-*.d
+          done
+
+      - name: Prepare Clippy and Metal
+        if: runner.os == 'macOS'
+        run: |
+          if ! xcrun -sdk macosx metal -v; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk macosx metal -v
+          rustup default stable
+          rustup component add clippy
+
+      - name: Lint the GPUI client
+        if: runner.os == 'macOS'
+        run: cargo clippy --locked --manifest-path launcher/minecraft-workspace/Cargo.toml -- -D warnings
+
+  clang-tidy:
+    needs: source
+    if: needs.source.outputs.tidy && needs.source.outputs.tidy != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(needs.source.outputs.tidy || '[]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare LLVM and the compilation database
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            brew install llvm
+            echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          fi
+          # Homebrew LLVM cannot read Apple Clang's precompiled headers.
+          bash .github/scripts/configure-backend.sh -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+          cmake --build build/sheep --target Launcher_logic_autogen sheep-backend_autogen --parallel 4
+
+      - name: Lint every Sheep source and header
+        shell: bash
+        run: |
+          # Some headers are included only by translation units outside launcher/sheep.
+          git ls-files -z -- 'launcher/sheep/*.cpp' 'launcher/sheep/*.cc' 'launcher/sheep/*.cxx' \
+            'launcher/sheep/*.mm' 'launcher/sheep/*.h' 'launcher/sheep/*.hpp' 'launcher/sheep/*.hh' 'launcher/sheep/*.hxx' |
+            xargs -0 -P 3 -n 1 clang-tidy -p build/sheep --quiet --warnings-as-errors='*' \
+              --header-filter='.*/launcher/sheep/.*'
+
+      - name: Check changed lines in the rest of the C++ code
+        run: python3 -B .github/scripts/quality.py tidy-shared
+
+  verdict:
+    name: ${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'full-build' || (github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'full-build'))) && 'Preliminary checks' || 'CI passed' }}
+    needs: [source, build, clippy, clang-tidy]
+    if: ${{ always() && !(contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'full-build') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify every selected check
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ["JOBS"])
+          plan = jobs["source"]["outputs"]
+          required = {
+              "source": True,
+              "build": plan.get("build") != "false" and not plan.get("reused"),
+              "clippy": plan.get("clippy") != "[]",
+              "clang-tidy": plan.get("tidy") != "[]",
+          }
+          failed = []
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print("## CI results", file=out)
+              for job, selected in required.items():
+                  result = jobs[job]["result"]
+                  if result != ("success" if selected else "skipped"):
+                      failed.append(job)
+                      print(f"::error::Inspect {job} logs ({result})")
+                  if job == "build" and plan.get("reused"):
+                      result = "verified in PR run " + plan["reused"]
+                  print(f"- **{job}** — {result}", file=out)
+          raise SystemExit(bool(failed))
+          PY

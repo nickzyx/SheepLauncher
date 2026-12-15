@@ -4,17 +4,17 @@
 version: 'v0.0.3'
 workflows:
     '.github/workflows/ci.yml':
-        - 'actions/checkout@v7.0.1'
-    '.github/workflows/clang-tidy.yml':
-        - 'actions/checkout@v7.0.1'
-    '.github/workflows/clippy.yml':
-        - 'actions/checkout@v7.0.1'
-    '.github/workflows/lint-runners.yml':
+        - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@v7.0.1'
     '.github/workflows/security.yml':
         - 'actions/checkout@v7.0.1'
         - 'github/codeql-action@v4.39.5'
 dependencies:
+    'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9':
+        ref: 'v6.1.0'
+        commit: 'sha1-55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
+        owner_id: 44036562
+        repo_id: 215566462
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'

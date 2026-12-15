@@ -59,23 +59,24 @@ JDK 17 builds the launcher’s Java helpers. Minecraft may need a different Java
 
 ## GitHub Actions
 
-Agents opening a pull request can request a full build by applying the `full-build` label. Adding it starts a run immediately. Leave it on for subsequent updates. Removing it restores automatic selection. Each workflow cancels superseded runs on the same ref.
+**CI passed** summarizes the checks selected for each ready PR. For branch protection, replace the four previous required checks with this single check. If a selected job fails or unexpectedly skips, the summary identifies the job to inspect.
 
-These checks run on pull requests, pushes to `main` and manual dispatches.
+Open a draft for source checks only. Mark it ready to run the [checks selected from the entire PR diff](.github/scripts/build_risk.py), including deleted and renamed files. Add the `full-build` label to run the macOS build and both linters even on a draft. Removing it restores automatic selection. Unrelated labels leave running checks alone. New PR revisions cancel superseded runs.
 
-- **macOS** checks the diff for local identifiers, whitespace errors, conflict markers and workspace comments. It runs rustfmt on changed Rust files and clang-format on changed C++ lines.
-- **Clippy** checks the entire GPUI client with the locked Cargo dependencies and treats warnings as errors.
-- **Clang-Tidy** checks the entire Sheep backend, including its headers, and changed lines in the remaining C++ code. Warnings fail the check.
+| Change on a ready PR | Clippy | Clang-Tidy | macOS bundle |
+| --- | --- | --- | --- |
+| Documentation only | — | — | — |
+| Rust UI or workspace assets | Linux | — | — |
+| Rust native integration | macOS | — | Yes |
+| C++ backend | — | macOS | Yes |
+| Build configuration or unknown inputs | macOS | macOS | Yes |
+| CI, Cargo or Clang-Tidy configuration | Both platforms | Both platforms | Yes |
 
-Both linters run on Ubuntu for ordinary PRs. High-risk PRs, the `full-build` label, pushes to `main` and manual runs select macOS. PRs changing CI scripts, workflows, Clang-Tidy configuration, Cargo manifests, locks or Rust build scripts also test the Linux jobs. The primary checks keep their names on either OS.
+Mixed changes combine the applicable checks. Every run checks the source diff for local identifiers, whitespace errors, conflict markers, workspace comments and formatting. Clippy checks the GPUI client with locked dependencies. Linux uses the `linux-lint` feature and verifies module inclusion. Clang-Tidy checks the Sheep backend and headers plus changed lines elsewhere in C++. Both linters treat warnings as errors.
 
-On Linux, Clippy uses the `linux-lint` feature to check the Rust client modules and verifies their inclusion in Cargo’s dependency files. This mode is for linting only. It omits the native game window binary and uses the Linux exclusive rename API. Clang-Tidy uses a Linux Qt compilation database. Apple frameworks, Metal compilation and macOS-specific conditional code still need the macOS jobs.
+Pushes to `main` run relevant linters on macOS and verify the app bundle for non-documentation changes. A single merge can reuse a successful PR bundle job for the identical base and Git tree. Missing evidence triggers a fresh build. CI caches Cargo downloads and macOS compiler outputs. Manual dispatch runs all macOS checks. Every Saturday at 05:17 UTC, CI runs the same checks without caches.
 
-The **macOS build** job compiles the backend, Java helpers and GPUI client and verifies the development app bundle. It runs on every push to `main` and manual macOS dispatch. On PRs it runs for `full-build` or changes to [high-risk paths](.github/scripts/build_risk.py), including build configuration, CI scripts, native dependencies, C++ sources, Rust integration code, Metal, macOS and packaging. The comparison covers the entire PR against the merge commit's first parent, including deletions and both sides of moves.
-
-For branch protection, require the source check, `clippy`, `clang-tidy` and `macOS build` together. GitHub accepts the skipped build job on low-risk PRs. Create the `full-build` label and grant opening agents permission to apply it.
-
-**CodeQL** scans Actions, C/C++, Java, Python and Rust on pushes to `main`, Mondays at 06:23 UTC and manual dispatch. Disable GitHub's CodeQL default setup when enabling this workflow to avoid conflicting uploads. Keep CodeQL out of required PR checks.
+**CodeQL** scans Actions, C/C++, Java, Python and Rust on Mondays at 06:23 UTC and on manual dispatch. Keep GitHub's CodeQL default setup disabled to avoid conflicting uploads.
 
 Review sensitive material before pushing because Actions runs after commits reach GitHub. Application tests stay local. Release packaging, signing and publishing remain disabled in CI. Inherited workflows are archived in `.github/disabled-workflows`.
 
