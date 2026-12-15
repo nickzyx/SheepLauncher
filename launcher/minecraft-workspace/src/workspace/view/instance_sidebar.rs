@@ -389,9 +389,11 @@ impl Workspace {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(glyph("play", color("sidebar.launchText").into()).size(pane_units(14.))),
                 Stop | Restart => row.justify_center().bg(color("window.control")),
-                Delete => row.text_color(color("window.danger")),
                 _ => row.when_some(sidebar_icon(action), |row, icon| row.child(icon)),
             };
+            let row = row.when(action == Delete, |row| {
+                row.text_color(color("window.danger"))
+            });
             let row = row.child(div().min_w_0().truncate().child(label));
             body = body.child(self.sidebar_action(instance, action, key, row, cx));
         }
@@ -431,15 +433,17 @@ impl Workspace {
                     }
                 })
                 .active(|button| button.opacity(0.75))
-                .focus_visible(|button| {
+                .focus_visible(move |button| {
                     button
                         .underline()
                         .bg(theme::override_color("sidebar.selection")
                             .unwrap_or_else(|| color("window.selection")))
-                        .text_color(
+                        .text_color(if action == Delete {
+                            color("window.danger")
+                        } else {
                             theme::override_color("sidebar.text")
-                                .unwrap_or_else(|| color("window.text")),
-                        )
+                                .unwrap_or_else(|| color("window.text"))
+                        })
                 }),
             move |this, window, cx| this.run_instance_action(&id, action, window, cx),
             cx,
@@ -456,6 +460,11 @@ fn sidebar_icon(action: InstanceAction) -> Option<AnyElement> {
         Worlds => "worlds",
         Screenshots => "screenshots",
         Logs => "logs",
+        Rename => "rename",
+        ChangeGroup => "change-group",
+        Copy => "copy",
+        Shortcut => "shortcut",
+        Delete => "delete",
         MinecraftFolder | InstanceFolder | ModsFolder | ConfigFolder => {
             return Some(
                 glyph(

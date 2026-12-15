@@ -4,13 +4,12 @@ use gpui::{
 };
 use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, path::PathBuf};
 
-mod cards;
 mod registry;
 
 pub struct LauncherIcons;
 
-const DARK_APP_ICON: &str = "branding/sheep-launcher-dark.png";
-const APP_ICON: &str = "branding/sheep-launcher.png";
+const LIGHT_MANAGE_ICON: &str = "workspace/manage-light.png";
+const DARK_MANAGE_ICON: &str = "workspace/manage-dark.png";
 
 pub(crate) const THEMES: &[&str] = &[
     "workspace",
@@ -162,18 +161,12 @@ fn icon_or(source: Option<ImageSource>, fallback: impl Fn() -> AnyElement + 'sta
 
 fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyElement {
     if key == "manage" {
-        return div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                img(if light { APP_ICON } else { DARK_APP_ICON }).size(gpui::relative(16. / 18.)),
-            )
-            .into_any_element();
-    }
-    if let Some(card) = cards::lookup(key, light) {
-        return card.into_any_element();
+        let path = if light {
+            LIGHT_MANAGE_ICON
+        } else {
+            DARK_MANAGE_ICON
+        };
+        return img(path).size_full().into_any_element();
     }
     monochrome(key, tint).into_any_element()
 }
@@ -273,14 +266,14 @@ const PACK_ICONS: &[(&str, &[u8])] = &[
 
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        if path == DARK_APP_ICON {
+        if path == LIGHT_MANAGE_ICON {
             return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../../../branding/sheep/linux/hicolor/128x128/apps/sheep-launcher-dark.png"
+                "../resources/tab-icons/launcher/noir-light@3x.png"
             ))));
         }
-        if path == APP_ICON {
+        if path == DARK_MANAGE_ICON {
             return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../../../branding/sheep/linux/hicolor/128x128/apps/sheep-launcher.png"
+                "../resources/tab-icons/launcher/dark@3x.png"
             ))));
         }
         let (assets, path) = match path
@@ -308,10 +301,10 @@ impl AssetSource for LauncherIcons {
 
 pub fn icon(name: &'static str) -> Div {
     themed_or(name, move || {
-        if LauncherIcons.load(name).ok().flatten().is_some() {
+        if name.starts_with("instances/") || name.starts_with("providers/") {
             img(name).size_full().into_any_element()
         } else {
-            monochrome(name, None).into_any_element()
+            workspace_glyph(name, None, crate::workspace::light_mode())
         }
     })
 }
