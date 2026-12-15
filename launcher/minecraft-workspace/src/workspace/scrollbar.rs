@@ -155,8 +155,6 @@ impl Axis {
         region
     }
 
-    /// GPUI applies the inner offset before bubbling the event to its parent.
-    /// Keep the gesture here even at the ends, but let it through if the content fits.
     pub(super) fn contain_scroll(
         self,
         handle: &ScrollHandle,

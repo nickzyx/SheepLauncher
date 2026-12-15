@@ -1563,6 +1563,7 @@ impl Editor {
         self.versions.notice = None;
         cx.notify();
         cx.spawn_in(window, async move |editor, cx| {
+            let parent = Some(cx.window_handle());
             let operation = async {
                 let path = match selection.await {
                     Ok(Ok(Some(paths))) => paths.into_iter().next(),
@@ -1616,7 +1617,9 @@ impl Editor {
                             editor.versions.notice = Some("Importing a separate copy of the pack…".into());
                             cx.notify();
                         })).map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
-                        (false, backend.request("instances.import", params).await?)
+                        (false, crate::workspace::pack_prompt::run(
+                            &backend, "instances.import", params, editor.clone(), parent, cx,
+                        ).await?)
                     }
                     Ok(2) if matches => {
                         if preview["skipConfirmation"].as_bool() != Some(true) {
@@ -1641,7 +1644,9 @@ impl Editor {
                         })).map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
                         let mut params = params;
                         params["manifestHash"] = preview["manifestHash"].clone();
-                        (true, backend.request("instances.modpack.update", params).await?)
+                        (true, crate::workspace::pack_prompt::run(
+                            &backend, "instances.modpack.update", params, editor.clone(), parent, cx,
+                        ).await?)
                     }
                     _ => return Ok(None),
                 };
@@ -1670,6 +1675,7 @@ impl Editor {
                         }).into())
                     }
                     Ok(None) => None,
+                    Err(error) if error == "Aborted" => None,
                     Err(error) => Some(error),
                 };
                 cx.notify();
