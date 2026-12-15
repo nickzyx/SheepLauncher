@@ -12,7 +12,8 @@ use gpui::{
 
 pub(super) struct Draft {
     dialog: Dialog,
-    handle: Option<WindowHandle<CreationWindow>>,
+    pub(super) handle: Option<WindowHandle<CreationWindow>>,
+    pub download: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     viewport: [f32; 2],
     pub error: Option<String>,
     pub submitting: bool,
@@ -51,7 +52,7 @@ impl Draft {
     }
 }
 
-struct CreationWindow {
+pub(super) struct CreationWindow {
     owner: WeakEntity<Workspace>,
     name: Entity<TextInput>,
     focus: FocusHandle,
@@ -185,6 +186,7 @@ impl Workspace {
             dialog,
             viewport,
             handle: None,
+            download: None,
             error: None,
             submitting: false,
             back: Vec::new(),
@@ -228,8 +230,17 @@ impl Workspace {
         if self
             .creation_window
             .as_ref()
-            .is_some_and(|draft| !draft.submitting)
+            .is_some_and(|draft| !draft.submitting || draft.download.is_some())
         {
+            if let Some(flag) = self
+                .creation_window
+                .as_mut()
+                .and_then(|draft| draft.download.take())
+            {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                self.busy = false;
+                self.notice = None;
+            }
             self.creation_window = None;
             window.remove_window();
             cx.notify();
@@ -246,15 +257,30 @@ impl CreationWindow {
     ) -> Self {
         let focus = cx.focus_handle();
         if let Some(workspace) = owner.upgrade() {
-            let mut page = ("custom", false);
+            let mut page = ("custom", false, false);
             cx.observe_in(&workspace, window, move |this, workspace, window, cx| {
                 let workspace = workspace.read(cx);
                 if this.current(workspace) {
                     if let Some(Dialog::Add { creation, .. }) = workspace.creation_dialog() {
-                        let next = (creation.source, creation.project.is_some());
+                        let importing = creation.source == "import"
+                            && workspace
+                                .creation_window
+                                .as_ref()
+                                .is_some_and(|draft| draft.submitting);
+                        let next = (creation.source, creation.project.is_some(), importing);
                         if page != next {
                             page = next;
-                            window.focus(&this.focus, cx);
+                            if creation.source == "import" && !importing {
+                                let archive = &creation.archive;
+                                let field = if archive.file.is_some() {
+                                    &archive.name
+                                } else {
+                                    &archive.url
+                                };
+                                window.focus(&field.read(cx).focus_handle(), cx);
+                            } else {
+                                window.focus(&this.focus, cx);
+                            }
                         }
                     }
                     cx.notify();
@@ -295,7 +321,19 @@ impl CreationWindow {
             });
         })
         .detach();
-        window.focus(&name.read(cx).focus_handle(), cx);
+        let initial_focus =
+            owner
+                .upgrade()
+                .and_then(|workspace| match workspace.read(cx).creation_dialog() {
+                    Some(Dialog::Add { creation, .. }) if creation.source == "import" => {
+                        Some(creation.archive.url.read(cx).focus_handle())
+                    }
+                    _ => None,
+                });
+        window.focus(
+            &initial_focus.unwrap_or_else(|| name.read(cx).focus_handle()),
+            cx,
+        );
         cx.activate(true);
         window.activate_window();
         Self {

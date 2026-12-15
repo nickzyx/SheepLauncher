@@ -1411,7 +1411,9 @@ impl Editor {
             )
             .child(div().min_w_0().truncate().child(label));
         if !enabled {
-            return crate::workspace::view::disabled_control(row.opacity(0.52));
+            return crate::workspace::view::disabled_control(
+                row.opacity(crate::workspace::theme::DISABLED_OPACITY),
+            );
         }
         let activate = move |editor: &mut Self, cx: &mut Context<Self>| {
             let settings = &mut editor.settings;
@@ -1674,7 +1676,7 @@ impl Editor {
                 )
             })
             .when(s.loading || s.saving || s.testing, |d| {
-                d.opacity(0.65)
+                d.opacity(crate::workspace::theme::DISABLED_OPACITY)
                     .capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
             });
         div()

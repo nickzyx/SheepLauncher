@@ -17,6 +17,7 @@ impl Workspace {
         else {
             return div();
         };
+        let name = creation.name_input(name);
         let label = match (creation.editing_group, group.as_deref()) {
             (true, _) => translate("New Group…"),
             (_, None | Some("")) => translate("Ungrouped"),
@@ -30,7 +31,7 @@ impl Workspace {
         )
         .when(creation.editing_group, |button| button.w(px(32.)).gap_0());
         let trigger = if self.busy {
-            disabled_control(trigger.opacity(0.52))
+            disabled_control(trigger.opacity(crate::workspace::theme::DISABLED_OPACITY))
         } else {
             workspace_button_action(trigger, cx, |this, _, cx| {
                 if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
@@ -117,7 +118,7 @@ impl Workspace {
                         &creation.new_group
                     } else {
                         *group = value.clone();
-                        name
+                        creation.name_input(name)
                     };
                     window.focus(&focus.read(cx).focus_handle(), cx);
                     this.clear_creation_error();

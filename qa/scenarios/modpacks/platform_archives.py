@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Direct downloads and offline archive formats. No game processes or account changes."""
-from .archives import (action, check, checked, held_fixture_backend, import_file, persisted,
-                       sample, unchanged)
+from .archives import (action, check, checked, held_fixture_backend, import_file, open_import,
+                       persisted, sample, unchanged)
 from .live_archives import sample as catalog_sample, wait_done
 from ax import AXError
 
@@ -29,8 +29,10 @@ def local_cf(ui, app, ax, base, key, invalid=False):
     """, "Failed to prepare offline manifest")
     if invalid:
         backend_denials(ui,base)
-        import_file(ui, ax, f"/tmp/{key}/invalid.zip")
-        ax.get_by_id("launcher-error", name="Invalid CurseForge file reference.").wait_until_visible()
+        dialog = import_file(ui, ax, f"/tmp/{key}/invalid.zip")
+        dialog.get_by_id("creation-error", name="Invalid CurseForge file reference.").wait_until_visible()
+        action(dialog, "close-dialog", "Cancel").click()
+        ax.get_by_id("creation-dialog").expect_absent()
         unchanged(ui, base)
     print("QA importing valid offline manifest",flush=True)
     import_file(ui, ax, f"/tmp/{key}/{key}.zip")
@@ -221,8 +223,8 @@ def bundled(ui, app):
             zip -qr "$key.mrpack" modrinth.index.json overrides
         """, "Could not create synthetic local Modrinth archive")
         for answer in ("Cancel", "Import"):
-            import_file(ui, ax, f"/tmp/{key}/{key}.mrpack")
-            # Wait for the warning itself, never act on the file chooser's Import button.
+            dialog = import_file(ui, ax, f"/tmp/{key}/{key}.mrpack")
+            # Wait for the trust warning before acting on either button.
             ui.wait("Import bundled mods", timeout=25)
             if answer == "Import":
                 check(ui, base + r"""
@@ -241,7 +243,9 @@ def bundled(ui, app):
             else:
                 button.click()
             if answer == "Cancel":
-                ax.get_by_id("import-instance").wait_until_actionable()
+                dialog.get_by_id("import-instance", name="Choose File…").wait_until_actionable()
+                action(dialog, "close-dialog", "Cancel").click()
+                ax.get_by_id("creation-dialog").expect_absent()
                 unchanged(ui, base)
         persisted(ui, app, ax, base, key, mrpack=True)
         check(ui,base+r"""
@@ -253,16 +257,13 @@ def bundled(ui, app):
 
 
 def enter_url(ax, key):
-    print("QA opening URL dialog",flush=True)
-    action(ax,"import-url","Import URL…").click()
-    ax.get_by_id("import-url-dialog", name="Import from URL").wait_until_visible()
-    dialog = ax.within("import-url-dialog")
-    address = field(dialog,"import-url-address","Archive URL")
-    submit = dialog.get_by_id("import-url-submit", name="Import").wait_until_visible()
+    dialog = open_import(ax)
+    address = field(dialog, "import-url-address", "Archive URL")
+    submit = dialog.get_by_id("confirm-dialog", name="Import Instance").wait_until_visible()
     submit.expect_disabled()
-    field(dialog,"import-url-name","Instance name").fill(key)
+    field(dialog, "import-url-name", "Instance name").fill(key)
     submit.expect_disabled()
-    cancel = action(dialog,"import-url-cancel","Cancel")
+    cancel = action(dialog, "close-dialog", "Cancel")
     return dialog,address,submit,cancel
 
 
@@ -282,7 +283,7 @@ def direct(ui, app):
                   "Canceled or rejected remote archive modified the library")
         dialog,address,submit,cancel = enter_url(ax,key)
         cancel.click()
-        ax.get_by_id("import-url-dialog").expect_absent()
+        ax.get_by_id("creation-dialog").expect_absent()
         unchanged_after()
         for url, error in [
             ("http://example.invalid/pack.zip", "Use a direct HTTPS download link without credentials. Import CurseForge files from disk."),
@@ -291,11 +292,11 @@ def direct(ui, app):
         ]:
             dialog,address,submit,cancel = enter_url(ax,key)
             set_url(address,url)
-            action(dialog,"import-url-submit","Import").click()
-            dialog.get_by_id("import-url-error",name=error).wait_until_visible(40)
+            action(dialog, "confirm-dialog", "Import Instance").click()
+            dialog.get_by_id("creation-error", name=error).wait_until_visible(40)
             submit.wait_until_actionable()
             cancel.click()
-            ax.get_by_id("import-url-dialog").expect_absent()
+            ax.get_by_id("creation-dialog").expect_absent()
             unchanged_after()
         # Hold only a new guest loopback socket open. No TLS handshake or data.
         print("QA checking active URL cancellation",flush=True)
@@ -317,11 +318,11 @@ def direct(ui, app):
             dialog,address,submit,cancel = enter_url(ax,key)
             set_url(address,f"https://127.0.0.1:{port}/held.zip")
             submit.click()
-            dialog.get_by_id("import-url-status",name="Downloading archive…").wait_until_visible()
+            dialog.get_by_id("creation-working", name="Downloading archive…").wait_until_visible()
             submit.expect_disabled()
             address.expect_absent()
             cancel.click()
-            ax.get_by_id("import-url-dialog").expect_absent()
+            ax.get_by_id("creation-dialog").expect_absent()
             if server.wait(timeout=12) or server.stdout.readline().strip() != "closed":
                 raise AssertionError("Canceled request did not close the pending socket")
             unchanged_after()
@@ -334,12 +335,12 @@ def direct(ui, app):
         set_url(address,URL)
         with held_fixture_backend(ui):
             submit.click()
-            dialog.get_by_id("import-url-status",name="Importing instance…").wait_until_visible(60)
+            dialog.get_by_id("creation-working", name="Importing instance…").wait_until_visible(60)
             submit.expect_disabled()
             cancel.expect_disabled()
-        wait_done(ui,ax,"instance/"+key,"import-url-error","QA direct import",450)
+        wait_done(ui,ax,"instance/"+key,"creation-error","QA direct import",450)
         ax.get_by_id("library-status",name="Instance imported.").wait_until_visible(10)
-        ax.get_by_id("import-url-dialog").expect_absent()
+        ax.get_by_id("creation-dialog").expect_absent()
         ax.get_by_id("instance/"+key,name=key).wait_until_visible(30)
         ui.stop(app,menu=False)
         ui.launch(app)

@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use super::{
     Preferences,
     custom_theme::{self, COLOR_FORMAT, DEFINITION, Kind, PALETTE_BYTES, hex_color, read_document},
-    translate,
+    theme_v2, translate,
 };
 use crate::{
     CloseAuxiliaryWindow,
@@ -32,6 +32,8 @@ use super::custom_theme::rename_new;
 
 #[path = "theme_editor/native.rs"]
 mod native;
+#[path = "theme_editor/simple.rs"]
+mod simple;
 
 thread_local! {
     static PREVIEW_OWNER: Cell<Option<EntityId>> = const { Cell::new(None) };
@@ -133,11 +135,21 @@ struct ThemeDocument {
     id: String,
     original: Value,
     name: String,
-    light: bool,
     built_in: bool,
 }
 
 impl ThemeDocument {
+    fn new(root: PathBuf, light: bool) -> Self {
+        let name = translate("Untitled Theme").to_string();
+        Self {
+            root,
+            id: String::new(),
+            original: theme_v2::new_document(&name, light),
+            name,
+            built_in: false,
+        }
+    }
+
     fn open(root: PathBuf, id: String, system_light: bool) -> io::Result<Self> {
         let preset = super::schemes::preset(&id);
         let builtin_name = match id.as_str() {
@@ -149,10 +161,9 @@ impl ThemeDocument {
         let built_in = builtin_name.is_some();
         let light =
             id == "bright" || (id == "system" && system_light) || preset.is_some_and(|p| p.light);
-        let original = if built_in {
-            preset
-                .map(|p| p.document())
-                .unwrap_or_else(|| Value::Object(Map::new()))
+        let original = if let Some(name) = builtin_name {
+            let base = preset.map_or_else(|| super::schemes::default_id(light), |p| p.id);
+            theme_v2::from_preset(name, base, light)
         } else {
             let path = custom_theme::folder(&root, &id, Kind::Colors)?.join(DEFINITION);
             read_document(&path)?
@@ -173,7 +184,6 @@ impl ThemeDocument {
             id,
             original,
             name,
-            light,
             built_in,
         })
     }
@@ -188,16 +198,6 @@ impl ThemeDocument {
 
     fn edited(&self, edits: &ColorEdits, launcher_edits: &native::Edits) -> io::Result<Value> {
         let mut result = self.original.clone();
-        if self.built_in && self.original.get("colors").is_none() {
-            let palette = WIDGETS
-                .iter()
-                .map(|role| {
-                    let color = if self.light { role.light } else { role.dark };
-                    (role.key.to_owned(), Value::String(hex(color)))
-                })
-                .collect();
-            result["colors"] = Value::Object(palette);
-        }
         for (&(group, key), &color) in edits {
             let section = result.as_object_mut().expect("theme document is an object");
             match color {
@@ -227,21 +227,28 @@ impl ThemeDocument {
         edits: &ColorEdits,
         launcher_edits: &native::Edits,
     ) -> io::Result<String> {
+        let mut result = self.edited(edits, launcher_edits)?;
+        result["format"] = COLOR_FORMAT.into();
+        self.save_document(name, result)
+    }
+
+    fn save_document(&self, name: &str, mut result: Value) -> io::Result<String> {
         let name = name.trim();
         if name.is_empty() || name.chars().any(char::is_control) {
             return Err(invalid("Enter a theme name without control characters."));
         }
-        let mut result = self.edited(edits, launcher_edits)?;
-        result["format"] = COLOR_FORMAT.into();
-        if self.built_in || name != self.name.trim() {
+        if self.built_in || self.id.is_empty() || name != self.name.trim() {
             result["name"] = Value::String(name.to_owned());
+        }
+        if theme_v2::is_v2(&result) {
+            theme_v2::expand(&result)?;
         }
         let mut encoded = serde_json::to_vec_pretty(&result)?;
         encoded.push(b'\n');
         if encoded.len() as u64 > PALETTE_BYTES {
             return Err(invalid("The theme definition is too large."));
         }
-        if self.built_in {
+        if self.built_in || self.id.is_empty() {
             return save_copy(&self.root, name, &encoded);
         }
 
@@ -328,10 +335,9 @@ pub(super) fn duplicate_builtin(root: &Path, id: &str, system_light: bool) -> io
     if !doc.built_in {
         return Err(invalid("Choose a built-in theme."));
     }
-    doc.save(
+    doc.save_document(
         &format!("{} {}", translate(&doc.name), translate("Copy")),
-        &ColorEdits::new(),
-        &native::Edits::new(),
+        doc.original.clone(),
     )
 }
 
@@ -354,15 +360,25 @@ fn typed_color(value: &str) -> Option<u32> {
 
 impl Preferences {
     pub(super) fn open_theme_editor(&mut self, id: String, cx: &mut Context<Self>) {
-        let owner = cx.weak_entity();
         let root = self.launcher.data.join(Kind::Colors.directory());
         let system_light = crate::macos::system_light();
+        self.show_theme_editor(move || ThemeDocument::open(root, id, system_light), cx);
+    }
+
+    pub(super) fn new_theme_editor(&mut self, light: bool, cx: &mut Context<Self>) {
+        let root = self.launcher.data.join(Kind::Colors.directory());
+        self.show_theme_editor(move || Ok(ThemeDocument::new(root, light)), cx);
+    }
+
+    fn show_theme_editor(
+        &mut self,
+        load: impl FnOnce() -> io::Result<ThemeDocument> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = cx.weak_entity();
         let bounds = Bounds::centered(None, size(px(810.), px(640.)), cx);
         cx.spawn(async move |weak, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { ThemeDocument::open(root, id, system_light) })
-                .await;
+            let result = cx.background_executor().spawn(async move { load() }).await;
             let doc = match result {
                 Ok(doc) => doc,
                 Err(error) => {
@@ -429,6 +445,7 @@ struct ThemeEditor {
     entry: Entity<TextInput>,
     group: Group,
     native: native::NativeEditor,
+    simple: Option<simple::SimpleEditor>,
     index: usize,
     edits: ColorEdits,
     staged_entry: String,
@@ -441,7 +458,13 @@ impl ThemeEditor {
     fn new(doc: ThemeDocument, owner: WeakEntity<Preferences>, cx: &mut Context<Self>) -> Self {
         let name = input(&doc.name, "Theme name", "theme-name", cx);
         let entry = input("", "Hex color", "theme-hex-color", cx);
-        let native = native::NativeEditor::new(&doc.original, cx);
+        let simple =
+            theme_v2::is_v2(&doc.original).then(|| simple::SimpleEditor::new(&doc.original, cx));
+        let native = if simple.is_some() {
+            native::NativeEditor::empty()
+        } else {
+            native::NativeEditor::new(&doc.original, cx)
+        };
         let entity_id = cx.entity_id();
         cx.on_release(move |_, cx| stop_preview(entity_id, cx))
             .detach();
@@ -453,6 +476,7 @@ impl ThemeEditor {
             entry,
             group: Group::Launcher,
             native,
+            simple,
             index: 0,
             edits: BTreeMap::new(),
             staged_entry: String::new(),
@@ -478,11 +502,7 @@ impl ThemeEditor {
     }
 
     fn widget_default(&self, role: &ColorRole, window: Option<u32>) -> u32 {
-        let light = if self.doc().built_in {
-            self.doc().light
-        } else {
-            window.is_some_and(is_light)
-        };
+        let light = window.is_some_and(is_light);
         if light { role.light } else { role.dark }
     }
 
@@ -608,6 +628,13 @@ impl ThemeEditor {
 
     fn resolved(&self, cx: &Context<Self>) -> theme::Resolved {
         let doc = self.doc();
+        if let Some(simple) = &self.simple {
+            let draft = simple.draft(&doc.original, cx);
+            return theme_v2::resolve(&draft).unwrap_or_else(|_| {
+                theme_v2::resolve(&theme_v2::new_document(&doc.name, simple.light))
+                    .expect("new theme defaults resolve")
+            });
+        }
         let mut colors = self.edits.clone();
         if self.group != Group::Launcher {
             let role = self.role();
@@ -655,6 +682,20 @@ impl ThemeEditor {
             return;
         }
         let name = self.name.read(cx).value().to_owned();
+        if let Some(simple) = &mut self.simple {
+            if let Some(field) = simple.invalid_field(cx) {
+                simple.show(field);
+                self.roles_scroll.set_offset(Default::default());
+                self.preview_scroll.set_offset(Default::default());
+                self.error = Some(simple::field_error(field));
+                cx.notify();
+                return;
+            }
+            let doc = self.document.as_ref().expect("editing requires a theme");
+            let draft = simple.draft(&doc.original, cx);
+            self.persist(window, cx, move |doc| doc.save_document(&name, draft));
+            return;
+        }
         let launcher_edits = match self.native.edits(&self.doc().original, true, cx) {
             Ok(edits) => edits,
             Err(error) => {
@@ -668,6 +709,17 @@ impl ThemeEditor {
             }
         };
         let edits = self.edits.clone();
+        self.persist(window, cx, move |doc| {
+            doc.save(&name, &edits, &launcher_edits)
+        });
+    }
+
+    fn persist(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        save: impl FnOnce(&ThemeDocument) -> io::Result<String> + Send + 'static,
+    ) {
         let doc = self.document.take().expect("editing requires a theme");
         self.error = None;
         cx.notify();
@@ -675,7 +727,7 @@ impl ThemeEditor {
             let (doc, result) = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = doc.save(&name, &edits, &launcher_edits);
+                    let result = save(&doc);
                     (doc, result)
                 })
                 .await;
@@ -1027,34 +1079,11 @@ impl Render for ThemeEditor {
         };
         let can_save = !self.name.read(cx).value().trim().is_empty();
         let save = if doc.built_in { "Save Copy…" } else { "Save" };
-        let launcher = self.group == Group::Launcher;
         let previewing = owns_preview(cx.entity_id());
-        let (left, right) = if launcher {
-            (
-                self.components(cx),
-                self.launcher_panel(&self.resolved(cx), cx),
-            )
+        let (tabs, body) = if self.simple.is_some() {
+            (self.simple_tabs(cx), self.simple_body(cx))
         } else {
-            (
-                self.roles(cx),
-                with_scrollbar(
-                    "theme-preview-scrollbar",
-                    &self.preview_scroll,
-                    div()
-                        .id("theme-preview-and-palette")
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .min_h_0()
-                        .min_w_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.preview_scroll)
-                        .pr_3()
-                        .child(self.picker(cx).flex_none())
-                        .child(self.preview(cx).flex_none()),
-                ),
-            )
+            (self.legacy_tabs(cx), self.legacy_body(window, cx))
         };
         view.child(
             div()
@@ -1073,58 +1102,27 @@ impl Render for ThemeEditor {
                 .flex()
                 .items_center()
                 .gap_2()
-                .children(
-                    [Group::Launcher, Group::Widgets, Group::Console].map(|group| {
-                        button(group.key(), group.label(), true)
-                            .when(self.group == group, |tab| {
-                                tab.bg(theme::color("window.selection"))
-                                    .border_color(theme::color("controls.textSelection"))
-                            })
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.select_role(group, 0, cx)),
-                            )
-                    }),
-                )
+                .child(tabs)
                 .child(div().flex_1())
-                .child(
-                    button(
-                        "toggle-live-theme-preview",
-                        if previewing {
-                            "Stop Live Preview"
+                .child(shell::action(
+                    button("toggle-live-theme-preview", "Live Preview", true)
+                        .aria_toggled(if previewing {
+                            gpui::Toggled::True
                         } else {
-                            "Live Preview"
-                        },
-                        true,
-                    )
-                    .when(previewing, |toggle| {
-                        toggle
-                            .bg(theme::color("window.selection"))
-                            .border_color(theme::color("controls.textSelection"))
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx))),
-                ),
-        )
-        .child(
-            div()
-                .min_h_0()
-                .flex_1()
-                .flex()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_none()
-                        .w(if window.viewport_size().width < px(740.) {
-                            px(166.)
-                        } else {
-                            px(205.)
+                            gpui::Toggled::False
                         })
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .child(left),
-                )
-                .child(right),
+                        .when(previewing, |toggle| {
+                            toggle
+                                .bg(theme::color("window.selection"))
+                                .border_color(theme::color("controls.textSelection"))
+                        }),
+                    "toggle-live-theme-preview",
+                    true,
+                    cx,
+                    |this, _, cx| this.toggle_preview(cx),
+                )),
         )
+        .child(body)
         .child(
             div()
                 .flex()
@@ -1163,6 +1161,87 @@ impl Render for ThemeEditor {
                     Self::save,
                 )),
         )
+    }
+}
+
+impl ThemeEditor {
+    fn legacy_tabs(&self, cx: &Context<Self>) -> Stateful<Div> {
+        div()
+            .id("legacy-theme-editor-sections")
+            .accessibility_id("legacy-theme-editor-sections")
+            .role(Role::TabList)
+            .aria_label(translate("Theme editor sections"))
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(
+                [Group::Launcher, Group::Widgets, Group::Console].map(|group| {
+                    let id = format!("legacy-theme-{}", group.key());
+                    let active = self.group == group;
+                    shell::action(
+                        button(group.key(), group.label(), true)
+                            .role(Role::Tab)
+                            .aria_selected(active)
+                            .when(active, |tab| {
+                                tab.bg(theme::color("window.selection"))
+                                    .border_color(theme::color("controls.textSelection"))
+                            }),
+                        id,
+                        true,
+                        cx,
+                        move |this, _, cx| this.select_role(group, 0, cx),
+                    )
+                }),
+            )
+    }
+
+    fn legacy_body(&self, window: &Window, cx: &Context<Self>) -> Div {
+        let (left, right) = if self.group == Group::Launcher {
+            (
+                self.components(cx),
+                self.launcher_panel(&self.resolved(cx), cx),
+            )
+        } else {
+            (
+                self.roles(cx),
+                with_scrollbar(
+                    "theme-preview-scrollbar",
+                    &self.preview_scroll,
+                    div()
+                        .id("theme-preview-and-palette")
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .min_h_0()
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.preview_scroll)
+                        .pr_3()
+                        .child(self.picker(cx).flex_none())
+                        .child(self.preview(cx).flex_none()),
+                ),
+            )
+        };
+        div()
+            .min_h_0()
+            .flex_1()
+            .flex()
+            .gap_3()
+            .child(
+                div()
+                    .flex_none()
+                    .w(if window.viewport_size().width < px(740.) {
+                        px(166.)
+                    } else {
+                        px(205.)
+                    })
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(left),
+            )
+            .child(right)
     }
 }
 

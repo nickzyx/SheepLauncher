@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use gpui::{Context, WindowAppearance};
+#[cfg(test)]
 use serde_json::{Value, json};
 
 use super::{
@@ -10,50 +11,45 @@ use super::{
 };
 use crate::{client::setting, macos, workspace::theme};
 
+use theme::BuiltinPalette;
+
 pub(super) struct Preset {
     pub id: &'static str,
     pub name: &'static str,
     pub light: bool,
-    colors: [u32; 5],
+    pub(super) palette: BuiltinPalette,
 }
 
-#[rustfmt::skip]
-pub(super) const PRESETS: &[Preset] = &[
-    Preset { id: "builtin/alpine", name: "Alpine Milk", light: true, colors: [0xf5f7fb, 0xffffff, 0xe6eef8, 0x303844, 0x216ac0] },
-    Preset { id: "builtin/buttercream", name: "Buttercream Diner", light: true, colors: [0xfff3d8, 0xfffbef, 0xf5e4bc, 0x514035, 0xb84220] },
-    Preset { id: "builtin/coastal", name: "Coastal Linen", light: true, colors: [0xf9f4e9, 0xfffcf7, 0xe5ebea, 0x39455a, 0x00768e] },
-    Preset { id: "builtin/glacier", name: "Glacier Mint", light: true, colors: [0xedf8f3, 0xfbfffc, 0xdbeee6, 0x29443d, 0x008365] },
-    Preset { id: "builtin/petal", name: "Petal Paper", light: true, colors: [0xfff3f6, 0xfffafa, 0xf5e1e6, 0x463240, 0xac406c] },
-    Preset { id: "builtin/iris", name: "Iris Mist", light: true, colors: [0xf4f0ff, 0xfcfaff, 0xe7e0f8, 0x3f3655, 0x6449b4] },
-    Preset { id: "builtin/cobalt", name: "Cobalt Foundry", light: false, colors: [0x10161c, 0x19232c, 0x25323f, 0xbfcddb, 0x49acff] },
-    Preset { id: "builtin/ember", name: "Ember Hollow", light: false, colors: [0x1c1613, 0x271e1a, 0x372820, 0xe2cfc1, 0xff9249] },
-    Preset { id: "builtin/heliotrope", name: "Heliotrope Haze", light: false, colors: [0x100c1a, 0x1a1524, 0x2a2338, 0xe3d8ef, 0xff55d4] },
-    Preset { id: "builtin/ink", name: "Ink Meridian", light: false, colors: [0x121622, 0x1a2031, 0x242e45, 0xcdd9f4, 0x82aaff] },
-    Preset { id: "builtin/juniper", name: "Juniper Smoke", light: false, colors: [0x141914, 0x1d241e, 0x27342b, 0xd1ded2, 0x94cfa5] },
-    Preset { id: "builtin/plum", name: "Plum Dusk", light: false, colors: [0x1b1320, 0x291c2d, 0x3b2941, 0xe1cfe6, 0xd498ee] },
-];
+include!("schemes/presets.rs");
 
 pub(super) fn preset(id: &str) -> Option<&'static Preset> {
-    PRESETS.iter().find(|p| p.id == id)
+    DEFAULT_PRESETS.iter().chain(PRESETS).find(|p| p.id == id)
 }
 
 impl Preset {
+    #[cfg(test)]
     pub(super) fn document(&self) -> Value {
-        let [bg, surface, button, text, accent] = self.colors.map(|v| format!("#{v:06X}"));
-        let on_accent = if self.light { "#ffffff" } else { &bg };
+        let palette = &self.palette;
+        let colors = |palette: BTreeMap<String, u32>| {
+            palette
+                .into_iter()
+                .map(|(key, rgb)| (key, format!("#{rgb:06X}")))
+                .collect::<BTreeMap<_, _>>()
+        };
         json!({
             "name": self.name,
-            "colors": {
-                "Window": bg, "WindowText": text, "Base": surface, "AlternateBase": surface,
-                "Text": text, "Button": button, "ButtonText": text, "Highlight": accent,
-                "HighlightedText": on_accent, "Link": accent,
-                "ToolTipBase": button, "ToolTipText": text,
-            }
+            "colors": colors(palette.widget_palette()),
+            "logColors": colors(palette.log_palette()),
+            "launcher": theme::preset_document(palette),
         })
     }
 
-    pub(super) fn definition(&self) -> Definition {
-        serde_json::from_value(self.document()).expect("built-in color theme")
+    pub(super) fn sample(&self) -> theme::Resolved {
+        self.resolve(self.light, None)
+    }
+
+    fn resolve(&self, light: bool, accent: Option<u32>) -> theme::Resolved {
+        theme::resolve_builtin(&self.palette, light, accent)
     }
 }
 
@@ -77,13 +73,6 @@ pub(super) fn mode_key(light: bool) -> &'static str {
 }
 pub(super) fn default_id(light: bool) -> &'static str {
     if light { "bright" } else { "dark" }
-}
-pub(super) fn extended_key(light: bool) -> &'static str {
-    if light {
-        "LightExtendedPalette"
-    } else {
-        "DarkExtendedPalette"
-    }
 }
 
 pub(in crate::workspace::preferences) fn theme_preferences(config: &str, root: &Path) -> Edits {
@@ -120,11 +109,6 @@ pub(in crate::workspace::preferences) fn theme_preferences(config: &str, root: &
             }
         });
         values.insert(key, id);
-        let extended = extended_key(mode);
-        values.insert(
-            extended,
-            setting(config, extended).unwrap_or_else(|| "true".into()),
-        );
     }
     values.insert("Theme", previous);
     values
@@ -137,40 +121,20 @@ pub(super) fn resolve_mode(
     accent: Option<u32>,
 ) -> theme::Resolved {
     let id = &values[mode_key(light)];
-    let definition = preset(id)
-        .map(Preset::definition)
-        .or_else(|| custom_theme::load(root, id).ok());
-    let (palette, mut logs, mut launcher) = definition
+    if let Some(preset) = preset(id) {
+        return preset.resolve(light, accent);
+    }
+    resolve_definition(custom_theme::load(root, id).ok(), light, accent)
+}
+
+fn resolve_definition(
+    definition: Option<Definition>,
+    light: bool,
+    accent: Option<u32>,
+) -> theme::Resolved {
+    let (palette, logs, launcher) = definition
         .map(|d| (d.palette(), d.log_palette(), d.launcher))
         .unwrap_or_default();
-    if values[extended_key(light)] == "true" {
-        let [error, success, warning] = if light {
-            [0xb23742, 0x25774b, 0x916000]
-        } else {
-            [0xff848e, 0x94daac, 0xf4c17b]
-        };
-        let launcher_foreground = if light { 0x800080 } else { 0xf77af7 };
-        for (key, rgb) in [
-            ("Launcher", launcher_foreground),
-            ("Error", error),
-            ("Warning", warning),
-            ("Fatal", error),
-        ] {
-            logs.entry(key.to_owned()).or_insert(rgb);
-        }
-        if preset(id).is_some() {
-            launcher = json!({"window": {
-                "danger":format!("#{error:06x}"), "success":format!("#{success:06x}"), "warning":format!("#{warning:06x}")
-            }});
-        }
-    } else {
-        logs.clear();
-        for group in ["sidebar", "panes", "tabs", "commandPalette"] {
-            if let Some(group) = launcher.get_mut(group).and_then(Value::as_object_mut) {
-                group.retain(|_, value| !value.is_string());
-            }
-        }
-    }
     theme::resolve_with_accent(&palette, &launcher, light, accent).with_log_palette(logs)
 }
 
@@ -229,5 +193,326 @@ impl Preferences {
         cx: &mut Context<Self>,
     ) {
         self.choose_theme(light_theme(id, &self.launcher.data.join("themes")), id, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn action_labels_stay_readable_across_interaction_states() {
+        for preset in DEFAULT_PRESETS.iter().chain(PRESETS) {
+            for accent in [None, Some(0xfff000), Some(0x121034)] {
+                let sample = preset.resolve(preset.light, accent);
+                for (label, fills) in [
+                    (
+                        "controls.primaryText",
+                        &[
+                            "window.accent",
+                            "controls.primaryHover",
+                            "controls.primaryPressed",
+                        ][..],
+                    ),
+                    (
+                        "commandPalette.danger",
+                        &[
+                            "controls.dangerButton",
+                            "controls.dangerHover",
+                            "controls.dangerPressed",
+                        ][..],
+                    ),
+                    (
+                        "commandPalette.selectedText",
+                        &["commandPalette.selection"][..],
+                    ),
+                ] {
+                    for fill in fills {
+                        let ratio = theme::contrast(sample.color(label), sample.color(fill));
+                        assert!(ratio >= 4.5, "{} {label} on {fill} at {ratio}", preset.id);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn theme_catalog_preserves_saved_ids_and_classifies_modes() {
+        let mut ids = BTreeSet::new();
+        for preset in DEFAULT_PRESETS.iter().chain(PRESETS) {
+            assert!(ids.insert(preset.id), "duplicate {}", preset.id);
+            let definition = serde_json::from_value(preset.document()).unwrap();
+            assert_eq!(is_light(&definition), preset.light, "{}", preset.id);
+            let sample = preset.sample();
+            let copy = resolve_definition(Some(definition), preset.light, None);
+            for role in theme::registered_colors() {
+                let mapped = preset
+                    .palette
+                    .color(role, None)
+                    .unwrap_or_else(|| panic!("{} has no mapping for {role}", preset.id));
+                assert_eq!(sample.color(role), mapped, "{} {role}", preset.id);
+                assert_eq!(sample.color(role), copy.color(role), "{} {role}", preset.id);
+            }
+            assert_eq!(
+                sample.color("workspace.library"),
+                sample.color("panes.background")
+            );
+            assert_eq!(
+                sample.color("workspace.canvas"),
+                sample.color("settings.background")
+            );
+            assert_ne!(
+                sample.color("tabs.activeBackground"),
+                sample.color("workspace.canvas")
+            );
+        }
+        assert_eq!(ids.len(), 62);
+        for id in [
+            "bright",
+            "dark",
+            "builtin/alpine",
+            "builtin/buttercream",
+            "builtin/catppuccin-latte",
+            "builtin/catppuccin-frappe",
+            "builtin/catppuccin-macchiato",
+            "builtin/catppuccin-mocha",
+            "builtin/coastal",
+            "builtin/glacier",
+            "builtin/petal",
+            "builtin/iris",
+            "builtin/cobalt",
+            "builtin/ember",
+            "builtin/heliotrope",
+            "builtin/ink",
+            "builtin/juniper",
+            "builtin/plum",
+        ] {
+            assert!(ids.contains(id), "missing saved theme {id}");
+        }
+    }
+
+    #[test]
+    fn merino_settings_and_workspace_use_separate_rex_surfaces() {
+        let dark = preset("dark").unwrap();
+        let resolved = dark.sample();
+        let colors = [
+            ("settings.background", "window.settingsBackground", 0x090d13),
+            ("settings.card", "controls.card", 0x10141a),
+            ("settings.sidebar", "sidebar.background", 0x0d1117),
+            ("settings.sidebarBorder", "sidebar.border", 0x242d3b),
+            ("settings.selectedNav", "sidebar.selection", 0x171c22),
+            ("settings.navText", "sidebar.text", 0xe6edf3),
+            ("settings.inactiveNavText", "sidebar.mutedText", 0xe6edf3),
+            ("settings.search", "controls.search", 0x1e2329),
+            ("settings.switchActive", "controls.switchActive", 0x3085fd),
+            (
+                "settings.activeSwitchKnob",
+                "controls.activeSwitchKnob",
+                0xe0edff,
+            ),
+            ("workspace.canvas", "window.background", 0x090d13),
+            ("workspace.library", "sidebar.background", 0x0d1117),
+            ("workspace.libraryBorder", "sidebar.border", 0x2a2e33),
+            ("workspace.sidebar", "sidebar.background", 0x0d1117),
+            ("workspace.sidebarBorder", "sidebar.border", 0x242d3b),
+            ("workspace.tile", "window.surface", 0x171c22),
+            ("preview.background", "window.background", 0x0d1117),
+            ("preview.selection", "window.selection", 0xe6edf3),
+            ("preview.selectedText", "window.text", 0x0d1117),
+        ];
+        let mut document = dark.document();
+        let copy = resolve_definition(
+            Some(serde_json::from_value(document.clone()).unwrap()),
+            false,
+            None,
+        );
+        for (path, fallback, color) in colors {
+            assert_eq!(
+                resolved.preset_color(path, fallback),
+                gpui::rgb(color),
+                "{path}"
+            );
+            assert_eq!(
+                copy.preset_color(path, fallback),
+                gpui::rgb(color),
+                "{path}"
+            );
+        }
+        assert_eq!(resolved.color("tabs.activeBackground"), gpui::rgb(0x2d3034));
+        assert_eq!(resolved.color("tabs.activeBorder"), gpui::rgb(0x3a3d41));
+        assert_eq!(resolved.ansi().unwrap()[0], gpui::rgb(0x484f58));
+        assert_eq!(resolved.ansi().unwrap()[7], gpui::rgb(0xb1bac4));
+
+        let light = preset("bright").unwrap().sample();
+        assert_eq!(light.color("preview.background"), gpui::rgb(0xffffff));
+        assert_eq!(light.color("preview.selection"), gpui::rgb(0x1f2328));
+        assert_eq!(light.color("preview.selectedText"), gpui::rgb(0xffffff));
+
+        document["launcher"]["sidebar"] = json!({"background": "#582D63", "border": "#102030"});
+        let custom =
+            resolve_definition(Some(serde_json::from_value(document).unwrap()), false, None);
+        assert_eq!(custom.color("settings.sidebar"), gpui::rgb(0x582d63));
+        assert_eq!(custom.color("workspace.library"), gpui::rgb(0x582d63));
+        assert_eq!(custom.color("workspace.sidebarBorder"), gpui::rgb(0x102030));
+    }
+
+    #[test]
+    fn active_tabs_use_rex_surfaces_in_each_mode() {
+        for (id, background, active, border, text) in [
+            ("builtin/heliotrope", 0x100c1a, 0x363046, 0x433d53, 0xdcd2ee),
+            (
+                "builtin/abyssal-trench",
+                0x030c16,
+                0x1e3042,
+                0x2b3d4f,
+                0xb8cdd9,
+            ),
+            (
+                "builtin/buttercream",
+                0xf5edd8,
+                0xfdf8e9,
+                0xfffff2,
+                0x4d3f33,
+            ),
+        ] {
+            let preset = preset(id).unwrap();
+            let config = format!("{}={id}\n", mode_key(preset.light));
+            let path = Path::new(".");
+            let prefs = theme_preferences(&config, path);
+            let applied = resolve_mode(&prefs, path, preset.light, None);
+            let sample = preset.sample();
+            assert_eq!(applied.color("window.background"), gpui::rgb(background));
+            assert_eq!(applied.color("tabs.activeBackground"), gpui::rgb(active));
+            assert_eq!(applied.color("tabs.activeBorder"), gpui::rgb(border));
+            assert_eq!(applied.color("tabs.activeText"), gpui::rgb(text));
+            assert_eq!(sample.color("tabs.activeBackground"), gpui::rgb(active));
+        }
+    }
+
+    #[test]
+    fn custom_accent_keeps_the_full_builtin_palette() {
+        let preset = preset("builtin/abyssal-trench").unwrap();
+        let accent = 0xf0f010;
+        let applied = preset.resolve(false, Some(accent));
+        assert_eq!(applied.color("window.accent"), gpui::rgb(accent));
+        assert_eq!(applied.color("controls.primaryText"), gpui::rgb(0));
+        assert_eq!(applied.color("tabs.activeBackground"), gpui::rgb(0x1e3042));
+        assert_eq!(applied.ansi(), preset.sample().ansi());
+    }
+
+    #[test]
+    fn installed_themes_apply_all_component_and_ansi_colors_in_both_modes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for light in [false, true] {
+            let id = if light { "ExampleLight" } else { "ExampleDark" };
+            let folder = root.join(id);
+            std::fs::create_dir(&folder).unwrap();
+            let mut doc = super::super::theme_v2::new_document(id, light);
+            doc["semantic"] = json!({"background.canvas":"#102030"});
+            doc["overrides"] = json!({"window.text":"#FFFABC","tabs.activeBackground":"#456789",
+                "settings.sidebarBorder":"#929191","controls.logBackground":"#112233"});
+            doc["ansi"] = json!({"4":"#BADDAD"});
+            std::fs::write(folder.join(custom_theme::DEFINITION), doc.to_string()).unwrap();
+            let prefs = theme_preferences(&format!("{}={id}\n", mode_key(light)), root);
+            let applied = resolve_mode(&prefs, root, light, None);
+            let preview = super::super::theme_v2::resolve(&doc).unwrap();
+            for role in theme::registered_colors() {
+                assert_eq!(applied.color(role), preview.color(role), "{id} {role}");
+            }
+            assert_eq!(applied.color("tabs.activeBackground"), gpui::rgb(0x456789));
+            assert_eq!(applied.color("controls.logBackground"), gpui::rgb(0x112233));
+            assert_eq!(applied.ansi().unwrap()[4], gpui::rgb(0xbaddad));
+        }
+    }
+
+    #[test]
+    fn built_in_and_copied_themes_pair_labels_with_resolved_fills() {
+        for preset in &DEFAULT_PRESETS {
+            let builtin = preset.resolve(preset.light, Some(0x808080));
+            let mut doc = preset.document();
+            doc["launcher"]["window"] = json!({"accent": "#808080"});
+            let resolve = |doc: &Value| {
+                resolve_definition(
+                    Some(serde_json::from_value(doc.clone()).unwrap()),
+                    preset.light,
+                    None,
+                )
+            };
+            for sample in [builtin, resolve(&doc)] {
+                for (ink, fill) in [
+                    ("controls.primaryText", "window.accent"),
+                    ("controls.primaryText", "controls.primaryHover"),
+                    ("controls.primaryText", "controls.primaryPressed"),
+                    ("sidebar.launchText", "window.accent"),
+                    ("commandPalette.selectedText", "commandPalette.selection"),
+                    ("settings.activeSwitchKnob", "settings.switchActive"),
+                ] {
+                    assert!(
+                        theme::contrast(sample.color(ink), sample.color(fill)) >= 4.5,
+                        "{ink} on {fill}"
+                    );
+                }
+            }
+            doc["launcher"]["commandPalette"] = json!({"selectedText":"#13579B"});
+            assert_eq!(
+                resolve(&doc).color("commandPalette.selectedText"),
+                gpui::rgb(0x13579b)
+            );
+        }
+    }
+
+    #[test]
+    fn copied_preset_preserves_defaults_and_accepts_custom_overrides() {
+        let preset = preset("builtin/abyssal-trench").unwrap();
+        let mut original = preset.document();
+        let theme_from_copy = |document: &Value, accent| {
+            resolve_definition(
+                Some(serde_json::from_value(document.clone()).unwrap()),
+                false,
+                accent,
+            )
+        };
+        let base = preset.resolve(false, None);
+        let copy = theme_from_copy(&original, None);
+        for path in [
+            "window.background",
+            "sidebar.selection",
+            "panes.background",
+            "tabs.activeBackground",
+            "commandPalette.selection",
+            "controls.logBackground",
+        ] {
+            assert_eq!(copy.color(path), base.color(path), "{path}");
+        }
+        assert_eq!(copy.ansi(), base.ansi());
+        let accent = 0xf0f010;
+        assert_eq!(
+            theme_from_copy(&original, Some(accent)).color("window.accent"),
+            gpui::rgb(accent)
+        );
+
+        original["colors"]["Window"] = json!("#D34237");
+        original["colors"]["WindowText"] = json!("#F1DBDF");
+        original["colors"]["Highlight"] = json!("#4ABC42");
+        original["colors"]["Link"] = json!("#296FBC");
+        let widget_edits = theme_from_copy(&original, None);
+        assert_eq!(widget_edits.color("window.background"), gpui::rgb(0xd34237));
+        assert_eq!(widget_edits.color("tabs.activeText"), gpui::rgb(0xf1dbdf));
+        assert_eq!(
+            widget_edits.color("panes.activeBorder"),
+            gpui::rgb(0x4abc42)
+        );
+        assert_eq!(widget_edits.color("controls.link"), gpui::rgb(0x296fbc));
+
+        original["launcher"]["window"] = json!({"text": "#C0FFEE"});
+        original["launcher"]["tabs"] = json!({"activeBackground": "#582D63"});
+        let customized = theme_from_copy(&original, None);
+        assert_eq!(customized.color("tabs.activeText"), gpui::rgb(0xc0ffee));
+        assert_eq!(
+            customized.color("tabs.activeBackground"),
+            gpui::rgb(0x582d63)
+        );
     }
 }

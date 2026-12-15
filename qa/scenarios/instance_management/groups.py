@@ -6,6 +6,7 @@ import time
 
 from ax import AXError
 from . import group_icon
+from ..workspace import library_menu
 from ..instance_content.resource_drag_drop import drag
 
 ACTIONS = {
@@ -97,7 +98,7 @@ def exercise(ui, app, action):
         peer.wait_until_visible()
         header.wait_until_actionable()
         other.wait_until_actionable()
-        confirm = by_id("confirm-dialog")
+        confirm = by_id("new-group-submit" if action == "empty" else "confirm-dialog")
 
         def restart():
             ui.stop(app, menu=False)
@@ -132,14 +133,13 @@ def exercise(ui, app, action):
             confirm.wait_until_visible()
             ui.key("enter")
         elif action == "empty":
-            by_id("new-group").click()
-            confirm.wait_until_visible()
+            library_menu(ax, "new-group", "New Group")
+            confirm.expect_disabled()
             ui.key("enter")
-            ui.wait("Enter a valid group name")
+            confirm.expect_disabled()
             check_members(ui, base, "cancel")
-            enter_name(ui, ax, "Group name")
-            confirm.wait_until_visible()
-            ui.key("enter")
+            by_id("new-group-name").fill("meadow")
+            confirm.click()
         elif action == "drag":
             print("Using in-memory card and header positions for pointer drag", flush=True)
             # Hide any unrelated cards so both grouped sections fit in the viewport.
@@ -200,7 +200,7 @@ def exercise(ui, app, action):
         if action in ("empty", "create", "rename"):
             by_id("pane/0/group/meadow", name="meadow").wait_until_visible()
         if action == "empty":
-            by_id("new-group").click()
+            library_menu(ax, "new-group", "New Group")
             enter_name(ui, ax, "Group name")
             ui.key("enter")
             ui.wait("already exists")

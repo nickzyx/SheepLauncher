@@ -16,7 +16,11 @@ use crate::{
     client::Instance,
     icons::{glyph, library_icon},
     macos,
-    workspace::{Workspace, preferences::translate, theme::color},
+    workspace::{
+        Workspace,
+        preferences::translate,
+        theme::{color, preset_color},
+    },
 };
 
 #[derive(Clone)]
@@ -31,7 +35,7 @@ impl Render for InstanceDrag {
             .rounded_md()
             .border_1()
             .border_color(color("window.accent"))
-            .bg(color("window.surface"))
+            .bg(preset_color("workspace.tile", "window.surface"))
             .text_color(color("window.text"))
             .px_3()
             .py_1()
@@ -223,7 +227,6 @@ impl Workspace {
         let more = glyph("more", color("window.mutedText").into()).size(pane_units(14.));
         let (header, menu) = if let Some(cx) = cx {
             let toggle_name = name.to_owned();
-            let menu_name = name.to_owned();
             let header = workspace_action(
                 header
                     .role(Role::Button)
@@ -237,12 +240,7 @@ impl Workspace {
                     }),
                 move |this, _, cx| this.toggle_group(&toggle_name, cx),
                 cx,
-            )
-            .on_aux_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
-                if click.is_right_click() {
-                    this.group_menu(&menu_name, click.position(), window, cx);
-                }
-            }));
+            );
             let menu_name = name.to_owned();
             let menu = workspace_action(
                 icon_button(
@@ -271,6 +269,7 @@ impl Workspace {
             )
         };
         let drop_name = name.to_owned();
+        let menu_name = name.to_owned();
         div()
             .id(format!("group-section/{name}"))
             .flex_none()
@@ -293,10 +292,20 @@ impl Workspace {
             })
             .child(
                 div()
+                    .id("group-header")
                     .flex()
                     .items_center()
-                    .bg(color("window.surface"))
                     .rounded_md()
+                    .when_some(cx, |row, cx| {
+                        row.on_aux_click(cx.listener(
+                            move |this, click: &ClickEvent, window, cx| {
+                                if click.is_right_click() {
+                                    cx.stop_propagation();
+                                    this.group_menu(&menu_name, click.position(), window, cx);
+                                }
+                            },
+                        ))
+                    })
                     .child(header)
                     .child(
                         div()

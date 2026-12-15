@@ -8,7 +8,7 @@ SheepLauncher is an independent fork of [Prism Launcher](https://prismlauncher.o
 
 ## Using the workspace
 
-Choose **Add Instance** to create a vanilla instance. To play side by side, launch one instance, press `⌘D` to split the pane, then launch a different instance in the new pane.
+Right-click an empty area of the instance pane and choose **New Instance** to create a vanilla instance or **New Group** to organize instances. To play side by side, launch one instance, press `⌘D` to split the pane, then launch a different instance in the new pane.
 
 | Action | Default shortcut |
 | --- | --- |
@@ -31,7 +31,7 @@ Choose Classic or Slim and preview the result before choosing **Apply**. **Reset
 
 ## Import and export instances
 
-Choose **Import Instance…** for a Prism, MultiMC or CurseForge ZIP or a Modrinth `.mrpack`. Sheep creates a new instance using the archive’s filename. **Import URL…** accepts direct HTTPS downloads up to 2 GiB without redirects. Enter a name for the new instance. You can cancel while the archive downloads. Only import files from sources you trust. Mods can run code when you launch the game.
+Right-click the instance pane and choose **New Instance → Import**. Choose a local Prism, MultiMC or CurseForge ZIP or a Modrinth `.mrpack`, or paste a direct HTTPS link (up to 2 GiB, no redirects). CurseForge imports require a local ZIP. Review the name, group and destination folder, then choose **Import Instance**. You can cancel while the archive downloads. Only import files from sources you trust. Mods can run code when you launch the game.
 
 CurseForge imports require a local ZIP. For v1 archives, Sheep installs the Minecraft and loader profile and bundled overrides. Sheep does not fetch CurseForge files. If the manifest lists dependencies, open **Instance Folder** and review `curseforge-files.json`. Install required files manually before playing. The list records the original project IDs, file IDs and required flags. It does not track subsequent changes.
 
@@ -44,14 +44,59 @@ Modrinth and CurseForge exports bundle selected files directly as overrides, inc
 - Sheep includes mods, mod configuration and scripts, resource packs, shader packs, and modpack data by default. **Modpack data** includes recipes and other data packs in `datapacks`, menu assets in `fancymenu_data`, and files in `resources` and `asm`. **Mods** also includes `bin/modpack.jar` and `bin/version.json` when present.
 - Select **Game options** to include `options.txt` or **World saves** to include your worlds. Both are off by default.
 
-## Custom themes
+## Color themes and icon packs
 
-Open **Settings → Appearance** to create a color theme, preview an icon pack, or import a Sheep theme ZIP. Put one theme folder in each ZIP.
+Open **Settings → Appearance** and click a theme card to apply it. Sheep remembers separate light and dark choices. In **Auto**, macOS determines which choice is visible. The gallery includes 62 themes. All work offline without Rex installed. In addition to 41 palettes adapted from Rex and three Sheep originals, the gallery groups the following themes by family.
 
-- For a color theme, save a copy in the editor and use **More → Export Theme** as a starting point. Sheep writes `theme.json` with `"format": "sheep-theme-v1"`. Earlier Sheep themes with `"launcher": {"version": 1}` also load. If you created an older Sheep palette without either marker, add the `format` field to the top-level JSON object.
+| Family | Light Mode | Dark Mode |
+| --- | --- | --- |
+| [Catppuccin](https://github.com/catppuccin/catppuccin/blob/main/docs/style-guide.md) | Latte | Frappé, Macchiato, Mocha |
+| [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme) | Light | Night, Storm |
+| [Rosé Pine](https://github.com/rose-pine/rose-pine-theme) | Dawn | Main, Moon |
+| [Gruvbox](https://github.com/morhetz/gruvbox) | Light | Dark |
+| [Solarized](https://github.com/altercation/solarized) | Light | Dark |
+| [Nord](https://github.com/nordtheme/nord) | Snow Storm | Polar Night, Frost, Aurora |
+
+The Nord variants are Sheep designs based on Nord’s four color groups. Catppuccin uses Blue as its default accent.
+
+For the closest match to Rex, use **Classic** with **Tint with theme** enabled. Each pane header shares the pane’s background. The active tab uses the focused tab color, and instance tiles use the selected navigation color. You can still override individual colors in a copy of a theme.
+
+### Create a theme
+
+1. In **Settings → Appearance**, click **New** beside Light Mode or Dark Mode. To start with an existing preset, choose it and click **Edit Theme**.
+2. Name the theme. In **Basic**, choose the background, surface, text and accent. Click a swatch or enter a hex color. Sheep derives the other colors and warns when common text and background pairs have low contrast.
+3. Turn on **Live Preview** to try the colors across the launcher. **Cancel** discards the draft and restores the previous appearance. Save to keep it. Editing a built-in preset creates a copy.
+
+**Advanced** changes shared colors such as hover fills, borders, status messages and console colors. **Component Overrides** changes a single element, such as the active tab. **Reset** removes an override and shows the inherited value. Sheep applies the full palette automatically in both light and dark modes. The **Colors** checkbox in the console controls whether log output uses those colors.
+
+### Share a theme
+
+Use **More → Export Theme** and import the ZIP from Appearance. Put one theme folder in each ZIP.
+
+- New color themes use `sheep-theme-v2`. The [Midnight example](launcher/minecraft-workspace/examples/themes/Midnight/theme.json) is a complete four-color theme. Existing `sheep-theme-v1` themes retain their original editor and format. Earlier Sheep files with `"launcher": {"version": 1}` also load.
 - For an icon pack, put `sheep-icons.json` beside your artwork folders. For example, `{"name":"Meadow","directories":["scalable","instances"],"inherits":["workspace"]}` searches the listed folders in order for SVG or PNG files, then falls back to the built-in workspace icons. Use `scalable/settings.svg` for the settings icon and `instances/grass.png` for the grass instance icon.
 
 Sheep skips Prism widget themes and `index.theme` icon definitions. Existing files stay on disk.
+
+<details>
+<summary>How Sheep maps Rex colors to launcher components</summary>
+
+| Sheep component | Color source |
+| --- | --- |
+| Workspace and Settings window | Rex canvas |
+| Library, group headers, pane headers and pane contents | Rex pane fill |
+| Active tab and its outline | Focused Rex tab fill and border |
+| Instance and Settings sidebars | Rex sidebar fill and outline |
+| Instance tiles and selected navigation rows | Rex navigation selection |
+| Search field, Settings cards and active switches | Corresponding Rex Settings controls |
+| Command palette and dialogs | Raised surface, overlay controls and accent selection |
+| Launch buttons and checkmarks | Accent fill and its paired foreground |
+| Destructive buttons | Danger surface and danger text |
+| Game logs | Terminal background, selection and log-level colors |
+
+To add a built-in theme, give it a stable ID and fill in one [palette](launcher/minecraft-workspace/src/workspace/preferences/schemes/presets.rs). To style a new component, reuse a [registered color](launcher/minecraft-workspace/src/workspace/theme/registry.rs) or add a role and [map it once](launcher/minecraft-workspace/src/workspace/theme/rex.rs) for all themes. The catalog tests check each role and its value in a saved copy. Native window buttons, illustration artwork and game assets keep their own colors.
+
+</details>
 
 ## Build and run on macOS
 
@@ -120,6 +165,6 @@ By default, SheepLauncher stores data under `~/Library/Application Support/Minec
 
 ## License and credits
 
-The launcher code is licensed under [GPL-3.0-only](LICENSE). See [COPYING.md](COPYING.md) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0.
+The launcher code is licensed under [GPL-3.0-only](LICENSE). See [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0.
 
 SheepLauncher ships with empty Microsoft, CurseForge, and Imgur credentials. If you distribute a fork, use your own registrations or leave those integrations disabled. See [CMakeLists.txt](CMakeLists.txt) for the build settings.

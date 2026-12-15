@@ -137,7 +137,16 @@ impl Editor {
                             .items_center()
                             .gap_1()
                             .child(div().size(px(6.)).rounded_full().bg(color(ink)))
-                            .child(muted(translate(status)))
+                            .child(muted(translate(status)).when(
+                                self.available && self.running,
+                                |label| {
+                                    label
+                                        .px_1()
+                                        .rounded_md()
+                                        .bg(color("controls.successBackground"))
+                                        .text_color(color(ink))
+                                },
+                            ))
                             .when_some(self.instance.version.clone(), |r, version| {
                                 r.child(muted(format!("· {version}")).min_w_0().truncate())
                             }),

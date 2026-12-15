@@ -1210,7 +1210,10 @@ impl Workspace {
             Some(Dialog::Shortcut(shortcut)) if shortcut.created.is_none() => {
                 ("shortcut-close", "Cancel")
             }
-            Some(Dialog::Remove { permanent_token: Some(_), .. }) => ("delete-fallback-cancel", "Cancel"),
+            Some(Dialog::Remove {
+                permanent_token: Some(_),
+                ..
+            }) => ("delete-fallback-cancel", "Cancel"),
             Some(Dialog::Remove { .. }) => ("delete-instance-cancel", "Cancel"),
             _ => ("palette-back", "Go back"),
         };
@@ -1365,7 +1368,7 @@ fn palette_row(id: impl Into<gpui::ElementId>, selected: bool) -> Stateful<Div> 
                 .text_color(color("commandPalette.selectedText"))
         })
         .when(!selected, |row| {
-            row.hover(|style| style.bg(color("commandPalette.input")))
+            row.hover(|style| style.bg(color("commandPalette.hover")))
         })
 }
 
@@ -1417,7 +1420,7 @@ fn footer_action(
                 element
                     .role(Role::Button)
                     .aria_label(label)
-                    .hover(|style| style.bg(color("commandPalette.input"))),
+                    .hover(|style| style.bg(color("commandPalette.hover"))),
                 move |this, window, cx| {
                     if let Some(command) = this.selected_palette_item() {
                         activate(this, command, window, cx);

@@ -9,6 +9,7 @@ import subprocess
 import uuid
 
 from ax import AXError
+from ..workspace import open_creation
 
 MINECRAFT = "net.minecraft"
 FABRIC = "net.fabricmc.fabric-loader"
@@ -196,9 +197,8 @@ def launch(ui, app):
 
 
 def open_form(ax):
-    identified(ax.get_by_id("add-instance"), "AXButton", press=True).click()
+    form = open_creation(ax)
     identified(ax.get_by_id("creation-dialog", name="Create Instance"), "AXGroup")
-    form = ax.within("creation-dialog")
     identified(form.get_by_id("creation-instance-name", name="Instance name"), "AXTextField")
     form.get_by_id("creation-source/custom", name="Custom, selected").wait_until_visible()
     form.get_by_id("creation-root").wait_until_actionable()

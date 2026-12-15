@@ -10,7 +10,9 @@ mod instance_icons;
 mod instance_sidebar;
 mod launch_account;
 mod library_keyboard;
+mod library_menu;
 pub(super) use library_keyboard::LibraryKeyboard;
+pub(super) use library_menu::LibraryMenu;
 mod resource_target;
 mod shortcut;
 mod tab_motion;
@@ -74,6 +76,7 @@ fn instance_panel_content() -> Div {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.dismiss_unavailable_library_menu(window, cx);
         if self.tab_drag.is_some() && !cx.has_active_drag() {
             self.end_tab_drag(cx);
         }
@@ -281,6 +284,7 @@ impl Render for Workspace {
                     root.child(div().absolute().inset_0().child(preview.clone()))
                 })
             })
+            .children(self.library_context_menu(cx))
             .children(
                 self.dialog
                     .as_ref()
@@ -437,7 +441,9 @@ impl Workspace {
                 cx,
             );
             if !can_cycle && matches!(shortcut, GameShortcut::PreviousTab | GameShortcut::NextTab) {
-                return button.cursor_default().opacity(0.45);
+                return button
+                    .cursor_default()
+                    .opacity(crate::workspace::theme::DISABLED_OPACITY);
             }
             workspace_action(
                 button,
@@ -582,6 +588,7 @@ impl Workspace {
         let drag_owner = cx.weak_entity();
         let tab = tab_pill(active)
             .id(("workspace-tab", id))
+            .accessibility_id(format!("workspace-tab/{id}"))
             .group("launcher-tab")
             .role(Role::Tab)
             .aria_label(label.title.clone())
@@ -866,21 +873,25 @@ impl Workspace {
             .into_any_element()
     }
 
-    pub(super) fn library(&self, pane: u64, cx: &Context<Self>) -> Div {
+    pub(super) fn library(&self, pane: u64, cx: &Context<Self>) -> Stateful<Div> {
         let scroll = self
             .library_scrolls
             .borrow_mut()
             .entry(pane)
             .or_default()
             .clone();
-        super::scrollbar::with_scrollbar(
-            "library-scrollbar",
-            &scroll,
-            self.library_contents(pane, Some(cx))
-                .overflow_y_scroll()
-                .track_scroll(&scroll),
+        self.library_menu_target(
+            pane,
+            super::scrollbar::with_scrollbar(
+                "library-scrollbar",
+                &scroll,
+                self.library_contents(pane, Some(cx))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll),
+            )
+            .size_full(),
+            cx,
         )
-        .size_full()
     }
 
     pub(super) fn library_preview(&self, pane: u64, scale: f32) -> Div {
@@ -900,106 +911,6 @@ impl Workspace {
 
     fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {
         let ready = self.sheep_backend().is_some() && !self.busy;
-        let [width, height] = self.content_size();
-        let compact = self
-            .tabs
-            .layout(width, height)
-            .rect(&Tab::Library(pane))
-            .is_some_and(|rect| rect.width * width < 300.);
-        let action = |id, label, style| button_with_hover(id, label, ready, style, cx.is_some());
-        let new_group = action("new-group", "New Group…", Style::Control);
-        let mut import = button_with_hover(
-            "import-instance",
-            "Import Instance…",
-            ready && self.dialog.is_none() && self.palette.is_none(),
-            Style::Control,
-            cx.is_some(),
-        );
-        if cx.is_some() {
-            import.element = import
-                .element
-                .when(pane != 0, |button| {
-                    button.accessibility_id(format!("import-instance/pane/{pane}"))
-                })
-                .aria_description(super::preferences::translate(
-                    "Import a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.",
-                ));
-        }
-        let mut remote = button_with_hover(
-            "import-url",
-            "Import URL…",
-            ready && self.dialog.is_none() && self.palette.is_none(),
-            Style::Control,
-            cx.is_some(),
-        );
-        if cx.is_some() && pane != 0 {
-            remote.element = remote
-                .element
-                .accessibility_id(format!("import-url/pane/{pane}"));
-        }
-        let add = action("add-instance", "Add Instance…", Style::Primary);
-        let settings = button_with_hover(
-            "settings",
-            "Settings…",
-            self.workspace_store().is_some(),
-            Style::Control,
-            cx.is_some(),
-        );
-        let actions = if let Some(cx) = cx {
-            [
-                new_group.on_workspace_action(cx, |this, _, cx| {
-                    if this.sheep_backend().is_some()
-                        && !this.busy
-                        && this.dialog.is_none()
-                        && this.palette.is_none()
-                    {
-                        this.open_create_group(cx);
-                    }
-                }),
-                remote.on_workspace_action(cx, |this, _, cx| {
-                    if this.dialog.is_none() && this.palette.is_none() && !this.busy {
-                        let url = cx.new(|cx| {
-                            super::TextInput::new("", "https://…", cx)
-                                .accessible_label("Archive URL")
-                                .accessible_id("import-url-address")
-                                .hide_accessible_value()
-                        });
-                        let name = cx.new(|cx| {
-                            super::TextInput::new("", "Instance name", cx)
-                                .accessible_label("Instance name")
-                                .accessible_id("import-url-name")
-                        });
-                        cx.observe(&url, |_, _, cx| cx.notify()).detach();
-                        cx.observe(&name, |_, _, cx| cx.notify()).detach();
-                        this.show_dialog(
-                            Dialog::ImportUrl {
-                                url,
-                                name,
-                                download: None,
-                            },
-                            cx,
-                        );
-                    }
-                }),
-                import.on_workspace_action(cx, |this, _, cx| {
-                    this.choose_sheep_pack(cx);
-                }),
-                add.on_workspace_action(cx, |this, _, cx| {
-                    if this.dialog.is_none() && this.palette.is_none() {
-                        this.open_add(cx);
-                    }
-                }),
-                settings.on_click(cx.listener(|this, _, _, cx| this.open_preferences(cx))),
-            ]
-        } else {
-            [
-                new_group.element,
-                remote.visual(),
-                import.visual(),
-                add.visual(),
-                settings.visual(),
-            ]
-        };
         instance_panel_content()
             .id("instance-picker")
             .size_full()
@@ -1036,16 +947,6 @@ impl Workspace {
                                 }
                             }))
                         },
-                    )
-                    .child(
-                        div()
-                            .ml_auto()
-                            .flex()
-                            .flex_wrap()
-                            .justify_end()
-                            .when(compact, |actions| actions.w_full().flex_col())
-                            .gap_2()
-                            .children(actions),
                     ),
             )
             .child(
@@ -1131,7 +1032,7 @@ impl Workspace {
                 |list| {
                     list.child(div().text_sm().text_color(color("window.mutedText")).child(
                         if self.sheep_backend().is_some() {
-                            "Use Add Instance to choose Minecraft, a mod loader, or a modpack."
+                            "Right-click the library to create an instance or group."
                         } else {
                             "Connecting to the Sheep backend…"
                         },
@@ -1185,7 +1086,7 @@ impl Workspace {
             .rounded_lg()
             .border_1()
             .border_color(color("window.border"))
-            .bg(color("window.surface"))
+            .bg(theme::preset_color("workspace.tile", "window.surface"))
             .when(selected, |tile| {
                 tile.bg(color("window.selection"))
                     .border_color(color("window.accent"))
@@ -1206,7 +1107,9 @@ impl Workspace {
                 )
             });
         let Some(cx) = cx else {
-            return tile.when(!ready, |tile| tile.opacity(0.52));
+            return tile.when(!ready, |tile| {
+                tile.opacity(crate::workspace::theme::DISABLED_OPACITY)
+            });
         };
         let details = instance
             .version
@@ -1225,7 +1128,7 @@ impl Workspace {
                 tile.tooltip(instance_tooltip(name.clone(), details, id.clone(), cx))
             });
         if !ready {
-            return disabled_control(tile.opacity(0.52));
+            return disabled_control(tile.opacity(crate::workspace::theme::DISABLED_OPACITY));
         }
         let menu_id = id.clone();
         let keyboard_id = id.clone();
@@ -1268,6 +1171,7 @@ impl Workspace {
             }))
             .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.is_right_click() {
+                    cx.stop_propagation();
                     this.show_instance_menu(pane, &menu_id, event.position(), window, cx);
                 }
             }))
@@ -1555,7 +1459,6 @@ impl Workspace {
                 let selected = current_icon == icon_key;
                 let active = enabled && !selected;
                 let activate = activate.clone();
-                let gradient_start = [0x23364a, 0x263348, 0x24453f, 0x34334e, 0x4a3149][index % 5];
                 let tile = div()
                     .id(format!("general-icon/{icon_key}"))
                     .when(matches!(self.dialog, Some(Dialog::Icon(_))), |tile| {
@@ -1593,7 +1496,7 @@ impl Workspace {
                             }))
                             .bg(gpui::linear_gradient(
                                 130.0,
-                                gpui::linear_color_stop(gpui::rgb(gradient_start), 0.0),
+                                gpui::linear_color_stop(color("controls.selectedItem"), 0.0),
                                 gpui::linear_color_stop(color("controls.iconTile"), 1.0),
                             ))
                             .child(library_icon(self.launcher.as_ref(), &icon_key).size(px(35.0))),
@@ -1665,22 +1568,14 @@ impl Workspace {
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
-        let importing = matches!(dialog, Dialog::ImportUrl { .. });
-        let downloading = matches!(
-            dialog,
-            Dialog::ImportUrl {
-                download: Some(_),
-                ..
-            }
-        );
         let export_dialog = matches!(dialog, Dialog::Export(_));
-        let use_accessible_actions = shortcut_dialog
+        let use_accessible_actions = matches!(dialog, Dialog::CreateGroup { .. })
+            || shortcut_dialog
             || destructive_dialog
             || account_dialog
             || icon_dialog
             || group_icon_dialog
             || resource_target_dialog
-            || importing
             || export_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
@@ -1758,13 +1653,6 @@ impl Workspace {
                 (!target.installed && !matches!(target.result, Some(Err(_))))
                     .then(|| ("Import", ready && target.chosen(cx).is_some(), false)),
             ),
-            Dialog::ImportUrl { url, name, .. } => (
-                "Import from URL",
-                form()
-                    .when(ready, |body| body.child(field("Direct HTTPS link", url.clone())).child(field("Instance name", name.clone())))
-                    .child(super::preferences::translate("Only import trusted archives. Mods can run code. Use a direct ZIP or .mrpack link without redirects (2 GiB maximum). For CurseForge, choose a local ZIP.")).into_any_element(),
-                Some(("Import", ready && !url.read(cx).value().trim().is_empty() && !name.read(cx).value().trim().is_empty(), false)),
-            ),
             Dialog::Rename { value, rename_folder, .. } => (
                 "Rename Instance",
                 form()
@@ -1814,7 +1702,7 @@ impl Workspace {
             Dialog::CreateGroup { name } => (
                 "Create Group",
                 form().child(field("Group name", name.clone())).into_any_element(),
-                Some(("Create Group", ready, false)),
+                Some(("Create Group", ready && !name.read(cx).value().trim().is_empty(), false)),
             ),
             Dialog::RenameGroup { name, .. } => (
                 "Rename Group",
@@ -1869,13 +1757,13 @@ impl Workspace {
             ),
         };
 
-        let (body_error, footer_error) = if shortcut_dialog
+        let (body_error, footer_error) = if matches!(dialog, Dialog::CreateGroup { .. })
+            || shortcut_dialog
             || account_dialog
             || icon_dialog
             || group_icon_dialog
             || fallback_dialog
             || resource_target_dialog
-            || importing
             || export_dialog
         {
             (
@@ -1889,9 +1777,9 @@ impl Workspace {
             (self.dialog_error.as_deref(), None)
         };
         let (close_id, submit_id) = match dialog {
+            Dialog::CreateGroup { .. } => ("new-group-cancel", "new-group-submit"),
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
             Dialog::ResourceTarget(_) => ("resource-target-cancel", "resource-target-submit"),
-            Dialog::ImportUrl { .. } => ("import-url-cancel", "import-url-submit"),
             Dialog::Export(_) => ("export-instance-cancel", "export-instance-confirm"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
             Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
@@ -1908,9 +1796,9 @@ impl Workspace {
             _ => ("close-dialog", "confirm-dialog"),
         };
         let accessible_dialog = match dialog {
+            Dialog::CreateGroup { .. } => Some(("new-group-dialog", title.to_owned())),
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::ResourceTarget(_) => Some(("resource-target-dialog", title.to_owned())),
-            Dialog::ImportUrl { .. } => Some(("import-url-dialog", title.to_owned())),
             Dialog::Export(export) => Some((
                 "export-instance-dialog",
                 format!("{title}: {}", export.name),
@@ -2008,7 +1896,9 @@ impl Workspace {
                     )
                     .child(body)
                     .when_some(footer_error, |card, error| {
-                        let id = if fallback_dialog {
+                        let id = if matches!(dialog, Dialog::CreateGroup { .. }) {
+                            "new-group-error"
+                        } else if fallback_dialog {
                             "delete-fallback-error"
                         } else if group_icon_dialog {
                             "group-icon-error"
@@ -2018,8 +1908,6 @@ impl Workspace {
                             "launch-account-error"
                         } else if resource_target_dialog {
                             "resource-target-error"
-                        } else if importing {
-                            "import-url-error"
                         } else if export_dialog {
                             "export-instance-error"
                         } else {
@@ -2049,10 +1937,6 @@ impl Workspace {
                             .border_color(color("window.border"))
                             .when(!ready, |footer| {
                                 let status = match dialog {
-                                    Dialog::ImportUrl { .. } if downloading => {
-                                        "Downloading archive…"
-                                    }
-                                    Dialog::ImportUrl { .. } => "Importing instance…",
                                     Dialog::Export(export) => export.status(),
                                     _ => "Working…",
                                 };
@@ -2084,12 +1968,6 @@ impl Workspace {
                                                 .role(Role::Status)
                                                 .aria_label("Importing resource…")
                                         })
-                                        .when(importing, |element| {
-                                            element
-                                                .accessibility_id("import-url-status")
-                                                .role(Role::Status)
-                                                .aria_label(status.clone())
-                                        })
                                         .when(export_dialog, |element| {
                                             element
                                                 .accessibility_id("export-instance-status")
@@ -2101,7 +1979,7 @@ impl Workspace {
                             })
                             .child({
                                 let label = if confirm.is_some() { "Cancel" } else { "Done" };
-                                let close = control(close_id, label, ready || downloading);
+                                let close = control(close_id, label, ready);
                                 if use_accessible_actions {
                                     close.on_workspace_action(cx, |this, _, cx| {
                                         this.close_dialog(cx)
@@ -2339,7 +2217,7 @@ fn group_choice(
         }))
         .child(div().min_w_0().truncate().child(label));
     if !enabled {
-        return row.opacity(0.52);
+        return row.opacity(crate::workspace::theme::DISABLED_OPACITY);
     }
     let keyboard_choice = choice.clone();
     workspace_action(
@@ -2547,7 +2425,8 @@ impl Button {
         if self.enabled {
             self.element.cursor_pointer().on_click(listener)
         } else {
-            self.element.opacity(0.52)
+            self.element
+                .opacity(crate::workspace::theme::DISABLED_OPACITY)
         }
     }
 
@@ -2564,8 +2443,9 @@ impl Button {
     }
 
     fn visual(self) -> Stateful<Div> {
-        self.element
-            .when(!self.enabled, |button| button.opacity(0.52))
+        self.element.when(!self.enabled, |button| {
+            button.opacity(crate::workspace::theme::DISABLED_OPACITY)
+        })
     }
 }
 
@@ -2595,19 +2475,14 @@ fn toggle(id: &'static str, label: &'static str, checked: bool, enabled: bool) -
                     "window.surface"
                 }))
                 .when(checked, |toggle| {
-                    toggle.child(glyph("check", color("window.surface").into()).size(px(12.)))
+                    toggle.child(glyph("check", color("controls.primaryText").into()).size(px(12.)))
                 }),
         )
         .child(super::preferences::translate(label));
     Button::new(element, enabled)
 }
 
-#[derive(Clone, Copy)]
-enum Style {
-    Control,
-    Primary,
-    Danger,
-}
+use super::theme::ButtonStyle as Style;
 
 fn control(id: &'static str, label: &'static str, enabled: bool) -> Button {
     button(id, label, enabled, Style::Control)
@@ -2624,24 +2499,21 @@ fn button_with_hover(
     style: Style,
     interactive: bool,
 ) -> Button {
-    let (fill, text, border, hover) = match style {
+    let (fill, text, border) = match style {
         Style::Control => (
             color("window.control"),
             color("window.text"),
             color("window.border"),
-            color("controls.controlHover"),
         ),
         Style::Primary => (
             color("window.accent"),
             color("controls.primaryText"),
             color("window.accent"),
-            color("controls.primaryHover"),
         ),
         Style::Danger => (
             color("controls.dangerButton"),
             color("window.danger"),
             color("controls.dangerBorder"),
-            color("controls.dangerHover"),
         ),
     };
     let label = super::preferences::translate(label);
@@ -2673,9 +2545,7 @@ fn button_with_hover(
         .when(!matches!(style, Style::Control), |button| {
             button.font_weight(FontWeight::SEMIBOLD)
         })
-        .when(enabled && interactive, |button| {
-            button.hover(move |button| button.bg(hover))
-        })
+        .when(enabled && interactive, |button| style.interactive(button))
         .child(label);
     Button::new(element, enabled)
 }

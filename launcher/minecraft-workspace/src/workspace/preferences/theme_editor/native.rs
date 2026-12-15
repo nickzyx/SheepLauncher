@@ -144,6 +144,16 @@ pub(super) struct InvalidField {
 }
 
 impl NativeEditor {
+    pub(super) fn empty() -> Self {
+        Self {
+            component: "window",
+            fields: BTreeMap::new(),
+            toggles: BTreeMap::new(),
+            picker: None,
+            reset: BTreeSet::new(),
+        }
+    }
+
     pub(super) fn new(document: &Value, cx: &mut Context<ThemeEditor>) -> Self {
         let fields = theme::FIELDS
             .iter()
@@ -164,13 +174,8 @@ impl NativeEditor {
             })
             .collect();
         Self {
-            component: theme::FIELDS
-                .first()
-                .map_or("window", |field| component(field.path)),
             fields,
-            toggles: BTreeMap::new(),
-            reset: BTreeSet::new(),
-            picker: None,
+            ..Self::empty()
         }
     }
 
@@ -526,7 +531,7 @@ impl ThemeEditor {
     }
 }
 
-fn preview(component: &str, style: &theme::Resolved) -> Div {
+pub(super) fn preview(component: &str, style: &theme::Resolved) -> Div {
     let family = style
         .value("typography.fontFamily")
         .as_str()
@@ -545,6 +550,10 @@ fn preview(component: &str, style: &theme::Resolved) -> Div {
         ),
         "sidebar" => sidebar(style),
         "panes" => panes(style),
+        "settings" => settings(style),
+        "workspace" => workspace(style),
+        "controls" => controls(style),
+        "preview" => gallery(style),
         "commandPalette" => command_palette(style),
         "typography" => div().flex().flex_col().gap_2().child(tabs(style)).child(
             div()
@@ -680,6 +689,146 @@ fn panes(style: &theme::Resolved) -> Div {
         .bg(color("window.background"))
         .child(pane(LAUNCHER_TITLE, "panes.activeBorder"))
         .child(pane("Console", "panes.divider"))
+}
+
+fn settings(style: &theme::Resolved) -> Div {
+    let color = |path| style.color(path);
+    div()
+        .flex()
+        .gap_2()
+        .p_2()
+        .bg(color("settings.background"))
+        .child(
+            div()
+                .flex_1()
+                .p_1()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(color("settings.sidebarBorder"))
+                .bg(color("settings.sidebar"))
+                .text_color(color("settings.navText"))
+                .child(sample_label("Appearance").bg(color("settings.selectedNav")))
+                .child(sample_label("Minecraft").text_color(color("settings.inactiveNavText"))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .p_1()
+                .rounded(px(6.))
+                .bg(color("settings.card"))
+                .child(sample_label("Search launcher settings").bg(color("settings.search")))
+                .child(
+                    div().p_1().child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .w(px(29.))
+                            .p_1()
+                            .rounded_full()
+                            .bg(color("settings.switchActive"))
+                            .child(
+                                div()
+                                    .size(px(10.))
+                                    .rounded_full()
+                                    .bg(color("settings.activeSwitchKnob")),
+                            ),
+                    ),
+                ),
+        )
+}
+
+fn workspace(style: &theme::Resolved) -> Div {
+    let color = |path| style.color(path);
+    div()
+        .flex()
+        .gap_2()
+        .p_2()
+        .bg(color("workspace.canvas"))
+        .child(
+            sample_label("Instances")
+                .flex_1()
+                .min_w_0()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(color("workspace.sidebarBorder"))
+                .bg(color("workspace.sidebar")),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .p_2()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(color("workspace.libraryBorder"))
+                .bg(color("workspace.library"))
+                .child(sample_label("Example instance").bg(color("workspace.tile"))),
+        )
+}
+
+fn controls(style: &theme::Resolved) -> Div {
+    let color = |path| style.color(path);
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_2()
+        .rounded(px(6.))
+        .bg(color("controls.card"))
+        .text_color(color("controls.text"))
+        .child(
+            sample_label("Search instances")
+                .rounded(px(4.))
+                .border_1()
+                .border_color(color("controls.inputBorder"))
+                .bg(color("controls.field"))
+                .text_color(color("controls.placeholder")),
+        )
+        .child(
+            div()
+                .flex()
+                .gap_1()
+                .child(
+                    sample_label("Edit")
+                        .rounded(px(4.))
+                        .bg(color("controls.button")),
+                )
+                .child(
+                    sample_label("Browse")
+                        .rounded(px(4.))
+                        .bg(color("controls.buttonHover")),
+                )
+                .child(
+                    sample_label("Selected")
+                        .rounded(px(4.))
+                        .bg(color("controls.selectedItem")),
+                )
+                .child(
+                    sample_label("Delete")
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(color("controls.dangerBorder"))
+                        .bg(color("controls.dangerButton"))
+                        .text_color(color("window.danger")),
+                ),
+        )
+}
+
+fn gallery(style: &theme::Resolved) -> Div {
+    let color = |path| style.color(path);
+    div()
+        .max_w(px(155.))
+        .p_2()
+        .rounded(px(8.))
+        .bg(color("preview.background"))
+        .child(sample_label("Aa").text_size(px(18.)))
+        .child(
+            sample_label("~/")
+                .max_w(px(34.))
+                .rounded(px(4.))
+                .bg(color("preview.selection"))
+                .text_color(color("preview.selectedText")),
+        )
 }
 
 fn command_palette(style: &theme::Resolved) -> Div {

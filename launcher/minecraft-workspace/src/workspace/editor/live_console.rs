@@ -6,9 +6,6 @@ use gpui::{
 };
 use std::path::Path;
 
-const COLORS_UNAVAILABLE: &str =
-    "Enable “Use extended theme palette” in Settings to color console output.";
-
 struct Row {
     line: usize,
     range: Range<usize>,
@@ -410,28 +407,23 @@ impl Editor {
         &self,
         id: &'static str,
         label: &'static str,
-        unavailable: Option<&'static str>,
         property: fn(&mut console::Display) -> &mut bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let mut display = self.log.display;
-        let enabled = unavailable.is_none();
-        let checked = enabled && *property(&mut display);
+        let checked = *property(&mut display);
         let mark = if checked { "✓" } else { "□" };
         downloads::download_control(
-            button(id, format!("{mark} {label}"), enabled)
+            button(id, format!("{mark} {label}"), true)
                 .role(Role::CheckBox)
                 .aria_label(label)
-                .when_some(unavailable, |control, reason| {
-                    control.aria_description(reason)
-                })
                 .aria_toggled(if checked {
                     gpui::Toggled::True
                 } else {
                     gpui::Toggled::False
                 }),
             id,
-            enabled,
+            true,
             cx,
             move |editor, _, cx| {
                 let value = property(&mut editor.log.display);
@@ -444,7 +436,6 @@ impl Editor {
 
     pub(super) fn log_panel(&mut self, window: &Window, cx: &Context<Self>) -> Div {
         let ready = !self.log.text.is_empty();
-        let colors_unavailable = (!theme::log_colors_available()).then_some(COLORS_UNAVAILABLE);
         let searchable = ready && !self.log.search.read(cx).value().trim().is_empty();
         let (font, points) = theme::console_font();
         self.log.layout_rows(font.clone(), points, window, cx);
@@ -475,7 +466,13 @@ impl Editor {
                                 (
                                     start - row.range.start..end - row.range.start,
                                     HighlightStyle {
-                                        background_color: Some(color("window.selection").into()),
+                                        color: theme::override_color("controls.selectedLogText")
+                                            .map(Into::into),
+                                        background_color: Some(
+                                            theme::override_color("controls.logSelection")
+                                                .unwrap_or_else(|| color("window.selection"))
+                                                .into(),
+                                        ),
                                         ..Default::default()
                                     },
                                 )
@@ -568,14 +565,12 @@ impl Editor {
                     .child(self.console_toggle(
                         "console-wrap",
                         "Wrap lines",
-                        None,
                         |display| &mut display.wrap,
                         cx,
                     ))
                     .child(self.console_toggle(
                         "console-colors",
                         "Colors",
-                        colors_unavailable,
                         |display| &mut display.colors,
                         cx,
                     ))
@@ -609,17 +604,6 @@ impl Editor {
                         },
                     )),
             )
-            .when_some(colors_unavailable, |panel, reason| {
-                panel.child(
-                    div()
-                        .id("console-colors-unavailable")
-                        .accessibility_id("console-colors-unavailable")
-                        .role(Role::Status)
-                        .aria_label(reason)
-                        .text_color(color("window.mutedText"))
-                        .child(reason),
-                )
-            })
             .when(ready && self.log.saved_log, |panel| {
                 panel.child(
                     div()

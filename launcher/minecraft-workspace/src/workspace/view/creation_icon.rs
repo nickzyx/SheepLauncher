@@ -5,6 +5,7 @@ impl Workspace {
     pub(super) fn creation_artwork(&self, key: &str, source_default: bool) -> Div {
         if source_default {
             match key {
+                "import" => return crate::icons::inherited_glyph("download"),
                 "modrinth" => return crate::icons::icon("providers/modrinth"),
                 "atlauncher" => return crate::icons::icon("providers/atlauncher"),
                 "technic" => return crate::icons::icon("providers/technic"),

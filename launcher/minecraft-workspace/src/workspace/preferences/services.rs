@@ -282,7 +282,7 @@ impl Preferences {
                     value = "••••••••".into();
                 }
                 shell::setting_row()
-                    .opacity(0.55)
+                    .opacity(crate::workspace::theme::DISABLED_OPACITY)
                     .child(translate(label))
                     .child(div().w(gpui::relative(0.60)).truncate().child(value))
                     .into_any_element()

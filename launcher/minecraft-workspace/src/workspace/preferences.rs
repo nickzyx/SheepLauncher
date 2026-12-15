@@ -84,7 +84,7 @@ impl Field {
             Self::Appearance => "Color scheme, interface style, glass, tint with theme",
             Self::IconThemes => "Icons, icon themes",
             Self::ThemeTools => "Import, edit and manage themes",
-            Self::ThemeGallery(_) => "Color theme, use extended theme palette",
+            Self::ThemeGallery(_) => "Color theme",
         }
     }
 }
@@ -486,8 +486,6 @@ impl Preferences {
                     "Theme"
                         | "InterfaceStyle"
                         | "TintWithTheme"
-                        | "LightExtendedPalette"
-                        | "DarkExtendedPalette"
                         | "IconTheme"
                         | "Language"
                         | "ConsoleFont"
@@ -613,18 +611,22 @@ impl Preferences {
             let label = translate(page.label);
             let index = count;
             count += 1;
-            let row = shell::row(page.label, label, page.icon, active).on_click(cx.listener(
-                move |this, _, _, cx| {
+            let row = shell::action(
+                shell::preferences_row(page.label, label, page.icon, active),
+                format!("preferences-navigation/{}", page.label),
+                true,
+                cx,
+                move |this, _, cx| {
                     this.select(page, matching_section, cx);
                     this.navigation.scroll_to_item(index);
                 },
-            ));
+            );
             navigation = navigation.child(row);
         }
         if count == 0 {
             navigation = navigation.child(div().p_2().child("No matching settings"));
         }
-        shell::sidebar(self.search.clone(), &self.navigation, navigation)
+        shell::preferences_sidebar(self.search.clone(), &self.navigation, navigation)
     }
 
     fn control(&mut self, field: Field, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -737,55 +739,59 @@ impl Render for Preferences {
             self.load_theme_gallery();
         }
         let sections = self.page.sections;
-        let body = editor::section_scroll("launcher-preference-sections", &self.scroll)
-            .when(self.page.label == launcher::APPEARANCE_PAGE, |page| {
-                page.restrict_scroll_to_axis()
-            })
-            .children(sections.iter().enumerate().map(|(i, group)| {
-                let section = div()
-                    .id(("preference-group", i))
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .when(
-                        !group.label.is_empty()
-                            && !matches!(group.fields, [Field::ThemeGallery(_)]),
-                        |section| section.child(editor::section_title(translate(group.label))),
-                    );
-                if let [
-                    field @ (Field::ThemeGallery(_)
-                    | Field::Appearance
-                    | Field::ThemeTools
-                    | Field::IconThemes),
-                ] = group.fields
-                {
-                    return section.child(self.control(*field, window, cx));
-                }
-                let visible: Vec<_> = group
-                    .fields
-                    .iter()
-                    .copied()
-                    .filter(|field| self.runtime_field_visible(*field, cx))
-                    .collect();
-                if visible.is_empty() {
-                    return div().id(("preference-group", i)).invisible().h(px(0.));
-                }
-                section.child(shell::card().children(visible.iter().enumerate().map(
-                    |(idx, &field)| {
-                        shell::card_row(idx > 0)
-                            .id(("preference-control", idx))
-                            .child(self.control(field, window, cx))
-                    },
-                )))
-            }));
+        let body =
+            editor::section_scroll("launcher-preference-sections", &self.scroll)
+                .when(self.page.label == launcher::APPEARANCE_PAGE, |page| {
+                    page.restrict_scroll_to_axis()
+                })
+                .children(sections.iter().enumerate().map(|(i, group)| {
+                    let section = div()
+                        .id(("preference-group", i))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .when(
+                            !group.label.is_empty()
+                                && !matches!(group.fields, [Field::ThemeGallery(_)]),
+                            |section| section.child(editor::section_title(translate(group.label))),
+                        );
+                    if let [
+                        field @ (Field::ThemeGallery(_)
+                        | Field::Appearance
+                        | Field::ThemeTools
+                        | Field::IconThemes),
+                    ] = group.fields
+                    {
+                        return section.child(self.control(*field, window, cx));
+                    }
+                    let visible: Vec<_> = group
+                        .fields
+                        .iter()
+                        .copied()
+                        .filter(|field| self.runtime_field_visible(*field, cx))
+                        .collect();
+                    if visible.is_empty() {
+                        return div().id(("preference-group", i)).invisible().h(px(0.));
+                    }
+                    section.child(shell::preferences_card().children(
+                        visible.iter().enumerate().map(|(idx, &field)| {
+                            shell::card_row(idx > 0)
+                                .id(("preference-control", idx))
+                                .child(self.control(field, window, cx))
+                        }),
+                    ))
+                }));
         let body = super::scrollbar::with_scrollbar(
             "launcher-preferences-scrollbar",
             &self.scroll.handle,
             body,
         );
         shell::shortcuts(
-            shell::root(&self.focus),
+            shell::root(&self.focus).bg(super::theme::preset_color(
+                "settings.background",
+                "window.settingsBackground",
+            )),
             cx,
             self.search.clone(),
             Self::navigate_history,

@@ -373,7 +373,7 @@ pub(super) fn copy_option(
             mark.child(div().size(px(6.)).rounded_full().bg(color("window.accent")))
         })
         .when(checked && !radio, |mark| {
-            mark.child(glyph("check", color("window.surface").into()).size(px(11.)))
+            mark.child(glyph("check", color("controls.primaryText").into()).size(px(11.)))
         });
     copy_action(
         div()
@@ -415,7 +415,7 @@ pub(super) fn copy_action(
     activate: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Clone + 'static,
 ) -> Stateful<Div> {
     if !enabled {
-        return super::disabled_control(element.opacity(0.52));
+        return super::disabled_control(element.opacity(crate::workspace::theme::DISABLED_OPACITY));
     }
     workspace_button_action(
         element.hover(|row| row.bg(color("window.hover"))),

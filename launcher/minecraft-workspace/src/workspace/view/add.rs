@@ -87,7 +87,7 @@ impl Workspace {
         )
         .text_color(color("window.mutedText"));
         let trigger = if self.busy {
-            disabled_control(trigger.opacity(0.52))
+            disabled_control(trigger.opacity(crate::workspace::theme::DISABLED_OPACITY))
         } else {
             workspace_button_action(trigger, cx, |this, _, cx| {
                 if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
@@ -347,7 +347,9 @@ impl Workspace {
         let Some(input) = creation.focused_pack_input(window, cx) else {
             return false;
         };
-        if creation.project.is_some() || matches!(creation.source, "custom" | "curseforge") {
+        if creation.project.is_some()
+            || matches!(creation.source, "custom" | "import" | "curseforge")
+        {
             return false;
         }
         if !input.read(cx).is_composing() {
@@ -366,10 +368,15 @@ impl Workspace {
             .flex_wrap()
             .gap_1()
             .text_size(px(12.))
-            .children(SOURCES.into_iter().map(|(id, label)| {
-                let active = state.source == id;
-                self.creation_source_button(pick(id, label, active), id, label, active, cx)
-            }))
+            .children(
+                SOURCES
+                    .into_iter()
+                    .filter(|(id, _)| *id != "import")
+                    .map(|(id, label)| {
+                        let active = state.source == id;
+                        self.creation_source_button(pick(id, label, active), id, label, active, cx)
+                    }),
+            )
     }
 
     pub(in crate::workspace) fn creation_picker(

@@ -309,7 +309,7 @@ impl Preferences {
             .flex_none()
             .rounded(px(10.))
             .border_1()
-            .bg(color("controls.card"))
+            .bg(theme::preset_color("settings.card", "controls.card"))
             .border_color(color("controls.divider"))
             .when(picked, |d| {
                 d.bg(color("window.selection"))
@@ -345,7 +345,7 @@ impl Preferences {
                                 .items_center()
                                 .justify_center()
                                 .child(
-                                    icons::glyph("check", color("window.background").into())
+                                    icons::glyph("check", color("controls.primaryText").into())
                                         .size(px(11.)),
                                 ),
                         )
@@ -471,7 +471,7 @@ impl Preferences {
             .overflow_hidden()
             .border_1()
             .border_color(color("controls.divider"))
-            .bg(color("controls.card"))
+            .bg(theme::preset_color("settings.card", "controls.card"))
             .child(
                 div()
                     .flex()
