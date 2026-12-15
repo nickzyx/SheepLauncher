@@ -2325,7 +2325,7 @@ QList<QPair<QString, QByteArray>> instanceUploadPayload(MinecraftInstance* insta
     const auto section = params.value("section").toString();
     if (section == "console") {
         const auto bytes = QByteArray::fromBase64(params.value("snapshot").toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
-        if (bytes.isEmpty() || bytes.size() > 8 * 1024 * 1024 || !bytes.isValidUtf8()) {
+        if (bytes.isEmpty() || bytes.size() > 8LL * 1024 * 1024 || !bytes.isValidUtf8()) {
             error = tr("Choose a readable live console snapshot up to 8 MiB.");
             return {};
         }
