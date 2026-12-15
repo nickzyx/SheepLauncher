@@ -3,6 +3,7 @@ mod add;
 mod backdrop;
 mod copy;
 mod creation_icon;
+mod export;
 mod group_icon;
 mod groups;
 mod instance_icons;
@@ -907,11 +908,23 @@ impl Workspace {
             .is_some_and(|rect| rect.width * width < 300.);
         let action = |id, label, style| button_with_hover(id, label, ready, style, cx.is_some());
         let new_group = action("new-group", "New Group…", Style::Control);
-        let import = action(
-            "import-modrinth-pack",
-            "Import Modrinth Pack…",
+        let mut import = button_with_hover(
+            "import-instance",
+            "Import Instance…",
+            ready && self.dialog.is_none() && self.palette.is_none(),
             Style::Control,
+            cx.is_some(),
         );
+        if cx.is_some() {
+            import.element = import
+                .element
+                .when(pane != 0, |button| {
+                    button.accessibility_id(format!("import-instance/pane/{pane}"))
+                })
+                .aria_description(super::preferences::translate(
+                    "Import a Modrinth .mrpack or a Prism Launcher or MultiMC ZIP.",
+                ));
+        }
         let add = action("add-instance", "Add Instance…", Style::Primary);
         let settings = button_with_hover(
             "settings",
@@ -931,9 +944,9 @@ impl Workspace {
                         this.open_create_group(cx);
                     }
                 }),
-                import.on_click(cx.listener(|this, _, _, cx| {
+                import.on_workspace_action(cx, |this, _, cx| {
                     this.choose_sheep_pack(cx);
-                })),
+                }),
                 add.on_workspace_action(cx, |this, _, cx| {
                     if this.dialog.is_none() && this.palette.is_none() {
                         this.open_add(cx);
@@ -1346,6 +1359,7 @@ impl Workspace {
                 Rename,
                 ChangeGroup,
                 Copy,
+                Export,
                 Shortcut,
                 InstanceFolder,
                 MinecraftFolder,
@@ -1613,12 +1627,14 @@ impl Workspace {
         let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
+        let export_dialog = matches!(dialog, Dialog::Export(_));
         let use_accessible_actions = shortcut_dialog
             || destructive_dialog
             || account_dialog
             || icon_dialog
             || group_icon_dialog
-            || resource_target_dialog;
+            || resource_target_dialog
+            || export_dialog;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { .. } => unreachable!("creation uses its own window or the palette"),
@@ -1668,6 +1684,11 @@ impl Workspace {
                     .child(self.copy_body(copy, cx))
                     .into_any_element(),
                 Some(("Copy Instance", ready && copy.ready(cx), false)),
+            ),
+            Dialog::Export(export) => (
+                "Export Instance",
+                self.export_body(export, cx).into_any_element(),
+                Some(("Save ZIP…", ready, false)),
             ),
             Dialog::Shortcut(shortcut) => (
                 "Create Shortcut",
@@ -1800,6 +1821,7 @@ impl Workspace {
             || group_icon_dialog
             || fallback_dialog
             || resource_target_dialog
+            || export_dialog
         {
             (
                 None,
@@ -1814,6 +1836,7 @@ impl Workspace {
         let (close_id, submit_id) = match dialog {
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
             Dialog::ResourceTarget(_) => ("resource-target-cancel", "resource-target-submit"),
+            Dialog::Export(_) => ("export-instance-cancel", "export-instance-confirm"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
             Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
@@ -1831,6 +1854,10 @@ impl Workspace {
         let accessible_dialog = match dialog {
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::ResourceTarget(_) => Some(("resource-target-dialog", title.to_owned())),
+            Dialog::Export(export) => Some((
+                "export-instance-dialog",
+                format!("{title}: {}", export.name),
+            )),
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
             Dialog::GroupIcon(picker) => {
                 Some(("group-icon-dialog", format!("{title}: {}", picker.name)))
@@ -1897,6 +1924,7 @@ impl Workspace {
                             Dialog::LaunchAccount(account) => Some(&account.focus),
                             Dialog::Icon(picker) => Some(&picker.focus),
                             Dialog::GroupIcon(picker) => Some(&picker.focus),
+                            Dialog::Export(export) => Some(&export.focus),
                             _ => None,
                         },
                         |card, focus| card.track_focus(focus),
@@ -1933,6 +1961,8 @@ impl Workspace {
                             "launch-account-error"
                         } else if resource_target_dialog {
                             "resource-target-error"
+                        } else if export_dialog {
+                            "export-instance-error"
                         } else {
                             "shortcut-error"
                         };
@@ -1959,6 +1989,11 @@ impl Workspace {
                             .border_t_1()
                             .border_color(color("window.border"))
                             .when(!ready, |footer| {
+                                let status = match dialog {
+                                    Dialog::Export(export) => export.status(),
+                                    _ => "Working…",
+                                };
+                                let status = super::preferences::translate(status);
                                 footer.child(
                                     div()
                                         .mr_auto()
@@ -1986,7 +2021,13 @@ impl Workspace {
                                                 .role(Role::Status)
                                                 .aria_label("Importing resource…")
                                         })
-                                        .child(super::preferences::translate("Working…")),
+                                        .when(export_dialog, |element| {
+                                            element
+                                                .accessibility_id("export-instance-status")
+                                                .role(Role::Status)
+                                                .aria_label(status.clone())
+                                        })
+                                        .child(status),
                                 )
                             })
                             .child({

@@ -21,6 +21,7 @@ class InstanceLock {
     explicit InstanceLock(const QString& path);
     ~InstanceLock();
     bool acquired() const { return m_descriptor != -1; }
+    int descriptor() const { return m_descriptor; }
     bool identity(struct stat& info) const;
     bool matches(const QString& path) const;
 
@@ -52,6 +53,7 @@ class Library : public QObject {
     void managedPack(const QString& method, const QJsonObject& params, Reply reply);
 #endif
     void copy(const QString& id, const QJsonObject& params, Reply reply);
+    void exportArchive(const QString& id, const QJsonObject& params, Reply reply);
     QJsonObject rename(const QString& id, const QJsonObject& params, QString& error) const;
     QJsonObject remove(const QString& id, const QJsonObject& params, QString& error);
     static QString edit(const QString& id, const QJsonObject& params, const QString& method);

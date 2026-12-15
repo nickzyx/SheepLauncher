@@ -466,6 +466,14 @@ class Server final : public QObject {
         } else if (method == "instances.create" || method == "instances.import") {
             m_library.create(params, method == "instances.import", reply);
             return;
+        } else if (method == "instances.export") {
+            const auto instanceId = params.value("instanceId").toString();
+            if (m_active.contains(instanceId)) {
+                error(id, -32002, "Stop the instance before exporting it");
+                return;
+            }
+            m_library.exportArchive(instanceId, params, reply);
+            return;
         } else if (method == "groups.create" || method == "groups.rename" || method == "groups.remove" || method == "groups.icon") {
             reply({}, m_library.editGroup(params, method));
             return;

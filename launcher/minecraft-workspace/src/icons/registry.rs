@@ -55,6 +55,7 @@ registry! {
     "check" => "check";
     "import" => "upload";
     "download" => "download", ["export"];
+    "export" => "download", ["download"];
     "refresh" => "refresh-cw";
     "play" => "play", ["launch"];
     "folder" => "folder", ["viewfolder"];
@@ -100,4 +101,12 @@ registry! {
     "providers/modrinth" => "package", ["modrinth"];
     "providers/atlauncher" => "package", ["atlauncher"];
     "providers/technic" => "package", ["technic"];
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn export_uses_the_download_glyph() {
+        assert_eq!(super::lookup("export").path, "lucide/download.svg");
+    }
 }

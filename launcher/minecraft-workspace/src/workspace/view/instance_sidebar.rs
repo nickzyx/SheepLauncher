@@ -355,6 +355,7 @@ impl Workspace {
             (Rename, "sidebar-rename"),
             (ChangeGroup, "sidebar-group"),
             (Copy, "sidebar-copy"),
+            (Export, "sidebar-export-instance"),
             (Shortcut, "sidebar-create-shortcut"),
             (Delete, "sidebar-delete"),
         ] {
@@ -460,6 +461,13 @@ fn sidebar_icon(action: InstanceAction) -> Option<AnyElement> {
         Worlds => "worlds",
         Screenshots => "screenshots",
         Logs => "logs",
+        Export => {
+            return Some(
+                inherited_glyph("export")
+                    .size(pane_units(17.))
+                    .into_any_element(),
+            );
+        }
         Rename => "rename",
         ChangeGroup => "change-group",
         Copy => "copy",
