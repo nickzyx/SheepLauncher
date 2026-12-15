@@ -34,6 +34,7 @@
  */
 
 #pragma once
+#include <cstdint>
 #include <memory>
 
 #include <QPointer>
@@ -112,7 +113,7 @@ class LaunchController : public Task {
     LaunchMode m_actualLaunchMode = LaunchMode::Normal;
     BaseProfilerFactory* m_profiler = nullptr;
     QString m_profilerFailure;
-    enum class ProfilerState { Idle, Starting, Waiting };
+    enum class ProfilerState : std::uint8_t { Idle, Starting, Waiting };
     ProfilerState m_profilerState = ProfilerState::Idle;
     QString m_offlineName;
     QPointer<MinecraftInstance> m_instance;

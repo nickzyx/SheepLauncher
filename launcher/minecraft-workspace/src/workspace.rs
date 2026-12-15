@@ -90,9 +90,9 @@ struct Session {
     game: Option<RunningGame>,
     backend_id: String,
     progress: Option<String>,
-    profiler_wait: Option<profiler::ProfilerWait>,
     replaced_tab: Option<Tab>,
     console: ConsoleBehavior,
+    profiler_wait: Option<profiler::ProfilerWait>,
     hide_launcher_pending: bool,
     quit_after_game_stop: bool,
 }
@@ -1146,9 +1146,9 @@ impl Workspace {
             game: None,
             backend_id: backend_id.clone(),
             progress: None,
-            profiler_wait: None,
             replaced_tab,
             console,
+            profiler_wait: None,
             hide_launcher_pending: false,
             quit_after_game_stop: false,
         });
@@ -1657,8 +1657,8 @@ impl Workspace {
                 self.mutate_sheep("instances.remove", params, false, cx);
             }
             Some(Dialog::Icon(_)) => self.close_dialog(cx),
-            Some(Dialog::Profiler(_)) => self.submit_profiler(cx),
             Some(Dialog::GroupIcon(_)) => self.submit_group_icon(cx),
+            Some(Dialog::Profiler(_)) => self.submit_profiler(cx),
             None => {}
         }
     }

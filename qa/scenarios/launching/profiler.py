@@ -67,6 +67,29 @@ JProfilerPort=43172
             ''')
 
 
+@contextmanager
+def paused_backend(ui):
+    # Pause only the installed backend for this dedicated QA guest.
+    selector = r'''
+        set -eu
+        cd "$HOME/SheepQA"
+        test -f .guest-only
+        exe="$PWD/runtime/SheepLauncher.app/Contents/MacOS/sheep-backend"
+        pid=$(pgrep -x sheep-backend)
+        [[ "$pid" =~ ^[1-9][0-9]*$ ]]
+        /usr/sbin/lsof -a -p "$pid" -d txt -t "$exe" | grep -qx "$pid"
+    '''
+    pid = guest(ui, selector + 'printf "%s" "$pid"')
+    if not pid.isdecimal():
+        raise RuntimeError("Could not identify the QA backend uniquely.")
+    guard = selector + f'test "$pid" = {pid}\n'
+    try:
+        guest(ui, guard + 'kill -STOP "$pid"')
+        yield
+    finally:
+        guest(ui, guard + 'kill -CONT "$pid"')
+
+
 def select_instance(ui, app):
     ui.launch(app)
     ax = ui.ax(app)
@@ -172,7 +195,11 @@ def exercise(ui, app, *, tool):
         disable.click()
         disable.expect_checked()
         if tool == "jprofiler":
-            wait.get_by_id("profiler-wait-cancel").click()
+            with paused_backend(ui):
+                wait.get_by_id("profiler-wait-cancel").click()
+                wait.get_by_id("profiler-wait-progress", name="Responding…").wait_until_visible(5)
+                for identifier in ("profiler-wait-cancel", "profiler-wait-launch", "profiler-wait-disable"):
+                    wait.get_by_id(identifier).expect_disabled()
             ax.get_by_id("profiler-wait").expect_absent()
             ax.get_by_id("sidebar-launch").wait_until_actionable(45)
             wait_for_processes(ui, base)
@@ -202,8 +229,11 @@ def failures(ui, app):
         ax = select_instance(ui, app)
         choose(ax, "jprofiler", apply=True)
         guest(ui, base + 'rm "$executable"')
-        ax.get_by_id("sidebar-profiler").click()
         dialog = ax.within("instance-profiler-dialog")
+        with paused_backend(ui):
+            ax.get_by_id("sidebar-profiler").click()
+            dialog.get_by_id("instance-profiler-progress", name="Checking installed profilers…").wait_until_visible(5)
+            dialog.get_by_id("instance-profiler-apply").expect_disabled()
         dialog.get_by_id("instance-profiler-jprofiler").expect_checked()
         dialog.get_by_id("instance-profiler-jprofiler").expect_disabled()
         dialog.get_by_id("instance-profiler-cancel").click()
