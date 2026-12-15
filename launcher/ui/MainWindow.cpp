@@ -661,11 +661,10 @@ void MainWindow::processURLs(QList<QUrl> urls)
                     extra_info.insert("pack_id", packId);
                     addInstance(url.toString(), extra_info);
                 } else {
-                    CustomMessageBox::selectable(
-                        this, tr("Error"),
-                        tr("Unsupported Modrinth link.\n\nUse a modpack link such as "
-                           "modrinth://modpack/fabulously-optimized."),
-                        QMessageBox::Critical)
+                    CustomMessageBox::selectable(this, tr("Error"),
+                                                 tr("Unsupported Modrinth link.\n\nUse a modpack link such as "
+                                                    "modrinth://modpack/fabulously-optimized."),
+                                                 QMessageBox::Critical)
                         ->show();
                 }
                 continue;

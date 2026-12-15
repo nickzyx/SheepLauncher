@@ -19,7 +19,7 @@ case "${1:---accounts}" in
     ;;
   *) echo "Usage: $0 [--accounts|--offline]" >&2; exit 2 ;;
 esac
-cmake -S . -B "$build" -G Ninja -DSHEEP_BACKEND=ON -DBUILD_TESTING=OFF \
+cmake -S . -B "$build" -G Ninja -DSHEEP_BACKEND=ON -DSHEEP_QA_PACK_FIXTURES=ON -DBUILD_TESTING=OFF \
     -DCMAKE_PREFIX_PATH="$prefix/opt/libarchive" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_BUILD_TYPE=Release -DLauncher_MSA_CLIENT_ID= -DLauncher_CURSEFORGE_API_KEY= \
     -DLauncher_IMGUR_CLIENT_ID= -DMACOSX_SPARKLE_UPDATE_FEED_URL=

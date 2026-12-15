@@ -38,6 +38,7 @@ void AssetUpdateTask::executeTask()
     downloadJob.reset(job);
 
     connect(downloadJob.get(), &NetJob::succeeded, this, &AssetUpdateTask::assetIndexFinished);
+    collectDownloadFailuresFrom(downloadJob.get());
     connect(downloadJob.get(), &NetJob::failed, this, &AssetUpdateTask::assetIndexFailed);
     connect(downloadJob.get(), &NetJob::aborted, this, &AssetUpdateTask::emitAborted);
     connect(downloadJob.get(), &NetJob::progress, this, &AssetUpdateTask::progress);
@@ -81,6 +82,7 @@ void AssetUpdateTask::assetIndexFinished()
         setStatus(tr("Getting the asset files from %1...").arg(source));
         downloadJob = job;
         connect(downloadJob.get(), &NetJob::succeeded, this, &AssetUpdateTask::emitSucceeded);
+        collectDownloadFailuresFrom(downloadJob.get());
         connect(downloadJob.get(), &NetJob::failed, this, &AssetUpdateTask::assetsFailed);
         connect(downloadJob.get(), &NetJob::aborted, this, &AssetUpdateTask::emitAborted);
         connect(downloadJob.get(), &NetJob::progress, this, &AssetUpdateTask::progress);
