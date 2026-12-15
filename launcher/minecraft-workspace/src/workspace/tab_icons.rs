@@ -141,3 +141,25 @@ impl Catalogue {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_glyphs_have_transparency_at_each_scale() {
+        for icon in BUILT_INS {
+            for (index, bytes) in icon.variants.iter().enumerate() {
+                let size = SIDE * (index as u32 % 3 + 1);
+                let image = image::load_from_memory(bytes).unwrap().into_rgba8();
+                assert_eq!(image.dimensions(), (size, size), "{}", icon.id);
+                let visible = image.pixels().filter(|p| p[3] > 127).count() as u32;
+                assert!(
+                    visible > 0 && visible < size * size * 3 / 4,
+                    "{} variant {index} is empty or has a background",
+                    icon.id
+                );
+            }
+        }
+    }
+}

@@ -1,5 +1,4 @@
 pub(super) struct Spec {
-    pub name: &'static str,
     pub aliases: &'static [&'static str],
     pub path: &'static str,
     pub svg: &'static [u8],
@@ -11,7 +10,6 @@ macro_rules! artwork {
     };
     ($name:literal, $aliases:expr, $directory:literal) => {
         Spec {
-            name: $name,
             aliases: $aliases,
             path: concat!($directory, "/", $name, ".svg"),
             svg: include_bytes!(concat!($directory, "/", $name, ".svg")),
@@ -52,7 +50,7 @@ registry! {
     "chevron-left" => "chevron-left";
     "chevron-right" => "chevron-right";
     "chevron-down" => "chevron-down";
-    "add-account" => "plus";
+    "add-account" => "users";
     "more" => "ellipsis";
     "check" => "check";
     "import" => "upload";
@@ -61,6 +59,11 @@ registry! {
     "play" => "play", ["launch"];
     "folder" => "folder", ["viewfolder"];
     "viewfolder" => "folder", ["folder"];
+    "rename" => "pencil" in "workspace";
+    "change-group" => "folder-input" in "workspace", ["tag"];
+    "copy" => "copy";
+    "shortcut" => "square-arrow-out" in "workspace";
+    "delete" => "trash" in "workspace";
     "accounts" => "users", ["noaccount"];
     "noaccount" => "users", ["accounts"];
     "instances" => "boxes", ["instance-settings", "manage", "launcher"];
@@ -73,7 +76,7 @@ registry! {
     "loader-mods" => "package", ["loadermods", "mods"];
     "core-mods" => "package-open", ["coremods"];
     "resource-packs" => "layers", ["resourcepacks"];
-    "data-packs" => "layers", ["datapacks"];
+    "data-packs" => "file-text", ["datapacks"];
     "texture-packs" => "images", ["texturepacks", "resourcepacks"];
     "shader-packs" => "sun", ["shaderpacks"];
     "worlds" => "earth";
@@ -86,11 +89,11 @@ registry! {
     "logs" => "file-text", ["log"];
     "log-upload" => "file-up", ["log", "logs"];
     "upgrade" => "arrow-up-circle", ["checkupdate"];
-    "java" => "coffee";
+    "java" => "java" in "workspace";
     "game-windows" => "app-window", ["instance-settings"];
     "custom-commands" => "terminal";
     "workarounds" => "wrench", ["externaltools"];
-    "external-tools" => "wrench", ["externaltools", "workarounds"];
+    "external-tools" => "terminal", ["externaltools", "workarounds"];
     "miscellaneous" => "sliders-horizontal", ["settings"];
     "language" => "languages";
     "proxy" => "network", ["servers", "server"];
