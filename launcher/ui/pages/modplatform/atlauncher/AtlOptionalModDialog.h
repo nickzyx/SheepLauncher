@@ -37,11 +37,10 @@
 
 #include <QAbstractListModel>
 #include <QDialog>
+#include <QNetworkReply>
 #include <QPointer>
 
 #include "modplatform/atlauncher/ATLPackManifest.h"
-
-class QNetworkReply;
 
 namespace Ui {
 class AtlOptionalModDialog;
