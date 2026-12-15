@@ -33,6 +33,7 @@
 #include "MMCTime.h"
 #include "PackCatalog.h"
 #include "SkinLibrary.h"
+#include "net/HttpMetaCache.h"
 #include "settings/SettingsObject.h"
 #include "tools/BaseProfiler.h"
 
@@ -268,6 +269,15 @@ class Server final : public QObject {
             QString failure;
             const auto skins = Sheep::skinLibrary(method, params, failure);
             reply(skins, failure);
+            return;
+        } else if (method == "metadata.clear") {
+            if (!m_active.isEmpty() || m_library.staging() || m_library.catalog.managingJava()) {
+                reply({}, tr("Finish active games, launches and installations before clearing metadata."));
+            } else if (!APPLICATION->metacache()->clearMetadata()) {
+                reply({}, tr("Could not clear metadata. Close Sheep and check the meta folder and metacache file permissions."));
+            } else {
+                reply({}, {});
+            }
             return;
         } else if (method == "settings.get") {
             reply(Sheep::globalSettings(), {});

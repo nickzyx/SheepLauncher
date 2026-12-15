@@ -3,7 +3,7 @@
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | workspace.main_window | Open the main library window and navigate to launcher settings | `ui/MainWindow.cpp` | `gpui/main.rs`, `gpui/keybindings.rs` · Open Settings with ⌘, | Present | Not run |
-| workspace.library_background_menu | Open New Instance or New Group from the library background and confirm an empty group | `ui/MainWindow.cpp` · Background creation; standalone empty groups are specific to Sheep. | `gpui/workspace/view/library_menu.rs`, `gpui/workspace/creation_window.rs`, `sheep/Library.cpp` | Different | Not run |
+| workspace.library_background_menu | Open New Instance or New Group from the library background and confirm an empty group | `ui/MainWindow.cpp` · Background creation; standalone empty groups are specific to Sheep. | `gpui/workspace/view/library_menu.rs`, `gpui/workspace/creation_window.rs`, `sheep/Library.cpp` | Different | Passed 2026-12-15 |
 | workspace.close_window | Close the current launcher or auxiliary window | `Application.cpp` | `gpui/main.rs` | Present | Not run |
 | workspace.quit | Quit the launcher through its application command | `ui/MainWindow.cpp` | `gpui/main.rs` | Present | Not run |
 | workspace.window_geometry | Restore main-window position and size on startup | `Application.cpp` | — | Missing | Not run |
@@ -23,7 +23,7 @@
 | workspace.help_reddit | Open the project subreddit from the Help menu | `ui/MainWindow.cpp` | — | Missing | Not run |
 | workspace.about | Open the build, credits and license information dialog | `ui/dialogs/AboutDialog.cpp` | — | Missing | Not run |
 | workspace.launcher_log | Open the launcher’s own application log | `ui/ViewLogWindow.cpp` | — | Missing | Not run |
-| workspace.clear_metadata | Clear cached launcher metadata from the main-window action | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.clear_metadata | Clear cached launcher metadata from the library menu | `ui/MainWindow.cpp`, `net/HttpMetaCache.cpp` | `gpui/workspace/view/library_menu.rs`, `sheep/main.cpp`, `net/HttpMetaCache.cpp` · Only the meta base is cleared to preserve offline libraries and assets. | Different | Passed 2026-12-15 |
 | workspace.launcher_data_folder | Open the launcher data folder from the main window | `ui/MainWindow.cpp` | `gpui/workspace/preferences/launcher.rs` · Opens the workspace root from Settings | Partial | Not run |
 | workspace.instances_folder | Open the instances root folder from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |
 | workspace.central_mods_folder | Open the central mods folder from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |

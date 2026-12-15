@@ -18,7 +18,7 @@ from .instance_settings import hide_launcher, quick_play, window_maximized, wind
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
 from .launching import stop
-from .workspace import bundled_tabs, application_icon, library_actions
+from .workspace import bundled_tabs, application_icon, library_actions, clear_metadata
 
 
 @dataclass(frozen=True)
@@ -247,6 +247,7 @@ CASES = (
     Scenario("instance_management.details", "Check four folder glyph colors, six management icons, cancellation and restart", workspace.sidebar_details, manages_app=True),
     Scenario("workspace.application_icon", "Check compiled appearance stacks, embedded icons, guest bundle and AppKit rendering", application_icon.exercise, manages_app=True),
     Scenario("workspace.library_icon", "Check library and General artwork in light and dark appearances", workspace.library_icon, manages_app=True),
+    Scenario("workspace.clear_metadata", "Clear metadata, preserve other caches and reject a linked root", clear_metadata.exercise, manages_app=True),
     Scenario("workspace.library_background_menu", "Open the pane menu, cancel instance creation and persist only a confirmed empty group", library_actions.exercise, manages_app=True),
     Scenario("workspace.new_tab", "Sheep only, open and close a second library tab", workspace.new_tab),
     Scenario("instance_management.group_remove_icon", "Dismiss and remove built-in and installed group artwork, preserving catalog and members", group_icon.remove, manages_app=True),
