@@ -1,10 +1,10 @@
 use std::{cell::Cell, panic::Location, rc::Rc};
 
 use gpui::{
-    App, Bounds, CursorStyle, DispatchPhase, Div, Element, ElementId, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, Style, Window, div,
-    fill, point, prelude::*, px, relative, size,
+    AccessibleAction, App, Bounds, CursorStyle, DispatchPhase, Div, Element, ElementId,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
+    ScrollHandle, Stateful, Style, Window, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::theme::color;
@@ -119,12 +119,56 @@ impl Thumb {
 }
 
 #[derive(Clone, Copy)]
-enum Axis {
+pub(super) enum Axis {
     Horizontal,
     Vertical,
 }
 
 impl Axis {
+    pub(super) fn region(self, id: impl Into<ElementId>, handle: &ScrollHandle) -> Stateful<Div> {
+        let region = div().id(id).track_scroll(handle);
+        let (mut region, back, forward) = match self {
+            Self::Horizontal => (
+                region.overflow_x_scroll(),
+                AccessibleAction::ScrollLeft,
+                AccessibleAction::ScrollRight,
+            ),
+            Self::Vertical => (
+                region.overflow_y_scroll(),
+                AccessibleAction::ScrollUp,
+                AccessibleAction::ScrollDown,
+            ),
+        };
+        for (action, direction) in [(back, 1.), (forward, -1.)] {
+            let handle = handle.clone();
+            region = region.on_a11y_action(action, move |_, window, _| {
+                let size = handle.bounds().size;
+                let page = self.coordinate(point(size.width, size.height)) * 0.85;
+                let offset = self.coordinate(handle.offset()) + page * direction;
+                self.set_offset(
+                    &handle,
+                    offset.clamp(-self.coordinate(handle.max_offset()), px(0.)),
+                );
+                window.refresh();
+            });
+        }
+        region
+    }
+
+    /// GPUI applies the inner offset before bubbling the event to its parent.
+    /// Keep the gesture here even at the ends, but let it through if the content fits.
+    pub(super) fn contain_scroll(
+        self,
+        handle: &ScrollHandle,
+    ) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + use<> {
+        let handle = handle.clone();
+        move |_, _, cx| {
+            if self.coordinate(handle.max_offset()) > px(0.) {
+                cx.stop_propagation();
+            }
+        }
+    }
+
     fn coordinate(self, position: Point<Pixels>) -> Pixels {
         match self {
             Self::Horizontal => position.x,

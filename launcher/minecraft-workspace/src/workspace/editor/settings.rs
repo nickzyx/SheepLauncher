@@ -1,6 +1,7 @@
 use super::navigation::muted;
 use super::shell::{card_row, setting_row};
 use super::*;
+use crate::workspace::scrollbar::Axis;
 use gpui::{AccessibleAction, AnyElement, Toggled, relative};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -369,6 +370,7 @@ pub(super) struct Settings {
     java_detection: JavaDetection,
     java_download: java_download::InstanceJavaDownload,
     destinations: Vec<(String, String)>,
+    destination_scroll: ScrollHandle,
     loading_destinations: Option<Task<()>>,
     destination_status: Option<String>,
     loading: bool,
@@ -435,6 +437,7 @@ impl Settings {
 
     fn close_destinations(&mut self) {
         self.destinations.clear();
+        self.destination_scroll = ScrollHandle::new();
         self.loading_destinations = None;
         self.destination_status = None;
     }
@@ -934,8 +937,11 @@ impl Editor {
             )
             .when(!s.destinations.is_empty(), |picker| {
                 picker.child(
-                    div()
-                        .id("instance-quick-play-destination-list")
+                    Axis::Vertical
+                        .region(
+                            "instance-quick-play-destination-list",
+                            &s.destination_scroll,
+                        )
                         .accessibility_id("instance-quick-play-destination-list")
                         .role(Role::ListBox)
                         .aria_label(translate(if world {
@@ -944,7 +950,7 @@ impl Editor {
                             "Saved servers"
                         }))
                         .max_h(px(168.))
-                        .overflow_y_scroll()
+                        .on_scroll(Axis::Vertical.contain_scroll(&s.destination_scroll))
                         .children(s.destinations.iter().enumerate().map(
                             |(index, (name, value))| {
                                 let id = SharedString::from(format!(
