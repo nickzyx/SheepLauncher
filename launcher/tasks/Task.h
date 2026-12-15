@@ -36,6 +36,7 @@
 
 #pragma once
 
+#include <QList>
 #include <QLoggingCategory>
 #include <QRunnable>
 #include <QUuid>
@@ -77,6 +78,12 @@ struct TaskStepProgress {
 
 Q_DECLARE_METATYPE(TaskStepProgress)
 
+struct DownloadFailure {
+    QString file;
+    QString url;
+    QString reason;
+};
+
 using TaskStepProgressList = QList<std::shared_ptr<TaskStepProgress>>;
 
 /*!
@@ -111,6 +118,7 @@ class Task : public QObject, public QRunnable {
      * If the task hasn't failed, returns an empty string.
      */
     QString failReason() const;
+    const QList<DownloadFailure>& downloadFailures() const { return m_downloadFailures; }
 
     virtual QStringList warnings() const;
 
@@ -132,6 +140,7 @@ class Task : public QObject, public QRunnable {
 
    protected:
     void logWarning(const QString& line);
+    void collectDownloadFailuresFrom(Task* other);
 
    private:
     QString describe();
@@ -206,6 +215,7 @@ class Task : public QObject, public QRunnable {
     State m_state = State::Inactive;
     QStringList m_Warnings;
     QString m_failReason = "";
+    QList<DownloadFailure> m_downloadFailures;
     QString m_status;
     QString m_details;
     int m_progress = 0;

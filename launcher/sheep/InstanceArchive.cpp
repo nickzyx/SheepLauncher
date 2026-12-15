@@ -291,7 +291,7 @@ Result<> unpackInstance(int descriptor, const QDir& staging, const QString& name
             return std::unexpected(tr("Could not read the instance metadata."));
         }
         const auto parent = parts.sliced(0, parts.size() - 1).join('/');
-        metadataFiles.insert(parent, std::move(*data));
+        metadataFiles.insert(parent, *data);
         return {};
     }));
 
@@ -823,7 +823,8 @@ void LocalInstanceImport::unpacked()
     }
 
     const auto install = makeShared<ModrinthCreationTask>(m_stagingPath, false, m_globalSettings, nullptr, QString());
-    if (!m_options.remote && m_options.allowBundledMods.has_value()) {
+    install->modrinthPrompt = modrinthPrompt;
+    if (!modrinthPrompt && !m_options.remote && m_options.allowBundledMods.has_value()) {
         install->setLocalBundledModsConsent(*m_options.allowBundledMods);
     }
     install->setName(modifiedName());

@@ -37,9 +37,10 @@
 
 #include <QAbstractListModel>
 #include <QDialog>
+#include <QNetworkReply>
+#include <QPointer>
 
 #include "modplatform/atlauncher/ATLPackManifest.h"
-#include "net/NetJob.h"
 
 namespace Ui {
 class AtlOptionalModDialog;
@@ -55,9 +56,13 @@ class AtlOptionalModListModel : public QAbstractListModel {
         DescriptionColumn,
     };
 
-    AtlOptionalModListModel(QWidget* parent, const ATLauncher::PackVersion& version, QList<ATLauncher::VersionMod> mods);
+    AtlOptionalModListModel(QObject* parent, const ATLauncher::PackVersion& version, QList<ATLauncher::VersionMod> mods);
+    ~AtlOptionalModListModel() override;
 
-    QList<QString> getResult();
+    QString warningAt(int row) const;
+    bool toggleMod(int row, bool confirmed = false);
+
+    QList<QString> getResult() const;
 
     int rowCount(const QModelIndex& parent) const override;
     int columnCount(const QModelIndex& parent) const override;
@@ -68,21 +73,24 @@ class AtlOptionalModListModel : public QAbstractListModel {
 
     Qt::ItemFlags flags(const QModelIndex& index) const override;
 
-    void useShareCode(const QString& code);
+    QString useShareCode(const QString& code);
+    bool shareCodePending() const;
+    void cancelShareCode();
+
+   signals:
+    void shareCodeFinished(const QString& error);
 
    public slots:
-    void shareCodeSuccess(QByteArray* responsePtr);
-    void shareCodeFailure(const QString& reason);
-
     void selectRecommended();
     void clearAll();
 
    private:
-    void toggleMod(const ATLauncher::VersionMod& mod, int index);
-    void setMod(const ATLauncher::VersionMod& mod, int index, bool enable, bool shouldEmit = true);
+    void setMod(int row, bool enable);
+    QString applyShareCode(const QByteArray& responseData);
+    void selectionChanged();
 
    private:
-    NetJob::Ptr m_jobPtr;
+    QPointer<QNetworkReply> m_shareReply;
 
     ATLauncher::PackVersion m_version;
     QList<ATLauncher::VersionMod> m_mods;

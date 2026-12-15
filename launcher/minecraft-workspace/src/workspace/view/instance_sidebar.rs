@@ -483,14 +483,9 @@ fn sidebar_icon(action: InstanceAction) -> Option<AnyElement> {
         Delete => "delete",
         MinecraftFolder | InstanceFolder | ModsFolder | ConfigFolder => {
             return Some(
-                glyph(
-                    "viewfolder",
-                    theme::override_color("sidebar.mutedText")
-                        .unwrap_or_else(|| color("window.mutedText"))
-                        .into(),
-                )
-                .size(pane_units(18.))
-                .into_any_element(),
+                inherited_glyph("viewfolder")
+                    .size(pane_units(18.))
+                    .into_any_element(),
             );
         }
         _ => return None,
