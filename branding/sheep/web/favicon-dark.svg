@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 452 452" role="img" aria-labelledby="title">
-  <title id="title">Sheep Launcher (Marshmallow)</title>
+  <title id="title">Sheep Launcher (Midnight)</title>
   <defs>
     <path id="tile-outline" d="M136 0 H316
        C363 0 394 2 422 30
@@ -13,19 +13,20 @@
     <clipPath id="tile-clip">
       <use href="#tile-outline" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#tile-outline"/>
     </clipPath>
-    <radialGradient id="tile" gradientUnits="userSpaceOnUse" cx="235" cy="192" r="295">
-      <stop stop-color="#23262d"/>
-      <stop offset=".65" stop-color="#20232a"/>
-      <stop offset="1" stop-color="#1d2027"/>
+    <radialGradient id="tile" gradientUnits="userSpaceOnUse" cx="0" cy="-60" r="670">
+      <stop stop-color="#28282a"/>
+      <stop offset=".35" stop-color="#262628"/>
+      <stop offset=".72" stop-color="#232325"/>
+      <stop offset="1" stop-color="#202022"/>
     </radialGradient>
-    <linearGradient id="wool" gradientUnits="userSpaceOnUse" x1="205" y1="287" x2="46" y2="460">
-      <stop stop-color="#ffffff"/>
-      <stop offset=".5" stop-color="#ecf5ff"/>
-      <stop offset="1" stop-color="#d9ecfe"/>
+    <linearGradient id="wool" gradientUnits="userSpaceOnUse" x1="258" y1="234" x2="46" y2="460">
+      <stop stop-color="#0c0c0e"/>
+      <stop offset=".5" stop-color="#101012"/>
+      <stop offset="1" stop-color="#171719"/>
     </linearGradient>
     <linearGradient id="neck" gradientUnits="userSpaceOnUse" x1="274" y1="343" x2="246" y2="387">
-      <stop stop-color="#c6dbf3"/>
-      <stop offset="1" stop-color="#dbeaf8"/>
+      <stop stop-color="#070709"/>
+      <stop offset="1" stop-color="#09090b"/>
     </linearGradient>
   </defs>
   <path id="background" fill="url(#tile)"
@@ -39,7 +40,7 @@
        C0 89 2 58 30 30
        C58 2 89 0 136 0 Z"/>
   <g id="sheep" clip-path="url(#tile-clip)">
-    <path id="silhouette" fill="url(#wool)" fill-rule="evenodd"
+    <path id="silhouette" fill="url(#wool)"
           d="M-3 286
              C16.8 270.1 35 267.9 54 282
              C63.4 270.7 76.8 262.6 90.44 264.66
@@ -61,8 +62,9 @@
              C311 375.8 312.6 387.2 307 396
              C303.9 403.2 298.4 407.2 292.4 411.8
              C302.6 430.2 287.3 445.5 271.3 453
-             L-3 453 Z
-             M231.16 203.29
+             L-3 453 Z"/>
+    <path id="eyes" fill="#c2c2c4"
+          d="M231.16 203.29
              A19.214 29.342 -11.3 1 0 242.66 260.84
              A19.214 29.342 -11.3 1 0 231.16 203.29 Z
              M318.31 190.90

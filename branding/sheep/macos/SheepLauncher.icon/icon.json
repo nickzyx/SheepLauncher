@@ -2,13 +2,39 @@
   "fill-specializations": [
     {
       "value": {
-        "solid": "extended-srgb:1,1,1,1"
+        "linear-gradient": [
+          "extended-srgb:0.43,0.63,1,1",
+          "extended-srgb:0.695,0.845,1,1"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.25,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.75,
+            "y": 1
+          }
+        }
       }
     },
     {
       "appearance": "dark",
       "value": {
-        "solid": "extended-srgb:0.046,0.052,0.068,1"
+        "linear-gradient": [
+          "extended-srgb:0.157,0.157,0.165,1",
+          "extended-srgb:0.1255,0.1255,0.1333,1"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.25,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.75,
+            "y": 1
+          }
+        }
       }
     }
   ],
@@ -16,9 +42,34 @@
     {
       "layers": [
         {
-          "name": "Noir",
-          "image-name": "Noir.svg",
-          "glass": true,
+          "name": "Eyes",
+          "image-name": "Eyes.svg",
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ],
+          "fill-specializations": [
+            {
+              "value": "automatic"
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "extended-srgb:0.761,0.761,0.769,1"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sky",
+          "image-name": "Sky.svg",
+          "glass": false,
           "fill-specializations": [
             {
               "value": "automatic"
@@ -41,9 +92,9 @@
           ]
         },
         {
-          "name": "Marshmallow",
-          "image-name": "Marshmallow.svg",
-          "glass": true,
+          "name": "Midnight",
+          "image-name": "Midnight.svg",
+          "glass": false,
           "hidden-specializations": [
             {
               "value": true

@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 452 452">
   <defs>
-    <linearGradient id="wool" gradientUnits="userSpaceOnUse" x1="205" y1="287" x2="46" y2="460">
-      <stop stop-color="#ffffff"/>
-      <stop offset=".5" stop-color="#ecf5ff"/>
-      <stop offset="1" stop-color="#d9ecfe"/>
+    <linearGradient id="wool" gradientUnits="userSpaceOnUse" x1="258" y1="234" x2="46" y2="460">
+      <stop stop-color="#0c0c0e"/>
+      <stop offset=".5" stop-color="#101012"/>
+      <stop offset="1" stop-color="#171719"/>
     </linearGradient>
     <linearGradient id="neck" gradientUnits="userSpaceOnUse" x1="274" y1="343" x2="246" y2="387">
-      <stop stop-color="#c6dbf3"/>
-      <stop offset="1" stop-color="#dbeaf8"/>
+      <stop stop-color="#070709"/>
+      <stop offset="1" stop-color="#09090b"/>
     </linearGradient>
   </defs>
     <path id="silhouette" fill="url(#wool)" fill-rule="evenodd"
