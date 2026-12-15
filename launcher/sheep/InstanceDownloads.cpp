@@ -241,7 +241,7 @@ struct Directory {
     int descriptor = -1;
     ~Directory()
     {
-        if (descriptor != -1) {
+        if (descriptor >= 0) {
             ::close(descriptor);
         }
     }

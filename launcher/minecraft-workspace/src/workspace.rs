@@ -265,6 +265,7 @@ pub struct Workspace {
     window_background: Option<gpui::WindowBackgroundAppearance>,
     presented_backdrops: Vec<u32>,
     fullscreen_chrome: Option<(bool, f32)>,
+    #[cfg(target_os = "macos")]
     native_titlebar_hidden: bool,
     focus_dialog: bool,
     selection: io::Result<TabSelection>,
@@ -437,6 +438,7 @@ impl Workspace {
             window_background: None,
             presented_backdrops: Vec::new(),
             fullscreen_chrome: None,
+            #[cfg(target_os = "macos")]
             native_titlebar_hidden: false,
             focus_dialog: false,
             selection: TabSelection::new(),

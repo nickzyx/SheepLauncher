@@ -49,7 +49,9 @@ class Library : public QObject {
     static QJsonObject creationRoots();
     void create(const QJsonObject& params, bool importPack, const Reply& reply);
     static QString templateRevision();
+#ifdef Q_OS_MACOS
     void managedPack(const QString& method, const QJsonObject& params, Reply reply);
+#endif
     void copy(const QString& id, const QJsonObject& params, Reply reply);
     void exportArchive(const QString& id, const QJsonObject& params, Reply reply);
     QJsonObject rename(const QString& id, const QJsonObject& params, QString& error) const;

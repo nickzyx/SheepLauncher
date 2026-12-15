@@ -94,12 +94,13 @@ impl Render for Workspace {
                 .unwrap_or_else(|| self.focus.clone());
             window.focus(&focus, cx);
         }
-        let hide_native_titlebar = window.is_fullscreen();
-        if hide_native_titlebar != self.native_titlebar_hidden {
-            window.set_native_titlebar_visibility(!hide_native_titlebar);
-            self.native_titlebar_hidden = hide_native_titlebar;
+        let is_fullscreen = window.is_fullscreen();
+        #[cfg(target_os = "macos")]
+        if is_fullscreen != self.native_titlebar_hidden {
+            window.set_native_titlebar_visibility(!is_fullscreen);
+            self.native_titlebar_hidden = is_fullscreen;
         }
-        let fullscreen = self.fullscreen_chrome.filter(|_| hide_native_titlebar);
+        let fullscreen = self.fullscreen_chrome.filter(|_| is_fullscreen);
         let fullscreen_inset = fullscreen.map_or(0., |(_, inset)| inset);
         self.update_pane_size(window, fullscreen_inset);
         self.selected_instances

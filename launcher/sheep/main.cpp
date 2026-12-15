@@ -13,11 +13,11 @@
 #include <QResource>
 #include <QTimer>
 
-#include <pthread.h>
+#include <pthread.h>  // IWYU pragma: keep
 #include <sys/stat.h>
 #include <unistd.h>
 #include <array>
-#include <csignal>
+#include <csignal>  // IWYU pragma: keep
 #include <span>
 
 #include "Accounts.h"
@@ -453,7 +453,11 @@ class Server final : public QObject {
                 error(id, -32002, "Stop the instance before updating its modpack");
                 return;
             }
+#ifdef Q_OS_MACOS
             m_library.managedPack(method, params, reply);
+#else
+            reply({}, QObject::tr("Managed modpack updates are unavailable on this platform."));
+#endif
             return;
         } else if (method == "instances.template") {
             result.insert("revision", Sheep::Library::templateRevision());
@@ -535,7 +539,7 @@ class Server final : public QObject {
                 error(id, -32002, lockError);
                 return;
             }
-            m_launchLocks.insert(instanceId, std::move(lock));
+            m_launchLocks[instanceId] = std::move(lock);
 
             auto* session = new Sheep::LaunchSession(instance, m_accounts, params, this);
             m_sessions.insert(key, session);

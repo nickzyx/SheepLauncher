@@ -2,6 +2,7 @@ name: Clippy
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -14,15 +15,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    name: Select clippy runners
+    uses: ./.github/workflows/lint-runners.yml
+
   clippy:
-    runs-on: macos-26
+    needs: plan
+    # Never let a planner outage turn a required check into a successful skip.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(needs.plan.outputs.runners || '["macos-26"]') }}
+    # Keep the existing required name on the primary job, even when testing both OSes.
+    name: ${{ matrix.runner == fromJSON(needs.plan.outputs.runners || '["macos-26"]')[0] && 'clippy' || 'clippy (Linux validation)' }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
+      - name: Lint the GPUI client on Linux
+        if: runner.os == 'Linux'
+        env:
+          CC: clang
+          CARGO_TARGET_DIR: build/linux-clippy
+        run: |
+          rustup default stable
+          rustup component add clippy
+          cargo clippy --locked --manifest-path launcher/minecraft-workspace/Cargo.toml --features linux-lint -- -D warnings
+          # A normal Linux build only compiles the unsupported-platform message.
+          shopt -s globstar
+          for module in backend client icons keybindings launch macos workspace; do
+            grep -Fq "src/$module.rs" "$CARGO_TARGET_DIR"/**/minecraft_workspace-*.d
+          done
+
       - name: Prepare Clippy and Metal
+        if: runner.os == 'macOS'
         run: |
           if ! xcrun -sdk macosx metal -v; then
             xcodebuild -downloadComponent MetalToolchain
@@ -32,4 +62,5 @@ jobs:
           rustup component add clippy
 
       - name: Lint the GPUI client
+        if: runner.os == 'macOS'
         run: cargo clippy --locked --manifest-path launcher/minecraft-workspace/Cargo.toml -- -D warnings

@@ -26,13 +26,14 @@ impl RunningGame {
 
 pub(crate) fn prepare_window_agent(directory: &Path) -> Result<PathBuf, String> {
     let agent = directory.join("libminecraft_workspace_window.dylib");
-    fs::write(
-        &agent,
-        include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/libminecraft_workspace_window.dylib"
-        )),
-    )
-    .map_err(|error| format!("Couldn’t prepare the macOS game window agent: {error}"))?;
+    #[cfg(target_os = "macos")]
+    let agent_bytes = include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/libminecraft_workspace_window.dylib"
+    ));
+    #[cfg(not(target_os = "macos"))]
+    let agent_bytes: &[u8] = &[];
+    fs::write(&agent, agent_bytes)
+        .map_err(|error| format!("Couldn’t prepare the macOS game window agent: {error}"))?;
     Ok(agent)
 }

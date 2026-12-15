@@ -2,6 +2,7 @@ name: Clang-Tidy
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -18,8 +19,21 @@ env:
   BASE_SHA: ${{ github.event_name == 'push' && github.event.before || 'HEAD^' }}
 
 jobs:
+  plan:
+    name: Select clang-tidy runners
+    uses: ./.github/workflows/lint-runners.yml
+
   clang-tidy:
-    runs-on: macos-26
+    needs: plan
+    # Never let a planner outage turn a required check into a successful skip.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(needs.plan.outputs.runners || '["macos-26"]') }}
+    # Keep the existing required name on the primary job, even when testing both OSes.
+    name: ${{ matrix.runner == fromJSON(needs.plan.outputs.runners || '["macos-26"]')[0] && 'clang-tidy' || 'clang-tidy (Linux validation)' }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
@@ -29,8 +43,10 @@ jobs:
 
       - name: Prepare LLVM and the compilation database
         run: |
-          brew install llvm
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            brew install llvm
+            echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          fi
           # Homebrew LLVM cannot read Apple Clang's precompiled headers.
           bash .github/scripts/configure-backend.sh -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
           cmake --build build/sheep --target Launcher_logic_autogen sheep-backend_autogen --parallel 4
@@ -39,7 +55,8 @@ jobs:
         shell: bash
         run: |
           # Some headers are included only by translation units outside launcher/sheep.
-          find -E launcher/sheep -type f -regex '.*\.(cpp|cc|cxx|mm|h|hpp|hh|hxx)' -print0 |
+          git ls-files -z -- 'launcher/sheep/*.cpp' 'launcher/sheep/*.cc' 'launcher/sheep/*.cxx' \
+            'launcher/sheep/*.mm' 'launcher/sheep/*.h' 'launcher/sheep/*.hpp' 'launcher/sheep/*.hh' 'launcher/sheep/*.hxx' |
             xargs -0 -P 3 -n 1 clang-tidy -p build/sheep --quiet --warnings-as-errors='*' \
               --header-filter='.*/launcher/sheep/.*'
 

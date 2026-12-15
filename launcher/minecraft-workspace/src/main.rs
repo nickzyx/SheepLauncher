@@ -1,22 +1,22 @@
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 mod backend;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 mod client;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 mod icons;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 mod keybindings;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 mod launch;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 mod macos;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 mod workspace;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 gpui::actions!(launcher, [Quit, CloseAuxiliaryWindow]);
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 fn configure_shortcuts(
     bindings: &keybindings::TabKeybindings,
     cx: &mut gpui::App,
@@ -27,7 +27,7 @@ fn configure_shortcuts(
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 fn configure_launcher_shortcuts(bindings: &keybindings::TabKeybindings, cx: &mut gpui::App) {
     use gpui::{Action, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem};
     use keybindings::{PaneAction, TabCommand, WORKSPACE_KEY_CONTEXT};
@@ -143,7 +143,7 @@ fn configure_launcher_shortcuts(bindings: &keybindings::TabKeybindings, cx: &mut
     ]);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 fn configure_focus_shortcut(bindings: &keybindings::TabKeybindings) -> Result<(), String> {
     let binding = bindings.binding(keybindings::TabCommand::FocusTabBar);
     let row = binding.map(keybindings::TabBinding::native_row);
@@ -159,7 +159,7 @@ fn configure_focus_shortcut(bindings: &keybindings::TabKeybindings) -> Result<()
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(clippy, workspace_linux_lint)))]
 fn main() {
     use gpui::{
         Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size,
@@ -217,7 +217,7 @@ fn main() {
     });
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", all(clippy, workspace_linux_lint))))]
 fn main() {
     eprintln!("Minecraft Workspace currently requires macOS.");
 }
