@@ -125,6 +125,71 @@ For subsequent launches, run `./build/sheep/SheepLauncher`. Keep `sheep-backend`
 
 JDK 17 builds the launcher’s Java helpers. Minecraft may need a different Java version depending on the instance.
 
+## Parallel development and test builds
+
+Keep `main` as the default branch. Feature and GUI agents each work on a
+topic branch in their own worktree. Each pushes only that branch and opens
+a separate [pull request](.agents/skills/pull-request/SKILL.md) against
+`main`. Keep current PRs on their existing bases. As soon as a change is
+ready to try, send the PR agent the local branch and commit ID, dependencies
+and known issues. Testing can start before the first push.
+
+After a verified, authorized merge into `main`, the PR agent sends both
+developers the merged PR numbers and updated main commit. Each agent
+[checks upstream](.agents/skills/pull-request/SKILL.md#sync-with-main)
+on receipt, before starting work and before submitting or updating a PR.
+Completed topics stay intact. The next task starts on a fresh branch from
+`origin/main`. Active topics incorporate upstream changes at a clean
+checkpoint and repeat affected checks. These are agent responsibilities.
+There is no background pull or automatic merge on build approval.
+
+The PR agent alone owns the local `integration` worktree. Never publish that
+branch or merge the combined snapshot into main. To request a build, name
+the topics to include. The PR agent follows the
+[integration build guide](.agents/skills/integration-build/SKILL.md).
+With the macOS prerequisites installed, a populated Cargo cache, the pinned
+submodule initialized and the public application ID configured, a typical
+run from the tooling checkout looks like this
+
+```sh
+tool="$PWD/tools/integration_build.py"
+cd ../integration
+python3 -B "$tool" --plan "$feature_sha" "$gui_sha"
+python3 -B "$tool" "$feature_sha" "$gui_sha"
+```
+
+Use the actual local commit IDs. The script requires Git with
+`merge-tree --write-tree --merge-base` support. It uses the local
+`origin/main` snapshot by default. Refresh that ref when needed or pass
+`--base` explicitly. No push, GitHub check or merge is required.
+Each invocation recomputes the requested combination and reuses unchanged
+source files and Ninja and Cargo outputs. The private index leaves the
+integration checkout, staged work and topic branches untouched.
+
+Open `build/integration/SheepLauncher.app` in the integration worktree
+after a successful build. The adjacent `inputs.json` records exactly what
+was built. If topics conflict, resolve the conflict separately and retry.
+The previous preview remains available. A preview does not replace
+[signed-in verification](qa/README.md), reviewer signoff or CI.
+
+## Local linting
+
+From a clean checkout, run the following before pushing. Use the PR's actual target branch in place of `origin/main` for stacked changes.
+
+```sh
+python3 -B .github/scripts/quality.py lint --base origin/main
+```
+
+The command checks the committed diff since the merge base for private identifiers, whitespace, conflict markers, workspace comments and formatting. It runs Clippy when the PR would select it and clang-tidy on changed Sheep C++ files and changed lines in shared C++ code. CI still checks the merged tree and the full Sheep backend.
+
+On macOS, install the tools with `rustup component add rustfmt clippy` and `brew install llvm`. For C++ changes, prepare the compilation database and generated headers using the macOS build instructions above. Set `-DBUILD_TESTING=ON` and add `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON` when configuring CMake, then run
+
+```sh
+cmake --build build/sheep --target Launcher_logic_autogen sheep-backend_autogen LauncherTests_autogen --parallel 4
+```
+
+If you use a separate build directory, set `SHEEP_BUILD_DIR` to that directory when running the lint command.
+
 ## GitHub Actions
 
 **CI passed** summarizes the checks selected for each ready PR. For branch protection, replace the four previous required checks with this single check. If a selected job fails or unexpectedly skips, the summary identifies the job to inspect.
@@ -142,7 +207,9 @@ Open a draft for source checks only. Mark it ready to run the [checks selected f
 
 Mixed changes combine the applicable checks. Every run checks the source diff for local identifiers, whitespace errors, conflict markers, workspace comments and formatting. Clippy checks the GPUI client with locked dependencies. Linux uses the `linux-lint` feature and verifies module inclusion. Clang-Tidy checks the Sheep backend and headers plus changed lines elsewhere in C++. Both linters treat warnings as errors.
 
-Pushes to `main` run relevant linters on macOS and verify the app bundle for non-documentation changes. A single merge can reuse a successful PR bundle job for the identical base and Git tree. Missing evidence triggers a fresh build. CI caches Cargo downloads and macOS compiler outputs. Manual dispatch runs all macOS checks. Every Saturday at 05:17 UTC, CI runs the same checks without caches.
+Pushes to `main` select relevant macOS linters and verify the app bundle for non-documentation changes. For a single two-parent merge, CI can reuse the macOS bundle, Clippy and clang-tidy independently. Each requires a successful job from a successful same-repository PR run matching the head, base, Git tree and macOS runner. A Linux result cannot replace a macOS check. Missing evidence or a failed lookup runs the selected checks again. The CI summary identifies reused runs. Squashes, direct pushes and multi-commit updates get fresh selected checks.
+
+CI caches Cargo downloads and macOS compiler outputs. Manual dispatch runs all macOS checks. Every Saturday at 05:17 UTC, CI runs the same checks without caches.
 
 Each fresh macOS bundle job runs the shared C++ backend tests before building the GPUI client. To run just those tests locally, configure the Sheep build with `-DBUILD_TESTING=ON`, then run
 
