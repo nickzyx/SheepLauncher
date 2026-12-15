@@ -1141,7 +1141,6 @@ impl Workspace {
         let keyboard_rows = keyboard_rows.clone();
         groups::draggable_tile(tile, instance)
             .track_focus(&focus)
-            .tab_stop(true)
             .aria_keyshortcuts("ArrowLeft ArrowRight ArrowUp ArrowDown Home End Shift+F10")
             .cursor_pointer()
             .active(|tile| tile.opacity(0.75))

@@ -45,7 +45,7 @@ impl Workspace {
             .or_default()
             .focus
             .entry(id.to_owned())
-            .or_insert_with(|| cx.focus_handle())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone()
     }
 
