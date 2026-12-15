@@ -36,7 +36,7 @@
 | launching.console_search | Search live console text and navigate between matches | `ui/pages/instance/LogPage.cpp` | `gpui/workspace/editor.rs` · Find Next only | Partial | Not run |
 | launching.console_wrap | Toggle wrapping in the live console | `ui/pages/instance/LogPage.cpp` | — | Missing | Not run |
 | launching.console_colors | Toggle message coloring in the live console | `ui/pages/instance/LogPage.cpp` | `gpui/workspace/editor/live_console.rs` | Present | Not run |
-| launching.console_upload | Upload the live console log to the configured paste service | `ui/pages/instance/LogPage.cpp` | — | Missing | Not run |
+| launching.console_upload | Upload the live console log to the configured paste service | `ui/pages/instance/LogPage.cpp`, `ui/GuiUtil.cpp` | `gpui/workspace/editor/live_console/upload.rs`, `sheep/InstanceUpload.cpp` · Uses the archived upload limit instead of truncating oversized pastes. | Different | Not run |
 | launching.console_limits | Apply line limits and overflow behavior to the live console | `ui/pages/instance/LogPage.cpp` | `gpui/launch/console.rs` | Present | Not run |
 | launching.profiler | Pause launch for an attached profiler and let the user proceed | `LaunchController.cpp` | — | Missing | Not run |
 | launching.console_font | Change the live console font and font size | `ui/pages/instance/LogPage.cpp` | `gpui/workspace/editor.rs` | Present | Not run |

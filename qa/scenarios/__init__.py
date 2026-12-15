@@ -17,7 +17,7 @@ from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
-from .launching import stop
+from .launching import stop, console_upload
 from .workspace import bundled_tabs, application_icon, library_actions
 
 
@@ -106,6 +106,7 @@ CASES = (
              partial(instance_profile.exercise, mode="launch"), manages_app=True, game=True),
     Scenario("accounts.instance_profile_precedence", "A primary shortcut overrides a secondary instance pin",
              partial(instance_profile.exercise, mode="precedence"), manages_app=True, game=True),
+    Scenario("launching.console_upload", "Confirm a live snapshot against a loopback paste service", console_upload.exercise, manages_app=True, game=True),
     Scenario("launching.stop_confirmation", "Cancel then confirm Force Stop against a single live client", stop.exercise, manages_app=True, game=True),
     Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
     Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),

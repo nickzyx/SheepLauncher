@@ -2323,6 +2323,14 @@ QJsonObject servers(const Folder& game, const QJsonObject& params, QString& erro
 QList<QPair<QString, QByteArray>> instanceUploadPayload(MinecraftInstance* instance, const QJsonObject& params, QString& error)
 {
     const auto section = params.value("section").toString();
+    if (section == "console") {
+        const auto bytes = QByteArray::fromBase64(params.value("snapshot").toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+        if (bytes.isEmpty() || bytes.size() > 8 * 1024 * 1024 || !bytes.isValidUtf8()) {
+            error = tr("Choose a readable live console snapshot up to 8 MiB.");
+            return {};
+        }
+        return { { QStringLiteral("console.txt"), bytes } };
+    }
     if (section == "logs") {
         const auto id = params.value("id").toString();
         const auto file = instanceContent(instance, { { "section", "logs" }, { "id", id } }, error);
