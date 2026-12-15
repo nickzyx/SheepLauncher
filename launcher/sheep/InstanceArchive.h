@@ -3,7 +3,9 @@
 
 #include <QFutureWatcher>
 #include <QJsonObject>
+#include <QSet>
 #include <QString>
+#include <optional>
 
 #include "InstanceTask.h"
 #include "Result.h"
@@ -23,7 +25,12 @@ class LocalInstanceImport final : public InstanceTask {
 
     QString m_archivePath;
     bool m_modrinth;
-    QFutureWatcher<Result<>> m_unpack;
+    struct ImportResult {
+        bool modrinth = false;
+        qsizetype references = 0;
+    };
+    static Result<ImportResult> unpackArchive(const QString&, const QString&, const QString&, const QString&, bool);
+    QFutureWatcher<Result<ImportResult>> m_unpack;
     Task::Ptr m_install;
 };
 
@@ -36,9 +43,17 @@ struct InstanceExportOptions {
     bool packData = true;
     bool gameOptions = false;
 
+    QString format = "instance";
+    QString version = "1.0.0";
+    QString author;
+    bool references = false;
+    std::optional<QSet<QString>> selected;
+
     static Result<InstanceExportOptions> parse(const QJsonValue& value);
     bool includesFolder(const QString& folder) const;
 };
+
+Result<QJsonObject> previewInstanceArchive(int instance, const QString& game, const InstanceExportOptions& options);
 
 Result<> exportInstanceArchive(int instanceDescriptor,
                                const QString& instance,

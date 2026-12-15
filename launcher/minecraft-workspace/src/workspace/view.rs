@@ -922,9 +922,10 @@ impl Workspace {
                     button.accessibility_id(format!("import-instance/pane/{pane}"))
                 })
                 .aria_description(super::preferences::translate(
-                    "Import a Modrinth .mrpack or a Prism Launcher or MultiMC ZIP.",
+                    "Import a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.",
                 ));
         }
+        let remote = action("import-url", "Import URL…", Style::Control);
         let add = action("add-instance", "Add Instance…", Style::Primary);
         let settings = button_with_hover(
             "settings",
@@ -944,6 +945,21 @@ impl Workspace {
                         this.open_create_group(cx);
                     }
                 }),
+                remote.on_workspace_action(cx, |this, _, cx| {
+                    if this.dialog.is_none() && this.palette.is_none() && !this.busy {
+                        let url = cx.new(|cx| {
+                            super::TextInput::new("", "https://…", cx)
+                                .accessible_label("Archive URL")
+                        });
+                        let name = cx.new(|cx| {
+                            super::TextInput::new("", "Instance name", cx)
+                                .accessible_label("Instance name")
+                        });
+                        cx.observe(&url, |_, _, cx| cx.notify()).detach();
+                        cx.observe(&name, |_, _, cx| cx.notify()).detach();
+                        this.show_dialog(Dialog::ImportUrl { url, name }, cx);
+                    }
+                }),
                 import.on_workspace_action(cx, |this, _, cx| {
                     this.choose_sheep_pack(cx);
                 }),
@@ -957,6 +973,7 @@ impl Workspace {
         } else {
             [
                 new_group.element,
+                remote.visual(),
                 import.visual(),
                 add.visual(),
                 settings.visual(),
@@ -1688,7 +1705,7 @@ impl Workspace {
             Dialog::Export(export) => (
                 "Export Instance",
                 self.export_body(export, cx).into_any_element(),
-                Some(("Save ZIP…", ready, false)),
+                Some((if export.format == "modrinth" { "Save .mrpack…" } else { "Save ZIP…" }, ready, false)),
             ),
             Dialog::Shortcut(shortcut) => (
                 "Create Shortcut",
@@ -1710,6 +1727,14 @@ impl Workspace {
                 self.resource_target_body(target, cx).into_any_element(),
                 (!target.installed && !matches!(target.result, Some(Err(_))))
                     .then(|| ("Import", ready && target.chosen(cx).is_some(), false)),
+            ),
+            Dialog::ImportUrl { url, name } => (
+                "Import from URL",
+                form()
+                    .child(field("Direct HTTPS link", url.clone()))
+                    .child(field("Instance name", name.clone()))
+                    .child(super::preferences::translate("Only import trusted archives. Mods can run code. Use a direct ZIP or .mrpack link without redirects (2 GiB maximum). For CurseForge, choose a local ZIP.")).into_any_element(),
+                Some(("Import", ready && !url.read(cx).value().trim().is_empty() && !name.read(cx).value().trim().is_empty(), false)),
             ),
             Dialog::Rename { value, rename_folder, .. } => (
                 "Rename Instance",

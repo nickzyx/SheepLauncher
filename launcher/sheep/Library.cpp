@@ -1443,6 +1443,21 @@ void Library::exportArchive(const QString& id, const QJsonObject& params, Reply 
     const auto path = params.value("path").toString();
     const auto name = instance->name();
     const auto icon = isBuiltInIcon(instance->iconKey()) ? instance->iconKey() : QString("default");
+    if (params.value("preview").toBool()) {
+        ++m_pendingEdits;
+        QtConcurrent::run([lock = std::move(lock), game = QFileInfo(gamePath).fileName(), options = *options] mutable {
+            auto result = previewInstanceArchive(lock->descriptor(), game, options);
+            lock.reset();
+            return result;
+        }).then(this, [this, reply = std::move(reply)](const Result<QJsonObject>& result) {
+            --m_pendingEdits;
+            if (result)
+                reply(*result, {});
+            else
+                reply({}, result.error());
+        });
+        return;
+    }
     ++m_pendingEdits;
     QtConcurrent::run([lock = std::move(lock), instancePath, game = QFileInfo(gamePath).fileName(), path, name, icon,
                        options = *options] mutable {

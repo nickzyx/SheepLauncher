@@ -13,6 +13,7 @@ mod launch_account;
 mod palette;
 mod panes;
 mod preferences;
+mod remote_pack;
 mod resource_target;
 mod scrollbar;
 mod sheep;
@@ -139,6 +140,10 @@ enum GroupChoice {
 }
 
 enum Dialog {
+    ImportUrl {
+        url: Entity<TextInput>,
+        name: Entity<TextInput>,
+    },
     RenameTab {
         tab: u64,
         name: Entity<TextInput>,
@@ -209,6 +214,7 @@ impl Dialog {
                 name,
                 ..
             } => name,
+            Self::ImportUrl { url, .. } => url,
             Self::Rename { value, .. } => value,
             Self::Copy(copy) => &copy.name,
             Self::Shortcut(shortcut) if shortcut.created.is_none() => &shortcut.name,
@@ -1533,6 +1539,16 @@ impl Workspace {
                 }), false, cx);
             }
             Some(Dialog::Copy(_)) => self.submit_copy(cx),
+            Some(Dialog::ImportUrl { url, name }) => {
+                let url = url.read(cx).value().trim().to_owned();
+                let name = name.read(cx).value().trim().to_owned();
+                self.mutate_sheep(
+                    "instances.import",
+                    serde_json::json!({"url":url,"name":name}),
+                    true,
+                    cx,
+                );
+            }
             Some(Dialog::Export(_)) => self.submit_export(cx),
             Some(Dialog::Shortcut(_)) => self.submit_shortcut(cx),
             Some(Dialog::ResourceTarget(_)) => self.submit_resource_target(cx),

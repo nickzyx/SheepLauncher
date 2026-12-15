@@ -253,7 +253,7 @@ impl Workspace {
                                 || extension.eq_ignore_ascii_case("zip")
                         }) {
                             workspace.report_error(
-                                "Choose a Modrinth .mrpack or a Prism Launcher or MultiMC ZIP."
+                                "Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP."
                                     .into(),
                                 cx,
                             );
@@ -319,7 +319,21 @@ impl Workspace {
             let renamed = (method == "instances.rename")
                 .then(|| params["instanceId"].as_str().map(str::to_owned))
                 .flatten();
-            let result = backend.request(method, params).await;
+            let result = if let Some(url) = params["url"].as_str().filter(|_| method == "instances.import") {
+                let url = url.to_owned();
+                let download = cx.background_executor().spawn(async move {
+                    super::remote_pack::download(&url)
+                });
+                match download.await {
+                    Ok(folder) => {
+                        let path = folder.path().join("archive.zip");
+                        backend.request(method, json!({"name": params["name"], "path": path})).await
+                    }
+                    Err(error) => Err(error),
+                }
+            } else {
+                backend.request(method, params).await
+            };
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.busy = false;
                 workspace.notice = None;

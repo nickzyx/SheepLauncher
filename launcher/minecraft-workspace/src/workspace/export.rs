@@ -1,7 +1,8 @@
-use gpui::{Context, FocusHandle};
+use gpui::{AppContext, Context, FocusHandle};
 use serde_json::json;
 
-use super::{Dialog, Workspace};
+use super::{Dialog, TextInput, Workspace};
+use std::collections::BTreeSet;
 
 pub(super) struct ExportCategory {
     pub(super) id: &'static str,
@@ -63,7 +64,20 @@ pub(super) const CATEGORIES: [ExportCategory; 7] = [
     },
 ];
 
+#[derive(Default)]
+pub(super) struct Selection {
+    pub(super) files: Vec<String>,
+    pub(super) selected: BTreeSet<String>,
+    pub(super) expanded: BTreeSet<String>,
+}
+
 pub(super) struct ExportDialog {
+    pub(super) format: &'static str,
+    pub(super) version: gpui::Entity<TextInput>,
+    pub(super) author: gpui::Entity<TextInput>,
+    pub(super) references: bool,
+    pub(super) selection: Option<Selection>,
+    loading: bool,
     id: String,
     pub(super) name: String,
     pub(super) focus: FocusHandle,
@@ -72,11 +86,21 @@ pub(super) struct ExportDialog {
 }
 
 impl ExportDialog {
+    fn categories(&self) -> serde_json::Map<String, serde_json::Value> {
+        CATEGORIES
+            .iter()
+            .zip(self.contents)
+            .map(|(category, included)| (category.key.to_owned(), json!(included)))
+            .collect()
+    }
+
     pub(super) fn status(&self) -> &'static str {
-        if self.writing {
+        if self.loading {
+            "Reading selected folders…"
+        } else if self.writing {
             "Exporting instance…"
         } else {
-            "Choosing a ZIP destination…"
+            "Choosing an archive destination…"
         }
     }
 }
@@ -88,16 +112,70 @@ impl Workspace {
         name: String,
         cx: &mut Context<Self>,
     ) {
+        let version = cx
+            .new(|cx| TextInput::new("1.0.0", "Pack version", cx).accessible_label("Pack version"));
+        let author = cx.new(|cx| TextInput::new("", "Author", cx).accessible_label("Pack author"));
         self.show_dialog(
             Dialog::Export(ExportDialog {
                 id,
                 name,
+                version,
+                author,
+                format: "instance",
+                references: false,
+                selection: None,
+                loading: false,
                 focus: cx.focus_handle(),
                 contents: CATEGORIES.map(|category| category.included_by_default),
                 writing: false,
             }),
             cx,
         );
+    }
+
+    pub(super) fn preview_export(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.sheep_backend().cloned() else {
+            return;
+        };
+        let Some(Dialog::Export(export)) = &mut self.dialog else {
+            return;
+        };
+        if export.selection.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let params = json!({"instanceId":export.id,"options":export.categories(),"preview":true});
+        self.busy = true;
+        self.dialog_error = None;
+        export.loading = true;
+        cx.notify();
+        cx.spawn(async move |workspace, cx| {
+            let result = backend
+                .request("instances.export", params)
+                .await
+                .and_then(|response| {
+                    serde_json::from_value::<Vec<String>>(response["files"].clone())
+                        .map_err(|_| "Could not read the export file list.".to_string())
+                });
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.busy = false;
+                if let Some(Dialog::Export(export)) = &mut workspace.dialog {
+                    export.loading = false;
+                    match result {
+                        Ok(files) => {
+                            export.selection = Some(Selection {
+                                selected: files.iter().cloned().collect(),
+                                files,
+                                ..Default::default()
+                            })
+                        }
+                        Err(error) => workspace.dialog_error = Some(error),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn submit_export(&mut self, cx: &mut Context<Self>) {
@@ -118,18 +196,29 @@ impl Workspace {
             .replace(['/', ':'], "-")
             .trim_matches(|character: char| character == '.' || character.is_whitespace())
             .to_owned();
-        let filename = if name.is_empty() {
-            "Instance.zip".to_owned()
+        let extension = if export.format == "modrinth" {
+            "mrpack"
         } else {
-            format!("{name}.zip")
+            "zip"
         };
+        let filename = format!(
+            "{}.{extension}",
+            if name.is_empty() { "Instance" } else { &name }
+        );
         let prompt = cx.prompt_for_new_path(&directory, Some(&filename));
         let id = export.id.clone();
-        let options: serde_json::Map<_, _> = CATEGORIES
-            .iter()
-            .zip(export.contents)
-            .map(|(category, included)| (category.key.to_owned(), json!(included)))
-            .collect();
+        let mut options = export.categories();
+        options.insert("format".into(), json!(export.format));
+        if export.format != "instance" {
+            options.insert("version".into(), json!(export.version.read(cx).value()));
+        }
+        if export.format == "curseforge" {
+            options.insert("author".into(), json!(export.author.read(cx).value()));
+            options.insert("references".into(), json!(export.references));
+        }
+        if let Some(selection) = &export.selection {
+            options.insert("selected".into(), json!(selection.selected));
+        }
         self.busy = true;
         self.dialog_error = None;
         self.launcher_error = None;
@@ -146,9 +235,9 @@ impl Workspace {
                 Ok(Some(mut path)) => {
                     if !path
                         .extension()
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+                        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
                     {
-                        path.as_mut_os_string().push(".zip");
+                        path.as_mut_os_string().push(format!(".{extension}"));
                     }
                     if let Some(path) = path.to_str() {
                         if workspace
@@ -174,7 +263,7 @@ impl Workspace {
                             .await
                             .map(|_| true)
                     } else {
-                        Err("The ZIP filename must be valid UTF-8.".into())
+                        Err("The archive filename must be valid UTF-8.".into())
                     }
                 }
                 Ok(None) => Ok(false),
