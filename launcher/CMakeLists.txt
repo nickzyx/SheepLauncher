@@ -1331,6 +1331,7 @@ if(SHEEP_BACKEND)
         sheep/Accounts.cpp sheep/Accounts.h
         sheep/Library.cpp sheep/Library.h
         sheep/InstanceArchive.cpp sheep/InstanceArchive.h
+        sheep/PackPrompts.cpp sheep/PackPrompts.h
         sheep/PackCatalog.h sheep/ModrinthRequest.h sheep/ModrinthCatalog.cpp sheep/AtlCatalog.cpp sheep/FtbCatalog.cpp sheep/TechnicCatalog.cpp
         sheep/InstanceContent.cpp sheep/InstanceContent.h
         sheep/InstanceUpload.cpp sheep/InstanceUpload.h
@@ -1343,6 +1344,11 @@ if(SHEEP_BACKEND)
         sheep/RuntimeCatalog.cpp sheep/RuntimeCatalog.h
     )
     target_link_libraries(sheep-backend PRIVATE Launcher_logic)
+    option(SHEEP_QA_PACK_FIXTURES "Enable the guest-only ATLauncher share fixture" OFF)
+    if(SHEEP_QA_PACK_FIXTURES)
+        set_property(SOURCE ui/pages/modplatform/atlauncher/AtlOptionalModDialog.cpp
+                     APPEND PROPERTY COMPILE_DEFINITIONS SHEEP_QA_PACK_FIXTURES)
+    endif()
     # Tell users which public client they should see on Microsoft's consent screen.
     if("${SHEEP_MSA_APP_NAME}" MATCHES "^[A-Za-z0-9 ._-]+$")
         target_compile_definitions(sheep-backend PRIVATE SHEEP_MSA_APP_NAME="${SHEEP_MSA_APP_NAME}")

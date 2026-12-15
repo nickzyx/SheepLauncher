@@ -8,17 +8,42 @@ use gpui::{
 use super::{Tab, Workspace, color, glyph, theme, workspace_action};
 use crate::workspace::preferences::translate;
 
-const MENU_WIDTH: f32 = 184.;
-const MENU_HEIGHT: f32 = 70.;
+const MENU_WIDTH: f32 = 216.;
+const MENU_HEIGHT: f32 = 100.;
 
 pub(crate) struct LibraryMenu {
     pane: u64,
     position: Point<Pixels>,
     previous_focus: FocusHandle,
-    options: [FocusHandle; 2],
+    options: [FocusHandle; 3],
 }
 
 impl Workspace {
+    fn clear_metadata(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.sheep_backend().cloned() else {
+            return;
+        };
+        self.busy = true;
+        self.launcher_error = None;
+        self.notice = Some(translate("Clearing metadata…").to_string());
+        cx.spawn(async move |workspace, cx| {
+            let result = backend
+                .request("metadata.clear", serde_json::json!({}))
+                .await;
+            let _ = workspace.update(cx, |this, cx| {
+                this.busy = false;
+                this.notice = None;
+                match result {
+                    Ok(_) => this.notice = Some(translate("Metadata cache cleared.").to_string()),
+                    Err(error) => this.launcher_error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn can_open_library_menu(&self) -> bool {
         self.sheep_backend().is_some()
             && !self.busy
@@ -59,9 +84,9 @@ impl Workspace {
             return target;
         }
         let description = if self.can_drop_pack() {
-            "Drop a modpack archive or URL. Show New Instance and New Group actions."
+            "Drop a modpack archive or URL. Show library actions."
         } else {
-            "Show New Instance and New Group actions"
+            "Show library actions"
         };
         let mouse_bounds = bounds.clone();
         let keyboard_bounds = bounds.clone();
@@ -130,7 +155,7 @@ impl Workspace {
             pane,
             position,
             previous_focus: window.focused(cx).unwrap_or_else(|| self.focus.clone()),
-            options: [cx.focus_handle(), cx.focus_handle()],
+            options: std::array::from_fn(|_| cx.focus_handle()),
         };
         window.focus(&menu.options[0], cx);
         self.library_menu = Some(menu);
@@ -188,11 +213,19 @@ impl Workspace {
                 match event.keystroke.key.as_str() {
                     "escape" => this.dismiss_library_menu(window, cx),
                     "up" | "down" | "tab" => {
-                        let next = usize::from(menu.options[0].is_focused(window));
+                        let current = menu
+                            .options
+                            .iter()
+                            .position(|item| item.is_focused(window))
+                            .unwrap_or(0);
+                        let backwards = event.keystroke.key == "up"
+                            || (event.keystroke.key == "tab" && event.keystroke.modifiers.shift);
+                        let count = menu.options.len();
+                        let next = (current + if backwards { count - 1 } else { 1 }) % count;
                         window.focus(&menu.options[next], cx);
                     }
                     "home" => window.focus(&menu.options[0], cx),
-                    "end" => window.focus(&menu.options[1], cx),
+                    "end" => window.focus(&menu.options[menu.options.len() - 1], cx),
                     _ => return,
                 }
                 window.prevent_default();
@@ -206,6 +239,11 @@ impl Workspace {
                         Workspace::open_add as fn(&mut Workspace, &mut Context<Workspace>),
                     ),
                     ("new-group", "New Group", Workspace::open_create_group),
+                    (
+                        "clear-metadata",
+                        "Clear Metadata Cache",
+                        Workspace::clear_metadata,
+                    ),
                 ]
                 .into_iter()
                 .zip(&menu.options)
@@ -227,7 +265,17 @@ impl Workspace {
                             .cursor_pointer()
                             .hover(|row| row.bg(color("window.hover")))
                             .focus_visible(|row| row.bg(color("window.selection")))
-                            .child(glyph("new-tab", color("window.text").into()).size(px(14.)))
+                            .child(
+                                glyph(
+                                    if key == "clear-metadata" {
+                                        "refresh"
+                                    } else {
+                                        "new-tab"
+                                    },
+                                    color("window.text").into(),
+                                )
+                                .size(px(14.)),
+                            )
                             .child(label),
                         move |this, window, cx| {
                             this.dismiss_library_menu(window, cx);
