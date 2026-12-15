@@ -38,7 +38,9 @@ Modrinth and CurseForge exports bundle selected files directly as overrides, inc
 
 ## Color themes and icon packs
 
-Open **Settings → Appearance** and click a theme card to apply it. Sheep remembers separate light and dark choices. In **Auto**, macOS determines which choice is visible. The gallery includes 41 palettes adapted from Rex and three Sheep originals. They work without Rex installed.
+Open **Settings → Appearance** and click a theme card to apply it. Sheep remembers separate light and dark choices. In **Auto**, macOS determines which choice is visible. The gallery includes 41 palettes adapted from Rex, four [Catppuccin](https://catppuccin.com/palette/) flavors, and three Sheep originals. They work without Rex installed.
+
+Under **Catppuccin**, choose **Latte** in Light Mode or **Frappé**, **Macchiato**, or **Mocha** in Dark Mode. The themes follow the [Catppuccin style guide](https://github.com/catppuccin/catppuccin/blob/main/docs/style-guide.md) with Blue as the default accent.
 
 For the closest match to Rex, use **Classic** with **Tint with theme** enabled. Each pane header shares the pane’s background. The active tab uses the focused tab color, and instance tiles use the selected navigation color. You can still override individual colors in a copy of a theme.
 

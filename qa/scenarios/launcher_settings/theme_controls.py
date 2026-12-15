@@ -266,10 +266,14 @@ def rex_presets(ui, app):
             ("dark", "builtin/abyssal-trench", "Abyssal Trench", (30, 48, 66)),
             ("dark", "builtin/heliotrope", "Heliotrope Haze", (54, 48, 70)),
             ("light", "builtin/buttercream", "Buttercream Diner", (253, 248, 233)),
+            ("light", "builtin/catppuccin-latte", "Catppuccin Latte", (239, 241, 245)),
+            ("dark", "builtin/catppuccin-frappe", "Catppuccin Frappé", (48, 52, 70)),
+            ("dark", "builtin/catppuccin-macchiato", "Catppuccin Macchiato", (36, 39, 58)),
+            ("dark", "builtin/catppuccin-mocha", "Catppuccin Mocha", (30, 30, 46)),
         ):
             card = gallery_mode(mode).get_by_id("theme-card/" + preset, name=name)
             if not {"AXStaticText", "id", "AXPress"}.issubset(card.wait_until_actionable().inspect()):
-                raise AssertionError("Rex preset lacks named option semantics")
+                raise AssertionError("Theme preset lacks named option semantics")
             card.click()
             card.expect_selected()
             time.sleep(1)
@@ -296,10 +300,11 @@ def rex_presets(ui, app):
             actual = ImageStat.Stat(frame.crop((x-35, y+9, x+35, y+12))).median
             if max(abs(a-b) for a, b in zip(actual, expected)) > 4:
                 raise AssertionError(f"{name} active tab RGB {actual} differs from {expected}")
-            if mode == "light":
+            if mode == "light" or preset.startswith("builtin/catppuccin-"):
                 title_x, title_y = ui.wait("Installed instances")
                 frame = Image.open(BytesIO(ui.frame)).convert("RGB")
-                library_pane_colors(frame, title_x, title_y, name, (252, 243, 218))
+                pane = (252, 243, 218) if preset == "builtin/buttercream" else expected
+                library_pane_colors(frame, title_x, title_y, name, pane)
             press(ax, "settings", "Settings…")
             settings_page(ax, "Appearance")
             gallery_mode(mode)

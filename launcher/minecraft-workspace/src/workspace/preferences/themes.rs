@@ -46,18 +46,20 @@ impl Strip {
             group: "Default",
             colors: schemes::DEFAULT_PRESETS[light as usize].sample(),
         });
-        let mut presets: Vec<_> = schemes::PRESETS
+        let (catppuccin, mut presets): (Vec<_>, Vec<_>) = schemes::PRESETS
             .iter()
             .filter(|p| p.light == light)
-            .collect();
+            .partition(|p| p.id.starts_with("builtin/catppuccin-"));
         presets.sort_unstable_by_key(|preset| preset.name);
-        for (i, preset) in presets.into_iter().enumerate() {
-            self.items.push(ThemeSample {
-                id: preset.id.to_owned(),
-                name: preset.name.into(),
-                group: if i == 0 { "Built-in" } else { "" },
-                colors: preset.sample(),
-            });
+        for (group, entries) in [("Catppuccin", catppuccin), ("Built-in", presets)] {
+            for (i, preset) in entries.into_iter().enumerate() {
+                self.items.push(ThemeSample {
+                    id: preset.id.to_owned(),
+                    name: preset.name.into(),
+                    group: if i == 0 { group } else { "" },
+                    colors: preset.sample(),
+                });
+            }
         }
         for (i, (id, d)) in installed
             .iter()
@@ -348,6 +350,12 @@ impl Preferences {
     ) -> Stateful<Div> {
         let id = sample.id.clone();
         let name = sample.name.clone();
+        // Keep the full accessible name while the strip heading identifies the family.
+        let caption = if id.starts_with("builtin/catppuccin-") {
+            SharedString::from(name.trim_start_matches("Catppuccin ").to_owned())
+        } else {
+            name.clone()
+        };
         let group = sample.group;
         let colors = &sample.colors;
         let ring = colors.color("window.accent");
@@ -418,7 +426,7 @@ impl Preferences {
                         "controls.secondary"
                     }))
                     .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(name),
+                    .child(caption),
             );
         shell::action(card, card_id, true, cx, move |p, _, cx| {
             p.choose_theme(light, &id, cx)

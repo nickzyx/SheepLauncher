@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn rex_catalog_preserves_saved_ids_and_classifies_modes() {
+    fn theme_catalog_preserves_saved_ids_and_classifies_modes() {
         let mut ids = BTreeSet::new();
         for preset in DEFAULT_PRESETS.iter().chain(PRESETS) {
             assert!(ids.insert(preset.id), "duplicate {}", preset.id);
@@ -267,12 +267,16 @@ mod tests {
                 sample.color("workspace.canvas")
             );
         }
-        assert_eq!(ids.len(), 44);
+        assert_eq!(ids.len(), 48);
         for id in [
             "bright",
             "dark",
             "builtin/alpine",
             "builtin/buttercream",
+            "builtin/catppuccin-latte",
+            "builtin/catppuccin-frappe",
+            "builtin/catppuccin-macchiato",
+            "builtin/catppuccin-mocha",
             "builtin/coastal",
             "builtin/glacier",
             "builtin/petal",
