@@ -29,8 +29,10 @@ def configured_root(ui, app, prefix_type):
     ''')
     try:
         ui.shell(base + r'''
+            test "$(head -1 "$prefs")" = '[General]'
             sed -i '' '/^AdditionalInstanceDirs=/d; /^LastUsedInstDirForNewInstance=/d' "$prefs"
-            printf 'AdditionalInstanceDirs=[\\"%s\\"]\n' "$extra" >> "$prefs"
+            printf 'AdditionalInstanceDirs=[\\"%s\\"]\n' "$extra" > "$guard/configured-roots"
+            sed -i '' "1r $guard/configured-roots" "$prefs"
         ''')
         yield base, prefix
     finally:
@@ -39,7 +41,7 @@ def configured_root(ui, app, prefix_type):
         ui.shell(base + r'''
             test -f "$guard/roots" && test ! -L "$guard/roots"
             sed -i '' '/^AdditionalInstanceDirs=/d; /^LastUsedInstDirForNewInstance=/d' "$prefs"
-            cat "$guard/roots" >> "$prefs"
+            sed -i '' "1r $guard/roots" "$prefs"
             sed -n '/^AdditionalInstanceDirs=/p; /^LastUsedInstDirForNewInstance=/p' "$prefs" | cmp -s "$guard/roots" - || exit 88
             for root in "$extra" "$guard/held"; do
                 if [[ -e "$root" ]]; then
@@ -52,13 +54,19 @@ def configured_root(ui, app, prefix_type):
         ''')
 
 
+def root_menu(ax):
+    ax.get_by_id("creation-root").click()
+
+
 def choose_extra(ax):
     extra = ax.get_by_id("creation-root/1")
     extra.wait_until_actionable()
     if not {"AXRadioButton", "id", "AXPress"}.issubset(extra.inspect()):
         raise AssertionError("Expected an identified instance folder radio button.")
     extra.click()
+    root_menu(ax)
     extra.expect_checked()
+    root_menu(ax)
 
 
 def exercise(ui, app):
@@ -69,6 +77,7 @@ def exercise(ui, app):
         extra = ax.get_by_id("creation-root/1")
 
         open_form(ui, ax, prefix + "-cancel")
+        root_menu(ax)
         primary.expect_checked()
         print("Folder QA primary checked.", flush=True)
         choose_extra(ax)
@@ -78,6 +87,7 @@ def exercise(ui, app):
 
         print("Folder QA canceled selection.", flush=True)
         submit = open_form(ui, ax, prefix + "-stale")
+        root_menu(ax)
         primary.expect_checked()
         print("Folder QA primary checked.", flush=True)
         choose_extra(ax)
@@ -90,6 +100,7 @@ def exercise(ui, app):
         print("Folder QA stale rejection verified.", flush=True)
         name = prefix + "-saved"
         submit = open_form(ui, ax, name, palette=True)
+        root_menu(ax)
         primary.expect_checked()
         print("Folder QA primary checked.", flush=True)
         choose_extra(ax)
@@ -108,7 +119,9 @@ def exercise(ui, app):
         ui.launch(app)
         ax.get_by_id("instance/" + name).wait_until_visible(45)
         open_form(ui, ax, prefix + "-cancel")
+        root_menu(ax)
         extra.expect_checked()
+        root_menu(ax)
         ax.get_by_id("close-dialog").click()
         ui.stop(app, menu=False)
 
@@ -121,9 +134,11 @@ def exercise(ui, app):
         """)
         ui.launch(app)
         open_form(ui, ax, prefix + "-cancel")
+        root_menu(ax)
         primary.expect_checked()
         print("Folder QA primary checked.", flush=True)
         extra.expect_absent()
+        root_menu(ax)
         ax.get_by_id("close-dialog").click()
         ui.stop(app, menu=False)
         ui.shell(base + """
@@ -136,9 +151,11 @@ def exercise(ui, app):
         ui.shell(base + '''sed -i '' '/^AdditionalInstanceDirs=/d' "$prefs"''')
         ui.launch(app)
         open_form(ui, ax, prefix + "-cancel")
+        root_menu(ax)
         primary.expect_checked()
         print("Folder QA primary checked.", flush=True)
         extra.expect_absent()
+        root_menu(ax)
         ax.get_by_id("close-dialog").click()
         ui.stop(app, menu=False)
         print("Selected root, restart default, stale destination, and cancellation verified.", flush=True)

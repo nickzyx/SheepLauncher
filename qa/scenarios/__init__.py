@@ -6,6 +6,7 @@ from functools import partial
 from typing import Callable
 
 from . import accounts, instance_settings, java, launcher_settings, launching, mod_loaders, modpacks, workspace
+from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
 from .modpacks import archives, live_archives, platform_archives
@@ -46,6 +47,10 @@ MOVES = tuple(
 RENAME = Scenario("instance_management.rename", "Rename and verify the original folder after restart", rename.exercise)
 CASES = (
     SESSION,
+    *copy_options.cases(Scenario),
+    *groups.cases(Scenario),
+    *library.cases(Scenario),
+    *creation_flow.scenarios(Scenario),
     *CHOOSER,
     *MOVES,
     Scenario("accounts.instance_profile", "Pin a saved profile, reopen the instance and restore inheritance",
@@ -171,7 +176,7 @@ CASES = (
     Scenario("mod_loaders.recommend_lwjgl", "Check Minecraft-specific LWJGL recommendations and cancel", recommend_lwjgl.recommend_lwjgl, manages_app=True),
     Scenario("mod_loaders.filter_components", "Filter installed version components and restore the full profile", mod_loaders.filter_components, manages_app=True),
     Scenario("mod_loaders.refresh_minecraft_catalog", "Refresh Minecraft versions in both creation entry points", refresh_minecraft_catalog.refresh_minecraft_catalog, manages_app=True),
-    Scenario("mod_loaders.picker", "Find Fabric, Forge and Quilt in the loader picker", mod_loaders.picker),
+    Scenario("mod_loaders.picker", "Find Fabric, Forge and Quilt in the loader picker", mod_loaders.picker, manages_app=True),
     Scenario("modpacks.modrinth_trust_prompt", "Decline and accept a synthetic bundled mod, then inspect persistent installed bytes", platform_archives.bundled, manages_app=True),
     Scenario("modpacks.local_curseforge_import", "Reject an invalid manifest, import only local overrides and inspect saved references and remote denials", platform_archives.offline, manages_app=True),
     *(Scenario("modpacks.export_" + case, description, partial(platform_archives.platform,mode=mode), manages_app=True)
@@ -221,7 +226,7 @@ CASES = (
     Scenario("instance_management.shortcut_launch", "Start Minecraft through the saved shortcut and exit from the title screen", partial(shortcut.exercise, mode="launch"), manages_app=True, game=True),
     Scenario("instance_management.shortcut_world", "Create a disposable world and reopen it via Quick Play", partial(shortcut.exercise, mode="world"), manages_app=True, game=True),
     Scenario("instance_management.shortcut_secondary", "Launch with the other saved account without changing the default", partial(shortcut.exercise, mode="secondary"), manages_app=True, game=True),
-    RENAME,
+    Scenario(RENAME.id, RENAME.description, partial(library.rename_folder, physical=False), manages_app=True),
 )
 
 
