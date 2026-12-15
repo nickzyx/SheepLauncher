@@ -10,8 +10,8 @@ from .live_archives import sample as catalog_sample
 from .platform_archives import URL, verify_download
 
 
-def drop(ui, value, *, cancel=False):
-    command = 'exec "$HOME/SheepQA/runtime/pack-drag" ' + shlex.quote(value)
+def drop(ui, *values, cancel=False):
+    command = 'exec "$HOME/SheepQA/runtime/pack-drag" ' + shlex.join(values)
     with subprocess.Popen([*ui.remote, command], stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True) as source:
         x, y, tx, ty = map(int, source.stdout.readline().split())
@@ -124,3 +124,71 @@ def links(ui, app):
         ax.get_by_id("confirm-dialog").expect_disabled()
         cancel_draft(ax)
         unchanged(ui, base)
+
+
+def batch(ui, app):
+    with sample(ui, app) as (ax, base, key):
+        for value in (URL, "modrinth://modpack/sop"):
+            drop(ui, "--text", value)
+            ax.get_by_id("creation-dialog").expect_absent()
+            ax.get_by_id("launcher-error").expect_absent()
+            ax.get_by_id("pane/0/library", name="Installed instances").wait_until_visible()
+            unchanged(ui, base)
+
+        # Native URL items must still work, including items after a rejected URL.
+        drop(ui, URL, "http://example.invalid/unsupported.zip", "modrinth://modpack/sop")
+        ax.get_by_id("import-url-address", name="Archive URL").wait_until_visible()
+        ax.get_by_id("close-dialog", name="Cancel").click()
+        review(ax, "Simply Optimized")
+        ax.get_by_id("launcher-error", name="Use a direct HTTPS download link without credentials. Import CurseForge files from disk.").wait_until_visible()
+        unchanged(ui, base)
+
+        prepare_archive(ui, base, mrpack=False)
+        prepare_archive(ui, base, mrpack=True)
+        check(ui, base + r'''
+            test ! -e "${key}zip" && test ! -L "${key}zip"
+            cp "$file" "$dir/${key}skip.zip"
+            mv "$file" "$dir/${key}zip.zip"
+        ''', "Failed to prepare distinct archive names")
+
+        def draft(name):
+            ax.get_by_id("import-file-name", name=name).wait_until_visible(45)
+            ax.get_by_id("import-url-name").run("value", value=name.rsplit(".", 1)[0])
+            return ax.get_by_id("confirm-dialog", name="Import Instance").wait_until_actionable()
+
+        try:
+            names = [key + "skip.zip", key + "zip.zip", "broken.zip", key + ".mrpack"]
+            items = [names[0], names[1], "unsupported.txt", names[2], names[3]]
+            drop(ui, *(f"/tmp/{key}/{name}" for name in items))
+            draft(names[0])
+            ax.get_by_id("close-dialog", name="Cancel").click()
+            draft(names[1]).click()
+            draft(names[2]).click()
+            ax.get_by_id("creation-error", name="Could not open the selected ZIP archive.").wait_until_visible()
+            ax.get_by_id("close-dialog", name="Cancel").click()
+            last = draft(names[3])
+            check(ui, base + r'''
+                test -f "${key}zip/instance.cfg" && test ! -e "$key"
+                (cat "$dir/before"; echo "./${key}zip") | sort > "$dir/expected"
+                find . -mindepth 1 -maxdepth 1 -type d ! -name .tmp | sort | cmp -s - "$dir/expected"
+            ''', "Expected only the confirmed ZIP before accepting the last item")
+            last.click()
+            ax.get_by_id("instance/" + key).wait_until_visible(45)
+            ax.get_by_id("launcher-error", name="Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.").wait_until_visible()
+            persisted(ui, app, ax, base, key, mrpack=True)
+            ax.get_by_id("instance/" + key + "zip").wait_until_visible()
+            check(ui, base + r'''
+                cd "${key}zip"
+                grep -Fxq "name=${key}zip" instance.cfg
+                grep -q '1.21.1' mmc-pack.json
+                test "$(cat {.,}minecraft/config/"$key" 2>/dev/null || :)" = "$tag"
+                test "$(cat {.,}minecraft/mods/check 2>/dev/null || :)" = original
+            ''', "First archive did not survive the second import and restart")
+        finally:
+            check(ui, base + r'''
+                if [[ -e "${key}zip" || -L "${key}zip" ]]; then
+                    [[ -d "${key}zip" && ! -L "${key}zip" ]]
+                    [[ "$(cat "${key}zip"/{.,}minecraft/config/"$key" 2>/dev/null || :)" == "$tag" ]]
+                    rm -rf -- "${key}zip"
+                fi
+            ''', "Could not verify the extra ZIP fixture before cleanup")

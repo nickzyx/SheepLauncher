@@ -88,24 +88,17 @@ static NSDragOperation mw_url_drag_entered(NSWindow *window, SEL selector, id<NS
     MWLibraryURLDrop *drop = objc_getAssociatedObject(window, &libraryURLDropKey);
     drop.operation = NSDragOperationNone;
     NSPasteboard *board = sender.draggingPasteboard;
-    NSMutableArray<NSString *> *urls = [NSMutableArray array];
+    __attribute__((objc_precise_lifetime)) NSMutableArray<NSString *> *urls = [NSMutableArray array];
+    BOOL containsRemoteURL = NO;
     for (NSPasteboardItem *item in board.pasteboardItems) {
         NSString *url = [item stringForType:NSPasteboardTypeURL] ?: [item stringForType:NSPasteboardTypeFileURL];
-        if (!url) {
-            NSString *text = [[item stringForType:NSPasteboardTypeString]
-                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-            NSString *scheme = [[text componentsSeparatedByString:@":"].firstObject lowercaseString];
-            if (scheme && [text containsString:@":"] &&
-                [@[@"https", @"http", @"modrinth", @"curseforge"] containsObject:scheme]) {
-                url = text;
-            }
+        if (url.length) {
+            [urls addObject:url];
+            containsRemoteURL |= ![NSURL URLWithString:url].isFileURL;
         }
-        if (url.length) [urls addObject:url];
-        if (urls.count == 2) break;
     }
 
-    // Finder and GPUI file drags already use the platform's native filename path.
-    if (!urls.count || [board availableTypeFromArray:@[@"NSFilenamesPboardType"]]) {
+    if (!urls.count || (!containsRemoteURL && [board availableTypeFromArray:@[@"NSFilenamesPboardType"]])) {
         NSDragOperation (*original)(id, SEL, id) = (void *)class_getMethodImplementation(libraryURLDropSuperclass, selector);
         return original(window, selector, sender);
     }
@@ -117,9 +110,10 @@ static NSDragOperation mw_url_drag_entered(NSWindow *window, SEL selector, id<NS
         : NSDragOperationNone;
     if (operation == NSDragOperationNone) return operation;
 
-    // Two entries suffice to distinguish a single item from an unsupported batch.
     size_t count = urls.count;
-    const char *items[2];
+    __attribute__((objc_precise_lifetime)) NSMutableData *storage =
+        [NSMutableData dataWithLength:count * sizeof(const char *)];
+    const char **items = storage.mutableBytes;
     for (size_t index = 0; index < count; index++) {
         items[index] = urls[index].UTF8String;
         if (!items[index]) return NSDragOperationNone;
@@ -166,7 +160,6 @@ void mw_accept_library_url_drops(void *nativeView, MWLibraryURLDropHandler handl
     NSWindow *window = [(__bridge NSView *)nativeView window];
     if (!window || objc_getAssociatedObject(window, &libraryURLDropKey)) return;
 
-    // Extend the launcher window alone. Other GPUI windows still receive only their existing file drops.
     static Class dropClass;
     if (!dropClass) {
         libraryURLDropSuperclass = object_getClass(window);
@@ -192,8 +185,7 @@ void mw_accept_library_url_drops(void *nativeView, MWLibraryURLDropHandler handl
     drop.handler = handler;
     objc_setAssociatedObject(window, &libraryURLDropKey, drop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     object_setClass(window, dropClass);
-    [window registerForDraggedTypes:@[@"NSFilenamesPboardType", NSPasteboardTypeURL,
-                                      NSPasteboardTypeFileURL, NSPasteboardTypeString]];
+    [window registerForDraggedTypes:@[@"NSFilenamesPboardType", NSPasteboardTypeURL, NSPasteboardTypeFileURL]];
 }
 
 void mw_set_backend_pid(pid_t pid) {

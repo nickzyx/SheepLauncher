@@ -149,7 +149,6 @@ pub(crate) fn accept_library_url_drops(window: &Window, cx: &App) {
                     if count == 0 {
                         return 0;
                     }
-                    // AppKit retains the array and its strings for this synchronous callback.
                     let paths = unsafe { std::slice::from_raw_parts(items, count) }
                         .iter()
                         .map(|item| {

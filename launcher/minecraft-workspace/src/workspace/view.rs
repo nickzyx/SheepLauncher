@@ -911,6 +911,9 @@ impl Workspace {
 
     fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {
         let ready = self.sheep_backend().is_some() && !self.busy;
+        let rejected = (!self.pack_drop_errors.is_empty() && self.pending_pack_drops.is_empty())
+            .then(|| self.pack_drop_errors.join("\n"));
+        let error = self.launcher_error.as_ref().or(rejected.as_ref());
         instance_panel_content()
             .id("instance-picker")
             .size_full()
@@ -974,7 +977,7 @@ impl Workspace {
                         .child(label),
                 )
             })
-            .when_some(self.launcher_error.as_ref(), |list, error| {
+            .when_some(error, |list, error| {
                 list.child(
                     error_box(error)
                         .id("launcher-error")
@@ -1026,9 +1029,7 @@ impl Workspace {
                 },
             )
             .when(
-                self.launcher_error.is_none()
-                    && self.instances.is_empty()
-                    && self.groups.is_empty(),
+                error.is_none() && self.instances.is_empty() && self.groups.is_empty(),
                 |list| {
                     list.child(div().text_sm().text_color(color("window.mutedText")).child(
                         if self.sheep_backend().is_some() {

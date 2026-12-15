@@ -71,7 +71,6 @@ impl ResourceTarget {
 
 impl Workspace {
     pub(super) fn handle_resource_open(&mut self, cx: &mut Context<Self>) {
-        // Leave incoming events in the bounded OS queue until the draft closes.
         if self.busy
             || self.dialog.is_some()
             || self.palette.is_some()
@@ -86,7 +85,9 @@ impl Workspace {
             return;
         };
         if super::is_modrinth_link(&raw_url) {
-            self.open_modrinth_link(&raw_url, cx);
+            if let Err(error) = self.open_modrinth_link(&raw_url, cx) {
+                self.report_error(error, cx);
+            }
             return;
         }
         let Ok(url) = url::Url::parse(&raw_url) else {

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{Context, ExternalPaths};
 use url::Url;
@@ -18,50 +18,61 @@ impl Workspace {
         if !self.can_drop_pack() {
             return;
         }
-        let [path] = paths.paths() else {
-            if !paths.paths().is_empty() {
-                self.report_error("Drop one modpack archive or URL at a time.".into(), cx);
-            }
-            return;
-        };
-
-        if path.is_absolute() {
-            self.drop_local_pack(path, cx);
-        } else if let Some(link) = path.to_str() {
-            // The macOS window delivers URL pasteboard items through GPUI's file drop event.
-            if is_modrinth_link(link) {
-                self.open_modrinth_link(link, cx);
-            } else if let Ok(url) = Url::parse(link)
-                && url.scheme() == "file"
-            {
-                match url.to_file_path() {
-                    Ok(path) => self.drop_local_pack(&path, cx),
-                    Err(()) => self.report_error("Drop a local modpack archive.".into(), cx),
-                }
-            } else {
-                match remote_pack::direct_url(link) {
-                    Ok(url) => self.drop_remote_pack(url, cx),
-                    Err(error) => self.report_error(error, cx),
-                }
-            }
-        }
+        self.pack_drop_errors.clear();
+        self.launcher_error = None;
+        self.pending_pack_drops
+            .extend(paths.paths().iter().cloned());
+        self.advance_pack_drop(cx);
     }
 
-    fn drop_local_pack(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if !path.is_file() {
-            self.report_error("Drop a local modpack archive file.".into(), cx);
+    pub(super) fn advance_pack_drop(&mut self, cx: &mut Context<Self>) {
+        if self.pending_pack_drops.is_empty() || !self.can_drop_pack() {
             return;
+        }
+        while let Some(path) = self.pending_pack_drops.pop_front() {
+            match self.open_dropped_pack(path, cx) {
+                Ok(()) => return,
+                Err(error) if !self.pack_drop_errors.contains(&error) => {
+                    self.pack_drop_errors.push(error)
+                }
+                Err(_) => {}
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_dropped_pack(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<(), String> {
+        if path.is_absolute() {
+            return self.drop_local_pack(path, cx);
+        }
+        let link = path.to_str().ok_or("Drop a local modpack archive.")?;
+        if is_modrinth_link(link) {
+            return self.open_modrinth_link(link, cx);
+        }
+        if let Ok(url) = Url::parse(link)
+            && url.scheme() == "file"
+        {
+            let path = url
+                .to_file_path()
+                .map_err(|_| "Drop a local modpack archive.")?;
+            return self.drop_local_pack(path, cx);
+        }
+        self.drop_remote_pack(remote_pack::direct_url(link)?, cx);
+        Ok(())
+    }
+
+    fn drop_local_pack(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<(), String> {
+        if !path.is_file() {
+            return Err("Drop a local modpack archive file.".into());
         }
         let mut dialog = Self::creation_form(None, cx);
         let Dialog::Add { creation, .. } = &mut dialog else {
             unreachable!()
         };
         creation.source = "import";
-        if let Err(error) = creation.archive.select_file(path.to_path_buf(), cx) {
-            self.report_error(error, cx);
-            return;
-        }
+        creation.archive.select_file(path, cx)?;
         self.show_dropped_pack(dialog, cx);
+        Ok(())
     }
 
     fn drop_remote_pack(&mut self, url: Url, cx: &mut Context<Self>) {
@@ -92,7 +103,6 @@ impl Workspace {
     }
 
     fn show_dropped_pack(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
-        self.launcher_error = None;
         self.present_creation_window(dialog, cx);
         self.load_creation_options(cx);
     }
