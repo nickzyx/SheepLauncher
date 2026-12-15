@@ -37,7 +37,10 @@ while (1) {
         }
         if ($request =~ m{^GET /wool-alpha\.jar\?qa=discard-this-long-synthetic-query-before-the-request-label-is-shortened HTTP/}) {
             print {$client} "HTTP/1.1 200 OK\r\nContent-Length: ", length($bytes),
-                            "\r\nConnection: close\r\n\r\n", substr($bytes, 0, 32768);
+                            "\r\nConnection: close\r\n\r\n", substr($bytes, 0, 16384);
+            # Cross the network progress reporting interval before holding the body.
+            select undef, undef, undef, 0.35;
+            print {$client} substr($bytes, 16384, 16384);
             push @held, [$client, "alpha", 32768];
         } elsif ($request =~ m{^GET /wool-beta\.jar HTTP/}) {
             push @held, [$client, "beta", 0];
@@ -149,10 +152,13 @@ def exercise(ui, app, mode):
             game.mark_launch(ui, base)
             ax.get_by_id("sidebar-launch").click()
             # The loopback service holds both transfers until the test releases them.
+            print("Waiting for the first named download", flush=True)
             alpha.wait_until_visible(90)
+            print("First download appeared, checking the 32 KiB byte count", flush=True)
             ax.get_by_role(role, name=f"32768 / {size}").wait_until_visible()
             if alpha.inspect() != ["other", "id"]:
                 raise AssertionError("Expected an identified, read-only progress indicator.")
+            print("Byte count verified, checking the second download", flush=True)
             beta.wait_until_visible()
             print("Sheep exposed aggregate, byte-counted and indeterminate task progress.", flush=True)
 
@@ -171,7 +177,9 @@ def exercise(ui, app, mode):
                 group.wait_until_visible()
                 active.wait_until_visible()
                 # At least alpha is complete. The numeric AX value must be nonzero.
+                print("Checking aggregate completion after the first download", flush=True)
                 aggregate.run("checked")
+                ax.get_by_role(role, name="In progress").wait_until_visible()
                 guest_check(ui, base + "touch WoolSource/mock/finish-beta", "Could not finish the second fixture download.")
                 if mode == "success":
                     wait_game(ui, base)
