@@ -133,15 +133,16 @@ static LoadResult loadComponent(ComponentPtr component, Task::Ptr& loadTask, Net
         } else {
             loadTask = APPLICATION->metadataIndex()->loadVersion(component->m_uid, component->m_version, netmode);
             loadTask->start();
-            if (netmode == Net::Mode::Online)
+            if (netmode == Net::Mode::Online) {
                 result = LoadResult::RequiresRemote;
-            else if (loadTask->wasSuccessful() && metaVersion->data()) {
+            } else if (loadTask->wasSuccessful() && metaVersion->data()) {
                 // isLoaded() checks online freshness, which requires the version index.
                 component->m_loaded = true;
                 loadTask.reset();
                 result = LoadResult::LoadedLocal;
-            } else
+            } else {
                 result = LoadResult::Failed;
+            }
         }
     }
     return result;
