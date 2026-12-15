@@ -46,6 +46,7 @@ class Library : public QObject {
     static std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error);
     void packs(const QJsonObject& params, const Reply& reply);
     void packLogo(const QString& key, const Reply& reply);
+    void ftbAppList(const QJsonObject& params, const Reply& reply);
     static QJsonObject creationRoots();
     void create(const QJsonObject& params, bool importPack, const Reply& reply);
     static QString templateRevision();

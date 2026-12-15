@@ -24,11 +24,11 @@
 | modpacks.ftb_details | Read FTB pack description and version details | `ui/pages/modplatform/ftb/FtbPage.cpp` | `gpui/workspace/view/add.rs` Shows a short description and version choices. | Partial | Not run |
 | modpacks.ftb_versions | Select a current FTB pack version | `ui/pages/modplatform/ftb/FtbPage.cpp` | `sheep/FtbCatalog.cpp` | Present | Not run |
 | modpacks.ftb_install | Install a current FTB modpack | `ui/pages/modplatform/ftb/FtbPage.cpp` | `sheep/FtbCatalog.cpp` | Present | Not run |
-| modpacks.ftb_legacy_catalog | Browse and search the legacy FTB catalog | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Missing | Not run |
-| modpacks.ftb_legacy_versions | Select and install a legacy FTB pack version | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Missing | Not run |
-| modpacks.ftb_private_code | Add a legacy private FTB pack by code | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Missing | Not run |
-| modpacks.ftb_private_remove | Remove a saved legacy private pack code | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Missing | Not run |
-| modpacks.ftb_app_import | Discover and import installations from the FTB App | `ui/pages/modplatform/import_ftb/ImportFTBPage.cpp` | — | Missing | Not run |
+| modpacks.ftb_legacy_catalog | Browse and search the legacy FTB catalog | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Unavailable | Not run |
+| modpacks.ftb_legacy_versions | Select and install a legacy FTB pack version | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Unavailable | Not run |
+| modpacks.ftb_private_code | Add a legacy private FTB pack by code | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Unavailable | Not run |
+| modpacks.ftb_private_remove | Remove a saved legacy private pack code | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — | Unavailable | Not run |
+| modpacks.ftb_app_import | Discover and import installations from the FTB App | `ui/pages/modplatform/import_ftb/ImportFTBPage.cpp`, `ui/pages/modplatform/import_ftb/ListModel.cpp`, `modplatform/import_ftb/PackHelpers.cpp`, `modplatform/import_ftb/PackInstallTask.cpp` | `gpui/workspace/creation/ftb_app.rs`, `gpui/workspace/view/add/ftb_app.rs`, `sheep/FtbAppImport.cpp`, `sheep/Library.cpp` · Sheep imports locally, skips unsupported JVM arguments and rejects links and special files. | Different | Passed 2026-12-14 |
 | modpacks.open_technic_catalog | Open the Technic catalog | `ui/pages/modplatform/technic/TechnicPage.cpp` | `gpui/workspace/view/add.rs` | Present | Not run |
 | modpacks.technic_search | Search Technic packs | `ui/pages/modplatform/technic/TechnicPage.cpp` | `sheep/TechnicCatalog.cpp` | Present | Not run |
 | modpacks.technic_details | Read Technic pack descriptions and project links | `ui/pages/modplatform/technic/TechnicPage.cpp` | `gpui/workspace/view/add.rs` Shows a short description in search results. | Partial | Not run |

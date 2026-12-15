@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::{editor, preferences::translate};
+use crate::workspace::{creation::ftb_app::SOURCE as FTB_APP, editor, preferences::translate};
 
 impl Workspace {
     fn creation_summary(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -20,6 +20,11 @@ impl Workspace {
             translate("Choose an instance folder")
         } else if state.editing_group && state.new_group.read(cx).value().trim().is_empty() {
             translate("Enter a group name")
+        } else if state.source == FTB_APP {
+            if state.ftb_app.selected(cx).is_some() {
+                return None;
+            }
+            translate("Choose an FTB App instance")
         } else if state.roots.as_ref().is_some_and(Vec::is_empty) {
             translate("No instance folder available")
         } else if state.roots.is_none() || matches!(state.template, Template::Loading) {
@@ -115,6 +120,12 @@ impl Workspace {
             );
         }
         let custom = state.source == "custom";
+        let ftb_app = state.source == FTB_APP;
+        let title = if ftb_app {
+            translate("Import from FTB App")
+        } else {
+            title
+        };
         let content = div()
             .id("dialog-body")
             .flex_1()
@@ -131,12 +142,14 @@ impl Workspace {
                     .flex_col()
                     .gap(px(20.))
                     .child(section("Instance", self.creation_identity(cx)))
-                    .child(section(
-                        "Instance Folder",
-                        card()
-                            .child(self.creation_root_control(state, cx))
-                            .child(self.creation_template_control(state, cx)),
-                    ))
+                    .when(!ftb_app, |body| {
+                        body.child(section(
+                            "Instance Folder",
+                            card()
+                                .child(self.creation_root_control(state, cx))
+                                .child(self.creation_template_control(state, cx)),
+                        ))
+                    })
                     .when(custom, |body| {
                         body.child(self.creation_versions_panel(cx))
                             .child(self.creation_loaders_panel(state, cx))
@@ -171,7 +184,11 @@ impl Workspace {
                     .px_2()
                     .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
                     .children(if draft.submitting {
-                        let label = translate("Creating instance…");
+                        let label = translate(if ftb_app {
+                            "Importing instance…"
+                        } else {
+                            "Creating instance…"
+                        });
                         Some(
                             div()
                                 .id("creation-working")
@@ -186,13 +203,29 @@ impl Workspace {
                     }),
             )
             .child(
-                control("close-dialog", "Cancel", !draft.submitting)
-                    .on_workspace_action(cx, |this, window, cx| this.cancel_creation(window, cx)),
+                control(
+                    if ftb_app {
+                        "ftb-app-cancel"
+                    } else {
+                        "close-dialog"
+                    },
+                    "Cancel",
+                    !draft.submitting,
+                )
+                .on_workspace_action(cx, |this, window, cx| this.cancel_creation(window, cx)),
             )
             .child(
                 button(
-                    "confirm-dialog",
-                    "Create Instance",
+                    if ftb_app {
+                        "ftb-app-import"
+                    } else {
+                        "confirm-dialog"
+                    },
+                    if ftb_app {
+                        "Import Instance"
+                    } else {
+                        "Create Instance"
+                    },
                     !self.busy && state.ready(version.as_deref(), cx),
                     Style::Primary,
                 )
@@ -287,7 +320,11 @@ impl Workspace {
                 nav = nav.child(caption("Modpacks").mt_2());
             }
             let active = state.source == id;
-            let artwork = if id == "custom" { "grass" } else { id };
+            let artwork = match id {
+                "custom" => "grass",
+                FTB_APP => "ftb",
+                _ => id,
+            };
             let row = div()
                 .id(id)
                 .flex()

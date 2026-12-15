@@ -1,5 +1,6 @@
 mod catalog;
 mod custom;
+mod ftb_app;
 mod identity;
 mod layout;
 use super::*;
@@ -347,6 +348,14 @@ impl Workspace {
         let Some(input) = creation.focused_pack_input(window, cx) else {
             return false;
         };
+        if creation.source == crate::workspace::creation::ftb_app::SOURCE {
+            if !input.read(cx).is_composing()
+                && let Some(index) = creation.ftb_app.visible(cx).first()
+            {
+                self.select_ftb_app(*index, cx);
+            }
+            return true;
+        }
         if creation.project.is_some() || matches!(creation.source, "custom" | "curseforge") {
             return false;
         }
@@ -379,6 +388,9 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Div {
         let mut body = div().flex().flex_col().gap_2().text_size(px(13.));
+        if state.source == crate::workspace::creation::ftb_app::SOURCE {
+            return body.child(self.ftb_app_picker(&state.ftb_app, compact, cx));
+        }
         if state.source == "curseforge" {
             return body.child(
                 div()

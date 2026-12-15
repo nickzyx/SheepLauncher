@@ -1,6 +1,6 @@
 use super::{
     Dialog, TextInput, Workspace,
-    creation::CatalogState,
+    creation::{CatalogState, ftb_app},
     preferences::{shell, translate},
     theme,
 };
@@ -36,7 +36,8 @@ impl Draft {
         Page {
             source: creation.source,
             project_id: creation.project.as_ref().map(|project| project.id.clone()),
-            catalog: (creation.source != "curseforge").then(|| creation.catalog_state(cx)),
+            catalog: (!matches!(creation.source, "curseforge" | ftb_app::SOURCE))
+                .then(|| creation.catalog_state(cx)),
             loader: creation.loader.clone(),
         }
     }

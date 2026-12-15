@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     backend::Release,
-    workspace::{Dialog, version_list},
+    workspace::{Dialog, creation::ftb_app::SOURCE as FTB_APP, version_list},
 };
 
 #[derive(Default)]
@@ -469,6 +469,7 @@ impl Workspace {
                 .into_any_element();
         }
         let enabled = creation.ready(version.as_deref(), cx);
+        let ftb_app = creation.source == FTB_APP;
         let selected = self
             .palette
             .as_ref()
@@ -521,9 +522,11 @@ impl Workspace {
                     .gap_1()
                     .child(self.creation_sources(creation, cx))
                     .children(rows)
-                    .child(self.creation_icon_control(creation, cx))
-                    .child(self.creation_template_control(creation, cx))
-                    .child(self.creation_root_control(creation, cx))
+                    .when(!ftb_app, |body| {
+                        body.child(self.creation_icon_control(creation, cx))
+                            .child(self.creation_template_control(creation, cx))
+                            .child(self.creation_root_control(creation, cx))
+                    })
                     .when(creation.editing_group, |body| {
                         body.child(creation.new_group.clone())
                     })
@@ -542,7 +545,16 @@ impl Workspace {
                         },
                     ),
             )
-            .child(self.palette_form_footer("Create Instance", enabled, false, cx))
+            .child(self.palette_form_footer(
+                if ftb_app {
+                    "Import Instance"
+                } else {
+                    "Create Instance"
+                },
+                enabled,
+                false,
+                cx,
+            ))
             .into_any_element()
     }
 

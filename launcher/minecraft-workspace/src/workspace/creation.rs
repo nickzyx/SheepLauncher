@@ -1,3 +1,5 @@
+pub(super) mod ftb_app;
+
 use super::{Dialog, TextInput, Workspace};
 use crate::backend::{Backend, Loader, Release};
 use gpui::{
@@ -21,8 +23,9 @@ pub(super) const FILTERS: [(&str, &str); 6] = [
     ("experiment", "Experiments"),
 ];
 
-pub(super) const SOURCES: [(&str, &str); 6] = [
+pub(super) const SOURCES: [(&str, &str); 7] = [
     ("custom", "Custom"),
+    (ftb_app::SOURCE, "FTB App"),
     ("modrinth", "Modrinth"),
     ("atlauncher", "ATLauncher"),
     ("ftb", "FTB"),
@@ -319,6 +322,7 @@ pub(super) struct Creation {
     pub choosing_root: bool,
     pub root_scroll: ScrollHandle,
     pub source: &'static str,
+    pub ftb_app: ftb_app::FtbApp,
     pub icon: Option<String>,
     pub icon_picker: Option<CreationIconPicker>,
     pub loaders: Vec<Loader>,
@@ -415,6 +419,7 @@ impl Creation {
         .detach();
         Self {
             source: "custom",
+            ftb_app: ftb_app::FtbApp::new(cx),
             template: Template::Loading,
             template_id: String::new(),
             roots: None,
@@ -503,15 +508,22 @@ impl Creation {
         window: &Window,
         cx: &Context<Workspace>,
     ) -> Option<&Entity<TextInput>> {
-        self.search
+        let input = if self.source == ftb_app::SOURCE {
+            &self.ftb_app.search
+        } else {
+            &self.search
+        };
+        input
             .read(cx)
             .focus_handle()
             .is_focused(window)
-            .then_some(&self.search)
+            .then_some(input)
     }
 
     pub fn dismiss_pack_menu(&mut self) -> bool {
-        self.pack_menu.take().is_some() || std::mem::take(&mut self.pack_filters_open)
+        self.pack_menu.take().is_some()
+            || std::mem::take(&mut self.pack_filters_open)
+            || std::mem::take(&mut self.ftb_app.choosing_sort)
     }
 
     fn reset_pack_results(&mut self) {
@@ -542,6 +554,14 @@ impl Creation {
     }
 
     pub fn ready(&self, version: Option<&str>, cx: &Context<Workspace>) -> bool {
+        if self.source == ftb_app::SOURCE {
+            return !self.ftb_app.loading
+                && !self.ftb_app.browsing
+                && !self.ftb_app.choosing_sort
+                && !self.choosing_group
+                && self.ftb_app.selected(cx).is_some()
+                && (!self.editing_group || !self.new_group.read(cx).value().trim().is_empty());
+        }
         if matches!(self.template, Template::Loading)
             || self.roots.as_ref().is_none_or(Vec::is_empty)
             || self.fetching
@@ -566,7 +586,14 @@ impl Creation {
         self.choices.get(self.selected?)
     }
 
-    fn suggestion(&self, version: Option<&str>) -> String {
+    fn suggestion(&self, version: Option<&str>, cx: &Context<Workspace>) -> String {
+        if self.source == ftb_app::SOURCE {
+            return self
+                .ftb_app
+                .selected(cx)
+                .map(|pack| pack.name.clone())
+                .unwrap_or_default();
+        }
         if self.source != "custom" {
             return self
                 .project
@@ -648,7 +675,7 @@ impl Workspace {
             ..
         }) = self.creation_dialog_mut()
         {
-            let suggestion = creation.suggestion(version.as_deref());
+            let suggestion = creation.suggestion(version.as_deref(), cx);
             let current = name.read(cx).value();
             if current.is_empty() || creation.automatic_name.as_deref() == Some(current) {
                 if current != suggestion && !name.read(cx).is_composing() {
@@ -782,7 +809,7 @@ impl Workspace {
         }
         let typed = name.read(cx).value().trim();
         let name = if typed.is_empty() {
-            creation.suggestion(version.as_deref())
+            creation.suggestion(version.as_deref(), cx)
         } else {
             typed.into()
         };
@@ -793,6 +820,17 @@ impl Workspace {
                 return;
             }
         };
+        if creation.source == ftb_app::SOURCE {
+            if let Some(pack) = creation.ftb_app.selected(cx) {
+                self.mutate_sheep(
+                    "instances.import",
+                    json!({"ftbAppPath": pack.path, "name": name, "group": group.unwrap_or_default()}),
+                    true,
+                    cx,
+                );
+            }
+            return;
+        }
         let use_template = matches!(creation.template, Template::Ready(true));
         let Some(root) = creation
             .roots
@@ -860,6 +898,7 @@ impl Workspace {
             .flatten();
         let last_project = creation.last_project;
         creation.reset_pack_results();
+        creation.ftb_app.choosing_sort = false;
         creation.source = source;
         creation.source_revision += 1;
         creation.icon_picker = None;
@@ -935,7 +974,9 @@ impl Workspace {
         if load_options {
             self.load_pack_options(cx);
         }
-        if load && !matches!(source, "custom" | "curseforge") {
+        if source == ftb_app::SOURCE {
+            self.load_ftb_app(None, cx);
+        } else if load && !matches!(source, "custom" | "curseforge") {
             self.fetch_choices(false, cx);
         }
         cx.notify();

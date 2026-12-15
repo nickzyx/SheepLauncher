@@ -326,7 +326,9 @@ impl Workspace {
         created: bool,
         cx: &mut Context<Self>,
     ) {
-        let creating_in_window = method == "instances.create" && self.creation_window.is_some();
+        let creating_in_window = self.creation_window.is_some()
+            && (method == "instances.create"
+                || (method == "instances.import" && params["ftbAppPath"].is_string()));
         let Some(backend) = self.sheep_backend().cloned() else {
             if creating_in_window {
                 self.creation_error("The Sheep backend is unavailable.".into(), cx);

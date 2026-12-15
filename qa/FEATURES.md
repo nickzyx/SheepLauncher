@@ -7,6 +7,8 @@ Rows for Prism cat controls and the Modrinth custom URL scheme describe
 excluded behavior. Direct HTTPS archive imports are covered separately.
 CurseForge support is limited to local ZIP import and export. Catalog,
 download, update and install-link workflows remain unavailable.
+FTB App imports and the current FTB catalog are separate workflows.
+The FTB Legacy catalog, installs and private codes are excluded.
 
 Each row has a stable ID, a source reference on each side, an implementation assessment and the last recorded verification outcome.
 The inventory includes platform-specific behavior, deliberate exclusions and Sheep additions.

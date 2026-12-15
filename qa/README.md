@@ -119,6 +119,17 @@ frames. Only on explicit request use a disposable signed-out diagnostic with
 Only a reviewer-requested offline reproduction may use `--review-screenshots`.
 Remove its files after review.
 
+### Local FTB App imports
+
+Run `build/qa/venv/bin/python -B qa/run.py --record --scenario modpacks.ftb_app_import`
+on the rebuilt Sheep app. The scenario uses synthetic installations in the guest
+and requires both FTB App settings locations to be unused. It checks discovery,
+the remembered folder, filtering, sorting, cancellation, copy failures and two
+imports across restart. It compares the copied game files and source trees,
+then removes the fixtures and restores the guest preferences. The native folder
+picker uses keyboard navigation. Sort order uses in-memory text recognition.
+The online FTB catalog and FTB Legacy are outside this scenario.
+
 ### Offline profiles and skins
 
 The `accounts` group checks offline name validation, local skin files, invalid

@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::preferences::translate;
+use crate::workspace::{creation::ftb_app::SOURCE as FTB_APP, preferences::translate};
 
 const GROUP_WIDTH: f32 = 225.;
 const GROUP_ROW_HEIGHT: f32 = 30.;
@@ -35,6 +35,7 @@ impl Workspace {
             workspace_button_action(trigger, cx, |this, _, cx| {
                 if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
                     creation.choosing_root = false;
+                    creation.ftb_app.choosing_sort = false;
                     creation.choosing_group = !creation.choosing_group;
                     cx.notify();
                 }
@@ -63,7 +64,13 @@ impl Workspace {
             .flex()
             .items_end()
             .gap_3()
-            .child(self.creation_icon_control(creation, cx))
+            .child(if creation.source == FTB_APP {
+                self.ftb_app_artwork(creation.ftb_app.selected(cx))
+                    .size(px(45.))
+                    .flex_none()
+            } else {
+                self.creation_icon_control(creation, cx)
+            })
             .child(field("Name", name.clone()))
             .child(div().flex().w(px(GROUP_WIDTH)).flex_none().child(field(
                 if creation.editing_group {

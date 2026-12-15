@@ -9,7 +9,7 @@ from . import accounts, instance_settings, java, launcher_settings, launching, m
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
-from .modpacks import archives, live_archives, platform_archives
+from .modpacks import archives, ftb_app_import, live_archives, platform_archives
 from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
 from .instance_content import open_resource_target, resource_updates, resource_optional_dependencies, resource_dependencies, resource_bulk_queue, resource_install_loader_prompt, resource_project_details, resource_filters, resource_search_sort, download_world_data_packs, download_texture_packs, change_version_texture_packs, mod_verify_dependencies, mod_metadata_export, resource_homepage, resource_columns, sort_installed, resource_details, resource_drag_drop, archived_log_upload, screenshot_upload, server_refresh, notes_long, archived_log_refresh, reset_metadata_resource_types, world_refresh, resource_count, reset_metadata_resource_packs
@@ -232,6 +232,7 @@ CASES = (
           ("pack_overrides","overrides","Select a single override and inspect the resulting .mrpack"),
           ("instance_files","instance","Expand and reset individual selection, reject stale files and inspect the ZIP"))),
     Scenario("modpacks.remote_import", "Cancel idle and downloading URLs, reject invalid and missing archives, import and verify a public pack", platform_archives.direct, manages_app=True),
+    Scenario("modpacks.ftb_app_import", "Discover local FTB App instances, browse and filter, reject unsafe sources and verify copied files after restart", ftb_app_import.exercise, manages_app=True),
     *(Scenario(f"modpacks.{provider}_archive_roundtrip", f"Install a real {provider} pack, export ZIP and compare every game file by SHA-256 after restart",
                partial(live_archives.exercise, provider=provider), manages_app=True)
       for provider in ("modrinth", "atlauncher", "ftb", "technic")),

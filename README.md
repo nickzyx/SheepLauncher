@@ -31,6 +31,12 @@ Choose Classic or Slim and preview the result before choosing **Apply**. **Reset
 
 ## Import and export instances
 
+To copy a pack you already play in the **FTB App**, close the game and choose **Create Instance → FTB App**. Sheep looks for installed packs in the folder configured by the FTB App. If a pack is missing, browse to the folder containing the individual instance folders. Sheep remembers that location.
+
+Search by pack name or sort by Minecraft version or name. Select a pack, edit its name or group if desired, then choose **Import Instance**. Sheep creates an independent copy in its primary instances folder, including saves, mods, playtime and available artwork. It records the Minecraft and supported loader versions for launch. Changes to the copy stay in Sheep.
+
+Only import installations you trust. Mods and Java arguments can affect what runs at launch. Sheep warns when it skips unsupported Java arguments or cannot identify the specified loader. Check the instance settings before launching if you see a warning. Imports containing file links or special files are rejected. FTB Legacy packs and private codes are unsupported.
+
 Choose **Import Instance…** for a Prism, MultiMC or CurseForge ZIP or a Modrinth `.mrpack`. Sheep creates a new instance using the archive’s filename. **Import URL…** accepts direct HTTPS downloads up to 2 GiB without redirects. Enter a name for the new instance. You can cancel while the archive downloads. Only import files from sources you trust. Mods can run code when you launch the game.
 
 CurseForge imports require a local ZIP. For v1 archives, Sheep installs the Minecraft and loader profile and bundled overrides. Sheep does not fetch CurseForge files. If the manifest lists dependencies, open **Instance Folder** and review `curseforge-files.json`. Install required files manually before playing. The list records the original project IDs, file IDs and required flags. It does not track subsequent changes.

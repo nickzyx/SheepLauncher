@@ -13,6 +13,7 @@
 #include <QJsonArray>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QUuid>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -21,6 +22,7 @@
 #include "BuildConfig.h"
 #include "FileDescriptor.h"
 #include "FileSystem.h"
+#include "FtbAppImport.h"
 #include "InstanceArchive.h"
 #include "InstanceContent.h"
 #include "InstanceCopyPrefs.h"
@@ -1827,6 +1829,23 @@ bool usableCreationRoot(const QString& path)
            !staging.isSymLink() && (!staging.exists() || (staging.isDir() && staging.isWritable()));
 }
 
+QString installFtbAppIcon(const QByteArray& png)
+{
+    const QTemporaryDir staging;
+    if (!staging.isValid()) {
+        return {};
+    }
+    const auto key = "ftb-app-" + QUuid::createUuid().toString(QUuid::Id128);
+    QFile file(QDir(staging.path()).filePath(key + ".png"));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(png) != png.size() || !file.flush()) {
+        return {};
+    }
+    file.close();
+    QString error;
+    const auto result = instanceIcons("instances.icons.import", { { "paths", QJsonArray{ file.fileName() } } }, error);
+    return error.isEmpty() ? result.value("firstImported").toString() : QString{};
+}
+
 }  // namespace
 
 QJsonObject Library::creationRoots()
@@ -1842,6 +1861,24 @@ QJsonObject Library::creationRoots()
         { "roots", roots },
         { "lastUsed", APPLICATION->settings()->get("LastUsedInstDirForNewInstance").toString() },
     };
+}
+
+void Library::ftbAppList(const QJsonObject& params, const Reply& reply)
+{
+    auto* settings = APPLICATION->settings();
+    const auto requested = params.value("directory");
+    auto directory = settings->get("FTBAppInstancesPath").toString();
+    if (!requested.isUndefined()) {
+        directory = ftbAppDirectory(requested.toString());
+        if (directory.isEmpty()) {
+            reply({}, tr("Choose a readable FTB App instances folder."));
+            return;
+        }
+        settings->set("FTBAppInstancesPath", directory);
+    }
+    QtConcurrent::run(listFtbAppInstances, QDir::homePath(), directory).then(this, [reply](const QJsonObject& result) {
+        reply(result, {});
+    });
 }
 
 void Library::createPack(const QJsonObject& params,
@@ -1886,6 +1923,7 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
         return;
     }
     const auto archivePath = QFileInfo(params.value("path").toString());
+    const auto ftbAppPath = params.value("ftbAppPath");
     auto nameOption = params.value("name");
     if (importPack && nameOption.isUndefined()) {
         nameOption = archivePath.completeBaseName();
@@ -1921,6 +1959,49 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
     const auto templateId = useTemplate ? params.value("templateId").toString() : QString{};
     if (useTemplate && (templateId.isEmpty() || templateId != templateRevision())) {
         reply({}, tr("The configured instance template is unavailable."));
+        return;
+    }
+
+    if (!ftbAppPath.isUndefined()) {
+        if (!importPack || params.contains("provider") || params.contains("path") || params.contains("remote") ||
+            params.contains("allowBundledMods") || useTemplate) {
+            reply({}, tr("Choose an FTB App instance as the import source."));
+            return;
+        }
+        const auto source = ftbAppDirectory(ftbAppPath.toString());
+        const auto destination = root.isEmpty() ? APPLICATION->instances()->primaryDir() : root;
+        if (source.isEmpty()) {
+            reply({}, tr("The selected FTB App instance folder is no longer available."));
+            return;
+        }
+        if (!usableCreationRoot(destination) || !canStageFtbAppImport(source, destination)) {
+            reply({}, tr("Choose an available instance destination outside the FTB App source folder."));
+            return;
+        }
+        m_creating = true;
+        auto* task = new LocalFtbAppImport(source);
+        stage(
+            task, name, group,
+            [task, icon, reply](QJsonObject result, QString error) {
+                if (error.isEmpty() && icon == "default" && !task->iconPng().isEmpty()) {
+                    auto* instance = APPLICATION->instances()->getInstanceById(result.value("id").toString());
+                    const auto imported = instance ? installFtbAppIcon(task->iconPng()) : QString{};
+                    if (!imported.isEmpty()) {
+                        instance->setIconKey(imported);
+                        instance->saveNow();
+                    } else {
+                        auto warning = result.value("warning").toString();
+                        if (!warning.isEmpty()) {
+                            warning += '\n';
+                        }
+                        warning +=
+                            tr("The FTB App instance was imported with the default FTB icon because its artwork could not be saved.");
+                        result.insert("warning", warning);
+                    }
+                }
+                reply(std::move(result), std::move(error));
+            },
+            icon == "default" ? QString("ftb_logo") : icon, root);
         return;
     }
 

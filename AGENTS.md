@@ -6,6 +6,10 @@ Sheep supports offline import and export of local CurseForge ZIPs only.
 Do not add online CurseForge integration or put provider features in the
 Prism parity backlog. Mark those features as unavailable in QA inventories.
 
+Support local FTB App imports and the current FTB catalog. Omit FTB Legacy,
+including its catalog, pack installation and private pack codes. Keep those
+workflows marked unavailable in QA inventories and out of the parity backlog.
+
 ## Implementation agents
 
 Spawn implementation agents with `model="gpt-6.2-sol"`,
