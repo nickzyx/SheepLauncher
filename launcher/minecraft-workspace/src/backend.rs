@@ -676,11 +676,7 @@ pub struct DownloadFailure {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LaunchState {
-    Progress {
-        message: String,
-        current: Option<i64>,
-        total: Option<i64>,
-    },
+    Progress(LaunchProgress),
     Log {
         message: String,
         #[serde(default)]
@@ -711,6 +707,37 @@ pub enum LaunchState {
     },
 }
 
+#[derive(Deserialize, PartialEq, Eq)]
+pub struct LaunchProgress {
+    #[serde(flatten)]
+    pub status: ProgressStatus,
+    #[serde(default)]
+    pub subtasks: Vec<LaunchSubtask>,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+pub struct LaunchSubtask {
+    pub id: String,
+    #[serde(flatten)]
+    pub status: ProgressStatus,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+pub struct ProgressStatus {
+    pub message: String,
+    #[serde(default)]
+    pub details: String,
+    pub current: Option<i64>,
+    pub total: Option<i64>,
+}
+
+impl ProgressStatus {
+    pub fn range(&self) -> Option<(i64, i64)> {
+        let (current, total) = (self.current?, self.total?);
+        (current >= 0 && total > 0).then_some((current.min(total), total))
+    }
+}
+
 pub fn launch_parameters(
     launch_id: &str,
     instance_id: &str,
@@ -736,3 +763,46 @@ pub fn launch_parameters(
 
 #[cfg(test)]
 mod cross_process;
+
+#[cfg(test)]
+mod launch_progress_tests {
+    use super::*;
+
+    #[test]
+    fn progress_snapshots_preserve_counts_and_active_downloads() {
+        let event: LaunchEvent = serde_json::from_value(json!({
+            "type": "progress", "launchId": "test", "message": "Downloading libraries",
+            "current": 1, "total": 4, "subtasks": [
+                {"id": "large", "message": "Downloading client.jar", "details": "3 GiB",
+                 "current": 3_221_225_472_u64, "total": 4_294_967_296_u64},
+                {"id": "unknown", "message": "Downloading assets.json",
+                 "current": 0, "total": -1},
+            ]
+        }))
+        .unwrap();
+        let LaunchState::Progress(progress) = event.state else {
+            panic!("Expected a progress event");
+        };
+        assert_eq!(progress.status.range(), Some((1, 4)));
+        assert_eq!(progress.subtasks.len(), 2);
+        assert_eq!(progress.subtasks[0].id, "large");
+        assert_eq!(
+            progress.subtasks[0].status.range(),
+            Some((3_221_225_472, 4_294_967_296))
+        );
+        assert_eq!(progress.subtasks[1].status.range(), None);
+    }
+
+    #[test]
+    fn status_only_event_has_no_downloads_or_numeric_range() {
+        let event: LaunchEvent = serde_json::from_value(json!({
+            "type": "progress", "launchId": "test", "message": "Preparing Minecraft"
+        }))
+        .unwrap();
+        let LaunchState::Progress(progress) = event.state else {
+            panic!("Expected a progress event");
+        };
+        assert_eq!(progress.status.range(), None);
+        assert!(progress.subtasks.is_empty());
+    }
+}

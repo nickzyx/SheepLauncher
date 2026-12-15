@@ -91,7 +91,7 @@ struct Session {
     player_face: Option<std::sync::Arc<gpui::RenderImage>>,
     game: Option<RunningGame>,
     backend_id: String,
-    progress: Option<String>,
+    progress: Option<crate::backend::LaunchProgress>,
     replaced_tab: Option<Tab>,
     console: ConsoleBehavior,
     hide_launcher_pending: bool,

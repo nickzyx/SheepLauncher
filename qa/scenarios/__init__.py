@@ -8,6 +8,7 @@ from typing import Callable
 from . import accounts, instance_settings, java, launcher_settings, launching, mod_loaders, modpacks, workspace
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
+from .launching import console_upload
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
 from .modpacks import archives, atl_options, live_archives, managed_review, platform_archives
 from .accounts import avatar, offline, skins
@@ -16,6 +17,7 @@ from .launching import download_failures
 from .instance_content import open_resource_target, resource_updates, resource_optional_dependencies, resource_dependencies, resource_bulk_queue, resource_install_loader_prompt, resource_project_details, resource_filters, resource_search_sort, download_world_data_packs, download_texture_packs, change_version_texture_packs, mod_verify_dependencies, mod_metadata_export, resource_homepage, resource_columns, sort_installed, resource_details, resource_drag_drop, archived_log_upload, screenshot_upload, server_refresh, notes_long, archived_log_refresh, reset_metadata_resource_types, world_refresh, resource_count, reset_metadata_resource_packs
 from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
+from .launching import progress
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
 from .launching import account as launch_identity, stop
@@ -113,6 +115,14 @@ CASES = (
     Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
     Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),
     Scenario("launcher_settings.theme_controls", "Render custom packs, cancel native dialogs and guard concurrent edits", theme_controls.exercise, manages_app=True),
+    Scenario("launching.progress", "Observe aggregate download progress through signed-in client startup",
+             progress.completion, manages_app=True, game=True),
+    Scenario("launching.subtask_progress", "Observe determinate and indeterminate tasks and verify the completed library files",
+             progress.completion, manages_app=True, game=True),
+    Scenario("launching.cancel", "Cancel ongoing launch downloads and check for partial library files",
+             partial(progress.exercise, mode="cancel"), manages_app=True, game=True),
+    Scenario("launching.progress_failure", "Dismiss preparation progress after a failed download and verify the cache",
+             partial(progress.exercise, mode="failure"), manages_app=True, game=True),
     Scenario("launching.offline_name", "Validate temporary names and cancel without creating a profile or launching",
              launch_identity.validation, manages_app=True, game=True),
     Scenario("launching.no_account_prompt", "Cancel and accept a synthetic sign-in offer, then cancel Microsoft login",
@@ -151,6 +161,7 @@ CASES = (
     Scenario("instance_content.reset_metadata_resource_packs", "Reset update metadata for selected resource packs", reset_metadata_resource_packs.exercise, manages_app=True),
     Scenario("instance_content.notes_view", "Read and copy long notes, and refuse excessively large notes", partial(notes_long.exercise, view=True), manages_app=True),
     Scenario("instance_content.notes_edit", "Save multiline Unicode notes and reject external changes", notes_long.exercise, manages_app=True),
+    Scenario("launching.console_upload", "Confirm a live snapshot against a loopback paste service", console_upload.exercise, manages_app=True, game=True),
     Scenario("instance_content.archived_log_upload", "Confirm an anonymized synthetic log to a loopback-only paste fixture", archived_log_upload.exercise, manages_app=True),
     Scenario("instance_content.screenshot_upload", "Confirm synthetic images and a local album against a loopback-only fixture", screenshot_upload.exercise, manages_app=True),
     Scenario("instance_content.archived_log_refresh", "Reload plain and compressed archived logs and recover after a missing file", archived_log_refresh.exercise, manages_app=True),
