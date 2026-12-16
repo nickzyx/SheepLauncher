@@ -847,6 +847,9 @@ impl Workspace {
     }
 
     pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
+        if matches!(pane, Tab::Library(_)) {
+            return crate::icons::launcher_icon(size);
+        }
         div()
             .size(size)
             .flex_none()

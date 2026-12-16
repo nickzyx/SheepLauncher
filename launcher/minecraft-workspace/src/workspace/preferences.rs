@@ -512,12 +512,13 @@ impl Preferences {
             if let Some(icon) = changes.get("DockIcon") {
                 macos::dock_icon::select(icon, &self.initial["ColorScheme"], theme::light_mode());
             }
-            if changes.keys().any(|key| *key != "DockIcon") {
-                let _ = self.owner.update(cx, |workspace, cx| {
+            let reload_library = changes.keys().any(|key| *key != "DockIcon");
+            let _ = self.owner.update(cx, |workspace, cx| {
+                if reload_library {
                     workspace.load_library(cx);
-                    cx.notify();
-                });
-            }
+                }
+                cx.notify();
+            });
         }
         error.or(remote_error).map_or(Ok(()), Err)
     }

@@ -69,7 +69,7 @@ def icon_match(ui, light, general=False):
     if general:
         x, y = ui.wait("General", exact=True, leftmost=True)
         paths = (dock_path, dock / ("midnight.png" if light else "sky.png"))
-        offsets, sizes = range(26, 61), range(13, 22)
+        offsets, sizes = range(26, 61), range(13, 26)
     else:
         x, y = library_tab_center(ui)
         paths = (root / "launcher/minecraft-workspace/resources/grass.png", dock_path)

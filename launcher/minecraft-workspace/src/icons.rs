@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, AssetSource, Div, Hsla, ImageSource, Img, SharedString, canvas, div, img,
+    AnyElement, AssetSource, Div, Hsla, ImageSource, Img, Pixels, SharedString, canvas, div, img,
     prelude::*, px,
 };
 use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, path::PathBuf};
@@ -158,12 +158,22 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
     monochrome(key, tint.or(brand)).into_any_element()
 }
 
+pub(crate) fn launcher_icon(size: Pixels) -> Div {
+    div()
+        .flex_none()
+        .size(size)
+        .child(img(crate::macos::dock_icon::active_preview()).size_full())
+}
+
 pub(crate) fn settings_icon(key: &'static str) -> Div {
     if key == "manage" {
         return div()
             .flex_none()
             .size(px(20.))
-            .child(img(crate::macos::dock_icon::active_preview()).size_full());
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(launcher_icon(px(24.)));
     }
     inherited_glyph(key).size(px(20.))
 }
