@@ -22,6 +22,17 @@ FULL_DUAL = Plan(build=True, clippy=(MACOS, LINUX), tidy=(MACOS, LINUX))
 
 
 class BuildRiskTest(unittest.TestCase):
+    def test_python_scenarios_only_need_source_checks(self):
+        case = b"qa/scenarios/launching/account.py"
+        for event in ("push", "pull_request"):
+            self.assertEqual(select_plan(event, [case, DOCS]), Plan())
+            self.assertEqual(select_plan(event, [case], full_build=True), FULL_MACOS)
+            for other in (CPP, RUST, INTEGRATION, CARGO, CI):
+                self.assertEqual(select_plan(event, [case, other]), select_plan(event, [other]))
+            for path in (b"qa/run.py", b"qa/scenarios/launching/recovery.pl", b"qa/build-sheep.sh",
+                         b"qa/scenarios2/test.py", b"qa/scenarios/foo.swift"):
+                self.assertEqual(select_plan(event, [path]), FULL_MACOS)
+
     def test_ready_pull_request_selects_checks_independently(self):
         cases = (
             ([], Plan()),

@@ -46,9 +46,49 @@ def job(name, **fields):
 class ReuseTest(unittest.TestCase):
     @patch.object(reuse_build, "api")
     def test_require_single_merge(self, api):
-        for parents in (["base"], ["other", "head"], ["base", "head", "other"]):
+        for parents in ([], ["other"], ["other", "head"], ["base", "head", "other"]):
             self.assertEqual(reuse_build.verified_checks(parents, "base", "tree", ["build"]), {})
         api.assert_not_called()
+
+    commit = "a" * 40
+    head = "b" * 40
+
+    def pull(self, **overrides):
+        repo = {"full_name": "org/repo"}
+        return {
+            "state": "closed", "merged_at": "2026-12-16T02:29:01Z",
+            "merge_commit_sha": self.commit, "base": {"repo": repo, "ref": "main"},
+            "head": {"repo": repo, "sha": self.head}, **overrides,
+        }
+
+    @patch.dict(os.environ, GITHUB_SHA=commit)
+    @patch.object(reuse_build, "api")
+    def test_squash_uses_associated_head_and_exact_job_identity(self, api):
+        api.side_effect = [
+            [self.pull()],
+            {"workflow_runs": [run(head_sha=self.head)]},
+            {"jobs": [job(BUILD), job(CLIPPY), job(f"clang-tidy ({MACOS}, old tree)")]},
+        ]
+        self.assertEqual(reuse_build.verified_checks(["base"], "base", "tree", ["build", "clippy", "tidy"]),
+                         {"build": 42, "clippy": 42})
+        self.assertEqual(api.call_args_list[0].args[0], f"commits/{self.commit}/pulls")
+        self.assertIn(f"head_sha={self.head}&", api.call_args_list[1].args[0])
+
+    @patch.dict(os.environ, GITHUB_SHA=commit)
+    @patch.object(reuse_build, "api")
+    def test_direct_ambiguous_unmerged_and_foreign_commits_run_fresh(self, api):
+        for pulls in ([], [self.pull(), self.pull()], [self.pull(merged_at=None)],
+                      [self.pull(state="open")], [self.pull(merge_commit_sha="c" * 40)],
+                      [self.pull(base={"ref": "other"})],
+                      [self.pull(base={"ref": "main", "repo": {"full_name": "other/repo"}})],
+                      [self.pull(head={"repo": None})],
+                      [self.pull(head={"repo": {"full_name": "org/fork"}})],
+                      [self.pull(head={"repo": {"full_name": "org/repo"}, "sha": "invalid"})]):
+            with self.subTest(pulls=pulls):
+                api.reset_mock()
+                api.return_value = pulls
+                self.assertEqual(reuse_build.verified_checks(["base"], "base", "tree", ["build"]), {})
+                api.assert_called_once_with(f"commits/{self.commit}/pulls")
 
     @patch.object(reuse_build, "api")
     def test_only_same_repository_successful_pull_request_runs(self, api):
@@ -62,7 +102,7 @@ class ReuseTest(unittest.TestCase):
         ]}
         self.assertEqual(reuse_build.verified_checks(["base", "head"], "base", "tree", ["build"]), {})
         api.assert_called_once_with(
-            "workflows/ci.yml/runs?event=pull_request&status=success&head_sha=head&per_page=3"
+            "actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=head&per_page=3"
         )
 
     @patch.object(reuse_build, "api")
@@ -78,7 +118,7 @@ class ReuseTest(unittest.TestCase):
         )
         self.assertEqual(
             [call.args[0] for call in api.call_args_list[1:]],
-            ["runs/42/attempts/2/jobs?per_page=100", "runs/43/attempts/1/jobs?per_page=100"],
+            ["actions/runs/42/attempts/2/jobs?per_page=100", "actions/runs/43/attempts/1/jobs?per_page=100"],
         )
 
     @patch.object(reuse_build, "api")
