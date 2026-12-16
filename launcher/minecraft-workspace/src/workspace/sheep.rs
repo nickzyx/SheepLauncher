@@ -865,6 +865,21 @@ impl Workspace {
                 let key = session.key.clone();
                 self.finish_start(&key, Ok(RunningGame { pid, result: None }), cx);
             }
+            LaunchState::ProfilerWait {
+                prompt_id,
+                name,
+                message,
+            } => {
+                session.profiler_wait = Some(super::profiler::ProfilerWait {
+                    prompt_id,
+                    name,
+                    message,
+                    disable: false,
+                    responding: false,
+                    error: None,
+                });
+                cx.notify();
+            }
             LaunchState::Prompt {
                 prompt_id,
                 title,

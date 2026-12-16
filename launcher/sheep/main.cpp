@@ -561,6 +561,45 @@ class Server final : public QObject {
             }
             reply({}, Sheep::Library::edit(instanceId, params, method));
             return;
+        } else if (method == "instances.profiler") {
+            const auto instanceId = params.value("instanceId").toString();
+            auto* instance = APPLICATION->instances()->getInstanceById(instanceId);
+            if (!instance || instance->id() != instanceId || instance->uuid() != params.value("instanceUuid").toString()) {
+                error(id, -32602, "The requested instance has changed.");
+                return;
+            }
+            const auto choice = params.value("profiler");
+            if (!choice.isUndefined()) {
+                const auto key = choice.toString();
+                if (!choice.isString() || (!key.isEmpty() && key != "jprofiler" && key != "jvisualvm")) {
+                    error(id, -32602, "Invalid profiler choice.");
+                    return;
+                }
+                if (m_active.contains(instanceId) || !instance->canLaunch()) {
+                    error(id, -32002, "Stop the instance before changing its profiler.");
+                    return;
+                }
+                QString failure;
+                const auto lock = Sheep::Library::lockInstance(instanceId, failure);
+                if (!lock) {
+                    reply({}, failure);
+                    return;
+                }
+                if (!key.isEmpty()) {
+                    const auto profiler = APPLICATION->profilers().value(key);
+                    if (!profiler || !profiler->checkForLaunch(&failure)) {
+                        reply({}, failure.isEmpty() ? QString("This profiler is unavailable.") : failure);
+                        return;
+                    }
+                }
+                instance->settings()->set("Profiler", key);
+            }
+            result.insert("selected", instance->settings()->get("Profiler").toString());
+            for (const auto& key : { QStringLiteral("jprofiler"), QStringLiteral("jvisualvm") }) {
+                QString failure;
+                const auto profiler = APPLICATION->profilers().value(key);
+                result.insert(key, profiler && profiler->checkForLaunch(&failure));
+            }
         } else if (method == "launch.start") {
             if (!m_accounts.loadError().isEmpty()) {
                 error(id, -32005, m_accounts.loadError());

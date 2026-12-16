@@ -11,6 +11,7 @@ from .instance_management import delete_fallback, keyboard_navigation, creation_
 from .launching import console_upload
 from . import settings_scroll
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
+from .launching import profiler
 from .modpacks import archives, atl_options, external_packs, live_archives, managed_review, platform_archives
 from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
@@ -135,6 +136,9 @@ CASES = (
     Scenario("launching.offline", "Verify a temporary name in a real non-demo game and no saved profile",
              launch_identity.offline, manages_app=True, game=True),
     Scenario("launching.launch_control", "Selected instance shows launch and edit controls", launching.launch_control, manages_app=True),
+    Scenario("launching.profiler", "Hold VisualVM launch, verify helper arguments and continue a real client", partial(profiler.exercise, tool="jvisualvm"), manages_app=True, game=True),
+    Scenario("launching.profiler_cancel", "Hold JProfiler launch and cancel while preserving the saved profiler", partial(profiler.exercise, tool="jprofiler"), manages_app=True, game=True),
+    Scenario("launching.profiler_failure", "Report a missing or failing profiler helper and release the instance", profiler.failures, manages_app=True, game=True),
     Scenario("launcher_settings.theme_editor_window", "Open and cancel the Sheep Theme Editor", launcher_settings.theme_editor, manages_app=True),
     *(Scenario("instance_management.sort_" + key, "Check locale ordering, setting and restart for " + mode,
                partial(sorting.exercise, mode=mode), manages_app=True)

@@ -19,6 +19,8 @@ class BaseProfiler : public BaseExternalTool {
    protected:
     QProcess* m_profilerProcess = nullptr;
 
+    void startProfilerProcess(QProcess* process, const QString& readyMessage);
+
     virtual void beginProfilingImpl(LaunchTask* process) = 0;
     virtual void abortProfilingImpl();
 
@@ -29,5 +31,6 @@ class BaseProfiler : public BaseExternalTool {
 
 class BaseProfilerFactory : public BaseExternalToolFactory {
    public:
+    virtual bool checkForLaunch(QString* error) { return check(error); }
     virtual BaseProfiler* createProfiler(BaseInstance* instance, QObject* parent = 0);
 };

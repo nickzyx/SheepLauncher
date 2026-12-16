@@ -348,6 +348,7 @@ impl Workspace {
             );
         for (action, key) in [
             (Launch, "sidebar-launch"),
+            (Profiler, "sidebar-profiler"),
             (LaunchOffline, "sidebar-launch-offline"),
             (Stop, "sidebar-stop"),
             (Restart, "sidebar-restart"),
