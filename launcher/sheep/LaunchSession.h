@@ -54,6 +54,7 @@ class LaunchSession : public QObject {
     QTimer m_progressTimer;
     QJsonObject m_lastProgress;
     bool m_processStarted = false;
+    QJsonObject m_accountRecovery;
     QString m_promptId;
     std::function<void(bool)> m_promptReply;
     bool m_finished = false;

@@ -231,8 +231,8 @@ impl Preferences {
             .enumerate()
             .filter(|(_, p)| p.name.to_lowercase().contains(&query))
             .collect::<Vec<_>>();
-        let list = div()
-            .id("icon-themes")
+        let list = scrollbar::Axis::Vertical
+            .region("icon-themes", &gallery.list)
             .accessibility_id("icon-theme-options")
             .role(Role::ListBox)
             .aria_label(translate("Icon Themes"))
@@ -242,8 +242,6 @@ impl Preferences {
             .min_h_0()
             .flex_1()
             .pr_3()
-            .overflow_y_scroll()
-            .track_scroll(&gallery.list)
             .when(matched.is_empty(), |d| {
                 d.child(translate("No matching themes"))
             })
@@ -271,11 +269,10 @@ impl Preferences {
                     .child(palette::search_icon())
                     .child(gallery.search.clone()),
             )
-            .child(scrollbar::with_scrollbar(
-                "icon-pack-scroll",
-                &gallery.list,
-                list,
-            ))
+            .child(
+                scrollbar::with_scrollbar("icon-pack-scroll", &gallery.list, list)
+                    .on_scroll(scrollbar::Axis::Vertical.contain_scroll(&gallery.list)),
+            )
             .when(compact, |d| d.child(self.icon_actions(custom, cx)))
     }
 
@@ -412,12 +409,13 @@ impl Preferences {
         let light = gallery.light.unwrap_or_else(theme::light_mode);
         let toggle = Self::icon_background_toggle(light, cx);
         let secondary = theme::mode_color(light, "controls.secondary");
-        let grid = div()
-            .id("icon-group-grid")
+        let grid = scrollbar::Axis::Vertical
+            .region("icon-group-grid", &gallery.grid)
+            .accessibility_id("icon-theme-preview-grid")
+            .role(Role::Group)
+            .aria_label(translate("Icon preview"))
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&gallery.grid)
             .flex()
             .flex_col()
             .gap_2()
@@ -494,6 +492,7 @@ impl Preferences {
             )
             .child(
                 scrollbar::with_scrollbar("icon-preview-scroll", &gallery.grid, grid)
+                    .on_scroll(scrollbar::Axis::Vertical.contain_scroll(&gallery.grid))
                     .rounded_b(px(9.))
                     .bg(theme::mode_color(light, "controls.card")),
             )

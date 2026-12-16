@@ -9,7 +9,7 @@ use std::{
 };
 
 use super::{AccountsWindow, Page, Workspace};
-use crate::backend::{Account, Accounts, Backend, Login};
+use crate::backend::{Account, AccountRecovery, Accounts, Backend, Login};
 
 pub(super) struct Session {
     owner: WeakEntity<Workspace>,
@@ -22,6 +22,7 @@ pub(super) struct Session {
     pub(super) operation: Option<&'static str>,
     login_request: Option<Task<()>>,
     canceling: Option<String>,
+    recovery: Option<AccountRecovery>,
     restart_after_cancel: bool,
     reload_after_request: bool,
 }
@@ -63,6 +64,7 @@ impl Session {
             operation: None,
             login_request: None,
             canceling: None,
+            recovery: None,
             restart_after_cancel: false,
             reload_after_request: false,
         }
@@ -112,6 +114,7 @@ impl AccountsWindow {
         if let Some(sign_in) = self.session.sign_in.as_mut() {
             sign_in.drop_qr(cx);
         }
+        self.session.recovery = None;
         self.session.backend = next;
         self.session.accounts = None;
         self.session.sign_in = None;
@@ -204,6 +207,30 @@ impl AccountsWindow {
         );
     }
 
+    pub(super) fn recover_account(&mut self, request: AccountRecovery, cx: &mut Context<Self>) {
+        if self.session.sign_in.is_some() || (self.session.busy && self.session.accounts.is_some())
+        {
+            self.session.notice = Some(Notice::Error(
+                "Finish the current account operation, then launch again.".into(),
+            ));
+            cx.notify();
+            return;
+        }
+        self.session.recovery = Some(request);
+        if !self.session.busy {
+            self.begin_recovery(cx);
+        }
+    }
+
+    fn begin_recovery(&mut self, cx: &mut Context<Self>) {
+        self.open_page(Page::SignIn, cx);
+        if self.session.can_sign_in() {
+            self.start_sign_in(cx);
+        } else {
+            self.session.recovery = None;
+        }
+    }
+
     pub(super) fn start_sign_in(&mut self, cx: &mut Context<Self>) {
         if !self.session.can_sign_in() {
             return;
@@ -222,10 +249,15 @@ impl AccountsWindow {
             error: None,
             qr: None,
         });
-        self.request_accounts("accounts.login", json!({ "loginId": id }), None, cx);
+        let mut parameters = json!({ "loginId": id });
+        if let Some(AccountRecovery::Reauthenticate { account_id }) = &self.session.recovery {
+            parameters["accountId"] = json!(account_id);
+        }
+        self.request_accounts("accounts.login", parameters, None, cx);
     }
 
     pub(super) fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.session.recovery = None;
         self.session.restart_after_cancel = false;
         let Some(mut sign_in) = self.session.sign_in.take() else {
             return;
@@ -247,7 +279,9 @@ impl AccountsWindow {
 
     pub(super) fn start_fresh_sign_in(&mut self, cx: &mut Context<Self>) {
         if self.session.sign_in.as_ref().is_some_and(SignIn::pending) {
+            let recovery = self.session.recovery.take();
             self.cancel_sign_in(cx);
+            self.session.recovery = recovery;
             self.session.restart_after_cancel = true;
         } else {
             self.start_sign_in(cx);
@@ -479,8 +513,15 @@ impl AccountsWindow {
                 }
                 self.session.accounts = Some(snapshot);
                 if signed_in {
+                    let recovered = self.session.recovery.take().is_some();
                     self.open_page(self.preferred_page(), cx);
-                    self.session.notice = Some(Notice::Status("Microsoft account added."));
+                    self.session.notice = Some(Notice::Status(if recovered {
+                        "Signed in. Launch the instance again."
+                    } else {
+                        "Microsoft account added."
+                    }));
+                } else if first_load && self.session.recovery.is_some() {
+                    self.begin_recovery(cx);
                 } else {
                     self.reconcile_pages(first_load, cx);
                 }
@@ -499,6 +540,7 @@ impl AccountsWindow {
                     sign_in.login = None;
                     sign_in.error = Some(error);
                 } else {
+                    self.session.recovery = None;
                     self.session.notice = Some(Notice::Error(error));
                 }
             }

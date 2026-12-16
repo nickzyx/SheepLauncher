@@ -1,4 +1,4 @@
-use gpui::{Context, FocusHandle};
+use gpui::{AppContext, Context, FocusHandle};
 
 use super::{Dialog, QuickPlay, Tab, Workspace};
 use crate::{backend::ShortcutLaunch, client::Instance};
@@ -19,6 +19,7 @@ pub(super) struct LaunchAccountDialog {
     target: Option<QuickPlay>,
     source_pane: Option<u64>,
     shortcut: Option<ShortcutLaunch>,
+    offline_name: Option<String>,
 }
 
 impl LaunchAccountDialog {
@@ -27,6 +28,7 @@ impl LaunchAccountDialog {
         target: Option<QuickPlay>,
         source_pane: Option<u64>,
         shortcut: Option<ShortcutLaunch>,
+        offline_name: Option<String>,
         cx: &Context<Workspace>,
     ) -> Self {
         Self {
@@ -39,6 +41,7 @@ impl LaunchAccountDialog {
             target,
             source_pane,
             shortcut,
+            offline_name,
         }
     }
 
@@ -103,6 +106,7 @@ impl Workspace {
         let target = dialog.target.clone();
         let source_pane = dialog.source_pane;
         let shortcut = dialog.shortcut.clone();
+        let offline_name = dialog.offline_name.clone();
         self.close_dialog(cx);
         let home = self.home;
         cx.defer(move |cx| {
@@ -113,13 +117,117 @@ impl Workspace {
                     window.viewport_size(),
                     super::LaunchOptions {
                         target,
+                        offline_name,
                         shortcut: shortcut.as_ref(),
-                        restart: None,
                         account_choice: Some(&choice),
+                        ..Default::default()
                     },
                     cx,
                 );
             });
+        });
+    }
+}
+
+impl Workspace {
+    pub(super) fn prompt_launch_recovery(
+        &mut self,
+        recovery: crate::backend::AccountRecovery,
+        reason: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.sheep.pending_recoveries.push_back((recovery, reason));
+        self.show_pending_recovery(cx);
+    }
+
+    pub(super) fn show_pending_recovery(&mut self, cx: &mut Context<Self>) {
+        if self.dialog.is_none()
+            && self.palette.is_none()
+            && !self.busy
+            && !self.opening_accounts
+            && let Some((recovery, reason)) = self.sheep.pending_recoveries.pop_front()
+        {
+            self.show_dialog(
+                Dialog::LaunchRecovery {
+                    focus: cx.focus_handle(),
+                    recovery,
+                    reason,
+                },
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn open_offline_launch(&mut self, instance: Instance, cx: &mut Context<Self>) {
+        let profile = match &instance.instance_account_id {
+            Some(id) => self
+                .profiles()
+                .iter()
+                .find(|account| account.id.eq_ignore_ascii_case(id)),
+            None => self.active_account(),
+        };
+        if instance.instance_account_id.is_none() && self.sheep.demo_selected {
+            self.prompt_launch_recovery(
+                crate::backend::AccountRecovery::SignIn,
+                "Launch Offline requires a licensed account. Select one in Accounts or sign in."
+                    .into(),
+                cx,
+            );
+            return;
+        }
+        let initial = profile.map_or("", |account| &account.name);
+        let name = cx.new(|cx| {
+            super::TextInput::new(initial, "Player name", cx)
+                .accessible_id("launch-offline-name")
+                .accessible_label("Offline player name")
+        });
+        cx.observe(&name, |_, _, cx| cx.notify()).detach();
+        self.show_dialog(
+            Dialog::OfflineLaunch {
+                id: instance.id,
+                uuid: instance.uuid,
+                name,
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn submit_offline_launch(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::OfflineLaunch { id, uuid, name }) = &self.dialog else {
+            return;
+        };
+        let name = name.read(cx).value();
+        if !super::account_window::offline::valid_name(name) {
+            return;
+        }
+        let (id, uuid, name) = (id.clone(), uuid.clone(), name.to_owned());
+        self.close_dialog(cx);
+        let home = self.home;
+        cx.defer(move |cx| {
+            let _ =
+                home.update(cx, |workspace, window, cx| {
+                    if !workspace.instances.iter().any(|instance| {
+                        instance.id == id && instance.uuid == uuid && !instance.locked
+                    }) || workspace.session_for(&id).is_some()
+                    {
+                        workspace.report_error(
+                            "The requested instance changed. Launch the instance again.".into(),
+                            cx,
+                        );
+                        return;
+                    }
+                    workspace.launch_with_options(
+                        &id,
+                        None,
+                        window.viewport_size(),
+                        super::LaunchOptions {
+                            offline_name: Some(name),
+                            expected_uuid: Some(&uuid),
+                            ..Default::default()
+                        },
+                        cx,
+                    );
+                });
         });
     }
 }

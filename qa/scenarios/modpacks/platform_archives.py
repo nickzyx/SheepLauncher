@@ -509,6 +509,8 @@ def backend_denials(ui,base):
         zip -qr local.mrpack modrinth.index.json overrides
         sed -i '' 's@"files":\[\]@"files":[{"path":"mods/example.jar","hashes":{"sha512":"'$(printf '%0128d' 0)'"},"downloads":["https://example.invalid/fixture.jar"]}]@' modrinth.index.json
         zip -qr outside.mrpack modrinth.index.json overrides
+        sed -i '' 's@"downloads":\[@"downloads":["https://cdn.modrinth.com/fixture.jar",@' modrinth.index.json
+        zip -qr fallback.mrpack modrinth.index.json overrides
         runtime="$HOME/SheepQA/runtime"
         exe="$runtime/SheepLauncher.app/Contents/MacOS/sheep-backend"
         export SHEEP_DATA_DIR="$PWD/data"
@@ -547,6 +549,7 @@ rpc("instances.import",{name=>"Synthetic",path=>$local,remote=>JSON::PP::true},"
 rpc("instances.import",{name=>"Synthetic",path=>$local,remote=>JSON::PP::true,allowBundledMods=>JSON::PP::true},"locally selected archive");
 rpc("instances.import",{name=>"Synthetic",path=>"$root/outside.mrpack"},"downloads outside Modrinth");
 rpc("instances.import",{name=>"Synthetic",path=>"$root/outside.mrpack",allowBundledMods=>JSON::PP::true},"downloads outside Modrinth");
+rpc("instances.import",{name=>"Synthetic",path=>"$root/fallback.mrpack",allowBundledMods=>JSON::PP::true},"downloads outside Modrinth");
 die if keys %{rpc("packs.prompt",{})};
 die if scalar @{rpc("instances.list",{})->{instances}};
 PERL

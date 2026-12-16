@@ -323,8 +323,8 @@ impl Preferences {
                 cx,
                 move |p, _, cx| p.new_theme_editor(light, cx),
             ));
-        let cards = div()
-            .id(("theme-strip", light as usize))
+        let cards = scrollbar::Axis::Horizontal
+            .region(("theme-strip", light as usize), &state.scroll)
             .accessibility_id(if light {
                 "light-theme-options"
             } else {
@@ -334,9 +334,6 @@ impl Preferences {
             .aria_label(translate(mode))
             .w_full()
             .min_w_0()
-            .overflow_x_scroll()
-            .restrict_scroll_to_axis()
-            .track_scroll(&state.scroll)
             .flex()
             .items_start()
             .pt_2()
@@ -362,6 +359,7 @@ impl Preferences {
                     .rounded(px(10.))
                     .bg(theme::preset_color("settings.card", "controls.card"))
                     .overflow_hidden()
+                    .on_scroll(scrollbar::Axis::Horizontal.contain_scroll(&state.scroll))
                     .child(cards)
                     .child(div().px_1().pb_2().child(track)),
             )

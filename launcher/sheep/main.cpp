@@ -219,7 +219,13 @@ class Server final : public QObject {
                     error(id, -32602, "Specify a nonempty login ID of at most 128 characters");
                     return;
                 }
-                const auto failure = method == "accounts.login" ? m_accounts.login(key) : m_accounts.cancel(key);
+                const auto account = params.value("accountId");
+                if (method == "accounts.login" && !account.isUndefined() && (!account.isString() || account.toString().size() != 32)) {
+                    error(id, -32602, "Specify the saved Microsoft account ID");
+                    return;
+                }
+                const auto failure =
+                    method == "accounts.login" ? m_accounts.login(key, account.toString().toLower()) : m_accounts.cancel(key);
                 if (!failure.isEmpty()) {
                     error(id, -32005, failure);
                     return;

@@ -350,6 +350,7 @@ impl Workspace {
             );
         for (action, key) in [
             (Launch, "sidebar-launch"),
+            (LaunchOffline, "sidebar-launch-offline"),
             (Stop, "sidebar-stop"),
             (Restart, "sidebar-restart"),
             (Edit, "sidebar-overview"),
@@ -372,9 +373,10 @@ impl Workspace {
         ] {
             if !self.instance_action_enabled(instance, action)
                 && !(matches!(action, Stop | Restart)
-                    && self
-                        .session_for(id)
-                        .is_some_and(|session| session.launch_stop_pending()))
+                    && self.session_for(id).is_some_and(|session| {
+                        session.launch_stop_pending()
+                            && (action == Stop || !session.temporary_offline)
+                    }))
             {
                 continue;
             }

@@ -9,6 +9,7 @@ from . import accounts, instance_settings, java, launcher_settings, launching, m
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launching import console_upload
+from . import settings_scroll
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
 from .modpacks import archive_clients, archives, atl_options, external_packs, ftb_app_import, import_page, live_archives, managed_review, platform_archives, real_archive_import
 from .accounts import avatar, offline, skins
@@ -20,6 +21,7 @@ from .instance_settings import hide_launcher, quick_play, window_maximized, wind
 from .launching import progress
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl, version_open
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
+from .launching import account as launch_identity
 from .launching import prelaunch_profile, restart, stop
 from .workspace import bundled_tabs, application_icon, library_actions, clear_metadata
 
@@ -115,6 +117,8 @@ CASES = (
     Scenario("launching.download_failures", "Inspect and copy failed launch downloads, then cancel a delayed launch",
              download_failures.exercise, manages_app=True, game=True),
     Scenario("launching.stop_confirmation", "Cancel then confirm Force Stop against a single live client", stop.exercise, manages_app=True, game=True),
+    Scenario("launcher_settings.nested_scroll", "Scroll the theme carousel, icon list and preview independently", settings_scroll.launcher, manages_app=True),
+    Scenario("instance_settings.nested_scroll", "Scroll saved Quick Play destinations independently", settings_scroll.instance, manages_app=True),
     Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
     Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),
     Scenario("launching.restart", "Restart from the launch pane, sidebar and editor, then cancel or report failure",
@@ -134,6 +138,14 @@ CASES = (
              partial(progress.exercise, mode="cancel"), manages_app=True, game=True),
     Scenario("launching.progress_failure", "Dismiss preparation progress after a failed download and verify the cache",
              partial(progress.exercise, mode="failure"), manages_app=True, game=True),
+    Scenario("launching.offline_name", "Validate temporary names and cancel without creating a profile or launching",
+             launch_identity.validation, manages_app=True, game=True),
+    Scenario("launching.no_account_prompt", "Cancel and accept a synthetic sign-in offer, then cancel Microsoft login",
+             partial(launch_identity.recovery, action="signIn"), manages_app=True, game=True),
+    Scenario("launching.account_reauth", "Cancel and accept synthetic account reauthentication, then cancel Microsoft login",
+             partial(launch_identity.recovery, action="reauthenticate"), manages_app=True, game=True),
+    Scenario("launching.offline", "Verify a temporary name in a real non-demo game and no saved profile",
+             launch_identity.offline, manages_app=True, game=True),
     Scenario("launching.launch_control", "Selected instance shows launch and edit controls", launching.launch_control, manages_app=True),
     Scenario("launcher_settings.theme_editor_window", "Open and cancel the Sheep Theme Editor", launcher_settings.theme_editor, manages_app=True),
     *(Scenario("instance_management.sort_" + key, "Check locale ordering, setting and restart for " + mode,

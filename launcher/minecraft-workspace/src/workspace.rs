@@ -35,6 +35,8 @@ enum QuickPlay {
 
 #[derive(Default)]
 struct LaunchOptions<'a> {
+    offline_name: Option<String>,
+    expected_uuid: Option<&'a str>,
     target: Option<QuickPlay>,
     restart: Option<&'a RestartLaunch>,
     shortcut: Option<&'a crate::backend::ShortcutLaunch>,
@@ -105,6 +107,7 @@ struct Session {
     canceling_preparation: bool,
     preparation: LaunchPreparation,
     deferred_start_error: Option<String>,
+    temporary_offline: bool,
     uuid: String,
     id: String,
     key: PathBuf,
@@ -122,6 +125,10 @@ struct Session {
 impl Session {
     fn launch_stop_pending(&self) -> bool {
         self.canceling_preparation || !matches!(self.restart, Restart::None)
+    }
+
+    fn can_restart(&self) -> bool {
+        !self.temporary_offline && !self.launch_stop_pending()
     }
 
     fn restart_launch(&self, viewport: Size<Pixels>, preparing: bool) -> RestartLaunch {
@@ -219,6 +226,16 @@ enum Dialog {
     Export(export::ExportDialog),
     Shortcut(Box<shortcut::ShortcutDialog>),
     ResourceTarget(Box<resource_target::ResourceTarget>),
+    OfflineLaunch {
+        id: String,
+        uuid: String,
+        name: Entity<TextInput>,
+    },
+    LaunchRecovery {
+        focus: FocusHandle,
+        recovery: crate::backend::AccountRecovery,
+        reason: String,
+    },
     LaunchAccount(Box<launch_account::LaunchAccountDialog>),
     StopGame {
         restart: Option<Size<Pixels>>,
@@ -250,7 +267,8 @@ enum Dialog {
 impl Dialog {
     fn input(&self) -> Option<&Entity<TextInput>> {
         Some(match self {
-            Self::Add { name, .. }
+            Self::OfflineLaunch { name, .. }
+            | Self::Add { name, .. }
             | Self::RenameTab { name, .. }
             | Self::CreateGroup { name }
             | Self::RenameGroup { name, .. }
@@ -275,6 +293,9 @@ impl Dialog {
     fn input_focus(&self, cx: &Context<Workspace>) -> Option<FocusHandle> {
         if let Self::DownloadFailure(dialog) = self {
             return Some(dialog.focus.clone());
+        }
+        if let Self::LaunchRecovery { focus, .. } = self {
+            return Some(focus.clone());
         }
         if let Self::LaunchAccount(dialog) = self {
             return Some(dialog.focus.clone());
@@ -599,6 +620,7 @@ impl Workspace {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.show_pending_recovery(cx);
         self.handle_resource_open(cx);
         self.refresh_preparing_restarts(cx);
         if self.game_overlay_open() && self.presented_backdrops != self.game_backdrops() {
@@ -1158,11 +1180,24 @@ impl Workspace {
             && !self.sheep.demo_selected
         {
             if self.dialog.is_none() && self.palette.is_none() {
+                if !self
+                    .profiles()
+                    .iter()
+                    .any(|profile| profile.launch_eligible)
+                {
+                    self.prompt_launch_recovery(
+                        crate::backend::AccountRecovery::SignIn,
+                        "No signed-in account is available to play Minecraft: Java Edition.".into(),
+                        cx,
+                    );
+                    return;
+                }
                 let dialog = launch_account::LaunchAccountDialog::new(
                     instance,
                     options.target,
                     source_pane,
                     shortcut.cloned(),
+                    options.offline_name,
                     cx,
                 );
                 self.show_dialog(Dialog::LaunchAccount(Box::new(dialog)), cx);
@@ -1270,6 +1305,7 @@ impl Workspace {
                     .map(str::to_owned),
             },
             deferred_start_error: None,
+            temporary_offline: options.offline_name.is_some(),
             uuid: instance.uuid.clone(),
             id: id.clone(),
             key: key.clone(),
@@ -1711,6 +1747,12 @@ impl Workspace {
             Some(Dialog::Export(_)) => self.submit_export(cx),
             Some(Dialog::Shortcut(_)) => self.submit_shortcut(cx),
             Some(Dialog::ResourceTarget(_)) => self.submit_resource_target(cx),
+            Some(Dialog::OfflineLaunch { .. }) => self.submit_offline_launch(cx),
+            Some(Dialog::LaunchRecovery { recovery, .. }) => {
+                let recovery = recovery.clone();
+                self.close_dialog(cx);
+                self.open_accounts_for_login(Some(recovery), cx);
+            }
             Some(Dialog::LaunchAccount(_)) => self.submit_launch_account(cx),
             Some(Dialog::Rename {
                 id,

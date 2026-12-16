@@ -26,6 +26,7 @@ pub(super) struct Connection {
     pub(super) packwiz_prompt: Option<archive::PackwizPrompt>,
     pub(super) archive_download: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(super) data_override: Option<PathBuf>,
+    pub(super) pending_recoveries: VecDeque<(backend::AccountRecovery, String)>,
     pub(super) pending_shortcuts: VecDeque<backend::ShortcutLaunch>,
     pub(super) mods_directory: Option<PathBuf>,
     pub(super) skins_directory: Option<PathBuf>,
@@ -620,8 +621,7 @@ impl Workspace {
                         super::LaunchOptions {
                             target,
                             shortcut: Some(&request),
-                            restart: None,
-                            account_choice: None,
+                            ..Default::default()
                         },
                         cx,
                     );
@@ -696,15 +696,22 @@ impl Workspace {
         launch::console::set_limits(key, &console_defaults);
         let mut parameters = backend::launch_parameters(launch_id, instance, tab, &agent);
         parameters["accountId"] = json!(self.active_account().map_or("", |a| a.id.as_str()));
-        if let Some(restart) = options.restart {
-            parameters["instanceUuid"] = json!(restart.uuid);
-            if let Some(profile) = restart
-                .preparation
-                .as_ref()
-                .and_then(|launch| launch.profile.as_deref())
-            {
-                parameters["profileId"] = json!(profile);
-            }
+        if let Some(name) = options.offline_name {
+            parameters["offlineName"] = json!(name);
+        }
+        if let Some(uuid) = options
+            .restart
+            .map(|restart| restart.uuid.as_str())
+            .or(options.expected_uuid)
+        {
+            parameters["instanceUuid"] = json!(uuid);
+        }
+        if let Some(profile) = options
+            .restart
+            .and_then(|restart| restart.preparation.as_ref())
+            .and_then(|launch| launch.profile.as_deref())
+        {
+            parameters["profileId"] = json!(profile);
         }
         if let Some(request) = options.shortcut {
             parameters["instanceUuid"] = json!(request.uuid);
@@ -778,6 +785,7 @@ impl Workspace {
                 crate::macos::set_backend_pid(None);
                 let state = &mut self.sheep;
                 state.backend = None;
+                state.pending_recoveries.clear();
                 state.profiles.clear();
                 state.active_id.clear();
                 state.account_error = None;
@@ -865,6 +873,7 @@ impl Workspace {
                 exit_code,
                 error,
                 mut download_failures,
+                account_recovery,
             } => {
                 if let Some(game) = &mut session.game {
                     game.backend_exited(exit_code, error);
@@ -891,7 +900,10 @@ impl Workspace {
                                 focus: cx.focus_handle(),
                             });
                     }
-                    self.finish_start(&key, Err(error), cx);
+                    self.finish_start(&key, Err(error.clone()), cx);
+                    if let Some(recovery) = account_recovery {
+                        self.prompt_launch_recovery(recovery, error, cx);
+                    }
                 }
             }
             LaunchState::Started { .. } => {}

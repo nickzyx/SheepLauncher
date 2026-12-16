@@ -168,7 +168,20 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
         };
         return img(path).size_full().into_any_element();
     }
-    monochrome(key, tint).into_any_element()
+    if matches!(key, "providers/ftb" | "providers/atlauncher") {
+        return img(key).size_full().into_any_element();
+    }
+    let colors = match key {
+        "loaders/fabric" => Some((0x8a7b71, 0xdbb69b)),
+        "loaders/forge" => Some((0x5b6197, 0x959eef)),
+        "loaders/neoforge" => Some((0xdc895c, 0xf99e6b)),
+        "loaders/quilt" => Some((0x8b61b4, 0xc796f9)),
+        "providers/modrinth" => Some((0x1bd96a, 0x1bd96a)),
+        "providers/technic" => Some((0x1389d2, 0x1389d2)),
+        _ => None,
+    };
+    let brand = colors.map(|(day, night)| gpui::rgb(if light { day } else { night }).into());
+    monochrome(key, tint.or(brand)).into_any_element()
 }
 
 pub(crate) fn settings_icon(key: &'static str) -> Div {
@@ -179,6 +192,17 @@ pub(crate) fn glyph(key: &'static str, color: Hsla) -> Div {
     themed_or(key, move || {
         workspace_glyph(key, Some(color), crate::workspace::light_mode())
     })
+}
+
+pub(crate) fn loader_icon(loader: &str) -> Option<Div> {
+    let key = match loader {
+        "fabric" | "net.fabricmc.fabric-loader" => "loaders/fabric",
+        "forge" | "net.minecraftforge" => "loaders/forge",
+        "neoforge" | "net.neoforged" => "loaders/neoforge",
+        "quilt" | "org.quiltmc.quilt-loader" => "loaders/quilt",
+        _ => return None,
+    };
+    Some(icon(key))
 }
 
 pub(crate) fn inherited_glyph(key: &'static str) -> Div {
@@ -249,21 +273,6 @@ icons!(
     "instances/tnt",
 );
 
-const PACK_ICONS: &[(&str, &[u8])] = &[
-    (
-        "modrinth",
-        include_bytes!("../resources/multimc/scalable/modrinth.svg"),
-    ),
-    (
-        "atlauncher",
-        include_bytes!("../resources/multimc/scalable/atlauncher.svg"),
-    ),
-    (
-        "technic",
-        include_bytes!("../resources/multimc/scalable/technic.svg"),
-    ),
-];
-
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         if path == LIGHT_MANAGE_ICON {
@@ -281,7 +290,9 @@ impl AssetSource for LauncherIcons {
             .and_then(|path| path.split_once('/'))
         {
             Some((theme, icon)) => (theme_assets(theme), icon),
-            None if path.starts_with("providers/") => (PACK_ICONS, &path["providers/".len()..]),
+            None if path.starts_with("providers/") => {
+                return Ok(Some(Cow::Borrowed(registry::lookup(path).svg)));
+            }
             None => (ICONS, path),
         };
         Ok(assets
@@ -301,7 +312,7 @@ impl AssetSource for LauncherIcons {
 
 pub fn icon(name: &'static str) -> Div {
     themed_or(name, move || {
-        if name.starts_with("instances/") || name.starts_with("providers/") {
+        if name.starts_with("instances/") {
             img(name).size_full().into_any_element()
         } else {
             workspace_glyph(name, None, crate::workspace::light_mode())

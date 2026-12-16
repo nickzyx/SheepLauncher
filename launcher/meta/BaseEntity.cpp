@@ -20,6 +20,7 @@
 #include "FileSystem.h"
 #include "Json.h"
 #include "Result.h"
+#include "meta/Version.h"
 #include "modplatform/helpers/HashUtils.h"
 #include "net/ApiRequest.h"
 #include "net/ChecksumValidator.h"
@@ -97,10 +98,11 @@ BaseEntityLoadTask::BaseEntityLoadTask(BaseEntity* parent, Net::Mode mode, bool 
 void BaseEntityLoadTask::executeTask()
 {
     const QString fname = QDir("meta").absoluteFilePath(m_entity->localFilename());
+    const bool offlineVersion = m_mode == Net::Mode::Offline && dynamic_cast<Meta::Version*>(m_entity) != nullptr;
     auto hashMatches = false;
     // the file exists on disk try to load it
     if (QFile::exists(fname)) {
-        auto parse = [this, &hashMatches, fname] -> Result<> {
+        const auto parse = [this, &hashMatches, fname, offlineVersion] -> Result<> {
             QByteArray fileData;
             // read local file if nothing is loaded yet
             if (m_entity->m_loadStatus == BaseEntity::LoadStatus::NotLoaded || m_entity->m_fileSha256.isEmpty()) {
@@ -111,11 +113,11 @@ void BaseEntityLoadTask::executeTask()
                 m_entity->m_fileSha256 = Hashing::hash(fileData, Hashing::Algorithm::Sha256);
             }
 
-            // on online the hash needs to match
+            // Installed versions must match any known checksum, even offline.
             const auto& expected = m_entity->m_sha256;
             const auto& actual = m_entity->m_fileSha256;
             hashMatches = expected == actual;
-            if (m_mode == Net::Mode::Online && !m_entity->m_sha256.isEmpty() && !hashMatches) {
+            if ((m_mode == Net::Mode::Online || offlineVersion) && !expected.isEmpty() && !hashMatches) {
                 return std::unexpected(QString("Checksum mismatch, expected sha256: %1, got: %2").arg(expected, actual));
             }
 
@@ -130,14 +132,26 @@ void BaseEntityLoadTask::executeTask()
         if (!res) {
             qCritical() << QString("Unable to parse file %1: %2").arg(fname, res.error());
             // just make sure it's gone and we never consider it again.
-            FS::deletePath(fname);
+            if (!offlineVersion) {
+                FS::deletePath(fname);
+            }
             m_entity->m_loadStatus = BaseEntity::LoadStatus::NotLoaded;
         }
     }
-    // if we need remote update, run the update task
-    auto wasLoadedOffline = m_entity->m_loadStatus != BaseEntity::LoadStatus::NotLoaded && m_mode == Net::Mode::Offline;
+    // Offline version loads skip the index. Validate the hash when one is known,
+    // but never start a download to repair missing or invalid cached metadata.
+    if (offlineVersion) {
+        if (m_entity->m_loadStatus == BaseEntity::LoadStatus::NotLoaded ||
+            (!m_entity->m_sha256.isEmpty() && m_entity->m_sha256 != m_entity->m_fileSha256)) {
+            emitFailed(tr("Cached metadata is missing or invalid. Launch online to download it."));
+        } else {
+            emitSucceeded();
+        }
+        return;
+    }
     // if has is not present allways fetch from remote(e.g. the main index file), else only fetch if hash doesn't match
     auto wasLoadedRemote = m_entity->m_sha256.isEmpty() ? m_entity->m_loadStatus == BaseEntity::LoadStatus::Remote : hashMatches;
+    const bool wasLoadedOffline = m_entity->m_loadStatus != BaseEntity::LoadStatus::NotLoaded && m_mode == Net::Mode::Offline;
     if (wasLoadedOffline || (wasLoadedRemote && !m_forceReload)) {
         emitSucceeded();
         return;
