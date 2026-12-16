@@ -20,13 +20,17 @@ impl Workspace {
             self.report_error("Unsupported launcher request.".into(), cx);
             return;
         }
-        let home = self.home;
-        cx.defer(move |cx| {
-            let _ = home.update(cx, |_, window, cx| {
-                cx.activate(true);
-                window.activate_window();
+        if !matches!(request, OpenRequest::Activate | OpenRequest::Import { .. })
+            || !self.activate_creation_window(cx)
+        {
+            let home = self.home;
+            cx.defer(move |cx| {
+                let _ = home.update(cx, |_, window, cx| {
+                    cx.activate(true);
+                    window.activate_window();
+                });
             });
-        });
+        }
         match request {
             OpenRequest::Activate => {}
             OpenRequest::Import { urls } => {
