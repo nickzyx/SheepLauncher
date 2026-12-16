@@ -6,6 +6,7 @@
 #include <notify.h>
 #include <signal.h>
 
+#include "dock_tile_preferences.h"
 #include "live_pane.h"
 #include "shortcut_keys.h"
 
@@ -239,15 +240,35 @@ void mw_configure_settings_window(void *nativeView) {
     [delegate updateLevel:window];
 }
 
-void mw_set_dock_icon(const uint8_t *bytes, size_t length, bool systemDefault) {
+static void mw_publish_dock_icon(NSBundle *bundle, NSString *iconID) {
+    NSString *identifier = bundle.bundleIdentifier;
+    if (!identifier || ![bundle objectForInfoDictionaryKey:@"NSDockTilePlugIn"]) return;
+
+    CFStringRef domain = (__bridge CFStringRef)identifier;
+    CFPreferencesSetValue(SHEEP_DOCK_TILE_ICON_KEY, (__bridge CFStringRef)iconID, domain,
+        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)) {
+        [NSDistributedNotificationCenter.defaultCenter postNotificationName:SHEEP_DOCK_TILE_CHANGED
+            object:identifier userInfo:nil deliverImmediately:YES];
+    }
+}
+
+void mw_set_dock_icon(const uint8_t *bytes, size_t length, const uint8_t *idBytes, size_t idLength) {
     NSBundle *bundle = NSBundle.mainBundle;
+    bool systemDefault = idLength == 0;
     if (systemDefault && ([bundle objectForInfoDictionaryKey:@"CFBundleIconName"] ||
                           [bundle objectForInfoDictionaryKey:@"CFBundleIconFile"])) {
         NSApp.applicationIconImage = nil;
+        mw_publish_dock_icon(bundle, nil);
         return;
     }
     NSImage *icon = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
-    if (icon.isValid) NSApp.applicationIconImage = icon;
+    if (icon.isValid) {
+        NSApp.applicationIconImage = icon;
+        NSString *iconID = systemDefault ? nil : [[NSString alloc] initWithBytes:idBytes
+            length:idLength encoding:NSUTF8StringEncoding];
+        mw_publish_dock_icon(bundle, iconID);
+    }
 }
 
 void mw_bind_overview_window(void *nativeView) {

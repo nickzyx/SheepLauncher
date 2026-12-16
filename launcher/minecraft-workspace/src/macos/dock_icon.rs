@@ -105,7 +105,7 @@ thread_local! {
 }
 
 unsafe extern "C" {
-    fn mw_set_dock_icon(bytes: *const u8, length: usize, system_default: bool);
+    fn mw_set_dock_icon(bytes: *const u8, length: usize, id: *const u8, id_length: usize);
 }
 
 pub(crate) fn resolve(id: &str) -> Option<&'static DockIcon> {
@@ -140,5 +140,6 @@ pub(crate) fn sync(light: bool) {
     } else {
         include_bytes!("../../../../branding/macos/SheepLauncher-dark.icns")
     };
-    unsafe { mw_set_dock_icon(bytes.as_ptr(), bytes.len(), system_default) };
+    let id = icon.map_or("", |icon| icon.id);
+    unsafe { mw_set_dock_icon(bytes.as_ptr(), bytes.len(), id.as_ptr(), id.len()) };
 }

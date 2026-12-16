@@ -6,6 +6,7 @@ use std::{
 
 fn main() {
     println!("cargo:rerun-if-changed=src/macos.m");
+    println!("cargo:rerun-if-changed=src/dock_tile_preferences.h");
     println!("cargo:rerun-if-changed=src/game_window_agent.m");
     println!("cargo:rerun-if-changed=src/game_gl_preview.h");
     println!("cargo:rerun-if-changed=src/live_pane.h");
