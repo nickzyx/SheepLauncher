@@ -225,7 +225,7 @@ Open a draft for source checks only. Mark it ready to run the [checks selected f
 
 | Change on a ready PR | Clippy | Clang-Tidy | macOS bundle |
 | --- | --- | --- | --- |
-| Documentation only | — | — | — |
+| Documentation or Python tests under `qa/scenarios/` only | — | — | — |
 | Rust UI or workspace assets | Linux | — | — |
 | Rust native integration | macOS | — | Yes |
 | C++ backend | — | macOS | Yes |
@@ -234,9 +234,13 @@ Open a draft for source checks only. Mark it ready to run the [checks selected f
 
 Mixed changes combine the applicable checks. Every run checks the source diff for local identifiers, whitespace errors, conflict markers, workspace comments and formatting. Clippy checks the GPUI client with locked dependencies. Linux uses the `linux-lint` feature and verifies module inclusion. Clang-Tidy checks the Sheep backend and headers plus changed lines elsewhere in C++. Both linters treat warnings as errors.
 
-Pushes to `main` select relevant macOS linters and verify the app bundle for non-documentation changes. For a single two-parent merge, CI can reuse the macOS bundle, Clippy and clang-tidy independently. Each requires a successful job from a successful same-repository PR run matching the head, base, Git tree and macOS runner. A Linux result cannot replace a macOS check. Missing evidence or a failed lookup runs the selected checks again. The CI summary identifies reused runs. Squashes, direct pushes and multi-commit updates get fresh selected checks.
+The Linux source job also compiles Python scenarios and validates the QA checklist. Changes to the QA runner, build scripts and unknown files still trigger the full macOS checks. Shared C++ changes run up to three clang-tidy processes at a time.
 
-CI caches Cargo downloads and macOS compiler outputs. Manual dispatch runs all macOS checks. Every Saturday at 05:17 UTC, CI runs the same checks without caches.
+Pushes to `main` select relevant macOS linters and verify the app bundle for application changes. For a single merge commit or squash, CI can reuse the macOS bundle, Clippy and clang-tidy independently. A squash must map to exactly one merged PR from this repository targeting `main`. Each reused job must have succeeded on the same macOS runner label in a successful PR run with the exact PR head, previous main commit and resulting Git tree. The CI summary identifies the reused runs. A missing match, failed lookup, direct push or multi-commit update runs the required checks again.
+
+For stacked work, let the dependency land before marking a dependent draft ready for its full checks. If `main` advances after a PR run, the new combination needs fresh verification. Local integration testing can continue throughout.
+
+CI caches Cargo downloads, compiled Rust dependencies and C/C++ compiler outputs. Rust dependency caches are separate by job, platform, architecture, compiler and SDK, Cargo inputs and workflow. The local launcher crate and native bridge rebuild on every selected Rust job. Manual dispatch runs all macOS checks. Every Saturday at 05:17 UTC, CI runs them without restoring caches.
 
 Each fresh macOS bundle job runs the shared C++ backend tests before building the GPUI client. To run just those tests locally, configure the Sheep build with `-DBUILD_TESTING=ON`, then run
 

@@ -58,6 +58,7 @@ RUST_ASSET_SUFFIXES = (b".gif", b".ico", b".jpeg", b".jpg", b".json", b".png", b
 
 class Change(Enum):
     DOCS = auto()
+    QA_SCENARIO = auto()
     RUST = auto()
     RUST_INTEGRATION = auto()
     CPP = auto()
@@ -79,6 +80,8 @@ def classify_path(path):
 
     if path.endswith((b".md", b".rst", b".adoc")) or filename in {b"LICENSE", b"COPYING"}:
         return Change.DOCS
+    if path.startswith(b"qa/scenarios/") and path.endswith(b".py"):
+        return Change.QA_SCENARIO
     if (path.startswith(CI_DIRECTORIES) or filename in DUAL_PLATFORM_FILENAMES
             or b".cargo" in directories):
         return Change.DUAL_PLATFORM
@@ -129,7 +132,7 @@ def select_plan(event, paths, *, full_build=False, draft=False):
     if event not in {"pull_request", "push"} or paths is None:
         return Plan(build=True, clippy=(MACOS,), tidy=(MACOS,))
 
-    changes = {classify_path(path) for path in paths} - {Change.DOCS}
+    changes = {classify_path(path) for path in paths} - {Change.DOCS, Change.QA_SCENARIO}
     if event == "pull_request" and Change.DUAL_PLATFORM in changes:
         return Plan(build=True, clippy=(MACOS, LINUX), tidy=(MACOS, LINUX))
     if full_build or Change.BUILD in changes or Change.DUAL_PLATFORM in changes:

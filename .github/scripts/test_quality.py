@@ -9,6 +9,31 @@ import quality
 
 
 class QualityTest(unittest.TestCase):
+    @patch.object(quality, "changes", return_value=[
+        (Path("launcher/a.cpp"), [[2, 7]]),
+        (Path("libraries/LocalPeer/src/LocalPeer.cpp"), [[4, 8]]),
+        (Path("launcher/b.h"), [[12, 14]]),
+    ])
+    @patch.object(quality, "llvm_tool", return_value="clang-tidy")
+    @patch.object(quality.subprocess, "run")
+    def test_parallel_shared_checks_preserve_filters_and_propagate_failure(self, run, llvm, changes):
+        def invoke(command, *, check):
+            self.assertTrue(check)
+            if command[-1] == "launcher/b.h":
+                raise subprocess.CalledProcessError(1, command)
+
+        run.side_effect = invoke
+        with self.assertRaises(subprocess.CalledProcessError):
+            quality.tidy_checks("base")
+        self.assertEqual(run.call_count, 3)
+        commands = {call.args[0][-1]: call.args[0] for call in run.call_args_list}
+        for path, lines in changes.return_value:
+            command = commands[str(path)]
+            self.assertIn("--warnings-as-errors=*", command)
+            self.assertEqual("--config-file=.clang-tidy" in command, "LocalPeer" in path.parts)
+            self.assertEqual(json.loads(command[-2].removeprefix("--line-filter=")),
+                             [{"name": str(path), "lines": lines}])
+
     @patch.object(quality.subprocess, "run")
     @patch.object(quality, "tidy_checks")
     @patch.object(quality, "source_checks")
