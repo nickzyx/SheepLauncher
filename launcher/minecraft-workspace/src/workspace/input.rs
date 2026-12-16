@@ -726,7 +726,7 @@ impl Element for InputText {
             input.caret_opacity(in_view, window, cx)
         });
         if opacity > 0. {
-            window.paint_quad(fill(caret, foreground.opacity(opacity)));
+            window.paint_quad(fill(caret, color("window.accentText").opacity(opacity)));
         }
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
     }
