@@ -26,6 +26,10 @@ set(TEST_SOURCES
     Commandline_test.cpp
 )
 
+if(SHEEP_BACKEND)
+    list(APPEND TEST_SOURCES FtbAppImport_test.cpp)
+endif()
+
 # NOTE(@getchoo): Very funny way of aliasing the Qt generated `main` test functions to respective filenames
 # This is required for any test file passed to `create_test_sourcelist()`
 foreach(src ${TEST_SOURCES})
@@ -37,6 +41,10 @@ endforeach()
 create_test_sourcelist(DRIVER_SOURCES LauncherTests.cpp ${TEST_SOURCES})
 add_executable(LauncherTests ${DRIVER_SOURCES})
 target_link_libraries(LauncherTests PRIVATE Launcher_logic Qt${QT_VERSION_MAJOR}::Test)
+
+if(SHEEP_BACKEND)
+    target_sources(LauncherTests PRIVATE ../launcher/sheep/FtbAppImport.cpp)
+endif()
 
 # Add back some stuff ECMAddTests would (https://api.kde.org/ecm/module/ECMAddTests.html)
 ecm_mark_as_test(LauncherTests)

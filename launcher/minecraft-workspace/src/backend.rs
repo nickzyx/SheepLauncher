@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::macos::TabTarget;
 
 mod shortcut;
-pub use shortcut::{Shortcut, ShortcutLaunch};
+pub use shortcut::{Invocation, OpenRequest, ShortcutLaunch};
 
 type Reply = Result<Value, String>;
 type Pending = Arc<Mutex<HashMap<u64, Sender<Reply>>>>;
@@ -46,7 +46,7 @@ impl Configuration {
         };
         if !executable.is_file() {
             return Err(format!(
-                "Couldn’t find the Prism backend at {}. Place sheep-backend beside SheepLauncher or set SHEEP_BACKEND.",
+                "Couldn’t find the Sheep backend at {}. Place sheep-backend beside SheepLauncher or set SHEEP_BACKEND.",
                 executable.display()
             ));
         }
@@ -72,12 +72,7 @@ impl Configuration {
         Ok(Self { executable, data })
     }
 
-    pub async fn start(self) -> Result<(Backend, Receiver<Event>, u32), String> {
-        let private = tempfile::Builder::new()
-            .prefix("sheep-")
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in("/tmp")
-            .map_err(|error| format!("Couldn’t create a private backend socket: {error}"))?;
+    fn prepare_data(&self) -> Result<PathBuf, String> {
         let data = resolved_path(&self.data)?;
         let home = crate::client::WorkspaceStore::root_path().map_err(|error| error.to_string())?;
         let legacy = resolved_path(&home.join("library"))?;
@@ -100,6 +95,16 @@ impl Configuration {
             .mode(0o700)
             .create(&data)
             .map_err(|error| format!("Couldn’t open Sheep data: {error}"))?;
+        Ok(data)
+    }
+
+    pub async fn start(self) -> Result<(Backend, Receiver<Event>, u32), String> {
+        let private = tempfile::Builder::new()
+            .prefix("sheep-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .map_err(|error| format!("Couldn’t create a private backend socket: {error}"))?;
+        let data = self.prepare_data()?;
         let socket = private.path().join("rpc");
         let mut child = Command::new(&self.executable)
             .env(
@@ -372,7 +377,13 @@ fn read_messages(
             if let Ok(launch) = serde_json::from_value::<ShortcutLaunch>(message["params"].take())
                 && launch.valid()
             {
-                let _ = events.try_send(Event::Shortcut(launch));
+                let _ = events.try_send(Event::Open(OpenRequest::Shortcut(launch)));
+            }
+        } else if message["method"] == "launcher.open" {
+            if let Ok(request) = serde_json::from_value::<OpenRequest>(message["params"].take())
+                && request.valid()
+            {
+                let _ = events.try_send(Event::Open(request));
             }
         } else if message["method"] == "launch.event" {
             let launch = serde_json::from_value(message["params"].take()).map_err(|error| {
@@ -623,9 +634,19 @@ pub struct InstanceRecord {
 
 pub enum Event {
     LibraryChanged,
-    Shortcut(ShortcutLaunch),
+    Open(OpenRequest),
     Launch(LaunchEvent),
     Disconnected(String),
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum AccountRecovery {
+    SignIn,
+    Reauthenticate {
+        #[serde(rename = "accountId")]
+        account_id: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -655,13 +676,16 @@ pub enum LogLevel {
 }
 
 #[derive(Deserialize)]
+pub struct DownloadFailure {
+    pub file: String,
+    pub url: String,
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LaunchState {
-    Progress {
-        message: String,
-        current: Option<i64>,
-        total: Option<i64>,
-    },
+    Progress(LaunchProgress),
     Log {
         message: String,
         #[serde(default)]
@@ -674,6 +698,12 @@ pub enum LaunchState {
         #[serde(default, rename = "quitAfterGameStop")]
         quit_after_game_stop: bool,
     },
+    ProfilerWait {
+        #[serde(rename = "promptId")]
+        prompt_id: String,
+        name: String,
+        message: String,
+    },
     Prompt {
         #[serde(rename = "promptId")]
         prompt_id: String,
@@ -684,8 +714,43 @@ pub enum LaunchState {
     Exited {
         #[serde(rename = "exitCode")]
         exit_code: Option<i32>,
+        #[serde(rename = "accountRecovery")]
+        account_recovery: Option<AccountRecovery>,
         error: Option<String>,
+        #[serde(default, rename = "downloadFailures")]
+        download_failures: Vec<DownloadFailure>,
     },
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+pub struct LaunchProgress {
+    #[serde(flatten)]
+    pub status: ProgressStatus,
+    #[serde(default)]
+    pub subtasks: Vec<LaunchSubtask>,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+pub struct LaunchSubtask {
+    pub id: String,
+    #[serde(flatten)]
+    pub status: ProgressStatus,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+pub struct ProgressStatus {
+    pub message: String,
+    #[serde(default)]
+    pub details: String,
+    pub current: Option<i64>,
+    pub total: Option<i64>,
+}
+
+impl ProgressStatus {
+    pub fn range(&self) -> Option<(i64, i64)> {
+        let (current, total) = (self.current?, self.total?);
+        (current >= 0 && total > 0).then_some((current.min(total), total))
+    }
 }
 
 pub fn launch_parameters(
@@ -713,3 +778,46 @@ pub fn launch_parameters(
 
 #[cfg(test)]
 mod cross_process;
+
+#[cfg(test)]
+mod launch_progress_tests {
+    use super::*;
+
+    #[test]
+    fn progress_snapshots_preserve_counts_and_active_downloads() {
+        let event: LaunchEvent = serde_json::from_value(json!({
+            "type": "progress", "launchId": "test", "message": "Downloading libraries",
+            "current": 1, "total": 4, "subtasks": [
+                {"id": "large", "message": "Downloading client.jar", "details": "3 GiB",
+                 "current": 3_221_225_472_u64, "total": 4_294_967_296_u64},
+                {"id": "unknown", "message": "Downloading assets.json",
+                 "current": 0, "total": -1},
+            ]
+        }))
+        .unwrap();
+        let LaunchState::Progress(progress) = event.state else {
+            panic!("Expected a progress event");
+        };
+        assert_eq!(progress.status.range(), Some((1, 4)));
+        assert_eq!(progress.subtasks.len(), 2);
+        assert_eq!(progress.subtasks[0].id, "large");
+        assert_eq!(
+            progress.subtasks[0].status.range(),
+            Some((3_221_225_472, 4_294_967_296))
+        );
+        assert_eq!(progress.subtasks[1].status.range(), None);
+    }
+
+    #[test]
+    fn status_only_event_has_no_downloads_or_numeric_range() {
+        let event: LaunchEvent = serde_json::from_value(json!({
+            "type": "progress", "launchId": "test", "message": "Preparing Minecraft"
+        }))
+        .unwrap();
+        let LaunchState::Progress(progress) = event.state else {
+            panic!("Expected a progress event");
+        };
+        assert_eq!(progress.status.range(), None);
+        assert!(progress.subtasks.is_empty());
+    }
+}

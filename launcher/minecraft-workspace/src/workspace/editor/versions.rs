@@ -149,6 +149,13 @@ enum ReloadState {
     Failed(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProfileRequest {
+    Snapshot,
+    Open,
+    Reload,
+}
+
 enum DownloadState {
     Running { message: String, cancelling: bool },
     Complete,
@@ -455,7 +462,7 @@ impl Editor {
                 editor.versions.download_poll = None;
                 let complete =
                     matches!(&result, Ok(reply) if reply["cancelled"].as_bool() == Some(false));
-                editor.load_versions(cx);
+                editor.fetch_version_profile(ProfileRequest::Snapshot, cx);
                 editor.versions.download = Some(match result {
                     Ok(reply) if reply["cancelled"].as_bool() == Some(true) => {
                         DownloadState::Cancelled
@@ -611,24 +618,34 @@ impl Editor {
             })
     }
 
-    pub(super) fn load_versions(&mut self, cx: &mut Context<Self>) {
-        self.fetch_version_profile(false, cx);
+    pub(super) fn open_version_profile(&mut self, cx: &mut Context<Self>) {
+        let request = if self.editable() {
+            ProfileRequest::Open
+        } else {
+            ProfileRequest::Snapshot
+        };
+        self.fetch_version_profile(request, cx);
     }
 
-    fn fetch_version_profile(&mut self, reload: bool, cx: &mut Context<Self>) {
+    fn fetch_version_profile(&mut self, request: ProfileRequest, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
-            self.versions.notice = Some("The Prism backend is unavailable.".into());
+            self.versions.notice = Some("The Sheep backend is unavailable.".into());
             cx.notify();
             return;
         };
-        if self.versions.busy || (reload && !self.editable()) {
+        let resolve = request != ProfileRequest::Snapshot;
+        if self.versions.busy || (resolve && !self.editable()) {
             return;
         }
         let mut params = json!({ "instanceId": self.instance.id });
         self.versions.download = None;
-        let method = if reload {
+        let method = if resolve {
             self.versions.reload_state = Some(ReloadState::Running);
-            params["action"] = json!("reload");
+            params["action"] = json!(if request == ProfileRequest::Open {
+                "open"
+            } else {
+                "reload"
+            });
             "instances.versions.update"
         } else {
             self.versions.reload_state = None;
@@ -645,20 +662,29 @@ impl Editor {
                 editor.versions.busy = false;
                 match result {
                     Ok(profile) => {
-                        if reload {
-                            editor.versions.reload_state = Some(
-                                profile
-                                    .warning
-                                    .clone()
-                                    .map_or(ReloadState::Complete, ReloadState::Failed),
-                            );
+                        if resolve {
+                            editor.versions.reload_state = profile
+                                .warning
+                                .clone()
+                                .map(ReloadState::Failed)
+                                .or_else(|| {
+                                    (request == ProfileRequest::Reload)
+                                        .then_some(ReloadState::Complete)
+                                });
                         }
                         editor.versions.set_profile(profile);
-                        if reload {
+                        if resolve {
                             editor.rediscover(cx);
                         }
                     }
-                    Err(error) if reload => {
+                    Err(error) if resolve => {
+                        if request == ProfileRequest::Open {
+                            editor.versions.profile = None;
+                            editor.versions.pack_picker = None;
+                            editor.versions.picker = None;
+                            editor.versions.conflict_prompt = None;
+                            editor.versions.empty_form = false;
+                        }
                         editor.versions.reload_state = Some(ReloadState::Failed(error));
                     }
                     Err(error) => editor.versions.notice = Some(error),
@@ -936,13 +962,13 @@ impl Editor {
         let (title, detail, confirm) = if action == "revert" {
             (
                 format!("Revert “{name}”?"),
-                "Prism will discard this component’s local override.",
+                "Sheep will discard this component’s local override.",
                 "Revert",
             )
         } else {
             (
                 format!("Remove “{name}”?"),
-                "Prism will remove this component from the instance.",
+                "Sheep will remove this component from the instance.",
                 "Remove",
             )
         };
@@ -1212,7 +1238,9 @@ impl Editor {
                                 "Reload Components",
                                 self.editable() && !self.versions.busy,
                                 cx,
-                                |editor, cx| editor.fetch_version_profile(true, cx),
+                                |editor, cx| {
+                                    editor.fetch_version_profile(ProfileRequest::Reload, cx)
+                                },
                             ))
                             .child(self.version_action_button(
                                 "instance-version-download",
@@ -1563,6 +1591,7 @@ impl Editor {
         self.versions.notice = None;
         cx.notify();
         cx.spawn_in(window, async move |editor, cx| {
+            let parent = Some(cx.window_handle());
             let operation = async {
                 let path = match selection.await {
                     Ok(Ok(Some(paths))) => paths.into_iter().next(),
@@ -1616,7 +1645,9 @@ impl Editor {
                             editor.versions.notice = Some("Importing a separate copy of the pack…".into());
                             cx.notify();
                         })).map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
-                        (false, backend.request("instances.import", params).await?)
+                        (false, crate::workspace::pack_prompt::run(
+                            &backend, "instances.import", params, editor.clone(), parent, cx,
+                        ).await?)
                     }
                     Ok(2) if matches => {
                         if preview["skipConfirmation"].as_bool() != Some(true) {
@@ -1641,7 +1672,9 @@ impl Editor {
                         })).map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
                         let mut params = params;
                         params["manifestHash"] = preview["manifestHash"].clone();
-                        (true, backend.request("instances.modpack.update", params).await?)
+                        (true, crate::workspace::pack_prompt::run(
+                            &backend, "instances.modpack.update", params, editor.clone(), parent, cx,
+                        ).await?)
                     }
                     _ => return Ok(None),
                 };
@@ -1670,6 +1703,7 @@ impl Editor {
                         }).into())
                     }
                     Ok(None) => None,
+                    Err(error) if error == "Aborted" => None,
                     Err(error) => Some(error),
                 };
                 cx.notify();

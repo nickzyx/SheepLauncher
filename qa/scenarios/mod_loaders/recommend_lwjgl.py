@@ -15,7 +15,7 @@ def recommend_lwjgl(ui, app):
     for component, minecraft, installed, required, suggested in contexts:
         recommended = required or suggested
         requirement_uid = component if recommended else "qa.unrelated"
-        with fixture(ui, app, "recommend-lwjgl") as root:
+        with fixture(ui, app, "recommend-lwjgl", unique=True) as root:
             source = root + '''
                 cd WoolSource
                 test -f "$tag"

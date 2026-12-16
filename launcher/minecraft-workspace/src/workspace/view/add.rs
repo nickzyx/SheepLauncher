@@ -1,5 +1,7 @@
+mod archive_import;
 mod catalog;
 mod custom;
+mod ftb_app;
 mod identity;
 mod layout;
 use super::*;
@@ -92,6 +94,7 @@ impl Workspace {
             workspace_button_action(trigger, cx, |this, _, cx| {
                 if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
                     creation.choosing_group = false;
+                    creation.ftb_app.choosing_sort = false;
                     creation.choosing_root = !creation.choosing_root;
                     cx.notify();
                 }
@@ -273,8 +276,13 @@ fn toggled(checked: bool) -> gpui::Toggled {
     }
 }
 
-fn radio(id: String, label: impl Into<SharedString>, checked: bool) -> Stateful<Div> {
-    pick(id.clone(), label, checked)
+fn radio(
+    id: String,
+    label: impl Into<SharedString>,
+    checked: bool,
+    icon: Option<Div>,
+) -> Stateful<Div> {
+    pick(id.clone(), label, checked, icon)
         .accessibility_id(id)
         .role(Role::RadioButton)
         .aria_toggled(toggled(checked))
@@ -307,7 +315,12 @@ fn refresh_button(id: &'static str, loading: bool, enabled: bool) -> Button {
     Button::new(button, enabled)
 }
 
-fn pick(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool) -> Stateful<Div> {
+fn pick(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    active: bool,
+    icon: Option<Div>,
+) -> Stateful<Div> {
     let label = label.into();
     div()
         .id(id)
@@ -332,6 +345,7 @@ fn pick(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool) 
                 .font_weight(FontWeight::SEMIBOLD)
         })
         .when(!active, |s| s.hover(|s| s.bg(color("window.hover"))))
+        .when_some(icon, |row, icon| row.gap_2().child(icon))
         .child(div().min_w_0().truncate().child(label))
 }
 
@@ -347,6 +361,14 @@ impl Workspace {
         let Some(input) = creation.focused_pack_input(window, cx) else {
             return false;
         };
+        if creation.source == crate::workspace::creation::ftb_app::SOURCE {
+            if !input.read(cx).is_composing()
+                && let Some(index) = creation.ftb_app.visible(cx).first()
+            {
+                self.select_ftb_app(*index, cx);
+            }
+            return true;
+        }
         if creation.project.is_some()
             || matches!(creation.source, "custom" | "import" | "curseforge")
         {
@@ -368,15 +390,10 @@ impl Workspace {
             .flex_wrap()
             .gap_1()
             .text_size(px(12.))
-            .children(
-                SOURCES
-                    .into_iter()
-                    .filter(|(id, _)| *id != "import")
-                    .map(|(id, label)| {
-                        let active = state.source == id;
-                        self.creation_source_button(pick(id, label, active), id, label, active, cx)
-                    }),
-            )
+            .children(SOURCES.into_iter().map(|(id, label)| {
+                let active = state.source == id;
+                self.creation_source_button(pick(id, label, active, None), id, label, active, cx)
+            }))
     }
 
     pub(in crate::workspace) fn creation_picker(
@@ -386,6 +403,12 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Div {
         let mut body = div().flex().flex_col().gap_2().text_size(px(13.));
+        if state.source == crate::workspace::creation::archive_import::SOURCE {
+            return self.archive_import_picker(&state.archive_import, compact, cx);
+        }
+        if state.source == crate::workspace::creation::ftb_app::SOURCE {
+            return body.child(self.ftb_app_picker(&state.ftb_app, compact, cx));
+        }
         if state.source == "curseforge" {
             return body.child(
                 div()
@@ -510,7 +533,7 @@ impl Workspace {
                         } else {
                             "pack-version"
                         };
-                        let row = radio(format!("{prefix}/{i}"), label, selected)
+                        let row = radio(format!("{prefix}/{i}"), label, selected, None)
                             .w_full()
                             .h(px(29.));
                         if this.busy {

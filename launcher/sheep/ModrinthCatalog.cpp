@@ -244,7 +244,7 @@ void projectVersions(const ModPlatform::IndexedPack& project,
                     return;
                 }
                 QMap<QString, QString> info{ { "pack_id", projectId }, { "pack_version_id", selected } };
-                auto* task = new InstanceImportTask(QUrl(version->downloadUrl), false, nullptr, std::move(info));
+                auto* task = new InstanceImportTask(QUrl(version->downloadUrl), true, nullptr, std::move(info));
                 task->setExpectedArchiveHash(*archiveHash(*version), version->hash);
                 task->setOriginalName(projectName, version->version);
                 reply({}, task, {});
@@ -352,7 +352,7 @@ void modrinthUpdates(const BaseInstance& instance, const QJsonObject& params, bo
                              { "original_instance_id", instanceId },
                              { "expected_pack_name", localName },
                          };
-                         auto* task = new InstanceImportTask(QUrl(version.downloadUrl), false, nullptr, std::move(info));
+                         auto* task = new InstanceImportTask(QUrl(version.downloadUrl), source.isEmpty(), nullptr, std::move(info));
                          task->setExpectedArchiveHash(*archiveHash(version), version.hash);
                          reply({}, task, {});
                          return;

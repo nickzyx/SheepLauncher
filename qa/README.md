@@ -119,6 +119,17 @@ frames. Only on explicit request use a disposable signed-out diagnostic with
 Only a reviewer-requested offline reproduction may use `--review-screenshots`.
 Remove its files after review.
 
+### Local FTB App imports
+
+Run `build/qa/venv/bin/python -B qa/run.py --record --scenario modpacks.ftb_app_import`
+on the rebuilt Sheep app. The scenario uses synthetic installations in the guest
+and requires both FTB App settings locations to be unused. It checks discovery,
+the remembered folder, filtering, sorting, cancellation, copy failures and two
+imports across restart. It compares the copied game files and source trees,
+then removes the fixtures and restores the guest preferences. The native folder
+picker uses keyboard navigation. Sort order uses in-memory text recognition.
+The online FTB catalog and FTB Legacy are outside this scenario.
+
 ### Offline profiles and skins
 
 The `accounts` group checks offline name validation, local skin files, invalid
@@ -169,13 +180,106 @@ of an ID and allowlisted actions. Neither returns labels, IDs or field values.
 Use `expect_selected()`, `expect_checked()`, `wait_until_actionable()` and
 `focus()` where the platform exposes the corresponding state or action.
 
+### ZIP and HTTPS imports
+
+Run the combined Import page and the standalone commands together when
+changing shared archive handling.
+
+```sh
+build/qa/venv/bin/python -B qa/run.py --record \
+    --scenario modpacks.import_page --scenario modpacks.local_instance_zip_import \
+    --scenario modpacks.local_mrpack_import --scenario modpacks.local_curseforge_import \
+    --scenario modpacks.modrinth_trust_prompt --scenario modpacks.remote_import \
+    --scenario modpacks.local_technic_import
+```
+
+The page check cancels extraction after browsing for an archive and after
+entering its path in both the command palette and the Create Instance window. It verifies that staging is clean, inputs are
+unchanged and abandoned imports leave no instance behind. A guest loopback
+connection exercises download cancellation. The retry checks use disposable
+local packs and a public Modrinth download, then verify files after restart. The native file chooser uses keyboard navigation. The source
+field accepts accessibility input and hides its value from readback.
+
+### Public archive compatibility
+
+Run `build/qa/venv/bin/python -B qa/run.py --record --scenario modpacks.real_archive_import`
+to exercise real local files through Create Instance. This opt-in check reads
+only the named files below from the ignored `build/qa/archive-samples/` directory.
+Review public inputs for personal files, links and unexpected content first.
+The runner shares copies read-only. It never launches the imported games.
+
+| Local filename | Public sample |
+| --- | --- |
+| `curseforge.zip` | [CABIN 2.1.9](https://github.com/ThePansmith/CABIN/releases/tag/2.1.9) offline CurseForge archive |
+| `modrinth.mrpack` | [Simply Optimized 1.21.1-6.0](https://cdn.modrinth.com/data/BYfVnHa7/versions/12lXTVh0/Simply%20Optimized-1.21.1-6.0.mrpack) |
+| `modrinth.zip` | Byte-identical copy of that client pack for the ZIP extension check |
+| `modrinth-server.zip` | [Re-Console server files](https://cdn.modrinth.com/data/g9O0WaGR/versions/cTx3sf9T/re-console-serverfiles.zip) without client metadata, expected rejection |
+| `prism.zip` | [Beyond Adventures 1.7.1](https://github.com/MinecraftLabs/beyond-adventures-modpack/releases/tag/v1.7.1) Prism distribution |
+| `multimc.zip` | [Fabulously Optimized 6.3.0](https://github.com/Fabulously-Optimized/fabulously-optimized/releases/tag/v6.3.0) auto-update instance |
+| `polymc.zip` | [Steve & Soundless’ Tech Modpack 0.3.0](https://github.com/Steveplays28/steve-soundless-tech-modpack-minecraft/releases/tag/0.3.0) shared MultiMC/PolyMC distribution |
+| `technic.zip` | [Sodium 1.21 + Minimap](https://www.technicpack.net/modpack/sodium-121-minimap.1992249) with native Technic version metadata |
+
+Read each outcome separately. The three launcher distributions use Packwiz.
+Check the host and the HTTP warning for the PolyMC sample. Inspect the
+approved command and bootstrap bytes in the disposable copy after restart.
+Also check cancellation and import without setup. Keep this inspection
+scenario free of game and installer launches. Missing samples block verification.
+
 ### Live archive checks
+
+When the shared import task changes, include `modpacks.export_instance_zip`
+and the four provider round trips in the same run as the import scenarios.
+Use `modpacks.modrinth_archive_roundtrip`, `modpacks.atlauncher_archive_roundtrip`,
+`modpacks.ftb_archive_roundtrip` and `modpacks.technic_archive_roundtrip`.
 
 The provider round trips install public packs in tagged disposable instances.
 They compare game files after export, reimport and restart without launching
 Minecraft. If Sheep fails to quit, the runner can leave the tagged files in
 the guest. Report the failed shutdown and incomplete cleanup. Confirm Sheep
 has stopped and verify ownership of the fixtures before removing anything.
+
+### Launching imported clients
+
+Only select these scenarios when the user requests real client launches.
+They execute third-party code with the guest's signed-in session. Review
+the archives and pack sources first. Local launch cases check the archive
+SHA-256 before import. Keep these cases out of ordinary inspection runs.
+Use the trusted software GLFW build described below for Tart.
+
+```sh
+SHEEP_QA_SOFTWARE_GL=1 build/qa/venv/bin/python -B qa/run.py --record \
+    --scenario modpacks.launch_import_modrinthpack
+```
+
+List the other cases with `python3 -B qa/run.py --list | grep modpacks.launch_`.
+Each case imports a new disposable instance, checks it after restart and
+starts it through Sheep. The provider cases launch only the reimported copy.
+Prism and MultiMC use the approved HTTPS Packwiz commands. The separate
+Prism skip case and the HTTP-only PolyMC sample launch bundled files alone.
+The offline CurseForge case leaves unresolved dependencies alone. A title
+screen in those cases does not verify the publisher’s complete mod list.
+The server ZIP has no client to launch. Keep all cases out of worlds and
+multiplayer servers. Stop on unavailable sign-in or rate limits.
+
+The game checks disable first-run accessibility onboarding in the disposable
+copy after comparing its original files. They use the guest Java 17 runtime
+for compatible versions and Sheep's Java selection for the others. The
+original MultiMC check must accept the Packwiz update and reach the menu
+in one launch. After quitting Sheep, check that both the saved profile and
+the fresh game log show Fabric 0.19.3. The separate
+`modpacks.launch_import_multimc_current_fabric` check applies Fabric 0.19.3
+to a fresh copy to match the reviewed live index. This result cannot establish
+that the archived loader or automatic update worked.
+
+Check the fresh Java process, signed-in player, title controls and Sheep's
+Running state together. Recognize the title and Quit Game in memory. When
+a custom menu shows Singleplayer, Multiplayer and Options or Mods together
+without a recognizable Quit Game control, use Sheep's Stop Game confirmation
+on the selected test instance. If a verified title ignores visual Quit Game,
+request normal macOS Quit only for the unique Java process owning both
+the fixture log and game directory. Report this fallback separately.
+Verify the shutdown log, released process and
+library return. Report partial launches and the exit method separately.
 
 ### Sheep-only account chooser
 
@@ -246,6 +350,33 @@ shutdown and writes only to a disposable copied save once it proves the
 source has a separate file. The fixture removes its own tagged data after
 each case. Sheep protects saves by default. Clone checks verify independent
 data after copying and cannot measure physical disk block sharing.
+
+### Profiler launch
+
+Select `launching.profiler`, `launching.profiler_cancel` and
+`launching.profiler_failure` on the updated host build. These signed-in
+cases use a disposable Minecraft 1.20.1 instance and guest-local profiler
+stand-ins. They check the exact command arguments against the live bootstrap
+JVM, the pause before Minecraft starts, cleanup after cancelling or receiving a
+helper error, and the saved instance selection across restarts. The VisualVM
+case continues to the real Minecraft title screen and checks that the optional
+disable setting persisted. The cases verify the launch protocol and user
+confirmation. Actual attachment and profiler data collection need the vendor
+applications. The same software-rendered GLFW option applies to the title
+screen.
+
+#### Vendor verification on macOS (2026-12-15)
+
+- **VisualVM 2.2.2 passed in Tart.** The profiler connected to the suspended
+  JVM and stayed connected as that JVM loaded a disposable world. Live thread
+  counts, CPU samples and heap data changed during play. Save and Quit released
+  the world lock, and exiting Minecraft closed the connection.
+- **JProfiler remains untested on native macOS.** In the Apple silicon Tart
+  guest, attaching JProfiler 16.3.1 crashed the Java 17 game process with
+  `SIGILL` in `libjprofilerti.jnilib`. The same crash occurred on an isolated
+  Java 17 process with JProfiler 16.3.1 and 16.1. Live sampling and cancellation
+  with an attached JProfiler client remain unverified. The passing automated
+  cancellation case uses a stand-in.
 
 ## Theme color checks
 

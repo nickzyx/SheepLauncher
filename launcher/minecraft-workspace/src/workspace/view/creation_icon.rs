@@ -9,7 +9,7 @@ impl Workspace {
                 "modrinth" => return crate::icons::icon("providers/modrinth"),
                 "atlauncher" => return crate::icons::icon("providers/atlauncher"),
                 "technic" => return crate::icons::icon("providers/technic"),
-                "ftb" => return div().child(library_icon(None, "ftb_logo").size_full()),
+                "ftb" => return crate::icons::icon("providers/ftb"),
                 "grass" => return div().child(library_icon(None, "grass").size_full()),
                 _ => return crate::icons::icon("mods"),
             }

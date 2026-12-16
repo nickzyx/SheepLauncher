@@ -83,6 +83,17 @@ void LaunchTask::appendStep(shared_qobject_ptr<LaunchStep> step)
     m_steps.append(step);
 }
 
+void LaunchTask::insertNextSteps(const QList<shared_qobject_ptr<LaunchStep>>& steps)
+{
+    if (!isRunning() || m_cancelRequested) {
+        return;
+    }
+    auto next = currentStep + 1;
+    for (const auto& step : steps) {
+        m_steps.insert(next++, step);
+    }
+}
+
 void LaunchTask::prependStep(shared_qobject_ptr<LaunchStep> step)
 {
     m_steps.prepend(step);

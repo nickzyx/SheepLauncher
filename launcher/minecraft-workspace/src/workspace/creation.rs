@@ -1,3 +1,6 @@
+pub(super) mod archive_import;
+pub(super) mod ftb_app;
+
 use super::{Dialog, TextInput, Workspace};
 use crate::backend::{Backend, Loader, Release};
 use gpui::{
@@ -21,9 +24,10 @@ pub(super) const FILTERS: [(&str, &str); 6] = [
     ("experiment", "Experiments"),
 ];
 
-pub(super) const SOURCES: [(&str, &str); 7] = [
+pub(super) const SOURCES: [(&str, &str); 8] = [
     ("custom", "Custom"),
-    ("import", "Import"),
+    (archive_import::SOURCE, "Import"),
+    (ftb_app::SOURCE, "FTB App"),
     ("modrinth", "Modrinth"),
     ("atlauncher", "ATLauncher"),
     ("ftb", "FTB"),
@@ -32,6 +36,35 @@ pub(super) const SOURCES: [(&str, &str); 7] = [
 ];
 
 pub(super) const CURSEFORGE_NOTICE: &str = "CurseForge is not available in Sheep Launcher yet.";
+
+pub(super) const UNSUPPORTED_MODRINTH_LINK: &str =
+    "Unsupported Modrinth link. Use modrinth://modpack/<project>.";
+
+pub(super) fn is_modrinth_link(raw_url: &str) -> bool {
+    raw_url
+        .split_once(':')
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("modrinth"))
+}
+
+pub(super) fn modrinth_link_project(raw_url: &str) -> Option<String> {
+    let (_, target) = raw_url.split_once("://")?;
+    let (host, path) = target.split_once('/')?;
+    if !is_modrinth_link(raw_url) || !host.eq_ignore_ascii_case("modpack") {
+        return None;
+    }
+    let segment = path.strip_suffix('/').unwrap_or(path);
+    let project = percent_encoding::percent_decode_str(segment)
+        .decode_utf8()
+        .ok()?;
+    if !(1..=64).contains(&project.len())
+        || !project
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(project.into_owned())
+}
 
 pub(super) fn pack_sorts(source: &str) -> &'static [(&'static str, &'static str)] {
     match source {
@@ -312,42 +345,7 @@ pub(super) struct CatalogState {
     body_offset: gpui::Point<gpui::Pixels>,
 }
 
-pub(super) struct ArchiveImport {
-    pub url: Entity<TextInput>,
-    pub name: Entity<TextInput>,
-    pub file: Option<PathBuf>,
-}
-
-impl ArchiveImport {
-    fn new(cx: &mut Context<Workspace>) -> Self {
-        let url = cx.new(|cx| {
-            TextInput::new("", "https://…", cx)
-                .accessible_label("Archive URL")
-                .accessible_id("import-url-address")
-                .hide_accessible_value()
-        });
-        let name = cx.new(|cx| {
-            TextInput::new("", "Instance name", cx)
-                .accessible_label("Instance name")
-                .accessible_id("import-url-name")
-        });
-        cx.observe(&url, |_, _, cx| cx.notify()).detach();
-        cx.observe(&name, |_, _, cx| cx.notify()).detach();
-        Self {
-            url,
-            name,
-            file: None,
-        }
-    }
-
-    fn ready(&self, cx: &Context<Workspace>) -> bool {
-        !self.name.read(cx).value().trim().is_empty()
-            && (self.file.is_some() || !self.url.read(cx).value().trim().is_empty())
-    }
-}
-
 pub(super) struct Creation {
-    pub archive: ArchiveImport,
     pub template: Template,
     template_id: String,
     pub roots: Option<Vec<CreationRoot>>,
@@ -355,6 +353,8 @@ pub(super) struct Creation {
     pub choosing_root: bool,
     pub root_scroll: ScrollHandle,
     pub source: &'static str,
+    pub archive_import: archive_import::ArchiveImport,
+    pub ftb_app: ftb_app::FtbApp,
     pub icon: Option<String>,
     pub icon_picker: Option<CreationIconPicker>,
     pub loaders: Vec<Loader>,
@@ -390,6 +390,7 @@ pub(super) struct Creation {
     pub results_scroll: UniformListScrollHandle,
     pub choice_scroll: UniformListScrollHandle,
     query: String,
+    select_linked_project: bool,
     offset: usize,
     pub generation: u64,
     base: Option<String>,
@@ -451,7 +452,8 @@ impl Creation {
         .detach();
         Self {
             source: "custom",
-            archive: ArchiveImport::new(cx),
+            archive_import: archive_import::ArchiveImport::new(cx),
+            ftb_app: ftb_app::FtbApp::new(cx),
             template: Template::Loading,
             template_id: String::new(),
             roots: None,
@@ -493,6 +495,7 @@ impl Creation {
             results_scroll: UniformListScrollHandle::new(),
             choice_scroll: UniformListScrollHandle::new(),
             query: String::new(),
+            select_linked_project: false,
             offset: 0,
             generation: 0,
             base: None,
@@ -540,15 +543,22 @@ impl Creation {
         window: &Window,
         cx: &Context<Workspace>,
     ) -> Option<&Entity<TextInput>> {
-        self.search
+        let input = if self.source == ftb_app::SOURCE {
+            &self.ftb_app.search
+        } else {
+            &self.search
+        };
+        input
             .read(cx)
             .focus_handle()
             .is_focused(window)
-            .then_some(&self.search)
+            .then_some(input)
     }
 
     pub fn dismiss_pack_menu(&mut self) -> bool {
-        self.pack_menu.take().is_some() || std::mem::take(&mut self.pack_filters_open)
+        self.pack_menu.take().is_some()
+            || std::mem::take(&mut self.pack_filters_open)
+            || std::mem::take(&mut self.ftb_app.choosing_sort)
     }
 
     fn reset_pack_results(&mut self) {
@@ -578,16 +588,29 @@ impl Creation {
         }
     }
 
-    pub fn name_input<'a>(&'a self, default: &'a Entity<TextInput>) -> &'a Entity<TextInput> {
-        if self.source == "import" {
-            &self.archive.name
-        } else {
-            default
-        }
-    }
-
     pub fn ready(&self, version: Option<&str>, cx: &Context<Workspace>) -> bool {
-        if (self.source != "import" && matches!(self.template, Template::Loading))
+        if matches!(self.source, archive_import::SOURCE | ftb_app::SOURCE)
+            && (self.roots.as_ref().is_none_or(Vec::is_empty)
+                || self.choosing_root
+                || self.icon_picker.is_some())
+        {
+            return false;
+        }
+        if self.source == archive_import::SOURCE {
+            return !self.archive_import.browsing
+                && self.archive_import.selected(cx).is_some()
+                && !self.choosing_group
+                && self.group(&None, cx).is_ok();
+        }
+        if self.source == ftb_app::SOURCE {
+            return !self.ftb_app.loading
+                && !self.ftb_app.browsing
+                && !self.ftb_app.choosing_sort
+                && !self.choosing_group
+                && self.ftb_app.selected(cx).is_some()
+                && (!self.editing_group || !self.new_group.read(cx).value().trim().is_empty());
+        }
+        if matches!(self.template, Template::Loading)
             || self.roots.as_ref().is_none_or(Vec::is_empty)
             || self.fetching
             || self.source == "curseforge"
@@ -598,9 +621,7 @@ impl Creation {
             return false;
         }
         let selected = self.choice().is_some();
-        let valid = if self.source == "import" {
-            self.archive.ready(cx)
-        } else if self.source == "custom" {
+        let valid = if self.source == "custom" {
             version.is_some()
                 && (self.loader.is_none() || (self.base.as_deref() == version && selected))
         } else {
@@ -613,7 +634,21 @@ impl Creation {
         self.choices.get(self.selected?)
     }
 
-    fn suggestion(&self, version: Option<&str>) -> String {
+    fn suggestion(&self, version: Option<&str>, cx: &Context<Workspace>) -> String {
+        if self.source == archive_import::SOURCE {
+            return self
+                .archive_import
+                .selected(cx)
+                .map(|source| source.suggestion.clone())
+                .unwrap_or_default();
+        }
+        if self.source == ftb_app::SOURCE {
+            return self
+                .ftb_app
+                .selected(cx)
+                .map(|pack| pack.name.clone())
+                .unwrap_or_default();
+        }
         if self.source != "custom" {
             return self
                 .project
@@ -695,7 +730,7 @@ impl Workspace {
             ..
         }) = self.creation_dialog_mut()
         {
-            let suggestion = creation.suggestion(version.as_deref());
+            let suggestion = creation.suggestion(version.as_deref(), cx);
             let current = name.read(cx).value();
             if current.is_empty() || creation.automatic_name.as_deref() == Some(current) {
                 if current != suggestion && !name.read(cx).is_composing() {
@@ -814,6 +849,9 @@ impl Workspace {
     }
 
     pub(super) fn submit_creation(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(Dialog::Add {
             name,
             group,
@@ -827,11 +865,9 @@ impl Workspace {
         if !creation.ready(version.as_deref(), cx) {
             return;
         }
-        let importing = creation.source == "import";
-        let name = creation.name_input(name);
         let typed = name.read(cx).value().trim();
         let name = if typed.is_empty() {
-            creation.suggestion(version.as_deref())
+            creation.suggestion(version.as_deref(), cx)
         } else {
             typed.into()
         };
@@ -842,7 +878,6 @@ impl Workspace {
                 return;
             }
         };
-        let use_template = !importing && matches!(creation.template, Template::Ready(true));
         let Some(root) = creation
             .roots
             .as_ref()
@@ -853,23 +888,29 @@ impl Workspace {
         let mut params = json!({
             "name": name,
             "group": group.unwrap_or_default(),
-            "useTemplate": use_template,
-            "templateId": creation.template_id,
             "creationRoot": root.path,
         });
         if let Some(icon) = &creation.icon {
             params["icon"] = json!(icon);
         }
-        if importing {
-            if let Some(path) = &creation.archive.file {
-                params["path"] = json!(path);
-                params["allowBundledMods"] = json!(false);
-            } else {
-                params["url"] = json!(creation.archive.url.read(cx).value().trim());
+        if creation.source == archive_import::SOURCE {
+            if let Some(source) = creation.archive_import.selected(cx) {
+                for (key, value) in source.location.as_object().expect("archive import source") {
+                    params[key.as_str()] = value.clone();
+                }
+                self.import_from_creation(params, cx);
             }
-            self.mutate_sheep("instances.import", params, true, cx);
             return;
         }
+        if creation.source == ftb_app::SOURCE {
+            if let Some(pack) = creation.ftb_app.selected(cx) {
+                params["ftbAppPath"] = json!(pack.path);
+                self.mutate_sheep("instances.import", params, true, cx);
+            }
+            return;
+        }
+        params["useTemplate"] = json!(matches!(creation.template, Template::Ready(true)));
+        params["templateId"] = json!(creation.template_id);
         if creation.source == "custom" {
             params["version"] = json!(version);
             if let (Some(loader), Some(choice)) = (&creation.loader, creation.choice()) {
@@ -888,6 +929,24 @@ impl Workspace {
 }
 
 impl Workspace {
+    pub(super) fn open_modrinth_link(
+        &mut self,
+        raw_url: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let project = modrinth_link_project(raw_url).ok_or(UNSUPPORTED_MODRINTH_LINK)?;
+        self.open_modrinth_project(&project, cx);
+        Ok(())
+    }
+
+    pub(super) fn open_modrinth_project(&mut self, project: &str, cx: &mut Context<Self>) {
+        if self.launcher_error.as_deref() == Some(UNSUPPORTED_MODRINTH_LINK) {
+            self.launcher_error = None;
+        }
+        self.open_add(cx);
+        self.set_creation_source("modrinth", None, Some(project), cx);
+    }
+
     pub(super) fn set_source(&mut self, source: &'static str, cx: &mut Context<Self>) {
         self.restore_source(source, None, cx);
     }
@@ -896,6 +955,16 @@ impl Workspace {
         &mut self,
         source: &'static str,
         state: Option<CatalogState>,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_creation_source(source, state, None, cx);
+    }
+
+    fn set_creation_source(
+        &mut self,
+        source: &'static str,
+        state: Option<CatalogState>,
+        linked_project: Option<&str>,
         cx: &mut Context<Self>,
     ) {
         if self.busy {
@@ -907,7 +976,7 @@ impl Workspace {
         else {
             return;
         };
-        if creation.source == source && state.is_none() {
+        if creation.source == source && state.is_none() && linked_project.is_none() {
             return;
         }
         let same_results = state
@@ -919,6 +988,7 @@ impl Workspace {
             .flatten();
         let last_project = creation.last_project;
         creation.reset_pack_results();
+        creation.ftb_app.choosing_sort = false;
         creation.source = source;
         creation.source_revision += 1;
         creation.icon_picker = None;
@@ -928,7 +998,7 @@ impl Workspace {
         creation.loader = None;
         creation.base = version.clone();
         creation.project = None;
-        creation.query.clear();
+        creation.select_linked_project = linked_project.is_some();
         creation.pack_options = None;
         creation.pack_filters = PackFilters::default();
         creation.pack_menu = None;
@@ -940,10 +1010,9 @@ impl Workspace {
         creation.filter_versions_scroll = UniformListScrollHandle::new();
         creation.pack_sort = pack_sorts(source).first().map_or("", |(id, _)| *id);
         creation.restored_choice = None;
-        let mut input = String::new();
+        let mut input = linked_project.map_or_else(String::new, |project| format!("#{project}"));
         if let Some(state) = state {
             input = state.query;
-            creation.query = input.trim().to_owned();
             creation.pack_sort = state.sort;
             creation.pack_filters = state.filters;
             creation.pack_list_view = state.list_view;
@@ -979,6 +1048,7 @@ impl Workspace {
                 creation.reset_pack_results();
             }
         }
+        creation.query = input.trim().to_owned();
         creation
             .search
             .update(cx, |field, cx| field.set_value(input, cx));
@@ -994,7 +1064,9 @@ impl Workspace {
         if load_options {
             self.load_pack_options(cx);
         }
-        if load && !matches!(source, "custom" | "import" | "curseforge") {
+        if source == ftb_app::SOURCE {
+            self.load_ftb_app(None, cx);
+        } else if load && !matches!(source, "custom" | "curseforge" | archive_import::SOURCE) {
             self.fetch_choices(false, cx);
         }
         cx.notify();
@@ -1128,6 +1200,7 @@ impl Workspace {
             return;
         }
         creation.reset_pack_results();
+        creation.select_linked_project = false;
         creation.query = creation.search.read(cx).value().trim().to_owned();
         creation.fetching = true;
         let generation = creation.generation;
@@ -1205,6 +1278,7 @@ impl Workspace {
             return;
         };
         creation.clear_choices();
+        creation.select_linked_project = false;
         creation.pack_menu = None;
         creation.search_timer = None;
         let load = project.is_some() || creation.projects.is_empty();
@@ -1289,7 +1363,7 @@ impl Workspace {
         cx.spawn(async move |view, cx| {
             let result = backend.request(method, params).await.and_then(|value| {
                 serde_json::from_value::<Results>(value)
-                    .map_err(|e| format!("Could not read Prism’s catalog. {e}"))
+                    .map_err(|e| format!("Could not read the version catalog. {e}"))
             });
             _ = view.update(cx, |this, cx| {
                 let Some(Dialog::Add {
@@ -1319,6 +1393,11 @@ impl Workspace {
                             !incoming.is_empty() && next > creation.offset && next <= 10_000
                         });
                         Arc::make_mut(&mut creation.projects).extend(incoming);
+                        if creation.select_linked_project && creation.projects.len() == 1 {
+                            let project = creation.projects[0].clone();
+                            this.choose_project(Some(project), cx);
+                            return;
+                        }
                         if creation.projects.is_empty() {
                             creation.message = Some("No matching modpacks.".into());
                         }
@@ -1357,5 +1436,41 @@ impl Workspace {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod modrinth_link_tests {
+    use super::modrinth_link_project;
+
+    #[test]
+    fn accepts_modpack_ids_and_slugs() {
+        for (link, expected) in [
+            (
+                "modrinth://modpack/fabulously-optimized",
+                "fabulously-optimized",
+            ),
+            ("MoDrInTh://MODPACK/BYfVnHa7/", "BYfVnHa7"),
+            ("modrinth://modpack/test%5Fpack", "test_pack"),
+        ] {
+            assert_eq!(modrinth_link_project(link).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn rejects_other_targets_and_ambiguous_project_ids() {
+        for url in [
+            "https://modrinth.com/modpack/sop",
+            "modrinth://mod/sodium",
+            "modrinth://modpack/",
+            "modrinth://modpack/sop/version/latest",
+            "modrinth://modpack/a%2Fb",
+            "modrinth://modpack/..",
+            "modrinth://modpack/foo?bar",
+            "modrinth://modpack/foo#bar",
+            "modrinth://user@modpack/sop",
+        ] {
+            assert!(modrinth_link_project(url).is_none(), "{url}");
+        }
     }
 }

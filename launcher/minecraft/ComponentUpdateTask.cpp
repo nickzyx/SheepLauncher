@@ -133,12 +133,16 @@ static LoadResult loadComponent(ComponentPtr component, Task::Ptr& loadTask, Net
         } else {
             loadTask = APPLICATION->metadataIndex()->loadVersion(component->m_uid, component->m_version, netmode);
             loadTask->start();
-            if (netmode == Net::Mode::Online)
+            if (netmode == Net::Mode::Online) {
                 result = LoadResult::RequiresRemote;
-            else if (metaVersion->isLoaded())
+            } else if (loadTask->wasSuccessful() && metaVersion->data()) {
+                // isLoaded() checks online freshness, which requires the version index.
+                component->m_loaded = true;
+                loadTask.reset();
                 result = LoadResult::LoadedLocal;
-            else
+            } else {
                 result = LoadResult::Failed;
+            }
         }
     }
     return result;
@@ -241,7 +245,9 @@ void ComponentUpdateTask::loadComponents()
             break;
         }
         case LoadResult::Failed: {
-            emitFailed(tr("Some component metadata load tasks failed."));
+            emitFailed(d->netmode == Net::Mode::Offline
+                           ? tr("Minecraft component metadata is missing or invalid. Launch online first, then try offline again.")
+                           : tr("Some component metadata load tasks failed."));
             return;
         }
     }
@@ -779,6 +785,7 @@ void ComponentUpdateTask::remoteLoadFailed(size_t taskIndex, const QString& msg)
         qCWarning(instanceProfileResolveC) << "Got multiple results from remote load task" << taskIndex;
         return;
     }
+    m_downloadFailures.append(taskSlot.task->downloadFailures());
     qCDebug(instanceProfileResolveC) << "Remote task" << taskIndex << "failed:" << msg;
     d->remoteLoadSuccessful = false;
     taskSlot.succeeded = false;

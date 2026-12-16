@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QUrl>
 
+#include "PackPrompts.h"
 #include "RuntimeCatalog.h"
 
 #include "InstanceTask.h"
@@ -34,6 +35,7 @@ class Library : public QObject {
    public:
     using Reply = RuntimeCatalog::Reply;
     RuntimeCatalog catalog;
+    PackPrompts prompts;
     bool staging() const { return m_creating || m_pendingEdits > 0; }
     static QJsonArray instances(bool withoutDays);
     static QJsonArray groups();
@@ -46,8 +48,10 @@ class Library : public QObject {
     static std::shared_ptr<InstanceLock> lockInstance(const QString& id, QString& error);
     void packs(const QJsonObject& params, const Reply& reply);
     void packLogo(const QString& key, const Reply& reply);
+    void ftbAppList(const QJsonObject& params, const Reply& reply);
     static QJsonObject creationRoots();
     void create(const QJsonObject& params, bool importPack, const Reply& reply);
+    QJsonObject archiveOperation(const QString& operationId, bool cancel);
     static QString templateRevision();
 #ifdef Q_OS_MACOS
     void managedPack(const QString& method, const QJsonObject& params, Reply reply);
@@ -96,7 +100,8 @@ class Library : public QObject {
                const QString& group,
                const Reply& reply,
                const QString& icon = "default",
-               const QString& creationRoot = {});
+               const QString& creationRoot = {},
+               bool interactive = false);
     struct TrashFailure {
         QString instance;
         QString uuid;
@@ -107,6 +112,8 @@ class Library : public QObject {
         QByteArray configHash;
     };
     TrashFailure m_trashFailure;
+    QString m_archiveOperationId;
+    QPointer<InstanceTask> m_archiveImport;
     bool m_creating = false;
     int m_pendingEdits = 0;
 };

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Download public catalog packs in Sheep, without ever launching the game."""
+"""Download public catalog packs in Sheep, with separately opted-in launch checks."""
 from contextlib import contextmanager
 import subprocess
 import time
@@ -9,6 +9,7 @@ from ax import AXError
 
 from ..workspace import open_creation
 from .archives import action, checked, import_file
+from .pack_prompts import default_optional
 
 
 CANDIDATES = {
@@ -55,6 +56,9 @@ def sample(ui, app, provider):
         if ui.process and ui.process.poll() is None:
             ui.key("esc")
             ui.stop(app, menu=False)
+        if getattr(ui, "import_launch_fixture", None):
+            from .import_launch import LaunchBlocked
+            raise LaunchBlocked("Could not confirm shutdown. Preserved the imported fixture.")
         guest(ui, base, r'''
             [[ -d "$dir" && ! -L "$dir" && -f "$dir/$key" ]]
             if [[ -e "$archive" || -L "$archive" ]]; then
@@ -70,6 +74,7 @@ def sample(ui, app, provider):
                 fi
             done
             rm -rf -- "$dir"
+            sync
         ''',"Could not confirm disposable catalog instance cleanup")
 
 
@@ -83,12 +88,17 @@ def present(locator):
         raise
 
 
-def wait_done(ui, ax, key, error, stage, timeout):
+def wait_done(ui, ax, key, error, stage, timeout, *, optional_provider=None, reject_prompt=False):
     deadline = time.monotonic() + timeout
     update = time.monotonic() + 45
     while time.monotonic() < deadline:
         if present(ax.get_by_id(key)):
             return
+        if (optional_provider or reject_prompt) and present(ax.get_by_id("pack-prompt")):
+            if reject_prompt:
+                raise RuntimeError(stage + " opened an unexpected pack prompt")
+            default_optional(ax, optional_provider)
+            optional_provider = None
         if present(ax.get_by_id(error)):
             # Only print known categories, never arbitrary pack messages, paths or links.
             words = " ".join(w.lower() for w, _, _ in ui.words())
@@ -105,7 +115,7 @@ def wait_done(ui, ax, key, error, stage, timeout):
     raise TimeoutError(stage + " timed out")
 
 
-def install(ui, ax, key, provider, query, title):
+def submit_install(ax, key, provider, query, title, *, version_name=None):
     print(f"Catalog {provider} query {query} target {title}", flush=True)
     panel = open_creation(ax)
     confirm = panel.get_by_id("confirm-dialog", name="Create Instance")
@@ -123,7 +133,7 @@ def install(ui, ax, key, provider, query, title):
     result.click()
     panel.get_by_id("pack-project-name", name=title).wait_until_visible()
     confirm.wait_until_actionable(60)
-    version = panel.get_by_id("pack-version/0")
+    version = panel.get_by_id("pack-version/0", name=version_name)
     if provider == "technic":
         build = {"#tekkit-2":"1.2.6", "#tekkitmain":"1.2.9i"}[query]
         version = panel.get_by_id("pack-version/0", name=build + "  ·  Recommended")
@@ -137,11 +147,106 @@ def install(ui, ax, key, provider, query, title):
     panel.get_by_id("creation-instance-name").fill(key)
     print("Catalog project and first version selected, submitting download", flush=True)
     confirm.click()
+    return panel, confirm
+
+
+def install(ui, ax, key, provider, query, title):
+    _, confirm = submit_install(ax, key, provider, query, title)
     if present(confirm) and not present(ax.get_by_id("creation-error")):
-        confirm.expect_disabled()
-    wait_done(ui, ax, "instance/"+key, "creation-error", "pack installation", 650)
+        try:
+            confirm.expect_disabled()
+        except AXError as error:
+            if error.reason != "missing" or not present(ax.get_by_id("pack-prompt")):
+                raise
+    optional_provider = provider if provider in ("modrinth", "atlauncher") else None
+    wait_done(ui, ax, "instance/"+key, "creation-error", "pack installation", 650,
+              optional_provider=optional_provider)
     ax.get_by_id("instance/"+key).click()
     ax.get_by_id("instance-sidebar", name="Selected instance: "+key).wait_until_visible()
+
+
+COBBLEVERSE_CONTENTS = r"""
+    /usr/bin/perl - "$key" <<'PERL'
+use strict;
+use warnings;
+use Digest::SHA;
+use JSON::PP;
+
+sub open_file {
+    my ($path) = @_;
+    my @parts = split m{/}, $path, -1;
+    my $current = "";
+    for my $part (@parts) {
+        die if $part eq "" || $part eq "." || $part eq "..";
+        $current .= length($current) ? "/$part" : $part;
+        die if -l $current;
+    }
+    die unless -f $path;
+    open my $file, '<:raw', $path or die;
+    return $file;
+}
+
+sub read_json {
+    my $file = open_file($_[0]);
+    local $/;
+    return decode_json(<$file>);
+}
+
+my ($instance) = @ARGV;
+my $profile = read_json("$instance/mmc-pack.json");
+my %components = map { $_->{uid} => $_->{version} } @{$profile->{components}};
+die unless ($components{"net.minecraft"} // "") eq "1.21.1"
+    && ($components{"net.fabricmc.fabric-loader"} // "") eq "0.19.5";
+
+my $game = -d "$instance/minecraft" ? "$instance/minecraft" : "$instance/.minecraft";
+my $bundle = "mods/cobblemon-battle-positions-1.1.3.jar";
+my $bundled_hash = Digest::SHA->new(256)->addfile(open_file("$game/$bundle"))->hexdigest;
+die unless $bundled_hash eq "d76bbd753763dde4a552d1a86b8bc6ceee9abcb00fa1bd29b6c2e389079437ed";
+my $overrides = open_file("$instance/mrpack/overrides.txt");
+die unless grep { chomp; $_ eq $bundle } <$overrides>;
+
+my $index = read_json("$instance/mrpack/modrinth.index.json");
+my ($checked, $mods) = (0, 0);
+for my $entry (@{$index->{files}}) {
+    my $path = $entry->{path};
+    $path =~ tr{\\}{/};
+    die if $path eq $bundle;
+    my $env = $entry->{env} // {};
+    my $client = %$env ? ($env->{client} // "unsupported") : "required";
+    next if $client eq "unsupported";
+    $path .= ".disabled" if $client eq "optional";
+    my $expected = $entry->{hashes}->{sha512};
+    die unless $expected =~ /\A[0-9a-f]{128}\z/i;
+    my $actual = Digest::SHA->new(512)->addfile(open_file("$game/$path"))->hexdigest;
+    die unless $actual eq lc $expected;
+    ++$checked;
+    ++$mods if $path =~ m{^mods/.+\.jar$}i;
+}
+die unless $mods;
+print "Minecraft 1.21.1 and Fabric 0.19.5 persisted. Bundled mod SHA-256 and $checked indexed file SHA-512 checks matched.";
+PERL
+"""
+
+
+def cobbleverse(ui, app):
+    with sample(ui, app, "modrinth") as (ax, base, key):
+        install(ui, ax, key, "modrinth", "#Jkb29YJU", "COBBLEVERSE - Pokemon Adventure [Cobblemon]")
+        ui.stop(app, menu=False)
+        ui.launch(app)
+        ax.get_by_id(f"instance/{key}").click(55)
+        ax.get_by_id("instance-sidebar", name=f"Selected instance: {key}").wait_until_visible()
+        ui.stop(app, menu=False)
+        guest(ui, base, r'''
+            [[ -d "$key" && ! -L "$key" && -f "$key/instance.cfg" && ! -L "$key/instance.cfg" ]]
+            grep -Fxq "name=$key" "$key/instance.cfg"
+            grep -Fxq 'ManagedPackType=modrinth' "$key/instance.cfg"
+            grep -Fxq 'ManagedPackID=Jkb29YJU' "$key/instance.cfg"
+        ''', "Verify persisted Modrinth project and disposable instance name")
+        guest(ui, base, r'''
+            grep -Fxq 'ManagedPackVersionID=3H4vNHWe' "$key/instance.cfg"
+        ''', "COBBLEVERSE catalog fixture changed or the version ID failed to persist. Expected first version 1.8.1 (3H4vNHWe)")
+        print(guest(ui, base, COBBLEVERSE_CONTENTS,
+                    "Verify persisted Minecraft and Fabric versions, bundled mod, and indexed downloads"), flush=True)
 
 
 COMPARE = r"""
@@ -277,7 +382,7 @@ def roundtrip(ui, app, ax, base, key, provider):
     print(guest(ui,base,COMPARE,"Compare identities, managed metadata, components and selected SHA-256 hashes"), flush=True)
 
 
-def exercise(ui, app, *, provider):
+def exercise(ui, app, *, provider, after_import=None):
     for i, (query,title) in enumerate(CANDIDATES[provider]):
         with sample(ui,app,provider) as (ax,base,key):
             try:
@@ -292,4 +397,6 @@ def exercise(ui, app, *, provider):
                 continue
             # Once an instance exists, never hide export or persistence failures with a retry.
             roundtrip(ui,app,ax,base,key,provider)
+            if after_import:
+                after_import(ui, app, key + "copy")
             return

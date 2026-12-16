@@ -277,9 +277,14 @@ void InstanceImportTask::extractFinished()
         }
     }
 
-    switch (m_modpackType) {
+    processStagedArchive(m_modpackType);
+}
+
+void InstanceImportTask::processStagedArchive(ModpackType type, bool portable, std::optional<bool> allowBundledMods)
+{
+    switch (type) {
         case ModpackType::MultiMC:
-            processMultiMC();
+            processMultiMC(portable);
             return;
         case ModpackType::Technic:
             processTechnic();
@@ -288,7 +293,7 @@ void InstanceImportTask::extractFinished()
             processFlame();
             return;
         case ModpackType::Modrinth:
-            processModrinth();
+            processModrinth(portable, allowBundledMods);
             return;
         case ModpackType::Unknown:
             emitFailed(tr("Archive does not contain a recognized modpack type."));
@@ -389,12 +394,17 @@ void InstanceImportTask::processFlame()
 void InstanceImportTask::processTechnic()
 {
     shared_qobject_ptr<Technic::TechnicPackProcessor> packProcessor{ new Technic::TechnicPackProcessor };
-    connect(packProcessor.get(), &Technic::TechnicPackProcessor::succeeded, this, &InstanceImportTask::emitSucceeded);
+    connect(packProcessor.get(), &Technic::TechnicPackProcessor::succeeded, this, &InstanceImportTask::finishTechnic);
     connect(packProcessor.get(), &Technic::TechnicPackProcessor::failed, this, &InstanceImportTask::emitFailed);
     packProcessor->run(m_globalSettings, name(), m_instIcon, m_stagingPath);
 }
 
-void InstanceImportTask::processMultiMC()
+void InstanceImportTask::finishTechnic()
+{
+    emitSucceeded();
+}
+
+void InstanceImportTask::processMultiMC(bool portable)
 {
     QString configPath = FS::PathCombine(m_stagingPath, "instance.cfg");
     auto instanceSettings = std::make_unique<INISettingsObject>(configPath);
@@ -413,7 +423,7 @@ void InstanceImportTask::processMultiMC()
     // if the icon was specified by user, use that. otherwise pull icon from the pack
     if (m_instIcon != "default") {
         instance.setIconKey(m_instIcon);
-    } else {
+    } else if (!portable) {
         m_instIcon = instance.iconKey();
 
         installIcon(instance.instanceRoot(), m_instIcon);
@@ -421,10 +431,15 @@ void InstanceImportTask::processMultiMC()
     emitSucceeded();
 }
 
-void InstanceImportTask::processModrinth()
+void InstanceImportTask::processModrinth(bool portable, std::optional<bool> allowBundledMods)
 {
     shared_qobject_ptr<ModrinthCreationTask> instCreationTask = nullptr;
-    if (!m_extraInfo.isEmpty()) {
+    if (portable) {
+        instCreationTask = makeShared<ModrinthCreationTask>(m_stagingPath, false, m_globalSettings, nullptr, QString());
+        if (allowBundledMods.has_value()) {
+            instCreationTask->setLocalBundledModsConsent(*allowBundledMods);
+        }
+    } else if (!m_extraInfo.isEmpty()) {
         auto packIdIt = m_extraInfo.constFind("pack_id");
         Q_ASSERT(packIdIt != m_extraInfo.constEnd());
         const auto& packId = packIdIt.value();
@@ -455,11 +470,12 @@ void InstanceImportTask::processModrinth()
     }
 
     const auto updateManifest = m_extraInfo.value("update_manifest_sha256").toLatin1();
+    instCreationTask->modrinthPrompt = modrinthPrompt;
     instCreationTask->setExpectedUpdateManifest(updateManifest);
     instCreationTask->setName(modifiedName());
     instCreationTask->setOriginalName(originalName(), version());
     // if the icon was specified by user, use that. otherwise pull icon from the pack
-    if (m_instIcon == "default" && updateManifest.isEmpty()) {
+    if (!portable && m_instIcon == "default" && updateManifest.isEmpty()) {
         auto iconKey = QString("Modrinth_%1_Icon").arg(name());
 
         if (installIcon(m_stagingPath, iconKey)) {
@@ -488,7 +504,13 @@ void InstanceImportTask::processModrinth()
     connect(instCreationTask.get(), &Task::abortStatusChanged, this, &Task::setAbortable);
     connect(instCreationTask.get(), &Task::abortButtonTextChanged, this, &Task::setAbortButtonText);
 
-    connect(instCreationTask.get(), &Task::warningLogged, this, [this](const QString& line) { m_Warnings.append(line); });
+    connect(instCreationTask.get(), &Task::warningLogged, this, [this, portable](const QString& line) {
+        if (portable) {
+            logWarning(line);
+        } else {
+            m_Warnings.append(line);
+        }
+    });
 
     m_task.reset(instCreationTask);
     setAbortable(true);

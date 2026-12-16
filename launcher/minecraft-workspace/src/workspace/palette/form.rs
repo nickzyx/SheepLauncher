@@ -219,6 +219,17 @@ impl Workspace {
         let stroke = &event.keystroke;
         let key = stroke.key.as_str();
         let confirmation_key = matches!(key, "escape" | "enter");
+        if self.busy
+            && key == "escape"
+            && !event.is_held
+            && self.palette_archive_import()
+            && (self.sheep.archive_download.is_some() || self.archive_can_cancel_extraction())
+        {
+            self.palette_back(window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.busy || event.is_held && confirmation_key {
             if confirmation_key {
                 window.prevent_default();
@@ -299,6 +310,9 @@ impl Workspace {
                 ..
             }) => ("delete-fallback-confirm", "delete-fallback-error"),
             Some(Dialog::Remove { .. }) => ("delete-instance-confirm", "palette-form-error"),
+            Some(Dialog::Add { .. }) if self.palette_archive_import() => {
+                ("creation-import-submit", "creation-error")
+            }
             Some(Dialog::Add { .. }) => ("palette-form-submit", "creation-error"),
             _ => ("palette-form-submit", "palette-form-error"),
         };

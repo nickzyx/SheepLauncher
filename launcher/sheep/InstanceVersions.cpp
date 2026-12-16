@@ -94,7 +94,7 @@ bool validNewComponent(const MinecraftInstance* instance, PackProfile* profile, 
     const auto normalized = uid.toLower();
     if (!safeUid(uid) || normalized == g_minecraft || loaderFor(normalized) || APPLICATION->metadataIndex()->hasUid(uid) ||
         APPLICATION->metadataIndex()->hasUid(normalized)) {
-        error = QObject::tr("Choose an identifier that is not reserved for a Prism component.");
+        error = QObject::tr("Choose an identifier that is not reserved for a built-in component.");
         return false;
     }
     const QFileInfo patchRoot(QDir(instance->instanceRoot()).filePath("patches"));
@@ -194,7 +194,7 @@ bool importComponent(const MinecraftInstance* instance, PackProfile* profile, co
     }
     const auto component = OneSixVersionFormat::versionFileFromJson(document, source.fileName(), false);
     if (!component || (*component)->getProblemSeverity() == ProblemSeverity::Error || !validLibraryPaths(*component)) {
-        error = QObject::tr("Prism could not validate this component.");
+        error = QObject::tr("Sheep could not validate this component.");
         return false;
     }
     if (!validNewComponent(instance, profile, (*component)->uid, error)) {
@@ -208,7 +208,7 @@ bool importComponent(const MinecraftInstance* instance, PackProfile* profile, co
     }
     staged.close();
     if (!profile->installComponents({ staged.fileName() })) {
-        error = QObject::tr("Prism could not import the component.");
+        error = QObject::tr("Sheep could not import the component.");
         return false;
     }
     return true;
@@ -295,7 +295,7 @@ bool installLocalJar(const MinecraftInstance* instance,
         profile->installCustomJar(source.absoluteFilePath());
     }
     if (profile->rowCount() != before + 1) {
-        error = QObject::tr("Prism could not install the selected JAR.");
+        error = QObject::tr("Sheep could not install the selected JAR.");
         return false;
     }
     return true;
@@ -591,7 +591,7 @@ bool setVersion(const MinecraftInstance* instance, PackProfile* profile, const Q
             }
         }
         if (!profile->installLoaderVersion(*selected, disable, uninstall)) {
-            error = QObject::tr("Prism could not install the loader.");
+            error = QObject::tr("Sheep could not install the loader.");
             return false;
         }
         return true;
@@ -624,7 +624,7 @@ bool setVersion(const MinecraftInstance* instance, PackProfile* profile, const Q
         }
     }
     if (!profile->selectComponentVersion(*selected, loaderFor(uid).has_value())) {
-        error = QObject::tr("Prism could not set the component version.");
+        error = QObject::tr("Sheep could not set the component version.");
         return false;
     }
     return true;
@@ -668,14 +668,22 @@ bool instanceHasTrait(const MinecraftInstance* instance, const QString& trait)
 QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& params, QString& error)
 {
     auto* profile = instance->getPackProfile();
-    profile->storedComponentVersion(g_minecraft);
     const auto action = params.value("action").toString();
     if (action.isEmpty()) {
+        profile->storedComponentVersion(g_minecraft);
         return snapshot(instance, profile);
     }
     if (profile->getCurrentTask()) {
-        error = QObject::tr("Wait for Prism to finish resolving the instance components before editing them.");
+        error = QObject::tr("Wait for Sheep to finish resolving the instance components before editing them.");
         return {};
+    }
+    if (action == "open") {
+        // Inspection must reflect disk without resolving or rewriting component metadata.
+        if (!profile->reloadLocal()) {
+            error = QObject::tr("Could not reload the instance’s component profile.");
+            return {};
+        }
+        return snapshot(instance, profile);
     }
     if (action == "reload") {
         Task::Ptr resolution;
@@ -685,6 +693,10 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
         }
         if (resolution && resolution->isFinished()) {
             instance->saveNow();
+            if (profile->hasExternalChanges()) {
+                error = QObject::tr("The component profile changed while reloading. Reload Components to try again.");
+                return {};
+            }
         }
         auto updated = snapshot(instance, profile);
         if (resolution && resolution->isFinished() && !resolution->wasSuccessful()) {
@@ -692,6 +704,7 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
         }
         return updated;
     }
+    profile->storedComponentVersion(g_minecraft);
     const auto uid = params.value("uid").toString();
     if (action == "install-preview" || (action == "set" && params.contains("resolutions"))) {
         const QDir root(instance->instanceRoot());
@@ -719,6 +732,9 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
             }
             return preview;
         }
+    } else if (profile->hasExternalChanges()) {
+        error = QObject::tr("The component profile changed on disk. Reload Components before editing it.");
+        return {};
     }
     if (action == "add-empty") {
         const auto name = params.value("name").toString().trimmed();
@@ -731,7 +747,7 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
             return {};
         }
         if (!profile->installEmpty(uid, name)) {
-            error = QObject::tr("Prism could not create the empty component.");
+            error = QObject::tr("Sheep could not create the empty component.");
             return {};
         }
     } else if (action == "import-json") {
@@ -799,12 +815,16 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
             }
         }
         if (!success) {
-            error = QObject::tr("Prism could not apply this operation to the selected component.");
+            error = QObject::tr("Sheep could not apply this operation to the selected component.");
             return {};
         }
     }
     profile->invalidateLaunchProfile();
     instance->saveNow();
+    if (profile->hasExternalChanges()) {
+        error = QObject::tr("The component profile changed while editing. Reload Components to try again.");
+        return {};
+    }
     return snapshot(instance, profile);
 }
 
@@ -846,7 +866,7 @@ void loadCatalog(const QString& uid, const QString& base, bool refresh, std::fun
         task.get(), &Task::finished, APPLICATION,
         [base, list, task, reply = std::move(reply)] {
             if (!task->wasSuccessful()) {
-                reply({}, task->failReason().isEmpty() ? QObject::tr("Prism could not load the version catalog.") : task->failReason());
+                reply({}, task->failReason().isEmpty() ? QObject::tr("Sheep could not load the version catalog.") : task->failReason());
                 return;
             }
             reply(catalogResult(list, base), {});

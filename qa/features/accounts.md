@@ -3,7 +3,7 @@
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | accounts.open_manager | Open the account manager from the launcher | `ui/MainWindow.cpp` | `gpui/workspace/account_window.rs` | Present | Not run |
-| accounts.saved_session | Load previously saved Microsoft sessions and restore the default account | `minecraft/auth/AccountList.cpp` | `sheep/Accounts.cpp` | Present | Passed 2026-12-15 |
+| accounts.saved_session | Load previously saved Microsoft sessions and restore the default account | `minecraft/auth/AccountList.cpp` | `sheep/Accounts.cpp` | Present | Not run |
 | accounts.microsoft_sign_in | Start Microsoft device-code sign-in and enroll the resulting Minecraft profile | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` | Present | Not run |
 | accounts.open_login_page | Open the Microsoft verification page from the sign-in UI | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` | Present | Not run |
 | accounts.copy_device_code | Copy the device code from the sign-in UI | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` | Present | Not run |
@@ -25,7 +25,7 @@
 | accounts.instance_profile | Pin a saved profile, reopen settings and restore inheritance | `ui/widgets/MinecraftSettingsWidget.cpp`, `LaunchController.cpp` | `gpui/workspace/editor/settings.rs`, `sheep/InstanceSettings.cpp` | Present | Passed 2026-12-13 |
 | accounts.instance_profile_missing | Recover from a missing profile without changing the default | `LaunchController.cpp` falls back to the default | `sheep/LaunchSession.cpp`, `gpui/workspace/editor/settings.rs` block launch until a valid choice is made | Different | Passed 2026-12-13 |
 | accounts.instance_profile_launch | Launch a pinned instance with the saved player after restart | `LaunchController.cpp` | `sheep/LaunchSession.cpp`, `LaunchController.cpp` | Present | Passed 2026-12-13 |
-| accounts.instance_profile_precedence | Explicit shortcut profile overrides the instance pin | `LaunchController.cpp` | `sheep/LaunchSession.cpp`, `gpui/workspace/shortcut.rs` | Present | Passed 2026-12-13 |
+| accounts.instance_profile_precedence | Explicit shortcut profile overrides the instance pin | `LaunchController.cpp` | `sheep/LaunchSession.cpp`, `gpui/workspace/shortcut.rs` | Present | Passed 2026-12-15 |
 | accounts.choose_once | Choose once and retain Ask at launch (Sheep only) | `ui/dialogs/ProfileSelectDialog.cpp` | `gpui/workspace/launch_account.rs`, `gpui/workspace/view/launch_account.rs`, `sheep/LaunchSession.cpp` | Present | Passed 2026-12-13 |
 | accounts.pick_at_launch | Remember the original default at launch (Sheep only) | `ui/dialogs/ProfileSelectDialog.cpp` | `gpui/workspace/launch_account.rs`, `gpui/workspace/view/launch_account.rs`, `sheep/LaunchSession.cpp` | Present | Passed 2026-12-13 |
 | accounts.appearance_open | Open appearance management for a selected Minecraft profile | `ui/dialogs/skins/SkinManageDialog.cpp` | `gpui/workspace/account_window/wardrobe.rs` | Present | Not run |

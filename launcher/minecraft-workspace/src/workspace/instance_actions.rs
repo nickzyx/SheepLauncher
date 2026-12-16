@@ -5,6 +5,8 @@ use gpui::{Context, Window};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum InstanceAction {
     Launch,
+    Profiler,
+    LaunchOffline,
     Stop,
     Restart,
     Edit,
@@ -47,7 +49,12 @@ impl Workspace {
             return;
         };
         if session.game.is_none() {
-            self.cancel_sheep_launch(&session.backend_id);
+            let launch_id = session.backend_id.clone();
+            if action == InstanceAction::Restart {
+                self.restart_game(launch_id, window.viewport_size(), cx);
+            } else {
+                self.cancel_preparing_launch(launch_id, cx);
+            }
             return;
         }
         window.activate_window();
@@ -61,6 +68,40 @@ impl Workspace {
         );
     }
 
+    fn cancel_preparing_launch(&mut self, launch_id: String, cx: &mut Context<Self>) {
+        let Some(backend) = self.sheep_backend().cloned() else {
+            return;
+        };
+        let Some(session) = self.sessions.iter_mut().find(|session| {
+            session.backend_id == launch_id
+                && session.game.is_none()
+                && !session.launch_stop_pending()
+        }) else {
+            return;
+        };
+        session.canceling_preparation = true;
+        cx.notify();
+        cx.spawn(async move |workspace, cx| {
+            if let Err(error) = backend
+                .request("launch.cancel", serde_json::json!({"launchId": launch_id}))
+                .await
+            {
+                let _ = workspace.update(cx, |workspace, cx| {
+                    if let Some(session) = workspace
+                        .sessions
+                        .iter_mut()
+                        .find(|session| session.backend_id == launch_id)
+                    {
+                        session.canceling_preparation = false;
+                        workspace.notice = Some(format!("Could not cancel the launch. {error}"));
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn restart_game(
         &mut self,
         launch_id: String,
@@ -70,13 +111,14 @@ impl Workspace {
         let Some(backend) = self.sheep_backend().cloned() else {
             return;
         };
-        let Some(session) = self.sessions.iter_mut().find(|session| {
-            session.backend_id == launch_id
-                && session.game.is_some()
-                && matches!(session.restart, RestartState::None)
-        }) else {
+        let Some(session) = self
+            .sessions
+            .iter_mut()
+            .find(|session| session.backend_id == launch_id && session.can_restart())
+        else {
             return;
         };
+        let preparing = session.game.is_none();
         session.restart = RestartState::Requesting;
         cx.notify();
         cx.spawn(async move |workspace, cx| {
@@ -92,11 +134,20 @@ impl Workspace {
                     return;
                 };
                 match response {
-                    Ok(_) => session.restart = RestartState::Accepted(viewport),
+                    Ok(_) => {
+                        session.restart = RestartState::Accepted {
+                            viewport,
+                            preparing,
+                        }
+                    }
                     Err(error) => {
                         session.restart = RestartState::None;
-                        workspace
-                            .report_error(format!("Could not restart the instance. {error}"), cx);
+                        let message = format!("Could not restart the instance. {error}");
+                        if preparing {
+                            workspace.notice = Some(message);
+                        } else {
+                            workspace.report_error(message, cx);
+                        }
                     }
                 }
                 workspace.refresh(cx);
@@ -111,6 +162,8 @@ impl Workspace {
         match action {
             Launch if self.session_for(id).is_some() => "Show Game",
             Launch => "Launch",
+            Profiler => "Launch Profiler…",
+            LaunchOffline => "Launch Offline",
             Stop if self
                 .session_for(id)
                 .is_some_and(|session| session.game.is_none()) =>
@@ -118,6 +171,13 @@ impl Workspace {
                 "Cancel Launch"
             }
             Stop => "Stop Game",
+            Restart
+                if self
+                    .session_for(id)
+                    .is_some_and(|session| session.game.is_none()) =>
+            {
+                "Restart Launch"
+            }
             Restart => "Restart Game",
             Edit => "Edit Instance",
             Memory => "Java Memory",
@@ -153,9 +213,12 @@ impl Workspace {
         match action {
             Stop | Restart => {
                 self.sheep_backend().is_some()
-                    && self.session_for(&instance.id).is_some_and(|s| {
-                        matches!(s.restart, RestartState::None)
-                            && (action == Stop || s.game.is_some())
+                    && self.session_for(&instance.id).is_some_and(|session| {
+                        if action == Restart {
+                            session.can_restart()
+                        } else {
+                            !session.launch_stop_pending()
+                        }
                     })
             }
             Launch => self.sheep_backend().is_some() && (session || !instance.locked),
@@ -180,7 +243,9 @@ impl Workspace {
         }
         use InstanceAction::*;
         match action {
+            Profiler => self.open_profiler(id, cx),
             Launch => self.launch(id, window.viewport_size(), cx),
+            LaunchOffline => self.open_offline_launch(instance.clone(), cx),
             Stop | Restart => self.request_game_stop(id, action, window, cx),
             Edit => self.open_instance_editor(id, window, cx),
             Content => self.open_editor(id, Some(Page::MODS), cx),

@@ -450,7 +450,7 @@ def main():
                 textures = Path(__file__).resolve().parents[1] / "launcher/minecraft-workspace/resources/skins/textures"
                 shutil.copytree(textures, payload / "default-skins")
             library_bounds = {
-                "workspace.library_background_menu", "workspace.new_tab", "workspace.library_icon",
+                "launcher_settings.nested_scroll", "workspace.library_background_menu", "workspace.new_tab", "workspace.library_icon",
                 "instance_management.restore_selection", "instance_management.total_playtime",
                 "instance_management.playtime", "launcher_settings.minecraft_show_total_playtime",
                 "launcher_settings.minecraft_playtime_hours", "launcher_settings.rex_presets",
@@ -458,11 +458,25 @@ def main():
             if args.account_ui or any(case.id in library_bounds or case.id.startswith(("instance_settings.window_", "instance_settings.maximized")) or case.id in ("instance_management.details", "instance_settings.hide_launcher", "launching.close_after_launch", "launcher_settings.minecraft_hide_launcher", "java.downloader_abort", "java.instance_download_select", "instance_content.notes_edit", "instance_settings.open_global_minecraft", "instance_settings.open_global_java") for case in cases):
                 sp.run(["clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "CoreGraphics",
                         Path(__file__).with_name("window-bounds.m"), "-o", payload / "window-bounds"], check=True)
+            if any(case.id in ("modpacks.archive_drag_drop", "modpacks.archive_drop_batch", "modpacks.remote_modrinth_project") for case in cases):
+                sp.run(["clang", "-fobjc-arc", "-framework", "AppKit",
+                        Path(__file__).with_name("pack-drag.m"), "-o", payload / "pack-drag"], check=True)
             if any(case.id == "workspace.application_icon" for case in cases):
                 sp.run(["clang", "-fobjc-arc", "-framework", "AppKit",
                         Path(__file__).with_name("application-icon.m"), "-o", payload / "application-icon"], check=True)
             share = Path(temp) / "share"
             share.mkdir()
+            if any(case.id == "modpacks.real_archive_import" or case.id.startswith("modpacks.launch_import_") for case in cases):
+                samples = BUILD / "archive-samples"
+                if samples.is_symlink():
+                    raise RuntimeError("Archive samples must be a local directory.")
+                archives = share / "archives"
+                archives.mkdir()
+                for name in ("curseforge.zip", "modrinth.zip", "modrinth.mrpack", "modrinth-server.zip",
+                             "prism.zip", "multimc.zip", "polymc.zip", "technic.zip"):
+                    source = samples / name
+                    if source.is_file() and not source.is_symlink():
+                        shutil.copyfile(source, archives / name)
             sp.run(["tar", "--no-mac-metadata", "-cf", share / "apps.tar", "-C", payload, "."], check=True)
             confirm = bool(args.enroll or (args.vm and (args.accounts or args.record)))
             with guest(share, folder, accounts=accounts, enroll=bool(args.enroll or args.authorize_ax),

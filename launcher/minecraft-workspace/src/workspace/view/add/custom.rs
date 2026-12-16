@@ -46,7 +46,7 @@ impl Workspace {
         };
         if creation.choosing_group && event.keystroke.key == "escape" {
             creation.choosing_group = false;
-            window.focus(&creation.name_input(name).read(cx).focus_handle(), cx);
+            window.focus(&name.read(cx).focus_handle(), cx);
             cx.notify();
             return true;
         }
@@ -355,7 +355,12 @@ impl Workspace {
                 let selected = loader.map(|l| &l.uid) == state.loader.as_ref().map(|l| &l.uid);
                 let (key, label) =
                     loader.map_or(("none", "None"), |l| (l.uid.as_str(), l.name.as_str()));
-                let row = radio(format!("creation-loader/{key}"), label.to_owned(), selected);
+                let row = radio(
+                    format!("creation-loader/{key}"),
+                    label.to_owned(),
+                    selected,
+                    crate::icons::loader_icon(key),
+                );
                 if self.busy {
                     return disabled_control(row);
                 }

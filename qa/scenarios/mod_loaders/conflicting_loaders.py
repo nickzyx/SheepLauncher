@@ -7,7 +7,7 @@ from ..instance_management.copy import fixture
 def conflicting_loaders(ui, app):
     for action in ("clean", "cancel", "changed", "invalid", "override", "custom", "keep", "disable", "uninstall"):
         print("Conflict exercise", action, flush=True)
-        with fixture(ui, app, "conflicting-loaders") as root:
+        with fixture(ui, app, "conflicting-loaders", unique=True) as root:
             source = root + '''
                 cd WoolSource
                 test -f "$tag"

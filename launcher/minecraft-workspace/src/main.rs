@@ -165,34 +165,51 @@ fn main() {
         Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size,
     };
 
-    let shortcut = match backend::Shortcut::from_args() {
-        Ok(Some(shortcut)) => match shortcut.forward() {
-            Ok(true) => return,
-            Ok(false) => Some(shortcut),
-            Err(error) => {
-                eprintln!("{error}");
-                return;
-            }
-        },
-        Ok(None) => None,
-        Err(error) => {
-            eprintln!("{error}");
-            return;
-        }
-    };
+    use backend::{Configuration, Invocation, OpenRequest};
+    fn fail(error: String) -> ! {
+        eprintln!("{error}");
+        std::process::exit(1)
+    }
+    let mut invocation = Invocation::from_args().unwrap_or_else(|e| fail(e));
+    let root = client::WorkspaceStore::root_path().unwrap_or_else(|e| fail(e.to_string()));
+    let mut config =
+        Configuration::detect(&root, invocation.data.as_deref()).unwrap_or_else(|e| fail(e));
+    let owner = config
+        .claim_frontend(&mut invocation)
+        .unwrap_or_else(|e| fail(e));
+    if owner.is_none() && !matches!(invocation.request, OpenRequest::Activate) {
+        config
+            .forward(&invocation.request)
+            .unwrap_or_else(|e| fail(e));
+        return;
+    }
 
-    let (resource_sender, resource_urls) = async_channel::bounded(32);
+    let (sender, requests) = async_channel::unbounded();
     let application = gpui_platform::application()
         .with_assets(icons::LauncherIcons)
         .with_quit_mode(QuitMode::LastWindowClosed);
-    application.on_open_urls(move |urls| {
-        for url in urls {
-            if url.starts_with("file:") {
-                let _ = resource_sender.try_send(url);
-            }
+    let reopen = sender.clone();
+    application.on_reopen(move |_| {
+        let _ = reopen.try_send(OpenRequest::Activate);
+    });
+    application.on_open_urls(move |mut urls| {
+        urls.retain(|url| OpenRequest::supports_import_url(url));
+        for batch in urls.chunks(32) {
+            let _ = sender.try_send(OpenRequest::Import {
+                urls: batch.to_vec(),
+            });
         }
     });
     application.run(move |cx| {
+        let Some(owner) = owner else {
+            let mut request = requests.try_recv().unwrap_or(OpenRequest::Activate);
+            loop {
+                config.forward(&request).unwrap_or_else(|e| fail(e));
+                let Ok(next) = requests.try_recv() else { break };
+                request = next;
+            }
+            std::process::exit(0);
+        };
         cx.set_reduce_motion(macos::reduce_motion());
         cx.on_action(|_: &Quit, cx| cx.quit());
         let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
@@ -209,7 +226,7 @@ fn main() {
                 ..Default::default()
             },
             move |window, cx| {
-                cx.new(|cx| workspace::Workspace::new(window, shortcut, resource_urls, cx))
+                cx.new(|cx| workspace::Workspace::new(window, owner, invocation, requests, cx))
             },
         )
         .detach_and_log_err(cx);

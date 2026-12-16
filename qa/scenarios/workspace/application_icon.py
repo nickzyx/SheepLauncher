@@ -8,6 +8,34 @@ import plistlib
 import subprocess
 
 from package import BUILD
+from . import open_creation
+from ..launcher_settings import open_page
+
+
+def check_workspace(ui, app, ax):
+    ax.get_by_id("pane/0/library", name="Installed instances").wait_until_visible()
+    ax.get_by_id("library-backend-status").expect_absent()
+    for label in ("Main Toolbar", "Instance Toolbar", "News Toolbar", "Lock Toolbars", "Meow", "Cat Packs"):
+        ax.get_by_name(label).expect_absent()
+
+    panel = open_creation(ax)
+    ftb = panel.get_by_id("creation-source/ftb", name="FTB").wait_until_actionable()
+    panel.get_by_name("FTB Legacy").expect_absent()
+    ftb.click()
+    panel.get_by_id("creation-source/ftb", name="FTB, selected").wait_until_visible()
+    panel.get_by_id("pack-query", name="Search modpacks").wait_until_visible()
+    for label in ("Private", "Add pack", "Remove selected pack", "Enter pack code:"):
+        panel.get_by_name(label).expect_absent()
+    panel.get_by_id("close-dialog", name="Cancel").click()
+    ax.get_by_id("creation-dialog").expect_absent()
+
+    open_page(ui, app, "General")
+    ax.get_by_name("Replace toolbar with menubar").expect_absent()
+    ax.get_by_id("preferences-navigation/Appearance", name="Appearance").click()
+    ax.get_by_id("launcher-settings-page", name="Appearance").wait_until_visible()
+    for label in ("Enable cat", "Cat Opacity", "Cat Scaling", "Cat Pack", "Cat Pack:", "Cat Packs",
+                  "View cat packs folder."):
+        ax.get_by_name(label).expect_absent()
 
 
 def normalize(icon):
@@ -64,7 +92,7 @@ def exercise(ui,app):
         raise AssertionError("Light and dark artwork should be visually distinct")
     if (contents / "Resources/SheepLauncher.icns").read_bytes() != (mac / "SheepLauncher.icns").read_bytes():
         raise AssertionError("Packaged fallback differs from approved source")
-    for relative in ("Resources/Assets.car","Resources/SheepLauncher.icns","MacOS/SheepLauncher"):
+    for relative in ("Resources/Assets.car","Resources/SheepLauncher.icns","MacOS/SheepLauncher","MacOS/sheep-backend"):
         expected = sha256((contents/relative).read_bytes()).hexdigest()
         actual = ui.shell('cd "$HOME/SheepQA/runtime/SheepLauncher.app/Contents" && shasum -a 256 '+relative+" | cut -d' ' -f1")
         if actual != expected:
@@ -90,6 +118,7 @@ def exercise(ui,app):
             print("Branding guest embedded fallback",mode,error,flush=True)
             if error > 20:
                 raise AssertionError("Guest fallback rendering differs from staged artwork")
+        check_workspace(ui, app, ax)
         if ui.instance_name(app)!="WoolTest":
             raise AssertionError("Unexpected change to the seed")
     finally:

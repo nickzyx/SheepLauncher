@@ -1,4 +1,5 @@
 use super::*;
+mod upload;
 use crate::backend::LogLevel;
 use gpui::{
     HighlightStyle, IndentAdjustment, KeyDownEvent, LineFragment, ListHorizontalSizingBehavior,
@@ -25,6 +26,7 @@ enum Tracking {
 }
 
 pub(super) struct LogView {
+    upload: upload::Upload,
     text: String,
     levels: Vec<LogLevel>,
     rows: Vec<Row>,
@@ -134,6 +136,7 @@ impl LogView {
         })
         .detach();
         Self {
+            upload: Default::default(),
             text: String::new(),
             levels: Vec::new(),
             rows: Vec::new(),
@@ -321,6 +324,9 @@ impl Editor {
         {
             self.log.tracking = Tracking::Following;
         }
+        if self.log.launch_revision != snapshot.launch_revision {
+            self.log.upload = Default::default();
+        }
         self.log.launch_revision = snapshot.launch_revision;
         self.log.revision = Some(snapshot.revision);
         self.log.display = snapshot.display;
@@ -376,6 +382,7 @@ impl Editor {
             if self.log.tracking == Tracking::Browsing {
                 self.log.tracking = Tracking::Following;
             }
+            self.log.cancel_pending_upload();
             self.log.set_text(String::new(), false, Vec::new(), cx);
             self.log.reveal_pending = false;
             self.log
@@ -594,6 +601,13 @@ impl Editor {
                         },
                     ))
                     .child(downloads::download_control(
+                        button("console-upload", "Upload Log", self.can_upload_console()),
+                        "console-upload",
+                        self.can_upload_console(),
+                        cx,
+                        |editor, _, cx| editor.prepare_console_upload(cx),
+                    ))
+                    .child(downloads::download_control(
                         button("console-clear", "Clear", ready),
                         "console-clear",
                         ready,
@@ -604,6 +618,7 @@ impl Editor {
                         },
                     )),
             )
+            .children(self.console_upload_status(cx))
             .when(ready && self.log.saved_log, |panel| {
                 panel.child(
                     div()

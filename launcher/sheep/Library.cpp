@@ -13,6 +13,7 @@
 #include <QJsonArray>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QUuid>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -21,6 +22,7 @@
 #include "BuildConfig.h"
 #include "FileDescriptor.h"
 #include "FileSystem.h"
+#include "FtbAppImport.h"
 #include "InstanceArchive.h"
 #include "InstanceContent.h"
 #include "InstanceCopyPrefs.h"
@@ -842,11 +844,16 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
                             return;
                         }
                         guard->saveNow();
+                        if (guard->getPackProfile()->hasExternalChanges()) {
+                            lock.reset();
+                            reply({}, tr("The component profile changed while resolving versions. Reload Components to try again."));
+                            return;
+                        }
                         QString error;
                         auto snapshot = instanceVersions(guard, {}, error);
                         if (!task->wasSuccessful()) {
                             const auto failure = reload ? tr("Could not resolve the reloaded components. %1")
-                                                        : tr("Version saved. Prism could not resolve its dependencies. %1");
+                                                        : tr("Version saved. Sheep could not resolve its dependencies. %1");
                             snapshot.insert("warning", failure.arg(task->failReason()));
                         }
                         lock.reset();
@@ -1507,7 +1514,8 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
             m_creating = true;
         }
         modrinthUpdates(*instance, params, apply, this,
-                        [this, lock, id, apply, reply = std::move(reply)](QJsonObject result, InstanceTask* task, QString error) {
+                        [this, lock, id, apply, interactive = params.value("interactive").toBool(), reply = std::move(reply)](
+                            QJsonObject result, InstanceTask* task, QString error) {
                             if (!task) {
                                 if (apply) {
                                     m_creating = false;
@@ -1530,7 +1538,7 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
                             stage(
                                 task, target->name(), {},
                                 [lock, reply](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); },
-                                target->iconKey());
+                                target->iconKey(), {}, interactive);
                         });
         return;
     }
@@ -1603,7 +1611,8 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
     m_creating = true;
     stage(
         task, instance->name(), {},
-        [lock, reply = std::move(reply)](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); }, icon);
+        [lock, reply = std::move(reply)](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); }, icon, {},
+        params.value("interactive").toBool());
 }
 #endif
 
@@ -1827,6 +1836,23 @@ bool usableCreationRoot(const QString& path)
            !staging.isSymLink() && (!staging.exists() || (staging.isDir() && staging.isWritable()));
 }
 
+QString installFtbAppIcon(const QByteArray& png)
+{
+    const QTemporaryDir staging;
+    if (!staging.isValid()) {
+        return {};
+    }
+    const auto key = "ftb-app-" + QUuid::createUuid().toString(QUuid::Id128);
+    QFile file(QDir(staging.path()).filePath(key + ".png"));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(png) != png.size() || !file.flush()) {
+        return {};
+    }
+    file.close();
+    QString error;
+    const auto result = instanceIcons("instances.icons.import", { { "paths", QJsonArray{ file.fileName() } } }, error);
+    return error.isEmpty() ? result.value("firstImported").toString() : QString{};
+}
+
 }  // namespace
 
 QJsonObject Library::creationRoots()
@@ -1844,6 +1870,24 @@ QJsonObject Library::creationRoots()
     };
 }
 
+void Library::ftbAppList(const QJsonObject& params, const Reply& reply)
+{
+    auto* settings = APPLICATION->settings();
+    const auto requested = params.value("directory");
+    auto directory = settings->get("FTBAppInstancesPath").toString();
+    if (!requested.isUndefined()) {
+        directory = ftbAppDirectory(requested.toString());
+        if (directory.isEmpty()) {
+            reply({}, tr("Choose a readable FTB App instances folder."));
+            return;
+        }
+        settings->set("FTBAppInstancesPath", directory);
+    }
+    QtConcurrent::run(listFtbAppInstances, QDir::homePath(), directory).then(this, [reply](const QJsonObject& result) {
+        reply(result, {});
+    });
+}
+
 void Library::createPack(const QJsonObject& params,
                          const QString& name,
                          const QString& group,
@@ -1858,7 +1902,8 @@ void Library::createPack(const QJsonObject& params,
     }
     m_creating = true;
     requestPack(params, this,
-                [this, name, group, icon, templateId, root, reply](const QJsonObject&, InstanceTask* task, const QString& error) {
+                [this, name, group, icon, templateId, root, reply, interactive = params.value("interactive").toBool()](
+                    const QJsonObject&, InstanceTask* task, const QString& error) {
                     if (!task || !error.isEmpty()) {
                         m_creating = false;
                         if (task) {
@@ -1875,8 +1920,24 @@ void Library::createPack(const QJsonObject& params,
                     }
                     task->setCopyTemplateDir(!templateId.isEmpty());
                     task->setProperty("templateId", templateId);
-                    stage(task, name, group, reply, icon, root);
+                    stage(task, name, group, reply, icon, root, interactive);
                 });
+}
+
+QJsonObject Library::archiveOperation(const QString& operationId, bool cancel)
+{
+    auto* task = m_archiveImport.data();
+    const bool active = task != nullptr && !operationId.isEmpty() && operationId == m_archiveOperationId && task->isRunning();
+    const bool canCancel = active && task->canAbort();
+    if (cancel) {
+        return { { "cancelled", canCancel && task->abort() } };
+    }
+    return {
+        { "active", active },
+        { "canCancel", canCancel },
+        { "current", active ? task->getProgress() : 0 },
+        { "total", active ? task->getTotalProgress() : 0 },
+    };
 }
 
 void Library::create(const QJsonObject& params, bool importPack, const Reply& reply)
@@ -1886,6 +1947,7 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
         return;
     }
     const auto archivePath = QFileInfo(params.value("path").toString());
+    const auto ftbAppPath = params.value("ftbAppPath");
     auto nameOption = params.value("name");
     if (importPack && nameOption.isUndefined()) {
         nameOption = archivePath.completeBaseName();
@@ -1924,6 +1986,49 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
         return;
     }
 
+    if (!ftbAppPath.isUndefined()) {
+        if (!importPack || params.contains("provider") || params.contains("path") || params.contains("remote") ||
+            params.contains("allowBundledMods") || useTemplate) {
+            reply({}, tr("Choose an FTB App instance as the import source."));
+            return;
+        }
+        const auto source = ftbAppDirectory(ftbAppPath.toString());
+        const auto destination = root.isEmpty() ? APPLICATION->instances()->primaryDir() : root;
+        if (source.isEmpty()) {
+            reply({}, tr("The selected FTB App instance folder is no longer available."));
+            return;
+        }
+        if (!usableCreationRoot(destination) || !canStageFtbAppImport(source, destination)) {
+            reply({}, tr("Choose an available instance destination outside the FTB App source folder."));
+            return;
+        }
+        m_creating = true;
+        auto* task = new LocalFtbAppImport(source);
+        stage(
+            task, name, group,
+            [task, icon, reply](QJsonObject result, QString error) {
+                if (error.isEmpty() && icon == "default" && !task->iconPng().isEmpty()) {
+                    auto* instance = APPLICATION->instances()->getInstanceById(result.value("id").toString());
+                    const auto imported = instance ? installFtbAppIcon(task->iconPng()) : QString{};
+                    if (!imported.isEmpty()) {
+                        instance->setIconKey(imported);
+                        instance->saveNow();
+                    } else {
+                        auto warning = result.value("warning").toString();
+                        if (!warning.isEmpty()) {
+                            warning += '\n';
+                        }
+                        warning +=
+                            tr("The FTB App instance was imported with the default FTB icon because its artwork could not be saved.");
+                        result.insert("warning", warning);
+                    }
+                }
+                reply(std::move(result), std::move(error));
+            },
+            icon == "default" ? QString("ftb_logo") : icon, root);
+        return;
+    }
+
     if (params.contains("provider")) {
         if (importPack || params.contains("version") || params.contains("loader") || params.contains("loaderVersion")) {
             reply({}, tr("Choose either a modpack or a custom instance."));
@@ -1935,6 +2040,12 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
     if (importPack) {
         const auto remote = params.value("remote");
         const auto allowBundledMods = params.value("allowBundledMods");
+        const auto operationId = params.value("operationId").toString();
+        static const QRegularExpression s_operation(QStringLiteral(R"(\A[a-zA-Z0-9_-]{1,64}\z)"));
+        if (params.contains("operationId") && !s_operation.match(operationId).hasMatch()) {
+            reply({}, tr("Invalid archive operation ID."));
+            return;
+        }
         if ((!remote.isUndefined() && !remote.isBool()) || (!allowBundledMods.isUndefined() && !allowBundledMods.isBool())) {
             reply({}, tr("Invalid instance archive source."));
             return;
@@ -1944,6 +2055,16 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
             return;
         }
         const auto extension = archivePath.suffix().toLower();
+        const auto consent = params.value("packwizConsent").toString();
+        const auto archiveHash = params.value("archiveSha256").toString();
+        if (params.contains("packwizConsent") || params.contains("archiveSha256")) {
+            static const QRegularExpression s_digest(QStringLiteral(R"(\A[0-9a-f]{64}\z)"));
+            if (remote.toBool() || extension != "zip" || allowBundledMods.toBool() || useTemplate ||
+                (consent != "trust" && consent != "skip") || !s_digest.match(archiveHash).hasMatch()) {
+                reply({}, tr("Packwiz setup requires a reviewed local instance ZIP."));
+                return;
+            }
+        }
         if (!archivePath.isAbsolute() || !archivePath.isFile() || !archivePath.isReadable() || archivePath.isSymLink() ||
             (extension != "mrpack" && extension != "zip")) {
             reply({}, tr("Choose a readable local .mrpack or instance .zip file."));
@@ -1960,10 +2081,25 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
                 .modrinth = extension == "mrpack",
                 .remote = remote.toBool(),
                 .allowBundledMods = allowBundledMods.isBool() ? std::optional(allowBundledMods.toBool()) : std::nullopt,
+                .packwizConsent = consent,
+                .archiveSha256 = archiveHash,
             });
         task->setCopyTemplateDir(!templateId.isEmpty());
         task->setProperty("templateId", templateId);
-        stage(task, name, group, reply, icon, root);
+        m_archiveOperationId = operationId;
+        m_archiveImport = task;
+        stage(
+            task, name, group,
+            [this, task, reply](const QJsonObject& result, const QString& error) {
+                m_archiveImport.clear();
+                m_archiveOperationId.clear();
+                if (task->getState() == Task::State::AbortedByUser) {
+                    reply({ { "cancelled", true } }, {});
+                } else {
+                    reply(result, error);
+                }
+            },
+            icon, root, params.value("interactive").toBool());
         return;
     }
 
@@ -2009,7 +2145,8 @@ void Library::stage(InstanceTask* task,
                     const QString& group,
                     const Reply& reply,
                     const QString& icon,
-                    const QString& creationRoot)
+                    const QString& creationRoot,
+                    bool interactive)
 {
     auto* list = APPLICATION->instances();
     if (!creationRoot.isEmpty()) {
@@ -2036,6 +2173,10 @@ void Library::stage(InstanceTask* task,
                    !QFileInfo(staging).isSymLink() && safeTemplateTree(source, false) && safeTemplateTree(destination, true);
         };
     }
+    if (interactive) {
+        prompts.attach(task);
+        enableAtlPrompt(task, prompts);
+    }
     task->setName(name);
     task->setIcon(icon);
     auto* staging = list->wrapInstanceTask(task);
@@ -2051,7 +2192,7 @@ void Library::stage(InstanceTask* task,
             return;
         }
         if (id.isEmpty()) {
-            reply({}, tr("Prism did not return an instance ID."));
+            reply({}, tr("Sheep did not return an instance ID."));
             return;
         }
         // A first commit can trigger lazy loading of the existing group file.

@@ -1,15 +1,19 @@
 mod account_manager;
 mod add;
+mod archive_import;
 mod backdrop;
 mod copy;
 mod creation_icon;
+mod download_failure;
 mod export;
 mod groups;
 mod instance_icons;
 mod instance_sidebar;
 mod launch_account;
+mod launch_progress;
 mod library_keyboard;
 mod library_menu;
+mod profiler;
 pub(super) use library_keyboard::LibraryKeyboard;
 pub(super) use library_menu::LibraryMenu;
 mod resource_target;
@@ -44,7 +48,8 @@ use crate::{
 
 use super::{
     CloseTab, Dialog, FocusTabBar, GroupChoice, NewTab, OpenCommandPalette, RenameFolder,
-    TAB_BAR_HEIGHT, Tab, Workspace, scrollbar::with_scrollbar, version_list,
+    TAB_BAR_HEIGHT, Tab, Workspace, instance_actions::InstanceAction, scrollbar::with_scrollbar,
+    version_list,
 };
 
 const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
@@ -85,6 +90,10 @@ impl Render for Workspace {
         theme::sync_appearance(window.appearance());
         macos::sync_development_icon(theme::light_mode());
         self.tab_icons.scale = window.scale_factor();
+        if let Some(prompt) = self.packwiz_warning(false, cx) {
+            return prompt.text_color(color("window.text")).text_size(px(14.0));
+        }
+        self.show_next_download_failure(cx);
         if std::mem::take(&mut self.focus_dialog) || window.focused(cx).is_none() {
             let focus = self
                 .palette_focus(cx)
@@ -247,6 +256,15 @@ impl Render for Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                if key.key == "escape"
+                    && this.dialog.is_none()
+                    && this.archive_can_cancel_extraction()
+                {
+                    this.cancel_archive_extraction(cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.dialog.is_none() || (this.busy && event.keystroke.key != "escape") {
                     return;
                 }
@@ -311,6 +329,7 @@ impl Render for Workspace {
                     .map(|dialog| self.dialog(dialog, cx)),
             )
             .children(self.command_palette(window, cx))
+            .children(self.standalone_local_import(cx))
             .children(tooltip)
     }
 }
@@ -606,6 +625,7 @@ impl Workspace {
         let strip = self.tab_scroll_handle.clone();
         let drag_owner = cx.weak_entity();
         let tab = tab_pill(active)
+            .when(active && theme::shadows(), |tab| tab.shadow_sm())
             .id(("workspace-tab", id))
             .accessibility_id(format!("workspace-tab/{id}"))
             .group("launcher-tab")
@@ -842,6 +862,28 @@ impl Workspace {
         let Some(session) = self.pane_session(tab) else {
             return div().into_any_element();
         };
+        if let Some(wait) = &session.profiler_wait {
+            return self
+                .profiler_wait_body(tab, &session.backend_id, wait, cx)
+                .into_any_element();
+        }
+        let members = self.tabs.tab_members(tab);
+        let pane_index = (members.len() > 1)
+            .then(|| members.iter().position(|member| *member == tab))
+            .flatten();
+        let label = if !matches!(session.restart, super::Restart::None) {
+            format!("Restarting {}…", session.name)
+        } else if session.canceling_preparation {
+            format!("Canceling {}…", session.name)
+        } else if session.game.is_none() {
+            format!("Starting {}…", session.name)
+        } else {
+            format!("Waiting for {}’s game window…", session.name)
+        };
+        let accessible_id = |base: &'static str| match pane_index {
+            Some(index) => format!("{base}/pane/{index}"),
+            None => base.to_owned(),
+        };
         div()
             .size_full()
             .p_4()
@@ -852,38 +894,43 @@ impl Workspace {
             .gap_2()
             .text_center()
             .text_color(color("window.mutedText"))
-            .child(if session.game.is_none() {
-                format!("Starting {}…", session.name)
-            } else {
-                format!("Waiting for {}’s game window…", session.name)
-            })
-            .when_some(session.progress.as_ref(), |pane, progress| {
-                pane.child(progress.clone())
-            })
-            .when_some(
-                session
-                    .game
-                    .is_none()
-                    .then_some(&session.backend_id)
-                    .zip(cx),
-                |pane, (id, cx)| {
-                    let element_id = format!("cancel-launch/{id}");
-                    let id = id.clone();
-                    let members = self.tabs.tab_members(tab);
-                    let pane_index = (members.len() > 1)
-                        .then(|| members.iter().position(|member| *member == tab))
-                        .flatten();
-                    let button = control("cancel-launch", "Cancel Launch", true)
-                        .on_click(cx.listener(move |workspace, _, _, _| {
-                            workspace.cancel_sheep_launch(&id);
-                        }))
-                        .id(element_id)
-                        .when_some(pane_index, |button, index| {
-                            button.accessibility_id(format!("cancel-launch/pane/{index}"))
-                        });
-                    pane.child(button)
-                },
+            .child(
+                div()
+                    .id("launch-status")
+                    .when(cx.is_some(), |status| {
+                        status
+                            .accessibility_id(accessible_id("launch-status"))
+                            .role(Role::Status)
+                            .aria_label(label.clone())
+                    })
+                    .child(label),
             )
+            .when_some(session.progress.as_ref(), |pane, progress| {
+                pane.child(launch_progress::panel(&session.backend_id, progress))
+            })
+            .when_some(cx.filter(|_| session.game.is_none()), |pane, cx| {
+                let instance = self.instances.iter().find(|i| i.id == session.id);
+                let buttons = [
+                    (InstanceAction::Restart, "restart-launch", "Restart Launch"),
+                    (InstanceAction::Stop, "cancel-launch", "Cancel Launch"),
+                ]
+                .map(|(action, key, label)| {
+                    let id = session.id.clone();
+                    let launch_id = session.backend_id.clone();
+                    let enabled = instance
+                        .is_some_and(|instance| self.instance_action_enabled(instance, action));
+                    control(key, label, enabled)
+                        .on_workspace_action(cx, move |workspace, window, cx| {
+                            if workspace.session_for(&id).is_some_and(|session| {
+                                session.backend_id == launch_id && session.game.is_none()
+                            }) {
+                                workspace.request_game_stop(&id, action, window, cx);
+                            }
+                        })
+                        .accessibility_id(accessible_id(key))
+                });
+                pane.child(div().flex().gap_2().children(buttons))
+            })
             .children(self.notice.as_ref().map(|notice| {
                 div()
                     .text_color(color("window.warning"))
@@ -930,6 +977,9 @@ impl Workspace {
 
     fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {
         let ready = self.sheep_backend().is_some() && !self.busy;
+        let rejected = (!self.pack_drop_errors.is_empty() && self.pending_pack_drops.is_empty())
+            .then(|| self.pack_drop_errors.join("\n"));
+        let error = self.launcher_error.as_ref().or(rejected.as_ref());
         instance_panel_content()
             .id("instance-picker")
             .size_full()
@@ -959,7 +1009,7 @@ impl Workspace {
                     ))
                 },
             )
-            .when_some(self.launcher_error.as_ref(), |list, error| {
+            .when_some(error, |list, error| {
                 list.child(
                     error_box(error)
                         .id("launcher-error")
@@ -1011,9 +1061,7 @@ impl Workspace {
                 },
             )
             .when(
-                self.launcher_error.is_none()
-                    && self.instances.is_empty()
-                    && self.groups.is_empty(),
+                error.is_none() && self.instances.is_empty() && self.groups.is_empty(),
                 |list| {
                     list.child(div().text_sm().text_color(color("window.mutedText")).child(
                         if self.sheep_backend().is_some() {
@@ -1288,6 +1336,7 @@ impl Workspace {
             cx,
             &[
                 Launch,
+                LaunchOffline,
                 Stop,
                 Restart,
                 Edit,
@@ -1563,17 +1612,29 @@ impl Workspace {
                 ..
             }
         );
-        let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
+        let download_failure = matches!(dialog, Dialog::DownloadFailure(_));
+        let profiler_dialog = matches!(dialog, Dialog::Profiler(_));
+        let account_dialog = matches!(
+            dialog,
+            Dialog::LaunchAccount(_) | Dialog::OfflineLaunch { .. } | Dialog::LaunchRecovery { .. }
+        );
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let export_dialog = matches!(dialog, Dialog::Export(_));
         let use_accessible_actions = matches!(dialog, Dialog::CreateGroup { .. })
             || shortcut_dialog
             || destructive_dialog
             || account_dialog
+            || profiler_dialog
             || icon_dialog
             || resource_target_dialog
-            || export_dialog;
+            || export_dialog
+            || download_failure;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
+            Dialog::DownloadFailure(failure) => (
+                "Download Failed",
+                self.download_failure_body(failure, cx).into_any_element(),
+                None,
+            ),
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { .. } => unreachable!("creation uses its own window or the palette"),
             Dialog::Icon(picker) => (
@@ -1633,6 +1694,21 @@ impl Workspace {
                     .into_any_element(),
                 shortcut.created.is_none().then(|| ("Create Shortcut", ready && shortcut.ready(cx), false)),
             ),
+            Dialog::OfflineLaunch { name, .. } => (
+                "Launch Offline",
+                form().child(field("Player name", name.clone()))
+                    .child(super::preferences::translate("Use 3–16 letters, numbers or underscores. This name applies only to this launch."))
+                    .into_any_element(),
+                Some(("Launch Offline", ready && super::account_window::offline::valid_name(name.read(cx).value()), false)),
+            ),
+            Dialog::LaunchRecovery { recovery, reason, .. } => {
+                let reauth = matches!(recovery, crate::backend::AccountRecovery::Reauthenticate { .. });
+                (if reauth { "Sign in again" } else { "Microsoft sign-in required" },
+                 form().child(reason.clone()).child(super::preferences::translate(if reauth {
+                     "Sign in with the same Microsoft account, then launch again."
+                 } else { "Sign in with an account that owns Minecraft: Java Edition, then launch again." })).into_any_element(),
+                 Some((if reauth { "Reauthenticate" } else { "Sign In" }, ready, false)))
+            }
             Dialog::LaunchAccount(account) => (
                 "Choose Minecraft Account",
                 self.launch_account_body(account, cx).into_any_element(),
@@ -1663,6 +1739,11 @@ impl Workspace {
                     ))
                     .into_any_element(),
                 Some(("Rename", ready, false)),
+            ),
+            Dialog::Profiler(profiler) => (
+                "Launch Profiler",
+                self.profiler_choice_body(profiler, cx).into_any_element(),
+                Some(("Apply", ready && profiler.ready(), false)),
             ),
             Dialog::StopGame { name, restart: Some(_), .. } => (
                 "Force Restart Minecraft?",
@@ -1751,6 +1832,7 @@ impl Workspace {
         let (body_error, footer_error) = if matches!(dialog, Dialog::CreateGroup { .. })
             || shortcut_dialog
             || account_dialog
+            || profiler_dialog
             || icon_dialog
             || fallback_dialog
             || resource_target_dialog
@@ -1771,8 +1853,12 @@ impl Workspace {
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
             Dialog::ResourceTarget(_) => ("resource-target-cancel", "resource-target-submit"),
             Dialog::Export(_) => ("export-instance-cancel", "export-instance-confirm"),
+            Dialog::DownloadFailure(_) => ("launch-download-failure-close", "confirm-dialog"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
+            Dialog::OfflineLaunch { .. } => ("launch-offline-cancel", "launch-offline-submit"),
+            Dialog::LaunchRecovery { .. } => ("launch-recovery-cancel", "launch-recovery-submit"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
+            Dialog::Profiler(_) => ("instance-profiler-cancel", "instance-profiler-apply"),
             Dialog::StopGame {
                 restart: Some(_), ..
             } => ("restart-game-cancel", "restart-game-confirm"),
@@ -1788,11 +1874,20 @@ impl Workspace {
             Dialog::CreateGroup { .. } => Some(("new-group-dialog", title.to_owned())),
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::ResourceTarget(_) => Some(("resource-target-dialog", title.to_owned())),
+            Dialog::DownloadFailure(failure) => Some((
+                "launch-download-failure-dialog",
+                format!("{}: {}", super::preferences::translate(title), failure.name),
+            )),
             Dialog::Export(export) => Some((
                 "export-instance-dialog",
                 format!("{title}: {}", export.name),
             )),
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
+            Dialog::Profiler(_) => Some(("instance-profiler-dialog", title.to_owned())),
+            Dialog::OfflineLaunch { .. } => Some(("launch-offline-dialog", title.to_owned())),
+            Dialog::LaunchRecovery { reason, .. } => {
+                Some(("launch-recovery-dialog", format!("{title}: {reason}")))
+            }
             Dialog::LaunchAccount(account) => Some((
                 "launch-account-dialog",
                 format!("{title}: {}", account.instance_name),
@@ -1853,8 +1948,11 @@ impl Workspace {
                     .when_some(
                         match dialog {
                             Dialog::LaunchAccount(account) => Some(&account.focus),
+                            Dialog::Profiler(profiler) => Some(&profiler.focus),
+                            Dialog::LaunchRecovery { focus, .. } => Some(focus),
                             Dialog::Icon(picker) => Some(&picker.focus),
                             Dialog::Export(export) => Some(&export.focus),
+                            Dialog::DownloadFailure(failure) => Some(&failure.focus),
                             _ => None,
                         },
                         |card, focus| card.track_focus(focus),
@@ -1950,6 +2048,14 @@ impl Workspace {
                                                 .aria_label(status.clone())
                                         })
                                         .child(status),
+                                )
+                            })
+                            .when(download_failure, |footer| {
+                                footer.child(
+                                    control("launch-download-copy-report", "Copy Report", ready)
+                                        .on_workspace_action(cx, |this, _, cx| {
+                                            this.copy_download_failure(None, cx);
+                                        }),
                                 )
                             })
                             .child({
@@ -2459,16 +2565,16 @@ fn toggle(id: &'static str, label: &'static str, checked: bool, enabled: bool) -
 
 use super::theme::ButtonStyle as Style;
 
-fn control(id: &'static str, label: &'static str, enabled: bool) -> Button {
+fn control(id: impl Into<SharedString>, label: &'static str, enabled: bool) -> Button {
     button(id, label, enabled, Style::Control)
 }
 
-fn button(id: &'static str, label: &'static str, enabled: bool, style: Style) -> Button {
+fn button(id: impl Into<SharedString>, label: &'static str, enabled: bool, style: Style) -> Button {
     button_with_hover(id, label, enabled, style, true)
 }
 
 fn button_with_hover(
-    id: &'static str,
+    id: impl Into<SharedString>,
     label: &'static str,
     enabled: bool,
     style: Style,
@@ -2492,8 +2598,9 @@ fn button_with_hover(
         ),
     };
     let label = super::preferences::translate(label);
+    let id = id.into();
     let element = div()
-        .id(id)
+        .id(id.clone())
         .when(interactive, |button| {
             button
                 .accessibility_id(id)

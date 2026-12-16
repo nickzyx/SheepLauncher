@@ -8,17 +8,23 @@ from typing import Callable
 from . import accounts, instance_settings, java, launcher_settings, launching, mod_loaders, modpacks, workspace
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
+from .launching import console_upload
+from . import settings_scroll
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
-from .modpacks import archives, live_archives, platform_archives
+from .launching import profiler
+from .modpacks import archive_clients, archives, atl_options, external_packs, ftb_app_import, import_page, live_archives, managed_review, platform_archives, real_archive_import
 from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
+from .launching import download_failures
 from .instance_content import open_resource_target, resource_updates, resource_optional_dependencies, resource_dependencies, resource_bulk_queue, resource_install_loader_prompt, resource_project_details, resource_filters, resource_search_sort, download_world_data_packs, download_texture_packs, change_version_texture_packs, mod_verify_dependencies, mod_metadata_export, resource_homepage, resource_columns, sort_installed, resource_details, resource_drag_drop, archived_log_upload, screenshot_upload, server_refresh, notes_long, archived_log_refresh, reset_metadata_resource_types, world_refresh, resource_count, reset_metadata_resource_packs
 from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
-from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl
+from .launching import progress
+from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl, version_open
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
-from .launching import stop
-from .workspace import bundled_tabs, application_icon, library_actions
+from .launching import account as launch_identity
+from .launching import prelaunch_profile, restart, stop
+from .workspace import bundled_tabs, application_icon, library_actions, clear_metadata, single_instance
 
 
 @dataclass(frozen=True)
@@ -76,8 +82,17 @@ ACCOUNT_OPT_IN = (
              partial(skins.remote_import, player=True), manages_app=True),
 )
 RENAME = Scenario("instance_management.rename", "Rename and verify the original folder after restart", rename.exercise)
+REAL_ARCHIVES = Scenario("modpacks.real_archive_import", "Import public archives and compare their contents after restart",
+                         real_archive_import.exercise, manages_app=True)
+ARCHIVE_CLIENTS = tuple(archive_clients.cases(Scenario))
 CASES = (
     SESSION,
+    Scenario("workspace.activate_existing", "Check startup forwarding, activation, concurrent senders and the primary PID",
+             single_instance.activate, manages_app=True),
+    Scenario("workspace.forward_import", "Check forwarded archives, local resources and exact Modrinth projects, and verify a pack after restart",
+             single_instance.forward_import, manages_app=True),
+    Scenario("workspace.forward_launch", "Forward profile, offline world and loopback server launches to one running Sheep",
+             single_instance.forward_launch, manages_app=True, game=True),
     *copy_options.cases(Scenario),
     *groups.cases(Scenario),
     *library.cases(Scenario),
@@ -106,11 +121,44 @@ CASES = (
              partial(instance_profile.exercise, mode="launch"), manages_app=True, game=True),
     Scenario("accounts.instance_profile_precedence", "A primary shortcut overrides a secondary instance pin",
              partial(instance_profile.exercise, mode="precedence"), manages_app=True, game=True),
+    Scenario("launching.download_failures", "Inspect and copy failed launch downloads, then cancel a delayed launch",
+             download_failures.exercise, manages_app=True, game=True),
     Scenario("launching.stop_confirmation", "Cancel then confirm Force Stop against a single live client", stop.exercise, manages_app=True, game=True),
+    Scenario("launcher_settings.nested_scroll", "Scroll the theme carousel, icon list and preview independently", settings_scroll.launcher, manages_app=True),
+    Scenario("instance_settings.nested_scroll", "Scroll saved Quick Play destinations independently", settings_scroll.instance, manages_app=True),
     Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
     Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),
+    Scenario("launching.restart_running", "Cancel then confirm a restart and verify the replacement Java owner",
+             stop.restart_running, manages_app=True, game=True),
+    Scenario("launching.restart", "Restart from the launch pane, sidebar and editor, then cancel or report failure",
+             restart.exercise, manages_app=True, game=True),
+    Scenario("launching.prelaunch_profile_reload", "Preserve and resolve an external component profile after the pre-launch command",
+             prelaunch_profile.exercise, manages_app=True, game=True),
+    Scenario("launching.prelaunch_profile_invalid", "Reject and preserve a malformed profile written by the pre-launch command",
+             partial(prelaunch_profile.exercise, case="malformed"), manages_app=True, game=True),
+    Scenario("launching.prelaunch_profile_java", "Check the pinned Java again against the updated profile's Java requirement",
+             partial(prelaunch_profile.exercise, case="java"), manages_app=True, game=True),
     Scenario("launcher_settings.theme_controls", "Render custom packs, cancel native dialogs and guard concurrent edits", theme_controls.exercise, manages_app=True),
+    Scenario("launching.progress", "Observe aggregate download progress through signed-in client startup",
+             progress.completion, manages_app=True, game=True),
+    Scenario("launching.subtask_progress", "Observe determinate and indeterminate tasks and verify the completed library files",
+             progress.completion, manages_app=True, game=True),
+    Scenario("launching.cancel", "Cancel ongoing launch downloads and check for partial library files",
+             partial(progress.exercise, mode="cancel"), manages_app=True, game=True),
+    Scenario("launching.progress_failure", "Dismiss preparation progress after a failed download and verify the cache",
+             partial(progress.exercise, mode="failure"), manages_app=True, game=True),
+    Scenario("launching.offline_name", "Validate temporary names and cancel without creating a profile or launching",
+             launch_identity.validation, manages_app=True, game=True),
+    Scenario("launching.no_account_prompt", "Cancel and accept a synthetic sign-in offer, then cancel Microsoft login",
+             partial(launch_identity.recovery, action="signIn"), manages_app=True, game=True),
+    Scenario("launching.account_reauth", "Cancel and accept synthetic account reauthentication, then cancel Microsoft login",
+             partial(launch_identity.recovery, action="reauthenticate"), manages_app=True, game=True),
+    Scenario("launching.offline", "Verify a temporary name in a real non-demo game and no saved profile",
+             launch_identity.offline, manages_app=True, game=True),
     Scenario("launching.launch_control", "Selected instance shows launch and edit controls", launching.launch_control, manages_app=True),
+    Scenario("launching.profiler", "Hold VisualVM launch, verify helper arguments and continue a real client", partial(profiler.exercise, tool="jvisualvm"), manages_app=True, game=True),
+    Scenario("launching.profiler_cancel", "Hold JProfiler launch and cancel while preserving the saved profiler", partial(profiler.exercise, tool="jprofiler"), manages_app=True, game=True),
+    Scenario("launching.profiler_failure", "Report a missing or failing profiler helper and release the instance", profiler.failures, manages_app=True, game=True),
     Scenario("launcher_settings.theme_editor_window", "Open and cancel the Sheep Theme Editor", launcher_settings.theme_editor, manages_app=True),
     *(Scenario("instance_management.sort_" + key, "Check locale ordering, setting and restart for " + mode,
                partial(sorting.exercise, mode=mode), manages_app=True)
@@ -140,6 +188,7 @@ CASES = (
     Scenario("instance_content.reset_metadata_resource_packs", "Reset update metadata for selected resource packs", reset_metadata_resource_packs.exercise, manages_app=True),
     Scenario("instance_content.notes_view", "Read and copy long notes, and refuse excessively large notes", partial(notes_long.exercise, view=True), manages_app=True),
     Scenario("instance_content.notes_edit", "Save multiline Unicode notes and reject external changes", notes_long.exercise, manages_app=True),
+    Scenario("launching.console_upload", "Confirm a live snapshot against a loopback paste service", console_upload.exercise, manages_app=True, game=True),
     Scenario("instance_content.archived_log_upload", "Confirm an anonymized synthetic log to a loopback-only paste fixture", archived_log_upload.exercise, manages_app=True),
     Scenario("instance_content.screenshot_upload", "Confirm synthetic images and a local album against a loopback-only fixture", screenshot_upload.exercise, manages_app=True),
     Scenario("instance_content.archived_log_refresh", "Reload plain and compressed archived logs and recover after a missing file", archived_log_refresh.exercise, manages_app=True),
@@ -219,12 +268,19 @@ CASES = (
     Scenario("mod_loaders.open_libraries_folder", "Open instance-local libraries in Finder and reject a linked folder", version_folders.open_libraries_folder, manages_app=True),
     Scenario("mod_loaders.component_warnings", "Inspect selected component warning and error details", component_warnings.component_warnings, manages_app=True),
     Scenario("mod_loaders.reload_components", "Reload the installed profile and recover from a malformed file", reload_components.reload_components, manages_app=True),
+    Scenario("mod_loaders.open_version_page", "Reopen Version after an external edit and recover from malformed JSON",
+             version_open.exercise, manages_app=True),
     Scenario("mod_loaders.conflicting_loaders", "Cancel, keep, disable or uninstall conflicting stock loaders", conflicting_loaders.conflicting_loaders, manages_app=True),
     Scenario("mod_loaders.recommend_lwjgl", "Check Minecraft-specific LWJGL recommendations and cancel", recommend_lwjgl.recommend_lwjgl, manages_app=True),
     Scenario("mod_loaders.filter_components", "Filter installed version components and restore the full profile", mod_loaders.filter_components, manages_app=True),
     Scenario("mod_loaders.refresh_minecraft_catalog", "Refresh Minecraft versions in both creation entry points", refresh_minecraft_catalog.refresh_minecraft_catalog, manages_app=True),
     Scenario("mod_loaders.picker", "Find Fabric, Forge and Quilt in the loader picker", mod_loaders.picker, manages_app=True),
-    Scenario("modpacks.modrinth_trust_prompt", "Decline and accept a synthetic bundled mod, then inspect persistent installed bytes", platform_archives.bundled, manages_app=True),
+    Scenario("modpacks.modrinth", "Install COBBLEVERSE 1.8.1 and verify managed IDs, components, bundled mod and indexed downloads after restart", live_archives.cobbleverse, manages_app=True),
+    Scenario("modpacks.modrinth_trust_prompt", "Decline and approve bundled and external fallback files, then verify the reviewed bytes after restart", platform_archives.bundled, manages_app=True),
+    Scenario("modpacks.modrinth_optional_mods", "Cancel or confirm Modrinth selections, approve a bundled file and verify enabled and disabled downloads", platform_archives.optional, manages_app=True),
+    Scenario("modpacks.atlauncher_optional_mods", "Exercise recommendations, exclusive groups, warnings and share-code outcomes, then verify the installed files", atl_options.exercise, manages_app=True),
+    Scenario("modpacks.atlauncher_dependencies", "Select a mod and its dependency, disable the dependency and verify cancellation leaves the library unchanged", atl_options.dependencies, manages_app=True),
+    Scenario("modpacks.managed_modrinth_file", "Cancel and approve a local managed update with a bundled file and verify preserved saves", managed_review.exercise, manages_app=True),
     Scenario("modpacks.local_curseforge_import", "Reject an invalid manifest, import only local overrides and inspect saved references and remote denials", platform_archives.offline, manages_app=True),
     *(Scenario("modpacks.export_" + case, description, partial(platform_archives.platform,mode=mode), manages_app=True)
       for case,mode,description in (
@@ -233,7 +289,17 @@ CASES = (
           ("pack_metadata","metadata","Set author and version, verify metadata and no external IDs by default"),
           ("pack_overrides","overrides","Select a single override and inspect the resulting .mrpack"),
           ("instance_files","instance","Expand and reset individual selection, reject stale files and inspect the ZIP"))),
+    Scenario("modpacks.archive_drag_drop", "Drop native files and HTTPS URLs, cancel drafts and verify both local formats after restart", external_packs.archives, manages_app=True),
+    Scenario("modpacks.archive_drop_batch", "Ignore plain text and review a broken archive, ZIP and mrpack in order, verifying both imports after restart", external_packs.batch, manages_app=True),
+    Scenario("modpacks.remote_modrinth_project", "Drop a Modrinth project link, check exact selection and cancel without installing", external_packs.project, manages_app=True),
+    Scenario("workspace.link_modrinth", "Open a cold and running Sheep via LaunchServices and check invalid links", external_packs.links, manages_app=True),
     Scenario("modpacks.remote_import", "Cancel idle and downloading URLs, reject invalid and missing archives, import and verify a public pack", platform_archives.direct, manages_app=True),
+    Scenario("modpacks.import_page", "Browse or enter archives in Create Instance, retry errors, cancel downloads, and verify imports after restart", import_page.exercise, manages_app=True),
+    Scenario("modpacks.local_technic_import", "Reject a malformed Technic JAR, then import a native Technic pack and verify its loader and files",
+             import_page.exercise_technic, manages_app=True),
+    REAL_ARCHIVES,
+    *ARCHIVE_CLIENTS,
+    Scenario("modpacks.ftb_app_import", "Discover local FTB App instances, browse and filter, reject unsafe sources and verify copied files after restart", ftb_app_import.exercise, manages_app=True),
     *(Scenario(f"modpacks.{provider}_archive_roundtrip", f"Install a real {provider} pack, export ZIP and compare every game file by SHA-256 after restart",
                partial(live_archives.exercise, provider=provider), manages_app=True)
       for provider in ("modrinth", "atlauncher", "ftb", "technic")),
@@ -244,9 +310,10 @@ CASES = (
     Scenario("modpacks.open_modrinth_catalog", "Open the Modrinth catalog and find search controls", modpacks.modrinth, manages_app=True),
     Scenario("modpacks.curseforge_notice", "Sheep only, check the unavailable notice", modpacks.curseforge_notice),
     Scenario("workspace.bundled_tab_icons", "Ignore local additions and replacements, restore a built-in choice and fall back from stale IDs", bundled_tabs.exercise, manages_app=True),
-    Scenario("instance_management.details", "Check six sidebar glyphs, actions, cancellation and restart", workspace.sidebar_details, manages_app=True),
-    Scenario("workspace.application_icon", "Check compiled appearance stacks, embedded icons, guest bundle and AppKit rendering", application_icon.exercise, manages_app=True),
+    Scenario("instance_management.details", "Check four folder glyph colors, six management icons, cancellation and restart", workspace.sidebar_details, manages_app=True),
+    Scenario("workspace.application_icon", "Check Sheep icons, guest bundle, AppKit rendering and absence of backend status and retired controls", application_icon.exercise, manages_app=True),
     Scenario("workspace.library_icon", "Check library and General artwork in light and dark appearances", workspace.library_icon, manages_app=True),
+    Scenario("workspace.clear_metadata", "Clear metadata, preserve other caches and reject a linked root", clear_metadata.exercise, manages_app=True),
     Scenario("workspace.library_background_menu", "Open the pane menu, cancel instance creation and persist only a confirmed empty group", library_actions.exercise, manages_app=True),
     Scenario("workspace.new_tab", "Sheep only, open and close a second library tab", workspace.new_tab),
     Scenario("instance_management.group_remove_icon", "Hide group icon removal and retain saved built-in artwork across restart", group_icon.remove, manages_app=True),
@@ -300,8 +367,9 @@ def select(names, *, accounts_only=False, offline=False):
     unknown = names - choices - {name.split(".")[0] for name in choices}
     if unknown:
         raise ValueError("Unknown scenario or area: " + ", ".join(sorted(unknown)))
+    explicit_only = (*CHOOSER, *MOVES, *ACCOUNT_OPT_IN, REAL_ARCHIVES, *ARCHIVE_CLIENTS)
     return tuple(c for c in CASES if c is SESSION or c.id in names or
-                 (c not in CHOOSER and c not in MOVES and c not in ACCOUNT_OPT_IN and c.id.split(".")[0] in names))
+                 (c not in explicit_only and c.id.split(".")[0] in names))
 
 
 def exercise_app(ui, case):

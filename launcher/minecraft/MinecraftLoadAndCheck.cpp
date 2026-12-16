@@ -20,22 +20,26 @@ void MinecraftLoadAndCheck::executeTask()
             // Load the catalog asynchronously so other Sheep sessions stay responsive.
             const auto list = APPLICATION->metadataIndex()->get("net.minecraft");
             m_task = list->getLoadTask();
-            connect(m_task.get(), &Task::finished, this, [this, list, components, onlyRelease] {
-                const auto completed = std::exchange(m_task, Task::Ptr{});
-                if (!completed->wasSuccessful()) {
-                    emitFailed(tr("Could not fetch the latest Minecraft version: %1").arg(completed->failReason()));
-                    return;
-                }
-                const auto latest = list->getLatest(onlyRelease);
-                if (!latest) {
-                    emitFailed(tr("No matching Minecraft version was found."));
-                    return;
-                }
-                if (components->storedComponentVersion("net.minecraft") != latest->version()) {
-                    components->setComponentVersion("net.minecraft", latest->version(), true);
-                }
-                loadComponents();
-            }, Qt::SingleShotConnection);
+            collectDownloadFailuresFrom(m_task.get());
+            connect(
+                m_task.get(), &Task::finished, this,
+                [this, list, components, onlyRelease] {
+                    const auto completed = std::exchange(m_task, Task::Ptr{});
+                    if (!completed->wasSuccessful()) {
+                        emitFailed(tr("Could not fetch the latest Minecraft version: %1").arg(completed->failReason()));
+                        return;
+                    }
+                    const auto latest = list->getLatest(onlyRelease);
+                    if (!latest) {
+                        emitFailed(tr("No matching Minecraft version was found."));
+                        return;
+                    }
+                    if (components->storedComponentVersion("net.minecraft") != latest->version()) {
+                        components->setComponentVersion("net.minecraft", latest->version(), true);
+                    }
+                    loadComponents();
+                },
+                Qt::SingleShotConnection);
             propagateFromOther(m_task.get());
             m_task->start();
             return;
@@ -52,17 +56,25 @@ void MinecraftLoadAndCheck::executeTask()
 void MinecraftLoadAndCheck::loadComponents()
 {
     auto* components = m_inst->getPackProfile();
-    if (auto result = components->reload(m_netmode); !result) {
+    // Cached resolution can finish and clear getCurrentTask() inside reload().
+    if (auto result = components->reload(m_netmode, &m_task); !result) {
         emitFailed(result.error());
         return;
     }
-    m_task = components->getCurrentTask();
-
-    if (!m_task) {
+    if (!m_task || m_task->wasSuccessful()) {
         finishLoad();
         return;
     }
+    if (m_task->getState() == State::Failed) {
+        emitFailed(m_task->failReason());
+        return;
+    }
+    if (m_task->getState() == State::AbortedByUser) {
+        emitAborted();
+        return;
+    }
     connect(m_task.get(), &Task::succeeded, this, &MinecraftLoadAndCheck::finishLoad);
+    collectDownloadFailuresFrom(m_task.get());
     connect(m_task.get(), &Task::failed, this, &MinecraftLoadAndCheck::emitFailed);
     connect(m_task.get(), &Task::aborted, this, &MinecraftLoadAndCheck::emitAborted);
     propagateFromOther(m_task.get());
@@ -70,7 +82,11 @@ void MinecraftLoadAndCheck::loadComponents()
 
 void MinecraftLoadAndCheck::finishLoad()
 {
-    if (m_headlessDemo && !m_inst->supportsDemo()) {
+    if (m_headlessDemo && m_inst->getPackProfile()->hasExternalChanges()) {
+        emitFailed(tr("The component profile changed during resolution. Please launch again."));
+        return;
+    }
+    if (m_headlessDemo && m_netmode != Net::Mode::Offline && !m_inst->supportsDemo()) {
         emitFailed(tr("This instance's Minecraft version does not support demo mode."));
         return;
     }

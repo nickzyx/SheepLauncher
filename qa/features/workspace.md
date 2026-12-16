@@ -3,17 +3,17 @@
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | workspace.main_window | Open the main library window and navigate to launcher settings | `ui/MainWindow.cpp` | `gpui/main.rs`, `gpui/keybindings.rs` · Open Settings with ⌘, | Present | Not run |
-| workspace.library_background_menu | Open New Instance or New Group from the library background and confirm an empty group | `ui/MainWindow.cpp` · Background creation; standalone empty groups are specific to Sheep. | `gpui/workspace/view/library_menu.rs`, `gpui/workspace/creation_window.rs`, `sheep/Library.cpp` | Different | Passed 2026-12-15 |
+| workspace.library_background_menu | Open New Instance or New Group from the library background and confirm an empty group | `ui/MainWindow.cpp` · Background creation; standalone empty groups are specific to Sheep. | `gpui/workspace/view/library_menu.rs`, `gpui/workspace/creation_window.rs`, `sheep/Library.cpp` | Different | Not run |
 | workspace.close_window | Close the current launcher or auxiliary window | `Application.cpp` | `gpui/main.rs` | Present | Not run |
 | workspace.quit | Quit the launcher through its application command | `ui/MainWindow.cpp` | `gpui/main.rs` | Present | Not run |
 | workspace.window_geometry | Restore main-window position and size on startup | `Application.cpp` | — | Missing | Not run |
 | workspace.status_bar | Show or hide the main-window status bar | `ui/MainWindow.cpp` | — | Missing | Not run |
-| workspace.instance_toolbar | Show or hide the instance actions toolbar | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` · Toggle for Sheep’s instance sidebar | Partial | Not run |
-| workspace.news_toolbar | Show or hide the news toolbar | `ui/MainWindow.cpp` | — | Missing | Not run |
-| workspace.lock_toolbars | Lock movable launch and instance toolbars | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.instance_toolbar | Show or hide the instance actions toolbar | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` · Sheep has a separate sidebar toggle and no movable toolbar. | Unavailable | Not run |
+| workspace.news_toolbar | Show or hide the news toolbar | `ui/MainWindow.cpp` | — Sheep uses workspace panes and native menus. | Unavailable | Not run |
+| workspace.lock_toolbars | Lock movable launch and instance toolbars | `ui/MainWindow.cpp` | — Sheep uses workspace panes and native menus. | Unavailable | Not run |
 | workspace.theme_menu | Select a theme through the main-window View menu | `ui/MainWindow.cpp` | `gpui/workspace/preferences/appearance.rs` · Theme selector is in Settings | Partial | Not run |
 | workspace.cat_background | Toggle the installed cat background from the main toolbar | `ui/MainWindow.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
-| workspace.cat_easter_egg | Trigger the cat easter egg with the Konami code | `KonamiCode.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
+| workspace.cat_easter_egg | Toggle rainbow toolbar styles with the Konami code | `KonamiCode.cpp`, `ui/MainWindow.cpp` | — Sheep does not include this toolbar effect. | Unavailable | Not run |
 | workspace.news_headline | Display the current launcher news headline and open its link | `ui/MainWindow.cpp` | — | Missing | Not run |
 | workspace.news_listing | Open the launcher’s news list from the main window | `ui/dialogs/NewsDialog.cpp` | — | Missing | Not run |
 | workspace.help_wiki | Open the project wiki from the Help menu | `ui/MainWindow.cpp` | — | Missing | Not run |
@@ -23,7 +23,7 @@
 | workspace.help_reddit | Open the project subreddit from the Help menu | `ui/MainWindow.cpp` | — | Missing | Not run |
 | workspace.about | Open the build, credits and license information dialog | `ui/dialogs/AboutDialog.cpp` | — | Missing | Not run |
 | workspace.launcher_log | Open the launcher’s own application log | `ui/ViewLogWindow.cpp` | — | Missing | Not run |
-| workspace.clear_metadata | Clear cached launcher metadata from the main-window action | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.clear_metadata | Clear cached launcher metadata from the library menu | `ui/MainWindow.cpp`, `net/HttpMetaCache.cpp` | `gpui/workspace/view/library_menu.rs`, `sheep/main.cpp`, `net/HttpMetaCache.cpp` · Only the meta base is cleared to preserve offline libraries and assets. | Different | Passed 2026-12-15 |
 | workspace.launcher_data_folder | Open the launcher data folder from the main window | `ui/MainWindow.cpp` | `gpui/workspace/preferences/launcher.rs` · Opens the workspace root from Settings | Partial | Not run |
 | workspace.instances_folder | Open the instances root folder from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |
 | workspace.central_mods_folder | Open the central mods folder from the main window | `ui/MainWindow.cpp` | — | Missing | Not run |
@@ -45,26 +45,26 @@
 | workspace.first_run_account | Offer Microsoft sign-in during initial setup | `ui/setupwizard/LoginWizardPage.cpp` | `gpui/workspace/account_window.rs` · Sign-in is available through the account manager | Partial | Not run |
 | workspace.cli_help | Print command-line help and exit | `Application.cpp` | — | Missing | Not run |
 | workspace.cli_version | Print the launcher version and exit | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_data_dir | Set the launcher data directory with a command-line option | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_launch | Launch a specified instance ID from the command line | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_server | Join a given server alongside a command-line launch | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_world | Join a given local world alongside a command-line launch | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_profile | Choose the account profile for a command-line launch | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_offline | Use an offline player name for a command-line launch | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_data_dir | Set the launcher data directory with a command-line option | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` Refuses foreign launcher data. | Different | Not run |
+| workspace.cli_launch | Launch a specified instance ID from the command line | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` | Present | Not run |
+| workspace.cli_server | Join a given server alongside a command-line launch | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` | Present | Not run |
+| workspace.cli_world | Join a given local world alongside a command-line launch | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` | Present | Not run |
+| workspace.cli_profile | Choose the account profile for a command-line launch | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` Requires a unique exact name. | Different | Not run |
+| workspace.cli_offline | Use an offline player name for a command-line launch | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` | Present | Not run |
 | workspace.cli_show_window | Show the main window alongside a command-line launch | `Application.cpp` | — | Missing | Not run |
 | workspace.cli_show_instance | Open a specified instance window from the command line | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_import | Accept a local path or URL through the import flag or a positional argument | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_import | Accept a local path or URL through the import flag or a positional argument | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/creation/archive_import.rs`, `gpui/main.rs`, `gpui/workspace/resource_target.rs` Local paths and supported links only. | Different | Not run |
 | workspace.cli_alive | Write a marker after startup when requested on the command line | `Application.cpp` | — | Missing | Not run |
 | workspace.cli_path | Install the launcher as a PATH command on macOS | `ui/MainWindow.cpp` | — | Missing | Not run |
-| workspace.open_file_event | Import a supported resource opened through the operating system | `Application.cpp` | `gpui/main.rs`, `gpui/workspace/resource_target.rs`, `gpui/workspace/view/resource_target.rs`, `sheep/InstanceContent.cpp` Local file events only. The source and chosen destination are revalidated before import. | Different | Passed 2026-12-13 |
+| workspace.open_file_event | Import a supported resource opened through the operating system | `Application.cpp` | `gpui/main.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/creation/archive_import.rs`, `gpui/workspace/resource_target.rs`, `gpui/workspace/view/resource_target.rs`, `sheep/InstanceContent.cpp` Queues local resources and packs. Archive requests use the shared Import form. The source and chosen resource destination are revalidated before import. | Different | Passed 2026-12-15 |
 | workspace.drop_resource | Accept an externally dropped resource in the library for import | `ui/instanceview/InstanceView.cpp` | — | Missing | Not run |
-| workspace.link_modrinth | Handle a modrinth://modpack/ link from the operating system | `ui/MainWindow.cpp` | — Direct HTTPS archive import is a separate workflow. | Unavailable | Not run |
+| workspace.link_modrinth | Handle a modrinth://modpack/ link from the operating system | `Application.cpp`, `ui/MainWindow.cpp` | `gpui/main.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/creation.rs` Selects the exact linked project before confirmation. | Present | Passed 2026-12-15 |
 | workspace.link_curseforge | Handle a CurseForge install link from the operating system | `ui/MainWindow.cpp` | — Only local ZIP import is supported. | Unavailable | Not run |
-| workspace.link_launcher_import | Handle a launcher protocol import URL | `ui/MainWindow.cpp` | — | Missing | Not run |
-| workspace.bundled_tab_icons | Ignore local tab card additions and replacements, preserve built-in selection and fall back from stale keys | — | `gpui/workspace/tab_icons.rs`, `gpui/workspace/sheep.rs`, `gpui/workspace/view.rs` | Different | Passed 2026-12-15 |
-| workspace.application_icon | Verify both embedded icon variants and compare the running app icon with the approved artwork | `Application.cpp`, `ui/MainWindow.cpp` · Static logo | `gpui/macos.rs`, `gpui/macos.m`, `gpui/workspace/view.rs` · The live icon matched the light variant. Switching the Dock to dark icons remains unverified. | Different | Passed 2026-12-14 |
-| workspace.library_icon | Transparent library and General artwork and plain Java glyph in light and dark modes | `ui/MainWindow.cpp`, `Application.cpp` · Static application logo | `gpui/workspace/view.rs`, `gpui/workspace/tab_icons.rs`, `gpui/icons.rs` | Different | Passed 2026-12-15 |
-| workspace.new_tab | Open a new library tab | — | `gpui/workspace/tabs.rs` | Different | Passed 2026-12-15 |
+| workspace.link_launcher_import | Handle a launcher protocol import URL | `ui/MainWindow.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/creation/archive_import.rs`, `gpui/main.rs`, `gpui/workspace/resource_target.rs` Sheep registers its own scheme and accepts HTTPS archive targets. | Different | Not run |
+| workspace.bundled_tab_icons | Ignore local tab card additions and replacements, preserve built-in selection and fall back from stale keys | — | `gpui/workspace/tab_icons.rs`, `gpui/workspace/sheep.rs`, `gpui/workspace/view.rs` | Different | Not run |
+| workspace.application_icon | Verify the app icon variants, absence of the backend label and retired Prism controls | `Application.cpp`, `ui/MainWindow.cpp`, `ui/widgets/AppearanceWidget.cpp`, `ui/pages/modplatform/legacy_ftb/Page.cpp` | `gpui/macos.rs`, `gpui/macos.m`, `gpui/workspace/view.rs` · Switching the Dock to dark icons remains unverified. | Different | Not run |
+| workspace.library_icon | Transparent library and General artwork and plain Java glyph in light and dark modes | `ui/MainWindow.cpp`, `Application.cpp` · Static application logo | `gpui/workspace/view.rs`, `gpui/workspace/tab_icons.rs`, `gpui/icons.rs` | Different | Not run |
+| workspace.new_tab | Open a new library tab | — | `gpui/workspace/tabs.rs`, `gpui/workspace/view.rs` | Different | Not run |
 | workspace.select_tab | Switch directly to a library or game tab | — | `gpui/workspace/view.rs` | Different | Not run |
 | workspace.next_tab | Select the next workspace tab | — | `gpui/workspace.rs` | Different | Not run |
 | workspace.previous_tab | Select the previous workspace tab | — | `gpui/workspace.rs` | Different | Not run |
@@ -112,6 +112,6 @@
 | workspace.network_retry | Retry or abort a failed network job interactively | `net/NetJob.cpp` | `sheep/ModrinthRequest.h` Interactive Qt retries are disabled. | Unavailable | Not run |
 | workspace.env_data_root | Select the launcher data root with an environment variable | `Application.cpp` | `gpui/backend.rs` Sheep accepts an absolute SHEEP_DATA_DIR for the backend. | Different | Not run |
 | workspace.portable_data | Use the portable installation marker and data folder on supported non-macOS platforms | `Application.cpp` | — | Unavailable | Not run |
-| workspace.activate_existing | Activate an existing launcher on a second invocation for the same data root | `Application.cpp` | — | Missing | Not run |
-| workspace.forward_import | Forward an import request to the running application | `Application.cpp` | — | Missing | Not run |
-| workspace.forward_launch | Forward an instance launch with server, world or profile to an existing process | `Application.cpp` | — | Missing | Not run |
+| workspace.activate_existing | Activate an existing launcher on a second invocation for the same data root | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/main.rs`, `sheep/main.cpp` One owner per canonical data directory across versions. | Different | Passed 2026-12-15 |
+| workspace.forward_import | Forward an import request to the running application | `Application.cpp`, `ui/MainWindow.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/creation/archive_import.rs`, `gpui/main.rs`, `gpui/workspace/creation.rs`, `sheep/main.cpp` Archives use the shared Import form. Modrinth links select the exact linked project. | Different | Passed 2026-12-15 |
+| workspace.forward_launch | Forward an instance launch with server, world or profile to an existing process | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/main.rs`, `sheep/main.cpp` One owner per canonical data directory across versions. | Different | Passed 2026-12-15 |

@@ -49,6 +49,7 @@ void ArchiveDownloadTask::executeTask()
     download->addNetAction(action);
     auto fullPath = entry->getFullPath();
 
+    collectDownloadFailuresFrom(download.get());
     connect(download.get(), &Task::failed, this, &ArchiveDownloadTask::emitFailed);
     connect(download.get(), &Task::progress, this, &ArchiveDownloadTask::setProgress);
     connect(download.get(), &Task::stepProgress, this, &ArchiveDownloadTask::propagateStepProgress);

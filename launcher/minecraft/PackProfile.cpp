@@ -75,6 +75,7 @@ PackProfile::PackProfile(MinecraftInstance* instance)
 {
     d = std::make_unique<PackProfileData>();
     d->m_instance = instance;
+    d->protectExternalChanges = APPLICATION_DYN && APPLICATION_DYN->isHeadless();
     d->m_saveTimer.setSingleShot(true);
     d->m_saveTimer.setInterval(5000);
     d->interactionDisabled = instance->isRunning();
@@ -157,8 +158,7 @@ Result<ComponentPtr> componentFromJsonV1(PackProfile* parent, const QJsonObject&
     return component;
 }
 
-// Save the given component container data to a file
-bool savePackProfile(const QString& filename, const ComponentContainer& container)
+QByteArray serializePackProfile(const ComponentContainer& container)
 {
     QJsonObject obj;
     obj.insert("formatVersion", currentComponentsFileVersion);
@@ -167,35 +167,13 @@ bool savePackProfile(const QString& filename, const ComponentContainer& containe
         orderArray.append(componentToJsonV1(component));
     }
     obj.insert("components", orderArray);
-    QSaveFile outFile(filename);
-    if (!outFile.open(QFile::WriteOnly)) {
-        qCCritical(instanceProfileC) << "Couldn't open" << outFile.fileName() << "for writing:" << outFile.errorString();
-        return false;
-    }
-    auto data = QJsonDocument(obj).toJson(QJsonDocument::Indented);
-    if (outFile.write(data) != data.size()) {
-        qCCritical(instanceProfileC) << "Couldn't write all the data into" << outFile.fileName() << "because:" << outFile.errorString();
-        return false;
-    }
-    if (!outFile.commit()) {
-        qCCritical(instanceProfileC) << "Couldn't save" << outFile.fileName() << "because:" << outFile.errorString();
-        return false;
-    }
-    return true;
+    return QJsonDocument(obj).toJson(QJsonDocument::Indented);
 }
 
 // Read the given file into component containers
-Result<> loadPackProfile(PackProfile* parent, const QString& filename, ComponentContainer& container)
+Result<> loadPackProfile(PackProfile* parent, const QByteArray& data, const QString& filename, ComponentContainer& container)
 {
-    QFileInfo componentsFile(filename);
-    if (!componentsFile.exists()) {
-        auto message = QObject::tr("Components file %1 doesn't exist. This should never happen.").arg(filename);
-        qCWarning(instanceProfileC) << message;
-        return std::unexpected(message);
-    }
-    // and it's valid JSON
-    const auto what = componentsFile.fileName();
-    auto obj = Json::requireObject(filename, what);
+    auto obj = Json::requireObject(data, filename);
     if (!obj) {
         auto message = QObject::tr("Couldn't parse file: %1").arg(obj.error());
         qCCritical(instanceProfileC) << message;
@@ -218,7 +196,7 @@ Result<> loadPackProfile(PackProfile* parent, const QString& filename, Component
         return {};
     };
     if (auto res = parse(); !res) {
-        auto message = QObject::tr("Couldn't parse %1 : bad file format").arg(componentsFile.fileName());
+        const auto message = QObject::tr("Couldn't parse %1 : bad file format").arg(filename);
         qCCritical(instanceProfileC) << message;
         qCWarning(instanceProfileC) << "error:" << res.error();
         container.clear();
@@ -245,6 +223,23 @@ bool PackProfile::saveIsScheduled() const
     return d->dirty;
 }
 
+bool PackProfile::hasExternalChanges() const
+{
+    if (!d->protectExternalChanges) {
+        return false;
+    }
+    const QFileInfo info(componentsFilePath());
+    if (d->saveConflict || info.isSymLink()) {
+        return true;
+    }
+    if (d->savedDigest.isEmpty()) {
+        return !d->loaded || info.exists();
+    }
+    QFile file(info.filePath());
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    return !info.isFile() || !file.open(QFile::ReadOnly) || !hash.addData(&file) || hash.result() != d->savedDigest;
+}
+
 void PackProfile::buildingFromScratch()
 {
     d->loaded = true;
@@ -253,6 +248,9 @@ void PackProfile::buildingFromScratch()
 
 void PackProfile::scheduleSave()
 {
+    if (d->saveConflict) {
+        return;
+    }
     if (!d->loaded) {
         qDebug() << d->m_instance->name() << "|" << "Component list should never save if it didn't successfully load";
         return;
@@ -286,22 +284,53 @@ QString PackProfile::patchFilePathForUid(const QString& uid) const
 
 bool PackProfile::save_internal()
 {
-    qDebug() << d->m_instance->name() << "|" << "Component list save performed now";
-    auto filename = componentsFilePath();
-    if (savePackProfile(filename, d->components)) {
-        d->dirty = false;
+    if (!d->dirty) {
         return true;
     }
-    return false;
+    qDebug() << d->m_instance->name() << "|" << "Component list save performed now";
+    const auto data = serializePackProfile(d->components);
+    QSaveFile outFile(componentsFilePath());
+    if (!outFile.open(QFile::WriteOnly)) {
+        qCCritical(instanceProfileC) << "Couldn't open" << outFile.fileName() << "for writing:" << outFile.errorString();
+        return false;
+    }
+    if (outFile.write(data) != data.size()) {
+        qCCritical(instanceProfileC) << "Couldn't write all the data into" << outFile.fileName() << "because:" << outFile.errorString();
+        return false;
+    }
+    if (hasExternalChanges()) {
+        qCWarning(instanceProfileC) << "Discarding a pending component profile save because the file changed on disk";
+        d->dirty = false;
+        d->saveConflict = true;
+        return true;
+    }
+    if (!outFile.commit()) {
+        qCCritical(instanceProfileC) << "Couldn't save" << outFile.fileName() << "because:" << outFile.errorString();
+        return false;
+    }
+    if (d->protectExternalChanges) {
+        d->savedDigest = QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+    }
+    d->dirty = false;
+    return true;
 }
 
 Result<> PackProfile::load()
 {
-    auto filename = componentsFilePath();
+    const QFileInfo file(componentsFilePath());
+    if (!file.exists() || (d->protectExternalChanges && (!file.isFile() || file.isSymLink()))) {
+        const auto message = tr("Component profile %1 is missing or unavailable.").arg(file.fileName());
+        qCWarning(instanceProfileC) << message;
+        return std::unexpected(message);
+    }
+    const auto data = FS::read(file.filePath());
+    if (!data) {
+        return std::unexpected(data.error());
+    }
 
     // load the new component list and swap it with the current one...
     ComponentContainer newComponents;
-    if (auto result = loadPackProfile(this, filename, newComponents); !result) {
+    if (auto result = loadPackProfile(this, *data, file.fileName(), newComponents); !result) {
         qCritical() << d->m_instance->name() << "|" << "Failed to load the component config";
         return result;
     }
@@ -321,6 +350,10 @@ Result<> PackProfile::load()
         connect(component.get(), &Component::dataChanged, this, &PackProfile::componentDataChanged);
         d->components.append(component);
         d->componentIndex[component->m_uid] = component;
+    }
+    if (d->protectExternalChanges) {
+        d->savedDigest = QCryptographicHash::hash(*data, QCryptographicHash::Sha256);
+        d->saveConflict = false;
     }
     endResetModel();
     d->loaded = true;
@@ -355,7 +388,15 @@ Result<> PackProfile::reload(Net::Mode netmode, Task::Ptr* resolution)
 
 Result<> PackProfile::reloadLocal()
 {
+    if (d->dirty && hasExternalChanges()) {
+        d->dirty = false;
+        d->saveConflict = true;
+        d->m_saveTimer.stop();
+    }
     saveNow();
+    if (d->protectExternalChanges && d->dirty) {
+        return std::unexpected(tr("Could not save pending component profile changes."));
+    }
     invalidateLaunchProfile();
     return load();
 }

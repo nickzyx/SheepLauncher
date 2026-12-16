@@ -6,7 +6,7 @@ from ..instance_management.copy import fixture
 
 
 def reload_components(ui, app):
-    with fixture(ui, app, "reload-components") as root:
+    with fixture(ui, app, "reload-components", unique=True) as root:
         source = root + '''
             cd WoolSource
             test -f "$tag"

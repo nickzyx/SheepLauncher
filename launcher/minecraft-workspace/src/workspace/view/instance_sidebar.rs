@@ -310,6 +310,8 @@ impl Workspace {
                                 let label = translate(
                                     if !matches!(session.restart, crate::workspace::Restart::None) {
                                         "Restarting…"
+                                    } else if session.canceling_preparation {
+                                        "Canceling…"
                                     } else if session.game.is_some() {
                                         "Running"
                                     } else {
@@ -348,6 +350,8 @@ impl Workspace {
             );
         for (action, key) in [
             (Launch, "sidebar-launch"),
+            (Profiler, "sidebar-profiler"),
+            (LaunchOffline, "sidebar-launch-offline"),
             (Stop, "sidebar-stop"),
             (Restart, "sidebar-restart"),
             (Edit, "sidebar-overview"),
@@ -368,7 +372,13 @@ impl Workspace {
             (Shortcut, "sidebar-create-shortcut"),
             (Delete, "sidebar-delete"),
         ] {
-            if !self.instance_action_enabled(instance, action) {
+            if !self.instance_action_enabled(instance, action)
+                && !(matches!(action, Stop | Restart)
+                    && self.session_for(id).is_some_and(|session| {
+                        session.launch_stop_pending()
+                            && (action == Stop || !session.temporary_offline)
+                    }))
+            {
                 continue;
             }
             if matches!(action, Edit | MinecraftFolder | Rename) {
@@ -483,14 +493,9 @@ fn sidebar_icon(action: InstanceAction) -> Option<AnyElement> {
         Delete => "delete",
         MinecraftFolder | InstanceFolder | ModsFolder | ConfigFolder => {
             return Some(
-                glyph(
-                    "viewfolder",
-                    theme::override_color("sidebar.mutedText")
-                        .unwrap_or_else(|| color("window.mutedText"))
-                        .into(),
-                )
-                .size(pane_units(18.))
-                .into_any_element(),
+                inherited_glyph("viewfolder")
+                    .size(pane_units(18.))
+                    .into_any_element(),
             );
         }
         _ => return None,

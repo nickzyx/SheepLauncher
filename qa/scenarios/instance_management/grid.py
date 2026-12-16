@@ -43,7 +43,7 @@ def verify_selection(ui, app, root):
     image, x, y = grid_icon(ui)
     ax.get_by_id("library-total-playtime").expect_absent()
     for title, _, _ in ui.labels + ui.enlarged_words():
-        if any(s in title.casefold() for s in ("installed instances", "prism backend", "total play time")):
+        if any(s in title.casefold() for s in ("installed instances", "prism backend", "sheep backend", "total play time")):
             raise AssertionError("Library still shows the removed summary")
     bg = image.getpixel((x + 114, y + 40))
 

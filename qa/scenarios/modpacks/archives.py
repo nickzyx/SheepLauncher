@@ -4,10 +4,12 @@ from contextlib import contextmanager
 from pathlib import PurePosixPath
 import subprocess
 import time
+import traceback
 import uuid
 
 from ax import AXError
 from ..instance_management.copy import fixture
+from ..instance_management.creation_flow import identified
 from ..workspace import open_creation
 
 
@@ -57,11 +59,17 @@ def sample(ui, app):
             ax.get_by_id("instance/WoolSource").click(50)
             ax.get_by_id("instance-sidebar", name="Selected instance: WoolSource").wait_until_visible()
             yield ax, base, key
-        except AXError:
+        except AXError as error:
+            source = next((frame for frame in reversed(traceback.extract_tb(error.__traceback__))
+                           if "scenarios/modpacks/" in frame.filename), None)
+            if source is not None:
+                print(f"Archive AX failure at {PurePosixPath(source.filename).name}:{source.lineno}", flush=True)
             if ui.process and ui.process.poll() is None:
                 for control in ("export-instance-dialog", "export-instance-error", "export-instance-status",
                                 "library-status", "launcher-error", "creation-error",
-                                "creation-working", "import-instance"):
+                                "creation-import-status", "creation-import-browse", "creation-dialog",
+                                "pack-prompt", "pack-prompt-cancel", "pack-prompt-accept",
+                                "pack-prompt-trust", "pane/0/library"):
                     try:
                         state = ax.get_by_id(control).inspect()
                     except AXError as error:
@@ -116,9 +124,12 @@ def held_fixture_backend(ui):
         check(ui, guard + 'kill -CONT "$pid"', "Cannot resume synthetic fixture backend")
 
 
-def native(ui, path=None, *, confirm=True):
+def native(ui, path=None, *, confirm=True, chooser=None):
     # Use guest keyboard navigation only for the native file chooser.
-    time.sleep(1)
+    if chooser is None:
+        time.sleep(1)
+    else:
+        chooser.wait_until_visible(20)
     if path is None:
         ui.key("esc")
         return
@@ -130,7 +141,10 @@ def native(ui, path=None, *, confirm=True):
     ui.key("enter")
     time.sleep(.8)
     if confirm:
-        ui.key("enter")
+        if chooser is None:
+            ui.key("enter")
+        else:
+            chooser.click(20)
 
 
 def action(ax, key, label, role="AXButton"):
@@ -148,25 +162,96 @@ def unchanged(ui, base):
 
 
 def open_import(ax):
-    dialog = open_creation(ax)
-    action(dialog, "creation-source/import", "Import").click()
-    dialog.get_by_id("import-url-address", name="Archive URL").wait_until_visible()
-    return dialog
+    form = open_creation(ax)
+    identified(ax.get_by_id("creation-dialog"), "AXGroup")
+    action(form, "creation-source/import", "Import").click()
+    form.get_by_id("creation-source/import", name="Import, selected").wait_until_visible()
+    source_field(form)
+    form.get_by_id("creation-import-submit", name="Import Instance").expect_disabled()
+    return form
 
 
-def choose_import_file(ui, dialog, path):
-    action(dialog, "import-instance", "Choose File…").click()
-    native(ui, path)
+def source_field(form):
+    return identified(form.get_by_id("creation-import-source", name="Archive path or HTTPS link"), "AXTextField")
 
 
-def import_file(ui, ax, path):
+def set_source(form, source):
+    field = source_field(form)
+    field.run("fill", value=source)
+    field.run("value", value="")
+
+
+def name_field(form):
+    return identified(form.get_by_id("creation-instance-name", name="Instance name"), "AXTextField")
+
+
+def submit(form):
+    return action(form, "creation-import-submit", "Import Instance")
+
+
+def expect_submit_disabled(form):
+    identified(form.get_by_id("creation-import-submit", name="Import Instance"), "AXButton").expect_disabled()
+
+
+def cancel(ax, form):
+    action(form, "creation-import-cancel", "Cancel").click()
+    ax.get_by_id("creation-dialog").expect_absent(30)
+
+
+def expect_error(form, message, *, input_error=False):
+    key = "creation-import-error" if input_error else "creation-error"
+    identified(form.get_by_id(key, name=message), "AXGroup", timeout=45)
+
+
+def busy(form, message, *, can_cancel=False, new_group=False):
+    identified(form.get_by_id("creation-import-status", name=message), "AXGroup", timeout=60)
+    form.get_by_id("creation-import-submit").expect_disabled()
+    form.get_by_id("creation-import-browse").expect_disabled()
+    close = form.get_by_id("creation-import-cancel")
+    if can_cancel:
+        close.wait_until_actionable()
+    else:
+        close.expect_disabled()
+        form.get_by_id("add-instance-group", name="Group").expect_disabled()
+        fields = [source_field(form), name_field(form)]
+        if new_group:
+            fields.append(identified(form.get_by_id("creation-new-group-name", name="New group name"), "AXTextField"))
+        for field in fields:
+            field.expect_disabled()
+
+
+def open_palette_creation(ui, ax):
+    ax.get_by_id("instance/Seed").wait_until_visible(60)
+    ax.get_by_id("open-command-palette").click()
+    ax.get_by_id("command-palette").wait_until_visible()
+    ui.type("new instance")
+    ax.get_by_id("create_instance").click()
+
+
+def open_palette_import(ui, ax):
+    open_palette_creation(ui, ax)
+    action(ax, "creation-source/import", "Import").click()
+    ax.get_by_id("creation-import-submit").expect_disabled()
+
+
+def choose_import_file(ui, dialog, path, *, wait_for_picker=False):
+    browse = action(dialog, "creation-import-browse", "Browse…")
+    browse.click()
+    chooser = dialog.within(None).get_by_role("AXButton", name="Choose Archive")
+    if wait_for_picker:
+        native(ui, path, chooser=chooser)
+    else:
+        chooser.wait_until_visible(20)
+        native(ui, path)
+    browse.wait_until_actionable()
+
+
+def import_file(ui, ax, path, *, wait_for_picker=False):
     dialog = open_import(ax)
-    choose_import_file(ui, dialog, path)
-    file = PurePosixPath(path)
-    dialog.get_by_id("import-file-name", name=file.name).wait_until_visible()
-    dialog.get_by_id("import-url-name", name="Instance name").run("value", value=file.stem)
-    dialog.get_by_id("import-url-address").expect_absent()
-    action(dialog, "confirm-dialog", "Import Instance").click()
+    choose_import_file(ui, dialog, path, wait_for_picker=wait_for_picker)
+    name_field(dialog).run("value", value=PurePosixPath(path).stem)
+    source_field(dialog).run("value", value="")
+    submit(dialog).click()
     return dialog
 
 
@@ -211,64 +296,71 @@ def persisted(ui, app, ax, base, key, mrpack=False, *, saves=False):
     print("Imported synthetic instance persisted through restart", flush=True)
 
 
+def prepare_archive(ui, base, *, mrpack):
+    if mrpack:
+        check(ui, base + r'''
+            cp "$src/config/$key" "$dir/$key"
+            cd "$dir"
+            mkdir -p overrides/config
+            mv "$key" overrides/config/
+            printf '%s' '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"Wool Local","files":[],"dependencies":{"minecraft":"1.21.1"}}' > modrinth.index.json
+            # JSON permits whitespace after the object. Exercise indexes over 1 MiB.
+            dd if=/dev/zero bs=1m count=1 2>/dev/null | tr '\000' ' ' >> modrinth.index.json
+            zip -qr "$key.mrpack" modrinth.index.json overrides
+        ''', "Could not prepare local Modrinth sample")
+    else:
+        check(ui, base + r'''
+            mkdir "$dir/wrapped"
+            cp WoolSource/{instance.cfg,mmc-pack.json} "$dir/wrapped/"
+            mkdir "$dir/wrapped/.minecraft"
+            cp -R "$src"/{mods,config,saves,logs,asm,datapacks,fancymenu_data,resources,bin,options.txt,options.txt.bak} "$dir/wrapped/.minecraft/"
+            cd "$dir"
+            zip -qr "$file" wrapped
+            mkdir -p bad/minecraft/bin/modpack.jar
+            cp wrapped/{instance.cfg,mmc-pack.json} bad/
+            printf excluded > bad/minecraft/bin/modpack.jar/check
+            zip -qr wrongtype.zip bad
+        ''', "Could not prepare wrapped instance")
+
+
 def local_import(ui, app, *, mrpack):
     with sample(ui, app) as (ax, base, key):
-        if mrpack:
-            check(ui, base + r'''
-                cp "$src/config/$key" "$dir/$key"
-                cd "$dir"
-                mkdir -p overrides/config
-                mv "$key" overrides/config/
-                printf '%s' '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"Wool Local","files":[],"dependencies":{"minecraft":"1.21.1"}}' > modrinth.index.json
-                # JSON permits whitespace after the object. Exercise indexes over 1 MiB.
-                dd if=/dev/zero bs=1m count=1 2>/dev/null | tr '\000' ' ' >> modrinth.index.json
-                zip -qr "$key.mrpack" modrinth.index.json overrides
-            ''', "Could not prepare local Modrinth sample")
-        else:
-            check(ui, base + r'''
-                mkdir "$dir/wrapped"
-                cp WoolSource/{instance.cfg,mmc-pack.json} "$dir/wrapped/"
-                mkdir "$dir/wrapped/.minecraft"
-                cp -R "$src"/{mods,config,saves,logs,asm,datapacks,fancymenu_data,resources,bin,options.txt,options.txt.bak} "$dir/wrapped/.minecraft/"
-                cd "$dir"
-                zip -qr "$file" wrapped
-                mkdir -p bad/minecraft/bin/modpack.jar
-                cp wrapped/{instance.cfg,mmc-pack.json} bad/
-                printf excluded > bad/minecraft/bin/modpack.jar/check
-                zip -qr wrongtype.zip bad
-            ''', "Could not prepare wrapped instance")
-            ax.get_by_id("open-command-palette").click()
-            ax.get_by_id("command-palette").wait_until_visible()
-            ui.type("new instance")
-            ax.get_by_id("create_instance").click()
+        prepare_archive(ui, base, mrpack=mrpack)
+        if not mrpack:
+            open_palette_creation(ui, ax)
             action(ax, "palette-import-instance", "Import Instance…").click(45)
-            ax.get_by_id("creation-dialog", name="Create Instance").wait_until_visible()
+            ax.get_by_id("command-palette").expect_absent()
+            identified(ax.get_by_id("creation-dialog", name="Create Instance"), "AXGroup")
             dialog = ax.within("creation-dialog")
-            action(dialog, "import-instance", "Choose File…").click()
-            ax.get_by_role("AXButton", name="Choose File").wait_until_visible(20)
-            ax.get_by_role("AXButton", name="Cancel").click()
-            dialog.get_by_id("import-instance", name="Choose File…").wait_until_actionable()
-            dialog.get_by_id("confirm-dialog", name="Import Instance").expect_disabled()
+            dialog.get_by_id("creation-source/import", name="Import, selected").wait_until_visible()
+            browse = action(dialog, "creation-import-browse", "Browse…")
+            browse.click()
+            chooser = ax.get_by_role("AXButton", name="Choose Archive")
+            chooser.wait_until_visible(20)
+            native(ui)
+            chooser.expect_absent(20)
+            browse.wait_until_actionable()
+            expect_submit_disabled(dialog)
             unchanged(ui, base)
             choose_import_file(ui, dialog, f"/tmp/{key}/{key}.zip")
-            selected = dialog.get_by_id("import-file-name", name=key + ".zip").wait_until_visible()
-            dialog.get_by_id("confirm-dialog", name="Import Instance").wait_until_actionable()
+            name_field(dialog).run("value", value=key)
+            submit(dialog).wait_until_actionable()
             unchanged(ui, base)
             choose_import_file(ui, dialog, f"/tmp/{key}/unsupported.txt")
-            dialog.get_by_id("creation-error", name="Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.").wait_until_visible()
-            selected.wait_until_visible()
-            dialog.get_by_id("import-url-name", name="Instance name").run("value", value=key)
+            expect_error(dialog, "Choose an existing .zip or .mrpack file.", input_error=True)
+            expect_submit_disabled(dialog)
+            source_field(dialog).run("value", value="")
             unchanged(ui, base)
-            action(dialog, "import-use-url", "Use URL").click()
-            selected.expect_absent()
-            dialog.get_by_id("import-url-address", name="Archive URL").wait_until_visible()
-            dialog.get_by_id("import-url-name", name="Instance name").run("value", value="")
-            dialog.get_by_id("confirm-dialog", name="Import Instance").expect_disabled()
-            action(dialog, "close-dialog", "Cancel").click()
-            ax.get_by_id("creation-dialog").expect_absent()
+            set_source(dialog, "https://example.invalid/different.zip")
+            name_field(dialog).run("value", value="different")
+            submit(dialog).wait_until_actionable()
+            set_source(dialog, "")
+            name_field(dialog).run("value", value="")
+            expect_submit_disabled(dialog)
+            cancel(ax, dialog)
             unchanged(ui, base)
             for invalid, label in (
-                ("unsupported.txt", "Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP."),
+                ("unsupported.txt", "Choose an existing .zip or .mrpack file."),
                 ("broken.zip", "Could not open the selected ZIP archive."),
                 ("wrongtype.zip", "A selected Minecraft content file is not a regular file."),
             ):
@@ -277,13 +369,12 @@ def local_import(ui, app, *, mrpack):
                 if invalid == "unsupported.txt":
                     dialog = open_import(ax)
                     choose_import_file(ui, dialog, path)
-                    dialog.get_by_id("creation-error", name=label).wait_until_visible()
-                    dialog.get_by_id("confirm-dialog", name="Import Instance").expect_disabled()
+                    expect_error(dialog, label, input_error=True)
+                    expect_submit_disabled(dialog)
                 else:
                     dialog = import_file(ui, ax, path)
-                dialog.get_by_id("creation-error", name=label).wait_until_visible()
-                action(dialog, "close-dialog", "Cancel").click()
-                ax.get_by_id("creation-dialog").expect_absent()
+                    expect_error(dialog, label)
+                cancel(ax, dialog)
                 unchanged(ui, base)
         import_file(ui, ax, f"/tmp/{key}/{key}." + ("mrpack" if mrpack else "zip"))
         persisted(ui, app, ax, base, key, mrpack, saves=not mrpack)
@@ -454,12 +545,10 @@ def export(ui, app, *, selection):
         if not selection:
             dialog = open_import(ax)
             choose_import_file(ui, dialog, f"/tmp/{key}/{key}.zip")
-            dialog.get_by_id("import-url-name", name="Instance name").run("value", value=key)
+            name_field(dialog).run("value", value=key)
             unchanged(ui, base)
             with held_fixture_backend(ui):
-                action(dialog, "confirm-dialog", "Import Instance").click()
-                dialog.get_by_id("creation-working", name="Importing instance…").wait_until_visible(5)
-                dialog.get_by_id("confirm-dialog", name="Import Instance").expect_disabled()
-                dialog.get_by_id("close-dialog", name="Cancel").expect_disabled()
+                submit(dialog).click()
+                busy(dialog, "Importing instance…")
             print("Synthetic import pending state verified and backend resumed", flush=True)
             persisted(ui, app, ax, base, key)
