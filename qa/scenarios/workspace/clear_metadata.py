@@ -1,11 +1,55 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Isolate the original cache before exercising the library action."""
+import subprocess
 import uuid
 
 from . import library_menu
 
 
+def retry_backend(ui, app):
+    # Point only this process at a non-executable fixture, then link the staged binary.
+    guard = r"""
+        set -eu
+        cd "$HOME/SheepQA/runtime"
+        test -f ../.guest-only && test -x SheepLauncher.app/Contents/MacOS/sheep-backend
+    """ + "fixture=.qa-retry-" + uuid.uuid4().hex + "\n"
+    ui.shell(guard + 'umask 077; mkdir "$fixture"; touch "$fixture/sheep-backend"')
+    try:
+        command = guard + r"""
+            export SHEEP_BACKEND="$PWD/$fixture/sheep-backend"
+            exec /bin/bash guest.sh sheep
+        """
+        ui.process = subprocess.Popen([*ui.remote, command], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ax = ui.ax(app)
+        dialog = ax.within("launcher-error-dialog")
+        dialog.get_by_id("launcher-error").wait_until_visible(45)
+        retry = dialog.get_by_id("refresh-library", name="Retry")
+        if not {"AXButton", "id", "AXPress"}.issubset(retry.wait_until_actionable().inspect()):
+            raise AssertionError("Retry must expose an accessible button")
+        ui.shell(guard + r"""
+            test -f "$fixture/sheep-backend" && test ! -s "$fixture/sheep-backend"
+            ln -s "$PWD/SheepLauncher.app/Contents/MacOS/sheep-backend" "$fixture/ready"
+            mv -f "$fixture/ready" "$fixture/sheep-backend"
+        """)
+        retry.click()
+        ax.get_by_id("launcher-error-dialog").expect_absent()
+        ax.get_by_id("instance/Seed").wait_until_visible(45)
+        ax.get_by_id("pane/0/library").wait_until_actionable()
+    finally:
+        if ui.process and ui.process.poll() is None:
+            ui.stop(app, menu=False)
+        ui.shell(guard + r"""
+            test -d "$fixture" && test ! -L "$fixture"
+            if test -L "$fixture/ready"; then unlink "$fixture/ready"; fi
+            if test -L "$fixture/sheep-backend" || test ! -s "$fixture/sheep-backend"; then
+                unlink "$fixture/sheep-backend"
+            fi
+            rmdir "$fixture"
+        """)
+
+
 def exercise(ui, app):
+    retry_backend(ui, app)
     base = r'''
         set -eu
         cd "$HOME/SheepQA/sheep"
@@ -32,7 +76,9 @@ INDEX
         ax = ui.ax(app)
         ax.get_by_id("instance/Seed").wait_until_visible(45)
         library_menu(ax, "clear-metadata", "Clear Metadata Cache")
-        ax.get_by_id("library-status", name="Metadata cache cleared.").wait_until_visible()
+        ax.get_by_id("pane/0/library").wait_until_actionable()
+        ax.get_by_id("library-status").expect_absent()
+        ax.get_by_id("launcher-error-dialog").expect_absent()
         ui.stop(app, menu=False)
         ui.shell(base + r'''
             test ! -e meta/example && test ! -L meta/link
@@ -50,6 +96,11 @@ INDEX
         ''')
         library_menu(ax, "clear-metadata", "Clear Metadata Cache")
         ax.get_by_id("launcher-error", name="Could not clear metadata. Close Sheep and check the meta folder and metacache file permissions.").wait_until_visible()
+        close = ax.within("launcher-error-dialog").get_by_id("launcher-error-close", name="Done")
+        if not {"AXButton", "id", "AXPress"}.issubset(close.wait_until_actionable().inspect()):
+            raise AssertionError("The launcher error must be dismissible by accessibility")
+        close.click()
+        ax.get_by_id("launcher-error-dialog").expect_absent()
         ui.shell(base + 'test -L meta && test "$(cat "$backup/target/keep")" = keep')
     finally:
         if ui.process and ui.process.poll() is None:

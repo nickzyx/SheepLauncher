@@ -1369,7 +1369,7 @@ fn palette_field() -> Div {
         .items_center()
 }
 
-fn palette_row(id: impl Into<gpui::ElementId>, selected: bool) -> Stateful<Div> {
+fn palette_row_base(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(28.0))
@@ -1378,6 +1378,10 @@ fn palette_row(id: impl Into<gpui::ElementId>, selected: bool) -> Stateful<Div> 
         .flex()
         .items_center()
         .justify_between()
+}
+
+fn palette_row(id: impl Into<gpui::ElementId>, selected: bool) -> Stateful<Div> {
+    palette_row_base(id)
         .when(selected, |row| {
             row.bg(color("commandPalette.selection"))
                 .text_color(color("commandPalette.selectedText"))

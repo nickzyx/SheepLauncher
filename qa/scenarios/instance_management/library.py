@@ -385,11 +385,9 @@ def trash(ui, app):
             ax.within("delete-instance-dialog").get_by_id(
                 "delete-instance-cancel" if cancel else "delete-instance-confirm").click()
             dialog.expect_absent()
-        undo = ax.get_by_id("undo-instance-trash")
-        undo.wait_until_actionable(25)
         item.expect_absent()
         ui.shell(root + 'test ! -e "$display" && test -f Seed/instance.cfg')
-        undo.click()
+        undo_trash.restore(ax)
         item.wait_until_visible(25)
         ui.stop(app, menu=False)
         ui.shell(check)

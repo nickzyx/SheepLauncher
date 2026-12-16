@@ -93,8 +93,7 @@ impl Workspace {
                         .find(|session| session.backend_id == launch_id)
                     {
                         session.canceling_preparation = false;
-                        workspace.notice = Some(format!("Could not cancel the launch. {error}"));
-                        cx.notify();
+                        workspace.report_error(format!("Could not cancel the launch. {error}"), cx);
                     }
                 });
             }
@@ -143,11 +142,7 @@ impl Workspace {
                     Err(error) => {
                         session.restart = RestartState::None;
                         let message = format!("Could not restart the instance. {error}");
-                        if preparing {
-                            workspace.notice = Some(message);
-                        } else {
-                            workspace.report_error(message, cx);
-                        }
+                        workspace.report_error(message, cx);
                     }
                 }
                 workspace.refresh(cx);

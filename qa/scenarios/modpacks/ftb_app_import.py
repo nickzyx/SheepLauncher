@@ -13,7 +13,7 @@ from ax import AXError
 
 from ..instance_management.creation_flow import identified
 from ..workspace import open_creation
-from .archives import held_fixture_backend, native
+from .archives import dismiss_launcher_error, held_fixture_backend, native
 
 
 NAME_FIRST = "Amber Pack 2"
@@ -338,7 +338,7 @@ def import_error(ui, base, form, *, before, after, message):
     unchanged(ui, base)
 
 
-def success(ui, form, ax, name, *, see_working=False, notice="Instance imported."):
+def success(ui, form, ax, name, *, see_working=False, warning=None):
     if see_working:
         with held_fixture_backend(ui):
             submit(form).click()
@@ -348,7 +348,8 @@ def success(ui, form, ax, name, *, see_working=False, notice="Instance imported.
     else:
         submit(form).click()
     ax.get_by_id("creation-dialog").expect_absent(30)
-    identified(ax.get_by_id("library-status", name=notice), "AXGroup")
+    if warning:
+        dismiss_launcher_error(ax, warning)
     ax.get_by_id("instance/" + name).wait_until_visible(30)
 
 
@@ -427,7 +428,7 @@ def run_import(ui, app):
         press_row(ax, VERSION_FIRST)
         edit_identity(ax, form, tag + "direct")
         success(ui, form, ax, tag + "direct",
-                notice="The imported JVM arguments were invalid or unsupported and were skipped.")
+                warning="The imported JVM arguments were invalid or unsupported and were skipped.")
         ui.stop(app, menu=False)
         check_preference(ui, base, "custom")
         persisted(ui, base)

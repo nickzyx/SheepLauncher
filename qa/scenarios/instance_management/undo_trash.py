@@ -3,6 +3,25 @@
 import uuid
 from . import shortcut, shortcut_delete
 from .copy import fixture
+from ..workspace import library_menu
+
+
+def unavailable(ax):
+    menu = "pane/0/library-menu"
+    ax.get_by_id("pane/0/library").click()
+    ax.get_by_id(menu).wait_until_visible()
+    ax.get_by_id(menu + "/undo-instance-trash").expect_absent()
+    ax.within(menu).get_by_id(menu + "/new-group").click()
+    ax.get_by_id(menu).expect_absent()
+    ax.within("new-group-dialog").get_by_id("new-group-cancel").click()
+    ax.get_by_id("new-group-dialog").expect_absent()
+    print("Library menu verified without Undo", flush=True)
+
+
+def restore(ax):
+    ax.get_by_id("undo-instance-trash").expect_absent()
+    library_menu(ax, "undo-instance-trash", "Undo Move to Trash")
+    ax.get_by_id("pane/0/library-menu").expect_absent()
 
 
 def isolate(ui, base, ident):
@@ -52,20 +71,21 @@ def exercise(ui, app):
             ui.launch(app)
             ax = ui.ax(app)
             ax.get_by_id("instance/" + display).wait_until_visible(45)
-            undo = ax.get_by_id("undo-instance-trash")
-            undo.expect_absent()
+            unavailable(ax)
             shortcut_delete.confirm(ui, app, base, display, cancel=False)
-            undo.wait_until_actionable(25)
-            ax.get_by_id("instance/" + display).expect_absent()
+            ax.get_by_id("delete-instance-dialog").expect_absent(25)
+            ax.get_by_id("instance/" + display).expect_absent(25)
+            print("Trash removal confirmed", flush=True)
             ui.shell(base + '[[ ! -e "$display" && ! -e "$bundle" ]] || exit 52')
-            undo.click()
-            ax.get_by_id("library-status", name="Instance restored from Trash.").wait_until_visible(25)
-            ax.get_by_id("instance/" + display).wait_until_visible()
-            undo.expect_absent()
+            restore(ax)
+            ax.get_by_id("instance/" + display).wait_until_visible(25)
+            print("Library Undo restored the instance", flush=True)
+            ax.get_by_id("library-status").expect_absent()
+            unavailable(ax)
             ui.stop(app, menu=False)
             ui.launch(app)
             ax.get_by_id("instance/" + display).wait_until_visible(45)
-            undo.expect_absent()
+            unavailable(ax)
             ui.stop(app, menu=False)
             shortcut.verify(ui, base, app, "delete")
             ui.shell(base + r'''

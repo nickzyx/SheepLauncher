@@ -8,8 +8,9 @@ import uuid
 from ax import AXError
 
 from ..instance_management.creation_flow import identified
-from .archives import (action, busy, cancel, choose_import_file, expect_error, held_fixture_backend,
-                       name_field, native, open_import, open_palette_import, set_source, submit)
+from .archives import (action, busy, cancel, choose_import_file, dismiss_launcher_error, expect_error,
+                       held_fixture_backend, name_field, native, open_import, open_palette_import,
+                       set_source, submit)
 from .live_archives import wait_done
 from .pack_prompts import TRUST_TITLE, approve, prompt, review_rows
 from .platform_archives import URL
@@ -213,11 +214,15 @@ def add_group(ax, form, title):
     identified(form.get_by_id("creation-new-group-name"), "AXTextField").fill(title)
 
 
-def success(ui, ax, name, status="Instance imported.", *, optional_provider=None):
-    wait_done(ui, ax, "instance/" + name, "creation-error", "Create Instance archive import", 450,
+def success(ui, ax, name, *, warning=None, optional_provider=None):
+    instance = "instance/" + name
+    outcome = "launcher-error" if warning else instance
+    wait_done(ui, ax, outcome, "creation-error", "Create Instance archive import", 450,
               optional_provider=optional_provider, reject_prompt=optional_provider is None)
     ax.get_by_id("creation-dialog").expect_absent(30)
-    identified(ax.get_by_id("library-status", name=status), "AXGroup")
+    if warning:
+        dismiss_launcher_error(ax, warning)
+        ax.get_by_id(instance).wait_until_visible(30)
 
 
 @contextmanager
@@ -324,7 +329,7 @@ def local_imports(ui, ax, base, tag):
     with held_fixture_backend(ui):
         submit(form).click()
         busy(form, "Importing instance…")
-    success(ui, ax, tag + "zip", COMMANDS_WARNING)
+    success(ui, ax, tag + "zip", warning=COMMANDS_WARNING)
     print("Create Instance verified source validation, failed archive retry, idle cancellation, native browse and the warning for stripped commands. The native picker used keyboard navigation.", flush=True)
 
     form = open_import(ax)

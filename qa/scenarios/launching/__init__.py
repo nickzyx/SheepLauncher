@@ -3,6 +3,20 @@ import re
 import time
 
 
+def expect_quiet_abort(ax):
+    for identifier in ("launcher-error-dialog", "launcher-error", "library-status"):
+        ax.get_by_id(identifier).expect_absent()
+
+
+def expect_console_diagnostic(ax, message):
+    ax.get_by_id("sidebar-launch", name="Launch").wait_until_actionable(60)
+    expect_quiet_abort(ax)
+    ax.get_by_id("sidebar-logs").click()
+    ax.get_by_id("console-search").fill("[Launcher] " + message)
+    ax.get_by_id("console-next").click()
+    ax.get_by_id("console-search-status", name="Match 1 of 1").wait_until_visible()
+
+
 def launch_control(ui, app):
     """Check the selected instance's action row. No game process is started."""
     from ..instance_management.restore_selection import selected

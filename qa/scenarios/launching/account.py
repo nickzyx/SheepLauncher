@@ -4,6 +4,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
+from . import expect_console_diagnostic
 from ..accounts.instance_profile import select_instance
 from ..instance_management import shortcut_game as game
 from ..instance_management.copy import fixture
@@ -90,8 +91,8 @@ def missing_metadata(ui, app):
         field.expect_absent()
         reason = ("Instance update failed because: Minecraft component metadata is missing or invalid. "
                   "Launch online first, then try offline again.")
-        ax.get_by_id("launcher-error", name=reason).wait_until_visible(45)
-        ax.get_by_id("sidebar-launch-offline").wait_until_actionable()
+        ax.get_by_id("sidebar-launch-offline").wait_until_actionable(60)
+        expect_console_diagnostic(ax, reason)
         ui.stop(app, menu=False)
         ui.shell(base + r"""
             test ! -e ../meta/net.minecraft/qa-uninstalled.json

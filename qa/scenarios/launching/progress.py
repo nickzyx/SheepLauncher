@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Inspect real library transfers on a signed-in instance using gated loopback responses."""
 
+from . import expect_console_diagnostic, expect_quiet_abort
 from ..accounts.instance_profile import select_instance
 from ..instance_management import shortcut_game as game
 from ..instance_settings.window_layout_guards import fixture_paths, quit_game, wait_game
@@ -30,6 +31,11 @@ my @held;
 while (1) {
     if ($listener->can_read(0.1)) {
         my $client = $server->accept() or next;
+        # An idle preconnected socket must not stall the held responses.
+        unless (IO::Select->new($client)->can_read(1)) {
+            close $client;
+            next;
+        }
         $client->autoflush(1);
         my $request = <$client> // "";
         while (my $header = <$client>) {
@@ -42,6 +48,8 @@ while (1) {
             select undef, undef, undef, 0.35;
             print {$client} substr($bytes, 16384, 16384);
             push @held, [$client, "alpha", 32768];
+            open my $marker, ">", "alpha-started" or die;
+            close $marker;
         } elsif ($request =~ m{^GET /wool-beta\.jar HTTP/}) {
             push @held, [$client, "beta", 0];
         } else {
@@ -62,13 +70,19 @@ while (1) {
                 # Close-delimited body has no Content-Length.
                 print {$client} "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
             }
-            print {$client} substr($bytes, $sent);
+            print {$client} substr($bytes, $sent) or die;
             close $client;
+            if ($name eq "alpha") {
+                open my $marker, ">", "alpha-finished" or die;
+                close $marker;
+            }
             next;
         }
         if ($name eq "alpha" && $sent == 32768 && -f "advance-alpha") {
-            print {$client} substr($bytes, $sent, 32768);
+            print {$client} substr($bytes, $sent, 32768) or die;
             $transfer->[2] += 32768;
+            open my $marker, ">", "alpha-advanced" or die;
+            close $marker;
         }
         push @waiting, $transfer;
     }
@@ -153,7 +167,9 @@ def exercise(ui, app, mode):
             ax.get_by_id("sidebar-launch").click()
             # The loopback service holds both transfers until the test releases them.
             print("Waiting for the first named download", flush=True)
-            alpha.wait_until_visible(90)
+            game.wait_for(ui, base + "log=WoolSource/mock/alpha-started\n", "true",
+                          "The launch never reached the gated download", 600, starting=True)
+            alpha.wait_until_visible(30)
             print("First download appeared, checking the 32 KiB byte count", flush=True)
             ax.get_by_role(role, name=f"32768 / {size}").wait_until_visible()
             if alpha.inspect() != ["other", "id"]:
@@ -167,14 +183,24 @@ def exercise(ui, app, mode):
                 if not {"AXButton", "id", "AXPress"}.issubset(cancel.inspect()):
                     raise AssertionError("Expected an identified Cancel Launch action.")
                 cancel.click()
-                ax.get_by_id("launcher-error", name="Aborted").wait_until_visible(45)
+                ax.get_by_id("sidebar-launch", name="Launch").wait_until_actionable(45)
+                expect_quiet_abort(ax)
             else:
                 guest_check(ui, base + "touch WoolSource/mock/advance-alpha", "Could not advance the fixture download.")
-                ax.get_by_role(role, name=f"65536 / {size}").wait_until_visible()
+                game.wait_for(ui, base + "log=WoolSource/mock/alpha-advanced\n", "true",
+                              "The server did not advance the first download", 20)
+                print("Checking the 64 KiB byte count", flush=True)
+                ax.get_by_role(role, name=f"65536 / {size}").wait_until_visible(20)
                 guest_check(ui, base + "touch WoolSource/mock/finish-alpha", "Could not finish the first fixture download.")
-                alpha.expect_absent()
+                game.wait_for(ui, base + "log=WoolSource/mock/alpha-finished\n", "true",
+                              "The server did not complete the first download", 20)
+                print("Checking removal of the completed transfer", flush=True)
+                alpha.expect_absent(30)
+                print("Checking the remaining transfer", flush=True)
                 beta.wait_until_visible()
+                print("Checking the progress group", flush=True)
                 group.wait_until_visible()
+                print("Checking the active task group", flush=True)
                 active.wait_until_visible()
                 # At least alpha is complete. The numeric AX value must be nonzero.
                 print("Checking aggregate completion after the first download", flush=True)
@@ -188,12 +214,22 @@ def exercise(ui, app, mode):
                     finally:
                         quit_game(ui, base)
                 else:
-                    ax.get_by_id("launcher-error").wait_until_visible(45)
+                    dialog = ax.get_by_id("launch-download-failure-dialog", name="Download Failed: WoolSource")
+                    dialog.wait_until_visible(60)
+                    port = ui.shell(base + "cat WoolSource/mock/port")
+                    ax.get_by_id("launch-download-url-0", name=f"http://127.0.0.1:{port}/wool-beta.jar").wait_until_visible()
+                    ax.get_by_id("launch-download-reason-0").wait_until_visible()
+                    ax.get_by_id("launch-download-failure-close", name="Done").click()
+                    dialog.expect_absent()
             group.expect_absent()
             ax.get_by_id("cancel-launch").expect_absent()
             if mode != "success":
                 guest_check(ui, base + 'test ! -e "$log"',
                             "A failed or cancelled preparation started the game.")
+            if mode == "cancel":
+                expect_console_diagnostic(ax, "Aborted")
+            elif mode != "success":
+                expect_console_diagnostic(ax, "Minecraft could not download all required files.")
             ui.stop(app, menu=False)
             verify_cache(ui, base, alpha=mode != "cancel", beta=mode == "success")
         finally:

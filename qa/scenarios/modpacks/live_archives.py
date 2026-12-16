@@ -389,8 +389,7 @@ def roundtrip(ui, app, ax, base, key, provider):
         print("Opted into Game options for ATLauncher", flush=True)
     action(dialog,"export-instance-confirm","Save ZIP…").click()
     ax.get_by_role("AXButton",name="Save").click()
-    wait_done(ui, ax, "library-status", "export-instance-error", "ZIP export", 240)
-    ax.get_by_id("library-status",name="Instance exported.").wait_until_visible()
+    ax.get_by_id("export-instance-dialog").expect_absent(240)
     guest(ui,base,r'''
         [[ -s "$archive" && ! -L "$archive" && -d "$key" && ! -L "$key" ]]
         unzip -p "$archive" instance.cfg | grep -Fxq "name=$key"

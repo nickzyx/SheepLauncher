@@ -956,9 +956,6 @@ impl Workspace {
     }
 
     pub(super) fn open_modrinth_project(&mut self, project: &str, cx: &mut Context<Self>) {
-        if self.launcher_error.as_deref() == Some(UNSUPPORTED_MODRINTH_LINK) {
-            self.launcher_error = None;
-        }
         self.open_add(cx);
         self.set_creation_source("modrinth", None, Some(project), cx);
     }
