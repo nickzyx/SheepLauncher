@@ -464,9 +464,11 @@ QString Accounts::login(const QString& id, const QString& accountId, bool useDev
     }
 
     m_usedLoginIds.insert(id);
-    m_loginState = { { "id", id },
-                     { "state", "pending" },
-                     { "status", useDeviceCode ? "Requesting a sign-in code from Microsoft…" : "Preparing Microsoft browser sign-in…" } };
+    m_loginState = {
+        { "id", id },
+        { "state", "pending" },
+        { "status", useDeviceCode ? "Requesting a sign-in code from Microsoft…" : "Preparing Microsoft browser sign-in…" },
+    };
     m_candidate = MinecraftAccount::createBlankMSA();
     m_task = m_candidate->login(useDeviceCode);
     connect(m_task.get(), &AuthFlow::authorizeWithBrowser, this, [this](const QUrl& url) {

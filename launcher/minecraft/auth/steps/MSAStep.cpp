@@ -39,7 +39,6 @@
 #include <QHostAddress>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QOAuthHttpServerReplyHandler>
 #include <QOAuthOobReplyHandler>
 
 #include "Application.h"
@@ -112,12 +111,14 @@ class LoggingOAuthHttpServerReplyHandler final : public QOAuthHttpServerReplyHan
     }
 };
 
+namespace {
 class SheepOAuthLoopbackReplyHandler final : public QOAuthHttpServerReplyHandler {
    public:
     explicit SheepOAuthLoopbackReplyHandler(QObject* parent) : QOAuthHttpServerReplyHandler(QHostAddress::LocalHost, 0, parent) {}
 
     QString callback() const override { return QStringLiteral("http://localhost:%1/").arg(port()); }
 };
+}  // namespace
 
 MSAStep::MSAStep(AccountData* data, bool silent) : AuthStep(data), m_silent(silent)
 {

@@ -954,7 +954,7 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
     // Instance icons
     {
         auto setting = APPLICATION->settings()->getSetting("IconsDir");
-        QStringList instFolders = { ":/icons/sheep/instances/" };
+        const QStringList instFolders = { ":/icons/sheep/instances/" };
         m_icons.reset(new IconList(instFolders, setting->get().toString()));
         connect(setting.get(), &Setting::SettingChanged, this,
                 [this](const Setting&, const QVariant& value) { m_icons->directoryChanged(value.toString()); });

@@ -34,12 +34,12 @@
  */
 
 #pragma once
+#include <QOAuthHttpServerReplyHandler>
 #include <QObject>
 
 #include "minecraft/auth/AuthStep.h"
 
 #include <QtNetworkAuth/qoauth2authorizationcodeflow.h>
-class QOAuthHttpServerReplyHandler;
 
 class MSAStep : public AuthStep {
     Q_OBJECT

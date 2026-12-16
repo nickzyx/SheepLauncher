@@ -69,6 +69,4 @@ class ThemeManager {
 #ifdef Q_OS_MACOS
     NSObject* m_windowTitlebarObserver = nullptr;
 #endif
-
-    static inline const QStringList s_builtinIcons{"breeze_light", "breeze_dark"};
 };

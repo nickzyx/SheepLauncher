@@ -22,6 +22,7 @@
 #include <QIcon>
 #include <QStyle>
 #include <QStyleFactory>
+#include <array>
 #include "ui/themes/BrightTheme.h"
 #include "ui/themes/DarkTheme.h"
 #include "ui/themes/SystemTheme.h"
@@ -71,7 +72,8 @@ void ThemeManager::initializeIcons()
 {
     themeDebugLog() << "<> Initializing Icon Themes";
 
-    for (const QString& id : s_builtinIcons) {
+    const std::array builtinIcons{ QStringLiteral("breeze_light"), QStringLiteral("breeze_dark") };
+    for (const QString& id : builtinIcons) {
         IconTheme theme(id);
         if (!theme.load()) {
             themeWarningLog() << "Couldn't load built-in icon theme" << id;

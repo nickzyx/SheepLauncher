@@ -34,7 +34,7 @@ class ThemeWizardPage : public BaseWizardPage {
         layout->setContentsMargins(0, 0, 0, 0);
         setLayout(layout);
 
-        retranslate();
+        ThemeWizardPage::retranslate();
     }
 
     bool validatePage() override { return true; };
