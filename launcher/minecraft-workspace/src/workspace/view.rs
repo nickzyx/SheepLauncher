@@ -172,7 +172,10 @@ impl Render for Workspace {
         let game_only = self.game_only.is_some();
         let dim_pane_chrome = !window.is_window_active() && {
             let frontmost = macos::frontmost_pid();
-            !self.visible_games().iter().any(|(pid, _)| *pid == frontmost)
+            !self
+                .visible_games()
+                .iter()
+                .any(|(pid, _)| *pid == frontmost)
         };
         if background == WindowBackgroundAppearance::Blurred
             && (was_showing_games || show_game_backdrop)

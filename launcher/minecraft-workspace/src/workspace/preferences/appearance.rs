@@ -118,8 +118,6 @@ impl Preferences {
         let dynamic_previews = dock_icon::dynamic_previews(&self.initial["ColorScheme"]);
         let dynamic_count = dynamic_previews.len() as f32;
         let dynamic_width = tile_height + (dynamic_count - 1.) * (preview_size + dynamic_gap);
-        // Dock artwork has a transparent 100 px margin in its 1024 px canvas.
-        // Leave 2 px for the outline and 2 px for its gap, measured inside the tile's 2 px border.
         let outline_inset = (tile_height - preview_size) / 2. + preview_size * (100. / 1024.) - 6.;
         let tile = |width, selected| {
             shell::picker_preview(width, gpui::transparent_black().into())

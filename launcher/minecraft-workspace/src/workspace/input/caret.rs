@@ -39,7 +39,6 @@ impl TextInput {
         }
 
         if self.caret.blur.is_none() {
-            // A page can retain the input entity after its field leaves the window.
             self.caret.blur = Some(cx.on_blur(&self.focus, window, |input, _, _| {
                 input.caret.stop();
             }));
@@ -54,7 +53,6 @@ impl TextInput {
             0.
         } else {
             self.caret.timer = None;
-            // Refresh without notifying observers that handle text edits.
             window.on_next_frame(|window, _| window.refresh());
             (phase - HOLD).as_secs_f32() / (HALF_PERIOD - HOLD).as_secs_f32()
         };

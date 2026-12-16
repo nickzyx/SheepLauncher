@@ -658,12 +658,9 @@ impl Editor {
                                 body.child(rows)
                             } else {
                                 body.child(
-                                    super::super::scrollbar::horizontal_viewport(
-                                        scroll,
-                                        rows,
-                                    )
-                                    .flex_1()
-                                    .min_h_0(),
+                                    super::super::scrollbar::horizontal_viewport(scroll, rows)
+                                        .flex_1()
+                                        .min_h_0(),
                                 )
                                 .child(
                                     super::super::scrollbar::horizontal_track(

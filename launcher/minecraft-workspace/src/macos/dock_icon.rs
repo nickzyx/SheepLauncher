@@ -211,12 +211,12 @@ fn read_application_icon(side: u32) -> Option<Arc<RenderImage>> {
     if !unsafe { mw_copy_application_icon(bytes.as_mut_ptr(), size) } {
         return None;
     }
-    // Quartz provides premultiplied RGBA, while GPUI expects straight BGRA.
-    for pixel in bytes.chunks_exact_mut(4) {
+    for pixel in bytes.as_chunks_mut::<4>().0 {
         let alpha = u16::from(pixel[3]);
-        if alpha != 0 {
-            for channel in &mut pixel[..3] {
-                *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+        for channel in &mut pixel[..3] {
+            let premultiplied = u16::from(*channel) * 255 + alpha / 2;
+            if let Some(straight) = premultiplied.checked_div(alpha) {
+                *channel = straight.min(255) as u8;
             }
         }
         pixel.swap(0, 2);

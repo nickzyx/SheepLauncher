@@ -692,18 +692,21 @@ impl Render for Editor {
             theme::number("sidebar.borderRadius"),
         ))
         .child(shell::page(
-            theme::dim_inactive_chrome(self.page_bar(cx), window, color("window.settingsBackground"), 0.),
+            theme::dim_inactive_chrome(
+                self.page_bar(cx),
+                window,
+                color("window.settingsBackground"),
+                0.,
+            ),
             match self.page {
                 Page::Overview => self.overview(cx),
                 Page::Notes => self.notes_panel(cx),
                 Page::Version => self.version_panel(cx),
                 Page::Settings(tab) => self.settings_panel(tab, cx),
                 Page::Downloads => self.download_panel(cx),
-                Page::Files(section) => self.content_panel(
-                    section,
-                    f32::from(window.viewport_size().width) - 276.,
-                    cx,
-                ),
+                Page::Files(section) => {
+                    self.content_panel(section, f32::from(window.viewport_size().width) - 276., cx)
+                }
                 Page::Logs => self.log_panel(window, cx),
             },
             color("window.settingsBackground"),

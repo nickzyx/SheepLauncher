@@ -811,7 +811,8 @@ impl Render for Preferences {
             &self.scroll.handle,
             body,
         );
-        let background = super::theme::preset_color("settings.background", "window.settingsBackground");
+        let background =
+            super::theme::preset_color("settings.background", "window.settingsBackground");
         shell::shortcuts(
             shell::root(&self.focus).bg(background),
             cx,
@@ -854,27 +855,27 @@ impl Render for Preferences {
                 body,
                 background,
             )
-                .when_some(
-                    self.save_error.clone().or_else(|| self.notice.clone()),
-                    |view, text| {
-                        view.child(
-                            div()
-                                .id("preferences-status")
-                                .accessibility_id("preferences-status")
-                                .role(if self.save_error.is_some() {
-                                    gpui::Role::Alert
-                                } else {
-                                    gpui::Role::Status
-                                })
-                                .aria_label(text.clone())
-                                .flex_none()
-                                .px_4()
-                                .py_2()
-                                .text_size(px(12.))
-                                .child(text),
-                        )
-                    },
-                ),
+            .when_some(
+                self.save_error.clone().or_else(|| self.notice.clone()),
+                |view, text| {
+                    view.child(
+                        div()
+                            .id("preferences-status")
+                            .accessibility_id("preferences-status")
+                            .role(if self.save_error.is_some() {
+                                gpui::Role::Alert
+                            } else {
+                                gpui::Role::Status
+                            })
+                            .aria_label(text.clone())
+                            .flex_none()
+                            .px_4()
+                            .py_2()
+                            .text_size(px(12.))
+                            .child(text),
+                    )
+                },
+            ),
         )
     }
 }

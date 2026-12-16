@@ -545,7 +545,6 @@ pub(super) fn game_size(rect: PaneRect, area: [f32; 2]) -> [f32; 2] {
 }
 
 fn native_pane_rect(rect: PaneRect, area: [f32; 2], [full_w, full_h]: [f32; 2]) -> [f32; 4] {
-    // Round both edges before computing the size so fractional splits cannot shift the bottom edge.
     let [x, y, width, height] = game_bounds(rect, area);
     [
         x.min(full_w - width) / full_w,

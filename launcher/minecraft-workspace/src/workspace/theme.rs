@@ -8,8 +8,8 @@ pub(super) fn contrast(ink: Rgba, fill: Rgba) -> f32 {
 }
 
 use gpui::{
-    App, Div, Rgba, SharedString, Window, WindowAppearance, WindowBackgroundAppearance, canvas, div,
-    fill, prelude::*, px,
+    App, Div, Rgba, SharedString, Window, WindowAppearance, WindowBackgroundAppearance, canvas,
+    div, fill, prelude::*, px,
 };
 use serde_json::Value;
 use std::{cell::RefCell, collections::BTreeMap};
@@ -55,9 +55,12 @@ pub(super) fn dim_chrome<E: Styled + ParentElement>(
     }
     let tint = background.alpha(0.36);
     section.relative().child(
-        canvas(|_, _, _| (), move |bounds, _, window, _| {
-            window.paint_quad(fill(bounds, tint).corner_radii(px(radius)));
-        })
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                window.paint_quad(fill(bounds, tint).corner_radii(px(radius)));
+            },
+        )
         .absolute()
         .inset_0()
         .size_full(),

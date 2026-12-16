@@ -523,7 +523,6 @@ impl TextLayout {
         let height = if text_height > px(0.) {
             text_height
         } else {
-            // Empty lines have no shaped glyphs to supply metrics.
             font_size
         }
         .min(self.line_height);

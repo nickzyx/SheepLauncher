@@ -1244,7 +1244,6 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                 }
                 managedWindow = game;
                 objc_setAssociatedObject(game, &managedPaneStyleKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                // The launcher's pane header supplies the chrome for this window.
                 game.styleMask = NSWindowStyleMaskBorderless;
                 game.opaque = NO;
                 game.backgroundColor = NSColor.clearColor;

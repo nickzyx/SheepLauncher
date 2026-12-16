@@ -100,7 +100,6 @@ fn build_dock_previews(out: &Path) {
         for side in [18, 20, 24, 36, 40, 48, 64, 128] {
             let mut pixels =
                 image::imageops::resize(&source, side, side, image::imageops::FilterType::Lanczos3);
-            // GPUI uploads RenderImage frames as BGRA.
             for pixel in pixels.pixels_mut() {
                 pixel.0.swap(0, 2);
             }

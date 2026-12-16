@@ -27,15 +27,11 @@ pub(super) struct TabLabel {
 
 pub(super) fn card(source: ImageSource, scale: f32) -> Div {
     let side = SIDE as f32 * scale;
-    div()
-        .relative()
-        .flex_none()
-        .size(px(side))
-        .child(
-            rounded_icon(source, px(CORNER_RADIUS * scale))
-                .absolute()
-                .size_full(),
-        )
+    div().relative().flex_none().size(px(side)).child(
+        rounded_icon(source, px(CORNER_RADIUS * scale))
+            .absolute()
+            .size_full(),
+    )
 }
 
 fn rear_layer(source: ImageSource, depth: usize) -> Div {

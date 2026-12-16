@@ -460,7 +460,6 @@ impl Workspace {
                         .update(cx, |workspace, cx| {
                             if macos::frontmost_pid() == pid {
                                 workspace.reflect_game_focus(pid, cx);
-                                // Switching away from an embedded game can leave the launcher window inactive.
                                 if workspace
                                     .selection
                                     .as_ref()

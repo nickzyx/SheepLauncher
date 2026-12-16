@@ -15,7 +15,6 @@
     if (!tile) return;
 
     NSBundle *plugin = [NSBundle bundleForClass:self.class];
-    // The plug-in sits inside the app at Contents/PlugIns/SheepDockTile.docktileplugin.
     NSURL *applicationURL = plugin.bundleURL.URLByDeletingLastPathComponent
         .URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
     self.applicationID = [NSBundle bundleWithURL:applicationURL].bundleIdentifier;

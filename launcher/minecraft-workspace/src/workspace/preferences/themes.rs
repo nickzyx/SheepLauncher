@@ -336,9 +336,10 @@ impl Preferences {
                 &state.scroll,
                 if light { "light-themes" } else { "dark-themes" },
                 cards,
-                state.items.iter().map(|item| {
-                    self.theme_card(item, light, item.id == state.selected, cx)
-                }),
+                state
+                    .items
+                    .iter()
+                    .map(|item| self.theme_card(item, light, item.id == state.selected, cx)),
             ))
             .into_any_element()
     }

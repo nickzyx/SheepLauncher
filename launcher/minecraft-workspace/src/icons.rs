@@ -15,7 +15,8 @@ pub(crate) const THEMES: &[&str] = &["workspace", KUBAI_LINE];
 type PreviewGroup = (&'static str, &'static [(&'static str, &'static str)]);
 
 pub(crate) fn preview_groups() -> impl Iterator<Item = PreviewGroup> {
-    const INSTANCE_ARTWORK: PreviewGroup = ("Instance artwork", &[(INSTANCE_GRASS, "Default instance")]);
+    const INSTANCE_ARTWORK: PreviewGroup =
+        ("Instance artwork", &[(INSTANCE_GRASS, "Default instance")]);
     registry::PREVIEW_GROUPS
         .iter()
         .copied()
@@ -142,7 +143,10 @@ fn icon_or(
 }
 
 fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyElement {
-    if matches!(key, "providers/ftb" | "providers/atlauncher" | INSTANCE_GRASS) {
+    if matches!(
+        key,
+        "providers/ftb" | "providers/atlauncher" | INSTANCE_GRASS
+    ) {
         return img(key).size_full().into_any_element();
     }
     let colors = match key {
@@ -167,17 +171,17 @@ pub(crate) fn launcher_pane_icon(size: Pixels) -> Div {
 }
 
 fn launcher_artwork(size: Pixels, preview: fn(u32) -> std::sync::Arc<gpui::RenderImage>) -> Div {
-    div()
-        .flex_none()
-        .size(size)
-        .child(
-            canvas(|_, _, _| (), move |bounds, _, window, _| {
+    div().flex_none().size(size).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
                 let side = (f32::from(bounds.size.width) * window.scale_factor()).round() as u32;
                 let image = preview(side);
                 let _ = window.paint_image(bounds, bounds, Default::default(), image, 0, false);
-            })
-            .size_full(),
+            },
         )
+        .size_full(),
+    )
 }
 
 pub(crate) fn settings_icon(key: &'static str) -> Div {

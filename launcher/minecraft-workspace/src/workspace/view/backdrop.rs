@@ -81,9 +81,8 @@ pub(super) fn chrome(openings: Vec<Rect>) -> impl IntoElement {
                 }
                 let mut corners = PathBuilder::fill();
                 for (x, sx) in [(left, 1.), (right, -1.)] {
-                    let at = |dx: f32, dy: f32| {
-                        bounds.origin + point(px(x + sx * dx), px(bottom - dy))
-                    };
+                    let at =
+                        |dx: f32, dy: f32| bounds.origin + point(px(x + sx * dx), px(bottom - dy));
                     corners.move_to(at(0., 0.));
                     corners.line_to(at(0., r));
                     corners.arc_to(point(px(r), px(r)), px(0.), false, sx < 0., at(r, 0.));

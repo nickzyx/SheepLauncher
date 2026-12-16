@@ -4,7 +4,8 @@ use gpui::{
     AccessibleAction, App, Bounds, CursorStyle, DispatchPhase, Div, Element, ElementId,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
-    ScrollHandle, Stateful, Style, Window, canvas, div, fill, point, prelude::*, px, relative, size,
+    ScrollHandle, Stateful, Style, Window, canvas, div, fill, point, prelude::*, px, relative,
+    size,
 };
 
 use super::theme::color;
@@ -50,8 +51,6 @@ pub(super) fn horizontal_viewport(handle: &ScrollHandle, content: impl IntoEleme
         .min_w_0()
         .flex()
         .flex_col()
-        // The scrollable child handles wheel events first in the bubble phase.
-        // Restore its horizontal offset while leaving vertical scrolling intact.
         .child(
             canvas(
                 |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),

@@ -287,29 +287,31 @@ pub(in crate::workspace) fn page(
                 .min_h_0()
                 .child(body)
                 .child(
-                    canvas(|_, _, _| (), move |bounds, _, window, _| {
-                        let blur = px(8.);
-                        let margin = blur * 3.;
-                        let edge = Bounds::new(
-                            bounds.origin - point(margin, margin),
-                            size(bounds.size.width + margin * 2., margin),
-                        );
-                        let seam = Bounds::new(bounds.origin, size(bounds.size.width, px(14.)));
-                        let shadow = BoxShadow::new(px(0.), px(0.), background.into())
-                            .blur_radius(blur);
-                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                            window.paint_drop_shadows(edge, Default::default(), &[shadow]);
-                            // Carry the header fill across the seam before giving way to the blur.
-                            window.paint_quad(fill(
-                                seam,
-                                linear_gradient(
-                                    180.,
-                                    linear_color_stop(background, 0.),
-                                    linear_color_stop(background.opacity(0.), 1.),
-                                ),
-                            ));
-                        });
-                    })
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let blur = px(8.);
+                            let margin = blur * 3.;
+                            let edge = Bounds::new(
+                                bounds.origin - point(margin, margin),
+                                size(bounds.size.width + margin * 2., margin),
+                            );
+                            let seam = Bounds::new(bounds.origin, size(bounds.size.width, px(14.)));
+                            let shadow =
+                                BoxShadow::new(px(0.), px(0.), background.into()).blur_radius(blur);
+                            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                                window.paint_drop_shadows(edge, Default::default(), &[shadow]);
+                                window.paint_quad(fill(
+                                    seam,
+                                    linear_gradient(
+                                        180.,
+                                        linear_color_stop(background, 0.),
+                                        linear_color_stop(background.opacity(0.), 1.),
+                                    ),
+                                ));
+                            });
+                        },
+                    )
                     .absolute()
                     .top_0()
                     .left_0()
@@ -403,7 +405,9 @@ pub(super) fn picker_caption(label: impl Into<SharedString>, selected: bool) -> 
         } else {
             "controls.secondary"
         }))
-        .when(selected, |caption| caption.font_weight(FontWeight::SEMIBOLD))
+        .when(selected, |caption| {
+            caption.font_weight(FontWeight::SEMIBOLD)
+        })
         .child(label.into())
 }
 
