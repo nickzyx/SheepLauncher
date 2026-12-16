@@ -651,8 +651,10 @@ impl Workspace {
             .min_w(px(96.))
             .h(px(tab_motion::PILL_HEIGHT))
             .flex_initial();
-        let drag_source = self.tab_drag.filter(|drag| drag.source == id);
-        if drag_source.is_some_and(|drag| !drag.outside) {
+        if self
+            .tab_drag
+            .is_some_and(|drag| drag.source == id && !drag.outside)
+        {
             return slot;
         }
         let label = self.tab_label(entry);
@@ -798,13 +800,21 @@ impl Workspace {
         } else {
             tab.into_any_element()
         };
-        slot.when(
-            self.tab_preview
-                .as_ref()
-                .is_some_and(|(source, _)| *source == id),
-            |slot| slot.opacity(0.23),
+        let ghost = self
+            .tab_preview
+            .as_ref()
+            .is_some_and(|(source, _)| *source == id);
+        let opacity = if ghost { 0.16 } else { 1. };
+        let initial_opacity = if ghost { 0. } else { 1. };
+        slot.child(
+            div().size_full().child(tab).with_spring(
+                ("tab-ghost-opacity", id),
+                SpringAnimation::new(TAB_SPRING)
+                    .to(opacity)
+                    .from(initial_opacity),
+                |tab, opacity: f32| tab.opacity(opacity.clamp(0., 1.)),
+            ),
         )
-        .child(tab)
     }
 
     fn instance_artwork(&self, instance: &Instance) -> gpui::Img {
