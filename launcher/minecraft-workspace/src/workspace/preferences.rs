@@ -233,7 +233,7 @@ impl Workspace {
                         .iter()
                         .position(|icon| icon.id == values["DockIcon"])
                     {
-                        dock_icon_scroll.scroll_to_item(index + 1);
+                        dock_icon_scroll.scroll_to_item(index + shell::PICKER_FIRST_ITEM + 1);
                     }
                     let inputs: BTreeMap<_, _> = pages()
                         .flat_map(|page| page.sections)

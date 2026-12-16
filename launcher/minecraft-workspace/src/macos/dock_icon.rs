@@ -7,6 +7,7 @@ use gpui::RenderImage;
 
 pub(crate) const SYSTEM: &str = "system";
 pub(crate) const PREVIEW_SIZE: u32 = 64;
+const DYNAMIC_DARK: usize = 1;
 const MIDNIGHT: &str = "midnight";
 
 pub(crate) struct DockIcon {
@@ -65,7 +66,7 @@ impl DockPreview {
     }
 }
 
-pub(crate) static DYNAMIC: [DockPreview; 4] = [
+static DYNAMIC: [DockPreview; 4] = [
     DockPreview::new(
         include_bytes!("../../../../branding/macos/dock/Default.png"),
         PREVIEW_SIZE,
@@ -112,7 +113,7 @@ pub(crate) static ARTWORK: [DockIcon; 8] = [
     ),
     DockIcon::new(
         "marshmallow",
-        "Marshmallow",
+        "Charcoal",
         include_bytes!("../../../../branding/macos/dock/marshmallow.png"),
     ),
     DockIcon::new(
@@ -129,6 +130,14 @@ pub(crate) static ARTWORK: [DockIcon; 8] = [
 
 pub(crate) fn preview_scale(scale_factor: f32) -> usize {
     if scale_factor > 1. { 2 } else { 1 }
+}
+
+pub(crate) fn dynamic_previews(color_scheme: &str) -> [&'static DockPreview; 4] {
+    let mut previews = DYNAMIC.each_ref();
+    if let Some(icon) = dynamic_override(color_scheme) {
+        previews[DYNAMIC_DARK] = &icon.artwork;
+    }
+    previews
 }
 
 fn previews() -> impl Iterator<Item = &'static DockPreview> {
@@ -158,11 +167,16 @@ pub(crate) fn resolve(id: &str) -> Option<&'static DockIcon> {
     ARTWORK.iter().find(|icon| icon.id == id)
 }
 
+fn dynamic_override(color_scheme: &str) -> Option<&'static DockIcon> {
+    if color_scheme == "dark" {
+        resolve(MIDNIGHT)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn select(id: &str, color_scheme: &str, light: bool) {
-    let icon = match resolve(id) {
-        None if color_scheme == "dark" => resolve(MIDNIGHT),
-        icon => icon,
-    };
+    let icon = resolve(id).or_else(|| dynamic_override(color_scheme));
     SELECTED.set(icon);
     sync(light);
 }

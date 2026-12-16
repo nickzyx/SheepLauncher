@@ -1,6 +1,6 @@
 use gpui::{
     Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    Pixels, Role, ScrollHandle, SharedString, Size, Stateful, TitlebarOptions, Window,
+    Pixels, Rgba, Role, ScrollHandle, SharedString, Size, Stateful, TitlebarOptions, Window,
     WindowBounds, WindowOptions, div, point, prelude::*, px,
 };
 
@@ -270,6 +270,71 @@ pub(in crate::workspace) fn card() -> Div {
 
 pub(super) fn preferences_card() -> Div {
     card().bg(preset_color("settings.card", "controls.card"))
+}
+
+pub(super) const PICKER_HEADING_HEIGHT: f32 = 23.;
+pub(super) const PICKER_PREVIEW_HEIGHT: f32 = 76.;
+pub(super) const PICKER_FIRST_ITEM: usize = 1;
+
+pub(super) fn picker_panel(
+    scroll: &ScrollHandle,
+    track_id: &'static str,
+    region: Stateful<Div>,
+    cards: impl IntoIterator<Item = Stateful<Div>>,
+) -> Div {
+    let inset = || div().w(px(2.)).flex_none();
+    let row = region
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .gap_2()
+        .pt_2()
+        .pb(px(6.))
+        .child(inset())
+        .children(cards)
+        .child(inset());
+    preferences_card()
+        .px_0()
+        .min_w_0()
+        .overflow_hidden()
+        .child(scrollbar::horizontal_viewport(scroll, row))
+        .child(
+            div()
+                .px_1()
+                .pb_2()
+                .child(scrollbar::horizontal_track(track_id, scroll)),
+        )
+}
+
+pub(super) fn picker_heading(label: SharedString) -> Div {
+    div()
+        .h(px(PICKER_HEADING_HEIGHT))
+        .pl_1()
+        .text_size(px(12.))
+        .text_color(color("controls.secondary"))
+        .child(label)
+}
+
+pub(super) fn picker_preview(width: f32, ring: Rgba) -> Div {
+    div()
+        .relative()
+        .w(px(width))
+        .h(px(PICKER_PREVIEW_HEIGHT))
+        .p(px(2.))
+        .rounded(px(18.))
+        .border_2()
+        .border_color(ring)
+}
+
+pub(super) fn picker_divider() -> Div {
+    div()
+        .absolute()
+        .left(px(-10.))
+        .top(px(14.))
+        .h(px(48.))
+        .w(px(1.))
+        .bg(color("window.text").opacity(0.26))
 }
 
 pub(super) fn picker_caption(label: impl Into<SharedString>, selected: bool) -> Div {

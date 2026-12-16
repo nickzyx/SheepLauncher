@@ -251,7 +251,9 @@ impl Preferences {
                 .unwrap_or(0);
             if strip.selected != strip.items[index].id {
                 strip.selected.clone_from(&strip.items[index].id);
-                strip.scroll.scroll_to_item(index);
+                strip
+                    .scroll
+                    .scroll_to_item(index + shell::PICKER_FIRST_ITEM);
             }
         }
     }
@@ -323,41 +325,21 @@ impl Preferences {
                 "dark-theme-options"
             })
             .role(Role::ListBox)
-            .aria_label(translate(mode))
-            .w_full()
-            .min_w_0()
-            .flex()
-            .items_start()
-            .pt_2()
-            .pb(px(6.))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .gap_2()
-                    .px(px(10.))
-                    .children(state.items.iter().map(|item| {
-                        self.theme_card(item, light, item.id == state.selected, cx)
-                    })),
-            );
-        let track = scrollbar::horizontal_track(
-            if light { "light-themes" } else { "dark-themes" },
-            &state.scroll,
-        );
+            .aria_label(translate(mode));
         div()
             .flex()
             .flex_col()
             .gap_2()
             .min_w_0()
             .child(header)
-            .child(
-                div()
-                    .rounded(px(10.))
-                    .bg(theme::preset_color("settings.card", "controls.card"))
-                    .overflow_hidden()
-                    .child(scrollbar::horizontal_viewport(&state.scroll, cards))
-                    .child(div().px_1().pb_2().child(track)),
-            )
+            .child(shell::picker_panel(
+                &state.scroll,
+                if light { "light-themes" } else { "dark-themes" },
+                cards,
+                state.items.iter().map(|item| {
+                    self.theme_card(item, light, item.id == state.selected, cx)
+                }),
+            ))
             .into_any_element()
     }
 
@@ -376,7 +358,11 @@ impl Preferences {
             .unwrap_or_else(|| name.clone());
         let group = sample.group;
         let colors = &sample.colors;
-        let ring = colors.color("window.accent");
+        let ring = if selected {
+            colors.color("window.accent")
+        } else {
+            gpui::transparent_black().into()
+        };
         let divider = !group.is_empty() && group != "Default";
         let card_id = SharedString::from(format!("theme-card/{id}"));
         let card = div()
@@ -395,38 +381,10 @@ impl Preferences {
             .rounded_md()
             .when(divider, |d| d.ml_2())
             .focus_visible(|card| card.bg(theme::color("window.selection")))
+            .child(shell::picker_heading(translate(group)))
             .child(
-                div()
-                    .h(px(23.))
-                    .pl_1()
-                    .text_size(px(12.))
-                    .text_color(theme::color("controls.secondary"))
-                    .child(translate(group)),
-            )
-            .child(
-                div()
-                    .relative()
-                    .w(px(120.))
-                    .h(px(76.))
-                    .p(px(2.))
-                    .rounded(px(18.))
-                    .border_2()
-                    .border_color(if selected {
-                        ring
-                    } else {
-                        gpui::transparent_black().into()
-                    })
-                    .when(divider, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .left(px(-10.))
-                                .top(px(14.))
-                                .h(px(48.))
-                                .w(px(1.))
-                                .bg(theme::color("window.text").opacity(0.26)),
-                        )
-                    })
+                shell::picker_preview(120., ring)
+                    .when(divider, |d| d.child(shell::picker_divider()))
                     .child(palette_preview(colors)),
             )
             .child(shell::picker_caption(caption, selected).w(px(120.)));
