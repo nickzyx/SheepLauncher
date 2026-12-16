@@ -225,7 +225,11 @@ impl Workspace {
                     .p_4()
                     .gap_2()
                     .text_center()
-                    .child(icon("instances/grass").size(pane_units(44.)).opacity(0.65))
+                    .child(
+                        library_icon(None, "grass")
+                            .size(pane_units(44.))
+                            .opacity(0.65),
+                    )
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)

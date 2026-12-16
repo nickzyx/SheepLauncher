@@ -61,7 +61,7 @@ def icon_match(ui, light, general=False):
     """Compare only the pixels left of a fixed label. Never save guest frames."""
     from io import BytesIO
     from pathlib import Path
-    from PIL import Image, ImageChops, ImageStat
+    from PIL import Image, ImageChops, ImageDraw, ImageStat
 
     root = Path(__file__).resolve().parents[3]
     artwork = root / "launcher/minecraft-workspace/resources"
@@ -84,13 +84,16 @@ def icon_match(ui, light, general=False):
         other = Image.open(artwork / alternate).convert("RGBA")
         for size in sizes:
             target = source.resize((size, size), Image.Resampling.LANCZOS)
-            mask = target.getchannel("A").point(lambda a: 255 if a > 210 else 0)
-            clear = target.getchannel("A").point(lambda a: 255 if a < 16 else 0)
+            alpha = target.getchannel("A")
             if not general:
-                if clear.getbbox() != (0, 0, size, size) or clear.getpixel((size // 2, size // 2)):
-                    raise AssertionError("Expected a solid grass block with transparent margins")
-            elif ImageStat.Stat(clear).mean[0] < 55:
-                raise AssertionError("Expected open space around the launcher silhouette")
+                if alpha.getextrema() != (255, 255):
+                    raise AssertionError("Expected grass artwork without transparent margins")
+                alpha = Image.new("L", (size, size))
+                ImageDraw.Draw(alpha).rounded_rectangle((0, 0, size - 1, size - 1), radius=3, fill=255)
+            mask = alpha.point(lambda a: 255 if a > 210 else 0)
+            clear = alpha.point(lambda a: 255 if a < 16 else 0)
+            if general and ImageStat.Stat(clear).mean[0] < 55:
+                raise AssertionError("Expected transparent margins around the General icon")
             target = target.convert("L")
             alternate_ink = other.resize((size, size), Image.Resampling.LANCZOS).convert("L")
             for offset in offsets:

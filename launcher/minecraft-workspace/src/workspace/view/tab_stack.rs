@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::Tab;
-use crate::{icons::library_icon, workspace::tab_icons::SIDE};
+use crate::{icons::rounded_icon, workspace::tab_icons::SIDE};
 
 const STEP: f32 = 7.;
 const SHRINK: f32 = 2.;
@@ -26,12 +26,11 @@ pub(super) struct TabLabel {
 
 pub(super) fn card(source: ImageSource, scale: f32) -> Div {
     let side = SIDE as f32 * scale;
-    div().relative().flex_none().size(px(side)).child(
-        img(source)
-            .absolute()
-            .size_full()
-            .with_fallback(|| library_icon(None, "grass").size_full().into_any_element()),
-    )
+    div()
+        .relative()
+        .flex_none()
+        .size(px(side))
+        .child(rounded_icon(source, px(3. * scale)).absolute().size_full())
 }
 
 fn rear_layer(source: ImageSource, depth: usize) -> Div {

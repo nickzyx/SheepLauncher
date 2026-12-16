@@ -298,8 +298,20 @@ pub fn icon(name: &'static str) -> Div {
 }
 
 pub fn library_icon(launcher: Option<&crate::client::WorkspaceStore>, key: &str) -> Img {
-    img(library_icon_source(launcher, key))
-        .with_fallback(|| img("instances/grass").size_full().into_any_element())
+    rounded_icon(library_icon_source(launcher, key), gpui::rems(0.375))
+}
+
+pub(crate) fn rounded_icon(source: ImageSource, radius: impl Into<gpui::AbsoluteLength>) -> Img {
+    let radius = radius.into();
+    img(source)
+        .object_fit(gpui::ObjectFit::Cover)
+        .rounded(radius)
+        .with_fallback(move || {
+            img("instances/grass")
+                .size_full()
+                .rounded(radius)
+                .into_any_element()
+        })
 }
 
 pub(crate) fn library_icon_source(

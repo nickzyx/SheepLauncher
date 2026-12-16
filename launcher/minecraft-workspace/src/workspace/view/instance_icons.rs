@@ -73,7 +73,14 @@ impl Workspace {
                                         gpui::transparent_black().into()
                                     })
                                     .when(checked, |tile| tile.bg(color("window.selection")))
-                                    .child(gpui::img(icon.path.clone()).size(px(25.)).flex_none())
+                                    .child(
+                                        crate::icons::rounded_icon(
+                                            icon.path.clone().into(),
+                                            px(4.),
+                                        )
+                                        .size(px(25.))
+                                        .flex_none(),
+                                    )
                                     .child(div().min_w_0().truncate().child(key.clone())),
                                 enabled,
                                 cx,

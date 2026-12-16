@@ -39,7 +39,7 @@ use gpui::{
 
 use crate::{
     client::Instance,
-    icons::{glyph, icon, inherited_glyph, library_icon, library_icon_source},
+    icons::{glyph, icon, inherited_glyph, library_icon, library_icon_source, rounded_icon},
     keybindings::TabCommand,
     macos::{self, GameShortcut},
 };
@@ -774,12 +774,10 @@ impl Workspace {
     }
 
     pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
-        div().size(size).flex_none().child(
-            img(self.tab_artwork(pane))
-                .size_full()
-                .rounded(px(3.))
-                .with_fallback(|| library_icon(None, "grass").size_full().into_any_element()),
-        )
+        div()
+            .size(size)
+            .flex_none()
+            .child(rounded_icon(self.tab_artwork(pane), px(3.)).size_full())
     }
 
     fn selected_tab_icon(&self, instance: &Instance) -> TabIconSelection<'_> {
@@ -1089,11 +1087,18 @@ impl Workspace {
             .group("instance-item")
             .child(
                 div()
-                    .w(gpui::relative(0.75))
-                    .max_w(pane_units(112.))
+                    .w_full()
                     .aspect_square()
                     .flex_none()
-                    .child(self.instance_artwork(instance).size_full()),
+                    .rounded(pane_units(10.))
+                    .bg(color("window.text").opacity(0.08))
+                    .child(
+                        rounded_icon(
+                            library_icon_source(self.launcher.as_ref(), &instance.icon_key),
+                            pane_units(10.),
+                        )
+                        .size_full(),
+                    ),
             )
             .child(
                 div()
@@ -1108,11 +1113,7 @@ impl Workspace {
                             Some(gpui::TextOverflow::Truncate("...".into()));
                         title
                     })
-                    .when(selected, |label| {
-                        label
-                            .text_color(color("window.accentText"))
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
+                    .when(selected, |label| label.text_color(color("window.accentText")))
                     .group_hover("instance-item", |label| label.underline())
                     .child(name.clone()),
             )
