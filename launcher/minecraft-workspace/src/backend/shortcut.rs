@@ -67,26 +67,23 @@ pub enum OpenRequest {
 }
 
 impl OpenRequest {
+    pub(crate) fn supports_import_url(raw: &str) -> bool {
+        text(raw, 8192)
+            && Url::parse(raw).is_ok_and(|url| {
+                matches!(
+                    url.scheme(),
+                    "file" | "https" | "sheeplauncher" | "prismlauncher" | "modrinth"
+                )
+            })
+    }
+
     pub(crate) fn valid(&self) -> bool {
         let player =
             |s: &str| text(s, 16) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
         match self {
             Self::Activate => true,
             Self::Import { urls } => {
-                (1..=32).contains(&urls.len())
-                    && urls.iter().all(|s| {
-                        text(s, 8192)
-                            && Url::parse(s).is_ok_and(|url| {
-                                matches!(
-                                    url.scheme(),
-                                    "file"
-                                        | "https"
-                                        | "sheeplauncher"
-                                        | "prismlauncher"
-                                        | "modrinth"
-                                )
-                            })
-                    })
+                (1..=32).contains(&urls.len()) && urls.iter().all(|s| Self::supports_import_url(s))
             }
             Self::Shortcut(request) => request.valid(),
             Self::Launch {

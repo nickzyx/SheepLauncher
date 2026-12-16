@@ -9,8 +9,9 @@ from . import accounts, instance_settings, java, launcher_settings, launching, m
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launching import console_upload
+from . import settings_scroll
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
-from .modpacks import archives, atl_options, live_archives, managed_review, platform_archives
+from .modpacks import archives, atl_options, external_packs, live_archives, managed_review, platform_archives
 from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
 from .launching import download_failures
@@ -83,7 +84,7 @@ CASES = (
     SESSION,
     Scenario("workspace.activate_existing", "Check startup forwarding, activation, concurrent senders and the primary PID",
              single_instance.activate, manages_app=True),
-    Scenario("workspace.forward_import", "Cancel queued archives and a local resource, then verify a forwarded pack after restart",
+    Scenario("workspace.forward_import", "Check forwarded archives, local resources and exact Modrinth projects, and verify a pack after restart",
              single_instance.forward_import, manages_app=True),
     Scenario("workspace.forward_launch", "Forward profile, offline world and loopback server launches to one running Sheep",
              single_instance.forward_launch, manages_app=True, game=True),
@@ -118,6 +119,8 @@ CASES = (
     Scenario("launching.download_failures", "Inspect and copy failed launch downloads, then cancel a delayed launch",
              download_failures.exercise, manages_app=True, game=True),
     Scenario("launching.stop_confirmation", "Cancel then confirm Force Stop against a single live client", stop.exercise, manages_app=True, game=True),
+    Scenario("launcher_settings.nested_scroll", "Scroll the theme carousel, icon list and preview independently", settings_scroll.launcher, manages_app=True),
+    Scenario("instance_settings.nested_scroll", "Scroll saved Quick Play destinations independently", settings_scroll.instance, manages_app=True),
     Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
     Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),
     Scenario("launcher_settings.theme_controls", "Render custom packs, cancel native dialogs and guard concurrent edits", theme_controls.exercise, manages_app=True),
@@ -266,6 +269,10 @@ CASES = (
           ("pack_metadata","metadata","Set author and version, verify metadata and no external IDs by default"),
           ("pack_overrides","overrides","Select a single override and inspect the resulting .mrpack"),
           ("instance_files","instance","Expand and reset individual selection, reject stale files and inspect the ZIP"))),
+    Scenario("modpacks.archive_drag_drop", "Drop native files and HTTPS URLs, cancel drafts and verify both local formats after restart", external_packs.archives, manages_app=True),
+    Scenario("modpacks.archive_drop_batch", "Ignore plain text and review a broken archive, ZIP and mrpack in order, verifying both imports after restart", external_packs.batch, manages_app=True),
+    Scenario("modpacks.remote_modrinth_project", "Drop a Modrinth project link, check exact selection and cancel without installing", external_packs.project, manages_app=True),
+    Scenario("workspace.link_modrinth", "Open a cold and running Sheep via LaunchServices and check invalid links", external_packs.links, manages_app=True),
     Scenario("modpacks.remote_import", "Cancel idle and downloading URLs, reject invalid and missing archives, import and verify a public pack", platform_archives.direct, manages_app=True),
     *(Scenario(f"modpacks.{provider}_archive_roundtrip", f"Install a real {provider} pack, export ZIP and compare every game file by SHA-256 after restart",
                partial(live_archives.exercise, provider=provider), manages_app=True)

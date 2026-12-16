@@ -192,7 +192,8 @@ fn main() {
     application.on_reopen(move |_| {
         let _ = reopen.try_send(OpenRequest::Activate);
     });
-    application.on_open_urls(move |urls| {
+    application.on_open_urls(move |mut urls| {
+        urls.retain(|url| OpenRequest::supports_import_url(url));
         for batch in urls.chunks(32) {
             let _ = sender.try_send(OpenRequest::Import {
                 urls: batch.to_vec(),

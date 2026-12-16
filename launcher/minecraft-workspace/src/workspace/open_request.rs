@@ -7,7 +7,11 @@ use std::{
 use gpui::{Context, Window};
 use url::Url;
 
-use super::{Dialog, LaunchOptions, QuickPlay, Workspace, remote_pack};
+use super::{
+    Dialog, LaunchOptions, QuickPlay, Workspace,
+    creation::{UNSUPPORTED_MODRINTH_LINK, is_modrinth_link, modrinth_link_project},
+    remote_pack,
+};
 use crate::backend::{OpenRequest, ShortcutLaunch};
 
 impl Workspace {
@@ -144,15 +148,7 @@ impl Workspace {
                 match target {
                     Ok(Import::Resource(path)) => workspace.open_resource_target(path, cx),
                     Ok(Import::Project(project)) => {
-                        workspace.open_add(cx);
-                        workspace.set_source("modrinth", cx);
-                        if let Some(Dialog::Add { creation, .. }) = workspace.creation_dialog_mut()
-                        {
-                            creation
-                                .search
-                                .update(cx, |field, cx| field.set_value(format!("#{project}"), cx));
-                            workspace.search_packs(cx);
-                        }
+                        workspace.open_modrinth_project(&project, cx);
                     }
                     Ok(Import::Archive { file, url, name }) => {
                         let mut dialog = Self::creation_form(None, cx);
@@ -216,6 +212,11 @@ fn pack_zip(path: &Path) -> bool {
 
 fn import_target(raw: &str) -> Result<Import, String> {
     const INVALID: &str = "Choose a local Minecraft file or a direct HTTPS modpack link.";
+    if is_modrinth_link(raw) {
+        return modrinth_link_project(raw)
+            .map(Import::Project)
+            .ok_or_else(|| UNSUPPORTED_MODRINTH_LINK.into());
+    }
     let url = Url::parse(raw).map_err(|_| INVALID)?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err(INVALID.into());
@@ -250,21 +251,6 @@ fn import_target(raw: &str) -> Result<Import, String> {
             });
         }
         return Ok(Import::Resource(path));
-    }
-    if url.scheme() == "modrinth" {
-        let project = url.path().trim_matches('/');
-        if url.host_str() != Some("modpack")
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.port().is_some()
-            || !(1..=64).contains(&project.len())
-            || !project
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        {
-            return Err("Choose a valid Modrinth modpack link.".into());
-        }
-        return Ok(Import::Project(project.to_owned()));
     }
     let target = if matches!(url.scheme(), "sheeplauncher" | "prismlauncher") {
         if url.host_str() != Some("import") || url.port().is_some() || url.fragment().is_some() {
@@ -317,7 +303,7 @@ mod single_instance {
             );
         }
         assert!(
-            matches!(import_target("modrinth://modpack/example"),Ok(Import::Project(id)) if id=="example")
+            matches!(import_target("MoDrInTh://MODPACK/test%5Fpack/"), Ok(Import::Project(id)) if id == "test_pack")
         );
         let signed =
             "sheeplauncher://import/https%3A%2F%2Fexample.invalid%2FA%2520B.zip%3Fx=a+b&y=c";
@@ -331,6 +317,7 @@ mod single_instance {
             "https://example.invalid@other.invalid/a.zip",
             "file://other.invalid/a.jar",
             "modrinth://modpack/a/b",
+            "modrinth://modpack//sop",
             "sheeplauncher://install?platform=curseforge",
         ] {
             assert!(import_target(link).is_err());

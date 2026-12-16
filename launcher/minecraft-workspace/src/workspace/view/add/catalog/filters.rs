@@ -368,6 +368,9 @@ impl Workspace {
                         )
                     }),
             )
+            .when(matches!(kind, Filter::Loader), |row| {
+                row.children(crate::icons::loader_icon(key))
+            })
             .child(div().flex_1().min_w_0().child(label));
         if self.busy || matches!(kind, Filter::Exclusion) && state.saving_exclusions {
             return disabled_control(row.opacity(crate::workspace::theme::DISABLED_OPACITY));
