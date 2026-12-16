@@ -17,6 +17,7 @@ mod profiler;
 pub(super) use library_keyboard::LibraryKeyboard;
 pub(super) use library_menu::LibraryMenu;
 mod resource_target;
+mod reveal;
 mod shortcut;
 mod tab_motion;
 mod tab_preview;
@@ -60,6 +61,42 @@ const WINDOW_CONTROLS_GROUP: &str = "fullscreen-window-controls";
 
 fn pane_units(pixels: f32) -> gpui::Rems {
     gpui::rems(pixels / 16.)
+}
+
+const INSTANCE_CORNER_RADIUS: f32 = 8.;
+const INSTANCE_TILE_PADDING: f32 = 8.;
+
+fn instance_hover_background() -> impl IntoElement {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        |bounds, hitbox, window, cx| {
+            let hovered = hitbox.is_hovered(window);
+            let now = std::time::Instant::now();
+            let progress = window.with_global_id("instance-hover".into(), |id, window| {
+                window.with_element_state(id, |state: Option<reveal::Reveal>, _| {
+                    let mut reveal = state.unwrap_or_else(|| reveal::Reveal::new(now));
+                    let progress = reveal.step(hovered, now, cx.reduce_motion());
+                    (progress, reveal)
+                })
+            });
+            if (hovered && progress < 1.) || (!hovered && progress > 0.) {
+                window.request_animation_frame();
+            }
+            if progress > 0. {
+                let scale = 0.84 + 0.16 * progress;
+                let rect = gpui::Bounds::centered_at(
+                    bounds.center(),
+                    bounds.size.map(|length| length * scale),
+                );
+                let radius =
+                    pane_units(INSTANCE_CORNER_RADIUS).to_pixels(window.rem_size()) * scale;
+                let hover = color("window.hover").blend(color("window.text").opacity(0.06));
+                window.paint_quad(gpui::fill(rect, hover.opacity(progress)).corner_radii(radius));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 pub(super) fn instance_panel() -> Div {
@@ -1070,11 +1107,6 @@ impl Workspace {
         let keyboard_anchor = anchor.clone();
         let selected = self.library_selection(pane) == Some(id.as_str());
         let tile = div()
-            .when(cx.is_some(), |tile| {
-                tile.on_children_prepainted(move |bounds, _, _| {
-                    keyboard_anchor.set(bounds[0].bottom_left());
-                })
-            })
             .id(tile_id.clone())
             .w_full()
             .min_w_0()
@@ -1083,19 +1115,26 @@ impl Workspace {
             .flex_col()
             .items_start()
             .gap_1()
-            .p_1()
-            .group("instance-item")
+            .p(pane_units(INSTANCE_TILE_PADDING))
+            .when(cx.is_some() && ready, |tile| {
+                tile.child(instance_hover_background())
+            })
             .child(
                 div()
+                    .when(cx.is_some(), |icon| {
+                        icon.on_children_prepainted(move |bounds, _, _| {
+                            keyboard_anchor.set(bounds[0].bottom_left());
+                        })
+                    })
                     .w_full()
                     .aspect_square()
                     .flex_none()
-                    .rounded(pane_units(10.))
+                    .rounded(pane_units(INSTANCE_CORNER_RADIUS))
                     .bg(color("window.text").opacity(0.08))
                     .child(
                         rounded_icon(
                             library_icon_source(self.launcher.as_ref(), &instance.icon_key),
-                            pane_units(10.),
+                            pane_units(INSTANCE_CORNER_RADIUS),
                         )
                         .size_full(),
                     ),
@@ -1113,8 +1152,9 @@ impl Workspace {
                             Some(gpui::TextOverflow::Truncate("...".into()));
                         title
                     })
-                    .when(selected, |label| label.text_color(color("window.accentText")))
-                    .group_hover("instance-item", |label| label.underline())
+                    .when(selected, |label| {
+                        label.text_color(color("window.accentText"))
+                    })
                     .child(name.clone()),
             )
             .when_some(status, |tile, status| {
@@ -1160,6 +1200,7 @@ impl Workspace {
             .track_focus(&focus)
             .aria_keyshortcuts("ArrowLeft ArrowRight ArrowUp ArrowDown Home End Shift+F10")
             .cursor_pointer()
+            .on_hover(cx.listener(|_, _: &bool, _, cx| cx.notify()))
             .active(|tile| tile.opacity(0.75))
             .focus_visible(|tile| tile.underline().text_color(color("window.accentText")))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {

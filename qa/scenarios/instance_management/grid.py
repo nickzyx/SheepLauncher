@@ -25,7 +25,7 @@ def grid_icon(ui):
               (18, 24), (18, 32), (60, 24), (60, 32))
     candidates = []
     # A full-width tile starts at 116 points minus padding and group borders.
-    for size in range(105, min(234, baseline - 2, image.width + 1)):
+    for size in range(97, min(226, baseline - 2, image.width + 1)):
         template = original.resize((size, size), Image.Resampling.LANCZOS)
         pixels = template.convert("L").load()
         samples = [(a, b, pixels[a, b]) for a, b in
@@ -40,7 +40,7 @@ def grid_icon(ui):
     for _, x, y, size in sorted(candidates)[:32]:
         template = original.resize((size, size), Image.Resampling.LANCZOS)
         alpha = Image.new("L", (size, size))
-        ImageDraw.Draw(alpha).rounded_rectangle((0, 0, size - 1, size - 1), radius=10, fill=255)
+        ImageDraw.Draw(alpha).rounded_rectangle((0, 0, size - 1, size - 1), radius=8, fill=255)
         region = image.crop((x, y, x + size, y + size))
         surface = Image.new("RGB", region.size, region.getpixel((0, 0)))
         target = Image.composite(template, surface, alpha)
@@ -78,6 +78,7 @@ def verify_selection(ui, app, root):
     item = ax.get_by_id("instance/WoolSource", name=label).wait_until_actionable()
     if not {"id", "AXButton", "AXPress"}.issubset(item.inspect()):
         raise AssertionError("Missing accessible grid item")
+    ui.screen.mouseMove(78, 14)
     image, x, y, size = grid_icon(ui)
     ax.get_by_id("library-total-playtime").expect_absent()
     for title, _, _ in ui.labels + ui.enlarged_words():
@@ -99,6 +100,21 @@ def verify_selection(ui, app, root):
         raise AssertionError("Instance title is not left aligned with its icon")
     if any(contrast(a, b) > 45 for b in rows for a in range(x + size + 1, x + size + 10)):
         raise AssertionError("Instance title extends past the right edge of its icon")
+    # The same hover surface should extend from the icon padding to the title.
+    points = [(x - 6, y + size // 2), (x + size + 5, y + size // 2),
+              (x + size // 2, y - 6), (x - 6, y + size + 12)]
+    for pointer_y in (y + size // 2, y + size + 12, None):
+        if pointer_y is None:
+            ui.screen.mouseMove(78, 14)
+        else:
+            ui.screen.mouseMove(x + size // 2, pointer_y)
+        time.sleep(0.25)
+        ui.words()
+        frame = Image.open(BytesIO(ui.frame)).convert("RGB")
+        for point in points:
+            delta = max(abs(c - d) for c, d in zip(image.getpixel(point), frame.getpixel(point)))
+            if (delta > 2) != (pointer_y is not None):
+                raise AssertionError("Instance hover did not cover the tile or clear on mouse exit")
     item.click()
     ax.get_by_id("instance-sidebar", name="Selected instance: " + label).wait_until_visible()
     ui.wait("Azalea", leftmost=True)
