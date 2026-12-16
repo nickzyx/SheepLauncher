@@ -946,18 +946,14 @@ impl Workspace {
             .entry(pane)
             .or_default()
             .clone();
-        self.library_menu_target(
-            pane,
-            super::scrollbar::with_scrollbar(
-                "library-scrollbar",
-                &scroll,
-                self.library_contents(pane, Some(cx))
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll),
-            )
-            .size_full(),
-            cx,
-        )
+        let grid = super::scrollbar::with_scrollbar(
+            "library-scrollbar",
+            &scroll,
+            self.library_contents(pane, Some(cx))
+                .overflow_y_scroll()
+                .track_scroll(&scroll),
+        );
+        self.library_menu_target(pane, self.library_layout(pane, grid, Some(cx)), cx)
     }
 
     pub(super) fn library_preview(&self, pane: u64, scale: f32) -> Div {
@@ -965,32 +961,51 @@ impl Workspace {
         if let Some(source) = self.library_scrolls.borrow().get(&pane) {
             scroll.set_offset(source.offset() * scale);
         }
-        super::scrollbar::with_preview_scrollbar(
+        let grid = super::scrollbar::with_preview_scrollbar(
             &scroll,
             scale,
             self.library_contents(pane, None)
                 .overflow_hidden()
                 .track_scroll(&scroll),
-        )
-        .size_full()
+        );
+        self.library_layout(pane, grid, None)
     }
 
     fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {
         let ready = self.sheep_backend().is_some() && !self.busy;
-        let rejected = (!self.pack_drop_errors.is_empty() && self.pending_pack_drops.is_empty())
-            .then(|| self.pack_drop_errors.join("\n"));
-        let error = self.launcher_error.as_ref().or(rejected.as_ref());
         instance_panel_content()
             .id("instance-picker")
             .size_full()
             .flex()
             .flex_col()
             .gap_2()
-            .when_some(
-                cx.filter(|_| {
-                    self.sheep.can_undo_trash && self.tabs.selected() == &Tab::Library(pane)
-                }),
-                |list, cx| {
+            .children(self.library_groups(pane, ready, cx))
+    }
+
+    fn library_layout(&self, pane: u64, grid: Div, cx: Option<&Context<Self>>) -> Div {
+        let layout = div().size_full().flex().flex_col().child(grid);
+        if cx.is_some() && self.tabs.selected() != &Tab::Library(pane) {
+            return layout;
+        }
+        let undo_cx = cx.filter(|_| self.sheep.can_undo_trash);
+        let rejected = (!self.pack_drop_errors.is_empty() && self.pending_pack_drops.is_empty())
+            .then(|| self.pack_drop_errors.join("\n"));
+        let error = self.launcher_error.as_ref().or(rejected.as_ref());
+        if undo_cx.is_none() && error.is_none() && self.notice.is_none() {
+            return layout;
+        }
+        let ready = self.sheep_backend().is_some() && !self.busy;
+        let footer =
+            div()
+                .id(("library-feedback", pane))
+                .flex_none()
+                .max_h(gpui::relative(0.4))
+                .overflow_y_scroll()
+                .p_2()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .when_some(undo_cx, |list, cx| {
                     let undo = control("undo-instance-trash", "Undo Move to Trash", ready);
                     list.child(div().flex().justify_end().flex_none().child(
                         undo.on_workspace_action(cx, |this, _, cx| {
@@ -1007,13 +1022,11 @@ impl Workspace {
                             }
                         }),
                     ))
-                },
-            )
-            .when_some(error, |list, error| {
-                list.child(
-                    error_box(error)
-                        .id("launcher-error")
-                        .when(cx.is_some(), |region| {
+                })
+                .when_some(error, |list, error| {
+                    list.child(error_box(error).flex_none().id("launcher-error").when(
+                        cx.is_some(),
+                        |region| {
                             region
                                 .accessibility_id("launcher-error")
                                 .role(Role::Alert)
@@ -1021,58 +1034,44 @@ impl Workspace {
                                 .a11y_synthetic_children(|tree| {
                                     tree.parent_node().set_live(accesskit::Live::Assertive);
                                 })
-                        }),
-                )
-            })
-            .when_some(self.notice.as_ref(), |list, notice| {
-                list.child(
-                    div()
-                        .id("library-status")
-                        .text_sm()
-                        .text_color(color("window.warning"))
-                        .when(
-                            cx.is_some() && self.tabs.selected() == &Tab::Library(pane),
-                            |status| {
+                        },
+                    ))
+                })
+                .when_some(self.notice.as_ref(), |list, notice| {
+                    list.child(
+                        div()
+                            .id("library-status")
+                            .flex_none()
+                            .text_sm()
+                            .text_color(color("window.warning"))
+                            .when(cx.is_some(), |status| {
                                 status
                                     .accessibility_id("library-status")
                                     .role(Role::Status)
                                     .aria_label(notice.clone())
-                            },
-                        )
-                        .child(notice.clone()),
-                )
-            })
-            .when(
-                self.launcher_error.is_some() && self.sheep_backend().is_none(),
-                |list| {
-                    let retry = button_with_hover(
-                        "refresh-library",
-                        "Retry",
-                        !self.busy,
-                        Style::Control,
-                        cx.is_some(),
-                    );
-                    list.child(match cx {
-                        Some(cx) => {
-                            retry.on_click(cx.listener(|this, _, _, cx| this.open_library(cx)))
-                        }
-                        None => retry.visual(),
-                    })
-                },
-            )
-            .when(
-                error.is_none() && self.instances.is_empty() && self.groups.is_empty(),
-                |list| {
-                    list.child(div().text_sm().text_color(color("window.mutedText")).child(
-                        if self.sheep_backend().is_some() {
-                            "Right-click the library to create an instance or group."
-                        } else {
-                            "Connecting to the Sheep backend…"
-                        },
-                    ))
-                },
-            )
-            .children(self.library_groups(pane, ready, cx))
+                            })
+                            .child(notice.clone()),
+                    )
+                })
+                .when(
+                    self.launcher_error.is_some() && self.sheep_backend().is_none(),
+                    |list| {
+                        let retry = button_with_hover(
+                            "refresh-library",
+                            "Retry",
+                            !self.busy,
+                            Style::Control,
+                            cx.is_some(),
+                        );
+                        list.child(match cx {
+                            Some(cx) => {
+                                retry.on_workspace_action(cx, |this, _, cx| this.open_library(cx))
+                            }
+                            None => retry.visual(),
+                        })
+                    },
+                );
+        layout.child(footer)
     }
 
     fn instance_tile(

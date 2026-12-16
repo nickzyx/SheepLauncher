@@ -31,7 +31,7 @@
 | instance_management.copy_link | Create a linked instance copy with shared files | `ui/dialogs/CopyInstanceDialog.cpp` | `gpui/workspace/copy.rs`, `gpui/workspace/view/copy.rs`, `sheep/Library.cpp`, `InstanceCopyTask.cpp` | Present | Passed 2026-12-14 |
 | instance_management.trash | Confirm deletion and move an instance to the system Trash | `ui/MainWindow.cpp` | `sheep/Library.cpp` | Present | Passed 2026-12-15 |
 | instance_management.delete_fallback | Offer permanent deletion if an instance cannot be moved to Trash | `ui/MainWindow.cpp`, `InstanceList.cpp` | `sheep/Library.cpp`, `gpui/workspace/view.rs`, `gpui/workspace/palette/form.rs` Sheep requires separate explicit confirmation and revalidates the instance directory. | Different | Passed 2026-12-14 |
-| instance_management.undo_trash | Undo the last successful move to Trash | `ui/MainWindow.cpp`, `InstanceList.cpp` | `sheep/main.cpp`, `gpui/workspace/view.rs` | Present | Passed 2026-12-15 |
+| instance_management.undo_trash | Undo the last successful move to Trash from below the grid | `ui/MainWindow.cpp`, `InstanceList.cpp` | `sheep/main.cpp`, `gpui/workspace/view.rs` | Present | Not run |
 | instance_management.protect_running | Prevent deleting a running instance | `ui/MainWindow.cpp` | `gpui/workspace/instance_actions.rs` | Present | Passed 2026-12-15 |
 | instance_management.reveal_instance | Open the selected instance data directory | `ui/MainWindow.cpp` | `gpui/workspace/instance_actions.rs` | Present | Passed 2026-12-15 |
 | instance_management.reveal_game | Open the selected instance Minecraft directory | `ui/MainWindow.cpp` | `gpui/workspace/instance_actions.rs`, `gpui/workspace.rs` · Sheep reports a missing directory instead of creating it. | Present | Passed 2026-12-15 |
