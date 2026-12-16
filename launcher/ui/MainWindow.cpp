@@ -640,7 +640,6 @@ void MainWindow::on_actionAddInstance_triggered()
 
 void MainWindow::processURLs(QList<QUrl> urls)
 {
-    // NOTE: This loop only processes one dropped file!
     for (auto& url : urls) {
         if (url.isEmpty() || url.toString().trimmed().isEmpty())
             continue;

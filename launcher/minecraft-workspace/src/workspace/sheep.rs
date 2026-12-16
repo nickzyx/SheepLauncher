@@ -283,26 +283,9 @@ impl Workspace {
                             .creation_error("Couldn’t open the file picker.".into(), cx);
                     }
                 };
-                if !path.extension().is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("mrpack") || ext.eq_ignore_ascii_case("zip")
-                }) {
-                    return workspace.creation_error(
-                        "Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.".into(),
-                        cx,
-                    );
+                if let Err(error) = archive.select_file(path, cx) {
+                    workspace.creation_error(error, cx);
                 }
-                let (Some(_), Some(stem)) =
-                    (path.to_str(), path.file_stem().and_then(|s| s.to_str()))
-                else {
-                    return workspace
-                        .creation_error("The archive filename must be valid UTF-8.".into(), cx);
-                };
-                let current = name.read(cx).value();
-                let previous = archive.file.as_ref().and_then(|p| p.file_stem()?.to_str());
-                if current.trim().is_empty() || Some(current) == previous {
-                    name.update(cx, |field, cx| field.set_value(stem.to_owned(), cx));
-                }
-                archive.file = Some(path);
             });
         })
         .detach();
@@ -850,20 +833,22 @@ impl Workspace {
             LaunchState::Log { message, level } => {
                 launch::console::backend_line(&session.key, &message, level)
             }
-            LaunchState::Progress {
-                message,
-                current,
-                total,
-            } => {
-                launch::console::report(&session.key, &message);
-                session.progress = Some(match (current, total) {
-                    (Some(current), Some(total)) if current >= 0 && total > 0 => {
-                        format!("{message} ({current}/{total})")
+            LaunchState::Progress(progress) if session.game.is_none() => {
+                if session.progress.as_ref() != Some(&progress) {
+                    let status = &progress.status;
+                    if session
+                        .progress
+                        .as_ref()
+                        .map(|previous| &previous.status.message)
+                        != Some(&status.message)
+                    {
+                        launch::console::report(&session.key, &status.message);
                     }
-                    _ => message,
-                });
-                cx.notify();
+                    session.progress = Some(progress);
+                    cx.notify();
+                }
             }
+            LaunchState::Progress(_) => {}
             LaunchState::Started {
                 pid,
                 hide_launcher,

@@ -621,6 +621,7 @@ impl Editor {
         }
         if changed {
             self.cancel_upload_confirmation(cx);
+            self.log.cancel_pending_upload();
         }
         self.page = page;
         if changed {

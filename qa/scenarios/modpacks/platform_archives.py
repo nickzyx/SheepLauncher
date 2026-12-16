@@ -478,30 +478,33 @@ def direct(ui, app):
         dialog,address,submit,cancel = enter_url(ax,key)
         print("QA checking public pack download",flush=True)
         set_url(address,URL)
-        with held_fixture_backend(ui):
-            submit.click()
-            dialog.get_by_id("creation-working", name="Importing instance…").wait_until_visible(60)
-            submit.expect_disabled()
-            cancel.expect_disabled()
-        wait_done(ui, ax, "instance/"+key, "creation-error", "QA direct import", 450,
-                  optional_provider="modrinth")
-        ax.get_by_id("library-status",name="Instance imported.").wait_until_visible(10)
-        ax.get_by_id("creation-dialog").expect_absent()
-        ax.get_by_id("instance/"+key,name=key).wait_until_visible(30)
-        ui.stop(app,menu=False)
-        ui.launch(app)
-        ax.get_by_id("instance/"+key,name=key).click(45)
-        ax.get_by_id("instance-sidebar",name="Selected instance: "+key).wait_until_visible()
-        check(ui,base+r"""
-            cd "$key"
-            grep -Fxq "name=$key" instance.cfg
-            grep -q 1.21.1 mmc-pack.json
-            grep -q 0.17.3 mmc-pack.json
-            test -s mrpack/modrinth.index.json
-            game=minecraft
-            if [[ -d .minecraft ]]; then game=.minecraft; fi
-            test "$(shasum "$game/mods/AsyncParticles-3.3.11+1.21.1.jar" | cut -d' ' -f1)" = 52d8dbe80cf49400d8bf4571e7f70dfe21f91273
-        """, "Downloaded pack, exact loader, mod digest or name missing after restart")
+        verify_download(ui, app, ax, base, key, dialog, submit, cancel)
+
+
+def verify_download(ui, app, ax, base, key, dialog, submit, cancel):
+    with held_fixture_backend(ui):
+        submit.click()
+        dialog.get_by_id("creation-working", name="Importing instance…").wait_until_visible(60)
+        submit.expect_disabled()
+        cancel.expect_disabled()
+    wait_done(ui, ax, "instance/"+key, "creation-error", "QA direct import", 450, optional_provider="modrinth")
+    ax.get_by_id("library-status",name="Instance imported.").wait_until_visible(10)
+    ax.get_by_id("creation-dialog").expect_absent()
+    ax.get_by_id("instance/"+key,name=key).wait_until_visible(30)
+    ui.stop(app,menu=False)
+    ui.launch(app)
+    ax.get_by_id("instance/"+key,name=key).click(45)
+    ax.get_by_id("instance-sidebar",name="Selected instance: "+key).wait_until_visible()
+    check(ui,base+r"""
+        cd "$key"
+        grep -Fxq "name=$key" instance.cfg
+        grep -q 1.21.1 mmc-pack.json
+        grep -q 0.17.3 mmc-pack.json
+        test -s mrpack/modrinth.index.json
+        game=minecraft
+        if [[ -d .minecraft ]]; then game=.minecraft; fi
+        test "$(shasum "$game/mods/AsyncParticles-3.3.11+1.21.1.jar" | cut -d' ' -f1)" = 52d8dbe80cf49400d8bf4571e7f70dfe21f91273
+    """, "Downloaded pack, exact loader, mod digest or name missing after restart")
 
 
 def backend_denials(ui,base):
@@ -516,6 +519,8 @@ def backend_denials(ui,base):
         zip -qr local.mrpack modrinth.index.json overrides
         sed -i '' 's@"files":\[\]@"files":[{"path":"mods/example.jar","hashes":{"sha512":"'$(printf '%0128d' 0)'"},"downloads":["https://example.invalid/fixture.jar"]}]@' modrinth.index.json
         zip -qr outside.mrpack modrinth.index.json overrides
+        sed -i '' 's@"downloads":\[@"downloads":["https://cdn.modrinth.com/fixture.jar",@' modrinth.index.json
+        zip -qr fallback.mrpack modrinth.index.json overrides
         runtime="$HOME/SheepQA/runtime"
         exe="$runtime/SheepLauncher.app/Contents/MacOS/sheep-backend"
         export SHEEP_DATA_DIR="$PWD/data"
@@ -554,6 +559,7 @@ rpc("instances.import",{name=>"Synthetic",path=>$local,remote=>JSON::PP::true},"
 rpc("instances.import",{name=>"Synthetic",path=>$local,remote=>JSON::PP::true,allowBundledMods=>JSON::PP::true},"locally selected archive");
 rpc("instances.import",{name=>"Synthetic",path=>"$root/outside.mrpack"},"downloads outside Modrinth");
 rpc("instances.import",{name=>"Synthetic",path=>"$root/outside.mrpack",allowBundledMods=>JSON::PP::true},"downloads outside Modrinth");
+rpc("instances.import",{name=>"Synthetic",path=>"$root/fallback.mrpack",allowBundledMods=>JSON::PP::true},"downloads outside Modrinth");
 die if keys %{rpc("packs.prompt",{})};
 die if scalar @{rpc("instances.list",{})->{instances}};
 PERL
