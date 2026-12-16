@@ -70,7 +70,7 @@
 | workspace.previous_tab | Select the previous workspace tab | — | `gpui/workspace.rs` | Different | Not run |
 | workspace.rename_tab | Give a workspace tab a custom name | — | `gpui/workspace.rs` | Different | Not run |
 | workspace.close_tab | Close a workspace tab from its close control or keyboard action | — | `gpui/workspace.rs`, `gpui/workspace/view.rs` Remaining tabs stay visible as the strip shrinks. | Different | Not run |
-| workspace.reorder_tab | Reorder workspace tabs by dragging them | — | `gpui/workspace/view/tab_motion.rs`, `gpui/workspace/view.rs` A faint placeholder appears with the expanded drag preview and disappears when the dragged tab returns to the strip. | Different | Not run |
+| workspace.reorder_tab | Reorder workspace tabs by dragging them | — | `gpui/workspace/view/tab_motion.rs`, `gpui/workspace/view.rs` A faint placeholder appears with the expanded drag preview. The returning preview hands off to the fully opaque tab in its slot. | Different | Not run |
 | workspace.tab_preview | Preview a tab by hovering over it in the tab strip | — | `gpui/workspace/view/tab_preview.rs` | Different | Not run |
 | workspace.focus_tab_bar | Focus the tab bar from the launcher or the game with the configured shortcut | — | `gpui/workspace.rs` | Different | Not run |
 | workspace.caret_blink | Fit the insertion caret to the text, fade it in and out across fields, restart on edits and hide for selection and blur | `ui/instanceview/InstanceDelegate.cpp`, `ui/pages/instance/NotesPage.cpp` Qt manages the caret. | `gpui/workspace/input.rs`, `gpui/workspace/input/caret.rs` Sheep uses the active theme’s accent text color, shares fade timing across its text fields and keeps the caret steady with reduced motion. | Different | Not run |

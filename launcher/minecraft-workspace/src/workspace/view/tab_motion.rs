@@ -260,7 +260,8 @@ impl Workspace {
                 .entry_index(target)
                 .and_then(|index| strip.bounds_for_item(index))
             {
-                self.tab_landing = Some((id, pull.origin - slot.origin - strip.offset()));
+                let offset = pull.origin - slot.origin - strip.offset();
+                self.tab_landing = (offset != Point::default()).then_some((id, offset));
             }
             self.tabs.move_tab(id, target);
         }

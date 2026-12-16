@@ -34,8 +34,8 @@ use crate::workspace::theme::{self, color, number};
 use gpui::{
     AccessibleAction, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId,
     FontWeight, ImageSource, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point,
-    Render, Role, ScrollHandle, SharedString, SpringAnimation, SpringConfig, Stateful, Window,
-    WindowBackgroundAppearance, canvas, div, img, point, prelude::*, px, rgba,
+    Render, Role, ScrollHandle, SharedString, SpringAnimation, SpringConfig, SpringPlayback,
+    Stateful, Window, WindowBackgroundAppearance, canvas, div, img, point, prelude::*, px, rgba,
 };
 
 use crate::{
@@ -651,9 +651,14 @@ impl Workspace {
             .min_w(px(96.))
             .h(px(tab_motion::PILL_HEIGHT))
             .flex_initial();
+        let owns_preview = self
+            .tab_preview
+            .as_ref()
+            .is_some_and(|(source, _)| *source == id);
         if self
             .tab_drag
             .is_some_and(|drag| drag.source == id && !drag.outside)
+            || (owns_preview && self.tab_drag.is_none())
         {
             return slot;
         }
@@ -800,21 +805,18 @@ impl Workspace {
         } else {
             tab.into_any_element()
         };
-        let ghost = self
-            .tab_preview
-            .as_ref()
-            .is_some_and(|(source, _)| *source == id);
-        let opacity = if ghost { 0.16 } else { 1. };
-        let initial_opacity = if ghost { 0. } else { 1. };
-        slot.child(
-            div().size_full().child(tab).with_spring(
-                ("tab-ghost-opacity", id),
-                SpringAnimation::new(TAB_SPRING)
-                    .to(opacity)
-                    .from(initial_opacity),
-                |tab, opacity: f32| tab.opacity(opacity.clamp(0., 1.)),
-            ),
-        )
+        let opacity = if owns_preview {
+            SpringAnimation::new(TAB_SPRING).to(0.16_f32).from(0.)
+        } else {
+            SpringAnimation::new(TAB_SPRING)
+                .to(1.)
+                .playback(SpringPlayback::Completed)
+        };
+        slot.child(div().size_full().child(tab).with_spring(
+            ("tab-ghost-opacity", id),
+            opacity,
+            |tab, opacity: f32| tab.opacity(opacity.clamp(0., 1.)),
+        ))
     }
 
     fn instance_artwork(&self, instance: &Instance) -> gpui::Img {
