@@ -222,6 +222,7 @@ pub(super) struct Content {
     pub(super) saving: bool,
     generation: u64,
     scroll: UniformListScrollHandle,
+    resource_scroll: gpui::ScrollHandle,
 }
 
 impl Content {
@@ -274,6 +275,7 @@ impl Content {
             saving: false,
             generation: 0,
             scroll: Default::default(),
+            resource_scroll: gpui::ScrollHandle::new(),
         }
     }
 
@@ -1392,7 +1394,7 @@ impl Editor {
             .border_b_1()
             .border_color(color("controls.divider"))
             .when(selected, |row| row.bg(color("window.selection")))
-            .when(!selected, |row| {
+            .when(!selected && !c.section.is_resource(), |row| {
                 row.hover(|s| s.bg(color("controls.rowHover")))
             })
             .on_click(cx.listener(move |e, event: &gpui::ClickEvent, _, cx| {
@@ -2328,27 +2330,37 @@ impl Editor {
             let width = c
                 .shown_columns()
                 .fold(px(24.), |total, (_, column)| total + column.width());
+            let scroll = &c.resource_scroll;
             panel.child(
-                div()
-                    .id("installed-resource-list")
-                    .accessibility_id("installed-resource-list")
-                    .role(Role::Group)
-                    .aria_label("Installed resources")
-                    .min_h_0()
-                    .flex_1()
-                    .overflow_x_scroll()
-                    .child(
-                        div()
-                            .size_full()
-                            .min_w(width)
-                            .flex()
-                            .flex_col()
-                            .when(
-                                !c.listing.column_preferences.resource_columns.is_empty(),
-                                |table| table.child(self.resource_header(cx)),
-                            )
-                            .child(body),
-                    ),
+                super::super::scrollbar::horizontal_viewport(
+                    scroll,
+                    color("controls.card"),
+                    super::super::scrollbar::Axis::Horizontal
+                        .region("installed-resource-list", scroll)
+                        .accessibility_id("installed-resource-list")
+                        .role(Role::Group)
+                        .aria_label("Installed resources")
+                        .min_h_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .size_full()
+                                .min_w(width)
+                                .flex()
+                                .flex_col()
+                                .when(
+                                    !c.listing.column_preferences.resource_columns.is_empty(),
+                                    |table| table.child(self.resource_header(cx)),
+                                )
+                                .child(body),
+                        ),
+                )
+                .min_h_0()
+                .flex_1()
+                .child(super::super::scrollbar::horizontal_track(
+                    "installed-resource-horizontal",
+                    scroll,
+                )),
             )
         } else {
             panel.child(body)

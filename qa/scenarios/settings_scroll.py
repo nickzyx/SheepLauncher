@@ -68,7 +68,7 @@ def outer(ui, heading, point):
     for direction in (5, 4):
         wheel(ui, point, direction, 4)
         if changed(start, frame(ui), (x-35, y-9, x+35, y+9)):
-            print("Outer Settings content responds outside overflowing children", flush=True)
+            print("Outer Settings content responds to wheel input", flush=True)
             return
     raise AssertionError("Outer Settings content did not scroll")
 
@@ -101,9 +101,8 @@ def launcher(ui, app):
             if title == "Dark Mode":
                 selected = ax.within("dark-theme-options").get_by_id("theme-card/dark")
                 selected.expect_selected()
-                contained(ui, (x, y), (x+60, y+77))
-                selected.expect_selected()
-                outer(ui, (x, y), (x+150, y))
+                # The horizontal gallery lets vertical wheel input reach Settings.
+                outer(ui, (x, y), (x+60, y+77))
             else:
                 selected = ax.within("icon-theme-options").get_by_id("icon-theme/workspace")
                 selected.expect_selected()

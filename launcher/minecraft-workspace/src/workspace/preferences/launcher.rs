@@ -395,6 +395,7 @@ pub(super) fn apply_appearance(launcher: &WorkspaceStore, cx: &mut App) {
     crate::workspace::theme::sync_appearance(appearance.unwrap_or_else(|| cx.window_appearance()));
     macos::dock_icon::select(
         &setting(&defaults, "DockIcon").unwrap_or_default(),
+        &preferences["ColorScheme"],
         crate::workspace::theme::light_mode(),
     );
     let icon_id = setting(&defaults, "IconTheme");

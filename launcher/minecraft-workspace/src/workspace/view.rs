@@ -575,48 +575,65 @@ impl Workspace {
                     .h_full()
                     .items_center()
                     .child(
-                        div()
-                            .id("workspace-tabs")
-                            .role(Role::TabList)
-                            .track_focus(&self.tab_bar_focus)
-                            .focus_visible(|style| style.border_color(color("window.accent")))
-                            .border_1()
-                            .border_color(gpui::transparent_black())
-                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                                if event.keystroke.modifiers.modified() || this.tab_drag.is_some() {
-                                    return;
-                                }
-                                match event.keystroke.key.as_str() {
-                                    "left" => this.previous_tab(cx),
-                                    "right" => this.next_tab(cx),
-                                    "escape" => {
-                                        window.focus(&this.focus, cx);
-                                        if this.selected_session().is_some() {
-                                            this.publish_selection();
+                        super::scrollbar::horizontal_viewport(
+                            &self.tab_scroll_handle,
+                            theme::launcher_color(),
+                            super::scrollbar::Axis::Horizontal
+                                .region("workspace-tabs", &self.tab_scroll_handle)
+                                .accessibility_id("workspace-tabs")
+                                .role(Role::TabList)
+                                .track_focus(&self.tab_bar_focus)
+                                .focus_visible(|style| style.border_color(color("window.accent")))
+                                .border_1()
+                                .border_color(gpui::transparent_black())
+                                .on_key_down(cx.listener(
+                                    |this, event: &KeyDownEvent, window, cx| {
+                                        if event.keystroke.modifiers.modified()
+                                            || this.tab_drag.is_some()
+                                        {
+                                            return;
                                         }
-                                    }
-                                    _ => return,
-                                }
-                                cx.stop_propagation();
-                            }))
-                            .flex()
-                            .min_w_0()
-                            .h_full()
-                            .items_center()
-                            .gap_1()
-                            .overflow_x_scroll()
-                            .track_scroll(&self.tab_scroll_handle)
-                            .on_drag_move(cx.listener(
-                                |this, event: &gpui::DragMoveEvent<TabDrag>, window, cx| {
-                                    this.track_tab_drag(event.event.position, window, cx);
-                                },
-                            ))
-                            .children(
-                                self.tabs
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(index, entry)| self.tab_item(index, entry, cx)),
+                                        match event.keystroke.key.as_str() {
+                                            "left" => this.previous_tab(cx),
+                                            "right" => this.next_tab(cx),
+                                            "escape" => {
+                                                window.focus(&this.focus, cx);
+                                                if this.selected_session().is_some() {
+                                                    this.publish_selection();
+                                                }
+                                            }
+                                            _ => return,
+                                        }
+                                        cx.stop_propagation();
+                                    },
+                                ))
+                                .flex()
+                                .min_w_0()
+                                .h_full()
+                                .items_center()
+                                .gap_1()
+                                .on_drag_move(cx.listener(
+                                    |this, event: &gpui::DragMoveEvent<TabDrag>, window, cx| {
+                                        this.track_tab_drag(event.event.position, window, cx);
+                                    },
+                                ))
+                                .children(
+                                    self.tabs
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(index, entry)| self.tab_item(index, entry, cx)),
+                                ),
+                        )
+                        .h_full()
+                        .child(
+                            div().absolute().left_1().right_1().bottom_0().child(
+                                super::scrollbar::horizontal_track(
+                                    "workspace-tab-scrollbar",
+                                    &self.tab_scroll_handle,
+                                )
+                                .h(px(7.)),
                             ),
+                        ),
                     )
                     .child(new_tab_slot)
                     .child(div().flex_1().min_w(px(16.0)).h_full().on_mouse_down(
@@ -678,10 +695,7 @@ impl Workspace {
             .cursor_pointer()
             .when(!active && self.tab_drag.is_none(), |tab| {
                 tab.when(self.hovered_tab == Some(id), |tab| {
-                    tab.text_color(color("tabs.activeText")).when_some(
-                        theme::override_color("tabs.hoverBackground"),
-                        |tab, hover| tab.bg(hover),
-                    )
+                    tab.text_color(color("tabs.activeText"))
                 })
                 .on_mouse_move(
                     cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
@@ -1381,18 +1395,21 @@ impl Workspace {
             icon_navigation(button, scroll, index, count, enabled)
         });
         general_group()
-            .child(
-                div()
-                    .id("tab-icon-strip")
+            .child(super::scrollbar::horizontal_viewport(
+                scroll,
+                color("controls.card"),
+                super::scrollbar::Axis::Horizontal
+                    .region("tab-icon-strip", scroll)
+                    .accessibility_id("tab-icon-strip")
+                    .role(Role::Group)
+                    .aria_label("Tab icons")
                     .w_full()
                     .min_w_0()
-                    .overflow_x_scroll()
-                    .track_scroll(scroll)
                     .flex()
                     .gap_1()
                     .p_2()
                     .children(tiles),
-            )
+            ))
             .child(general_icon_scroll("tab", scroll, cx))
     }
 

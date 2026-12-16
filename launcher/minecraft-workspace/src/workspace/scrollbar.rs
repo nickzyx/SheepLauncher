@@ -3,8 +3,9 @@ use std::{cell::Cell, panic::Location, rc::Rc};
 use gpui::{
     AccessibleAction, App, Bounds, CursorStyle, DispatchPhase, Div, Element, ElementId,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
-    ScrollHandle, Stateful, Style, Window, div, fill, point, prelude::*, px, relative, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, ScrollEvent,
+    ScrollHandle, Stateful, Style, Window, canvas, div, fill, linear_color_stop, linear_gradient,
+    point, prelude::*, px, relative, size,
 };
 
 use super::theme::color;
@@ -41,6 +42,85 @@ pub(super) fn horizontal_track(id: &'static str, handle: &ScrollHandle) -> Div {
             axis: Axis::Horizontal,
             preview_scale: None,
         })
+}
+
+pub(super) fn horizontal_viewport(
+    handle: &ScrollHandle,
+    surface: Rgba,
+    content: impl IntoElement,
+) -> Div {
+    let wheel_scroll = handle.clone();
+    let edge_scroll = handle.clone();
+    div()
+        .relative()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        // The scrollable child handles wheel events first in the bubble phase.
+        // Restore its horizontal offset while leaving vertical scrolling intact.
+        .child(
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, hitbox, window, _| {
+                    let handle = wheel_scroll.clone();
+                    let before = Cell::new(None);
+                    window.on_mouse_event(move |_: &ScrollEvent, phase, window, _| match phase {
+                        DispatchPhase::Capture => before.set(
+                            hitbox
+                                .should_handle_scroll(window)
+                                .then(|| handle.offset().x),
+                        ),
+                        DispatchPhase::Bubble => {
+                            if let Some(x) = before.take() {
+                                let offset = handle.offset();
+                                if x != offset.x {
+                                    handle.set_offset(point(x, offset.y));
+                                }
+                            }
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(content)
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    let bounds = edge_scroll.bounds();
+                    let width = px(16.).min(bounds.size.width / 2.);
+                    let offset = -edge_scroll.offset().x;
+                    let visible = [
+                        (bounds.left(), 90., offset),
+                        (
+                            bounds.right() - width,
+                            270.,
+                            edge_scroll.max_offset().x - offset,
+                        ),
+                    ];
+                    for (left, direction, remaining) in visible {
+                        if remaining > px(0.5) && width > px(0.) {
+                            let edge = Bounds::new(
+                                point(left, bounds.top()),
+                                size(width, bounds.size.height),
+                            );
+                            window.paint_quad(fill(
+                                edge,
+                                linear_gradient(
+                                    direction,
+                                    linear_color_stop(surface, 0.),
+                                    linear_color_stop(surface.opacity(0.), 1.),
+                                ),
+                            ));
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
 }
 
 fn with_track(
@@ -129,7 +209,7 @@ impl Axis {
         let region = div().id(id).track_scroll(handle);
         let (mut region, back, forward) = match self {
             Self::Horizontal => (
-                region.overflow_x_scroll(),
+                region.overflow_x_scroll().restrict_scroll_to_axis(),
                 AccessibleAction::ScrollLeft,
                 AccessibleAction::ScrollRight,
             ),
@@ -181,13 +261,6 @@ impl Axis {
             Self::Vertical => position.y = offset,
         }
         handle.set_offset(position);
-    }
-
-    fn wheel_delta(self, delta: Point<Pixels>) -> Pixels {
-        match self {
-            Self::Horizontal if delta.x == px(0.) => delta.y,
-            _ => self.coordinate(delta),
-        }
     }
 }
 
@@ -410,9 +483,12 @@ impl Element for Track {
         let line_height = window.line_height();
         let scroll = self.handle.clone();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && hovered.should_handle_scroll(window) {
+            if matches!(axis, Axis::Vertical)
+                && phase == DispatchPhase::Bubble
+                && hovered.should_handle_scroll(window)
+            {
                 let current = axis.coordinate(scroll.offset());
-                let delta = axis.wheel_delta(event.delta.pixel_delta(line_height));
+                let delta = event.delta.pixel_delta(line_height).y;
                 let next = (current + delta).clamp(-axis.coordinate(scroll.max_offset()), px(0.));
                 if next != current {
                     axis.set_offset(&scroll, next);

@@ -1,9 +1,9 @@
 use std::fmt::Write;
 
-use gpui::{ClipboardItem, Context, Div, FontWeight, Role, SharedString, div, prelude::*};
+use gpui::{ClipboardItem, Context, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 
 use super::{Workspace, color, control, form};
-use crate::workspace::{Dialog, DownloadFailureDialog, preferences::translate};
+use crate::workspace::{Dialog, DownloadFailureDialog, preferences::translate, scrollbar};
 
 impl Workspace {
     pub(super) fn download_failure_body(
@@ -41,6 +41,7 @@ impl Workspace {
                     this.copy_download_failure(Some(index), cx);
                 });
                 div()
+                    .id(("launch-download-failure", index))
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -66,17 +67,24 @@ impl Workspace {
                             .child(copy),
                     )
                     .when(!item.url.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .id(url_id.clone())
+                        let scroll = &failure.url_scroll[index];
+                        row.child(scrollbar::horizontal_viewport(
+                            scroll,
+                            color("window.surface"),
+                            scrollbar::Axis::Horizontal
+                                .region(url_id.clone(), scroll)
                                 .accessibility_id(url_id)
                                 .role(Role::Label)
                                 .aria_label(item.url.clone())
-                                .overflow_x_scroll()
+                                .w_full()
                                 .whitespace_nowrap()
                                 .text_sm()
                                 .text_color(color("window.mutedText"))
                                 .child(item.url.clone()),
+                        ))
+                        .child(
+                            scrollbar::horizontal_track("launch-download-url-scrollbar", scroll)
+                                .h(px(7.)),
                         )
                     })
                     .child(

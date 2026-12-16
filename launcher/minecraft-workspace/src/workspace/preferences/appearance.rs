@@ -128,33 +128,41 @@ impl Preferences {
                 })
         };
         let dynamic = translate("Dynamic");
+        let dynamic_selected = current.is_none();
         let dynamic_tile = dock_icon_option(
             dock_icon::SYSTEM,
             dynamic.clone(),
-            current.is_none(),
+            dynamic_selected,
             div()
+                .w(px(272.))
+                .flex()
+                .flex_col()
                 .child(
                     div()
-                        .h(px(18.))
+                        .h(px(23.))
                         .pl_1()
                         .text_size(px(12.))
                         .text_color(color("controls.secondary"))
                         .child(dynamic),
                 )
-                .child(tile(156., current.is_none()).gap(px(2.)).children(
+                .child(tile(272., dynamic_selected).gap(px(2.)).children(
                     dock_icon::DYNAMIC.iter().filter_map(|artwork| {
                         artwork
                             .preview(scale)
                             .map(|preview| img(preview).size(px(artwork.size as f32)))
                     }),
-                )),
+                ))
+                .child(shell::picker_caption("Sheep Launcher", dynamic_selected)),
             cx,
         );
+        let surface = crate::workspace::theme::preset_color("settings.card", "controls.card");
         shell::preferences_card()
+            .px_0()
             .min_w_0()
             .overflow_hidden()
-            .on_scroll(scrollbar::Axis::Horizontal.contain_scroll(scroll))
-            .child(
+            .child(scrollbar::horizontal_viewport(
+                scroll,
+                surface,
                 scrollbar::Axis::Horizontal
                     .region("dock-icon-options", scroll)
                     .accessibility_id("preferences-dock-icons")
@@ -165,14 +173,15 @@ impl Preferences {
                     .flex()
                     .items_start()
                     .gap_2()
+                    .px(px(10.))
                     .pt_2()
                     .pb(px(6.))
                     .child(
                         div().flex().flex_none().gap_2().child(dynamic_tile).child(
                             div()
-                                .mt(px(22.))
+                                .mt(px(33.))
                                 .w(px(1.))
-                                .h(px(68.))
+                                .h(px(48.))
                                 .bg(color("controls.divider")),
                         ),
                     )
@@ -184,25 +193,25 @@ impl Preferences {
                             label.clone(),
                             selected,
                             div()
-                                .pt(px(18.))
-                                .w(px(86.))
+                                .pt(px(23.))
+                                .w(px(80.))
                                 .flex()
                                 .flex_col()
                                 .items_center()
-                                .gap_1()
                                 .child(tile(68., selected).when_some(
                                     icon.artwork.preview(scale),
                                     |tile, preview| {
                                         tile.child(img(preview).size(px(icon.artwork.size as f32)))
                                     },
                                 ))
-                                .child(div().text_size(px(11.)).text_center().child(label)),
+                                .child(shell::picker_caption(label, selected).w_full()),
                             cx,
                         )
                     })),
-            )
+            ))
             .child(
                 div()
+                    .px_1()
                     .pb_2()
                     .child(scrollbar::horizontal_track("dock-icons", scroll)),
             )
@@ -311,9 +320,7 @@ fn dock_icon_option(
             .tab_stop(true)
             .cursor_pointer()
             .flex_none()
-            .py_1()
             .rounded(px(10.))
-            .hover(move |option| option.bg(accent.opacity(0.08)))
             .focus_visible(move |option| option.bg(accent.opacity(0.15)))
             .child(content),
         control_id,

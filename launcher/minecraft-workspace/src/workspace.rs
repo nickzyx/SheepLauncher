@@ -190,6 +190,7 @@ enum GroupChoice {
 struct DownloadFailureDialog {
     name: String,
     failures: Vec<crate::backend::DownloadFailure>,
+    url_scroll: Vec<ScrollHandle>,
     copied: Option<String>,
     focus: FocusHandle,
 }

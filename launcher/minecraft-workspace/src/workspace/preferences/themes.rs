@@ -267,20 +267,12 @@ impl Preferences {
         cx: &Context<Self>,
     ) -> AnyElement {
         let mode = if light { "Light Mode" } else { "Dark Mode" };
-        let active = light == self.light_mode(cx);
         let state = &self.color_themes.strips[light as usize];
         let header = div()
             .flex()
             .items_center()
             .gap_1()
             .child(editor::section_title(mode))
-            .when(active, |h| {
-                h.child(
-                    div()
-                        .text_color(theme::color("controls.secondary"))
-                        .child(translate("— Active")),
-                )
-            })
             .child(shell::action(
                 div()
                     .id(("new-theme", light as usize))
@@ -359,8 +351,11 @@ impl Preferences {
                     .rounded(px(10.))
                     .bg(theme::preset_color("settings.card", "controls.card"))
                     .overflow_hidden()
-                    .on_scroll(scrollbar::Axis::Horizontal.contain_scroll(&state.scroll))
-                    .child(cards)
+                    .child(scrollbar::horizontal_viewport(
+                        &state.scroll,
+                        theme::preset_color("settings.card", "controls.card"),
+                        cards,
+                    ))
                     .child(div().px_1().pb_2().child(track)),
             )
             .into_any_element()
@@ -401,7 +396,6 @@ impl Preferences {
             .when(group == "Default", |d| d.pl(px(10.)).pr_2())
             .when(divider, |d| d.pl_2())
             .focus_visible(|card| card.bg(theme::color("window.selection")))
-            .hover(|card| card.bg(theme::color("controls.rowHover")))
             .child(
                 div()
                     .h(px(23.))
@@ -436,21 +430,7 @@ impl Preferences {
                     })
                     .child(palette_preview(colors)),
             )
-            .child(
-                div()
-                    .w(px(120.))
-                    .truncate()
-                    .px_1()
-                    .text_center()
-                    .text_size(px(11.))
-                    .text_color(theme::color(if selected {
-                        "window.text"
-                    } else {
-                        "controls.secondary"
-                    }))
-                    .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(caption),
-            );
+            .child(shell::picker_caption(caption, selected).w(px(120.)));
         shell::action(card, card_id, true, cx, move |p, _, cx| {
             p.choose_theme(light, &id, cx)
         })

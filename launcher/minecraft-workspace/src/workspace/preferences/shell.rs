@@ -272,6 +272,21 @@ pub(super) fn preferences_card() -> Div {
     card().bg(preset_color("settings.card", "controls.card"))
 }
 
+pub(super) fn picker_caption(label: impl Into<SharedString>, selected: bool) -> Div {
+    div()
+        .truncate()
+        .px_1()
+        .text_center()
+        .text_size(px(11.))
+        .text_color(color(if selected {
+            "window.text"
+        } else {
+            "controls.secondary"
+        }))
+        .when(selected, |caption| caption.font_weight(FontWeight::SEMIBOLD))
+        .child(label.into())
+}
+
 pub(in crate::workspace) fn card_row(divided: bool) -> Div {
     div().py(px(5.)).when(divided, |row| {
         row.border_t_1().border_color(color("controls.divider"))

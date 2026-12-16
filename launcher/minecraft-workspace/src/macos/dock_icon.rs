@@ -6,6 +6,8 @@ use std::{
 use gpui::RenderImage;
 
 pub(crate) const SYSTEM: &str = "system";
+pub(crate) const PREVIEW_SIZE: u32 = 64;
+const MIDNIGHT: &str = "midnight";
 
 pub(crate) struct DockIcon {
     pub id: &'static str,
@@ -24,7 +26,7 @@ impl DockIcon {
         Self {
             id,
             label,
-            artwork: DockPreview::new(png, 64),
+            artwork: DockPreview::new(png, PREVIEW_SIZE),
         }
     }
 }
@@ -64,19 +66,19 @@ impl DockPreview {
 pub(crate) static DYNAMIC: [DockPreview; 4] = [
     DockPreview::new(
         include_bytes!("../../../../branding/macos/dock/Default.png"),
-        36,
+        PREVIEW_SIZE,
     ),
     DockPreview::new(
         include_bytes!("../../../../branding/macos/dock/Dark.png"),
-        36,
+        PREVIEW_SIZE,
     ),
     DockPreview::new(
         include_bytes!("../../../../branding/macos/dock/ClearLight.png"),
-        36,
+        PREVIEW_SIZE,
     ),
     DockPreview::new(
         include_bytes!("../../../../branding/macos/dock/ClearDark.png"),
-        36,
+        PREVIEW_SIZE,
     ),
 ];
 
@@ -112,7 +114,7 @@ pub(crate) static ARTWORK: [DockIcon; 8] = [
         include_bytes!("../../../../branding/macos/dock/marshmallow.png"),
     ),
     DockIcon::new(
-        "midnight",
+        MIDNIGHT,
         "Midnight",
         include_bytes!("../../../../branding/macos/dock/midnight.png"),
     ),
@@ -136,8 +138,12 @@ pub(crate) fn resolve(id: &str) -> Option<&'static DockIcon> {
     ARTWORK.iter().find(|icon| icon.id == id)
 }
 
-pub(crate) fn select(id: &str, light: bool) {
-    SELECTED.set(resolve(id));
+pub(crate) fn select(id: &str, color_scheme: &str, light: bool) {
+    let icon = match resolve(id) {
+        None if color_scheme == "dark" => resolve(MIDNIGHT),
+        icon => icon,
+    };
+    SELECTED.set(icon);
     sync(light);
 }
 

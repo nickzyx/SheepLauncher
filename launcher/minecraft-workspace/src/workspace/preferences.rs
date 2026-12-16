@@ -509,7 +509,7 @@ impl Preferences {
                 launcher::apply_appearance(&self.launcher, cx);
             }
             if let Some(icon) = changes.get("DockIcon") {
-                macos::dock_icon::select(icon, theme::light_mode());
+                macos::dock_icon::select(icon, &self.initial["ColorScheme"], theme::light_mode());
             }
             if changes.keys().any(|key| *key != "DockIcon") {
                 let _ = self.owner.update(cx, |workspace, cx| {
