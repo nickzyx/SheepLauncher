@@ -10,6 +10,7 @@ mod instance_actions;
 mod instance_icons;
 mod java_catalog;
 mod launch_account;
+mod pack_drop;
 mod pack_prompt;
 mod palette;
 mod panes;
@@ -42,13 +43,14 @@ struct LaunchOptions<'a> {
 
 mod view;
 
+pub(crate) use creation::is_modrinth_link;
 pub use palette::{CloseTab, NewTab, NextTab, OpenCommandPalette, PreviousTab, RenameTab};
 
 gpui::actions!(launcher, [FocusTabBar]);
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io,
     path::{Path, PathBuf},
     process::Command,
@@ -267,6 +269,8 @@ pub struct Workspace {
     accounts_window: Option<WindowHandle<account_window::AccountsWindow>>,
     opening_accounts: bool,
     creation_window: Option<creation_window::Draft>,
+    pending_pack_drops: VecDeque<PathBuf>,
+    pack_drop_errors: Vec<String>,
     preferences: Option<WindowHandle<preferences::Preferences>>,
     opening_preferences: bool,
     editors: std::collections::HashMap<String, Option<gpui::WindowHandle<editor::Editor>>>,
@@ -341,6 +345,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         macos::bind_overview_window(window);
+        #[cfg(target_os = "macos")]
+        macos::accept_library_url_drops(window, cx);
+        cx.observe_self(Self::advance_pack_drop).detach();
         let refresh = cx.spawn(async move |workspace, cx| {
             let mut last_session_check = Instant::now();
             let mut interval = Duration::from_millis(400);
@@ -441,6 +448,8 @@ impl Workspace {
             accounts_window: None,
             opening_accounts: false,
             creation_window: None,
+            pending_pack_drops: VecDeque::new(),
+            pack_drop_errors: Vec::new(),
             preferences: None,
             opening_preferences: false,
             editors: Default::default(),

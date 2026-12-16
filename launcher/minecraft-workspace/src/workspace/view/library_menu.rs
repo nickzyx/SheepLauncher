@@ -70,14 +70,28 @@ impl Workspace {
                 self.library_menu
                     .as_ref()
                     .is_some_and(|menu| menu.pane == pane),
-            );
+            )
+            .when(self.can_drop_pack(), |target| {
+                target
+                    .drag_over(|style, _: &gpui::ExternalPaths, _, _| {
+                        style.bg(color("window.hover"))
+                    })
+                    .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                        this.drop_pack(paths, cx);
+                    }))
+            });
         if !self.can_open_library_menu() {
             return target;
         }
+        let description = if self.can_drop_pack() {
+            "Drop a modpack archive or URL. Show library actions."
+        } else {
+            "Show library actions"
+        };
         let mouse_bounds = bounds.clone();
         let keyboard_bounds = bounds.clone();
         let mut target = target
-            .aria_description(translate("Show library actions"))
+            .aria_description(translate(description))
             .focusable()
             .tab_stop(true)
             .aria_keyshortcuts("Shift+F10")

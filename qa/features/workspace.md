@@ -56,9 +56,9 @@
 | workspace.cli_import | Accept a local path or URL through the import flag or a positional argument | `Application.cpp` | — | Missing | Not run |
 | workspace.cli_alive | Write a marker after startup when requested on the command line | `Application.cpp` | — | Missing | Not run |
 | workspace.cli_path | Install the launcher as a PATH command on macOS | `ui/MainWindow.cpp` | — | Missing | Not run |
-| workspace.open_file_event | Import a supported resource opened through the operating system | `Application.cpp` | `gpui/main.rs`, `gpui/workspace/resource_target.rs`, `gpui/workspace/view/resource_target.rs`, `sheep/InstanceContent.cpp` Local file events only. The source and chosen destination are revalidated before import. | Different | Passed 2026-12-13 |
+| workspace.open_file_event | Import a supported resource opened through the operating system | `Application.cpp` | `gpui/main.rs`, `gpui/workspace/resource_target.rs`, `gpui/workspace/view/resource_target.rs`, `sheep/InstanceContent.cpp` Local file events only. The source and chosen destination are revalidated before import. | Different | Passed 2026-12-15 |
 | workspace.drop_resource | Accept an externally dropped resource in the library for import | `ui/instanceview/InstanceView.cpp` | — | Missing | Not run |
-| workspace.link_modrinth | Handle a modrinth://modpack/ link from the operating system | `ui/MainWindow.cpp` | — Direct HTTPS archive import is a separate workflow. | Unavailable | Not run |
+| workspace.link_modrinth | Handle a modrinth://modpack/ link from the operating system | `Application.cpp`, `ui/MainWindow.cpp` | `gpui/main.rs`, `gpui/workspace/resource_target.rs` | Present | Passed 2026-12-15 |
 | workspace.link_curseforge | Handle a CurseForge install link from the operating system | `ui/MainWindow.cpp` | — Only local ZIP import is supported. | Unavailable | Not run |
 | workspace.link_launcher_import | Handle a launcher protocol import URL | `ui/MainWindow.cpp` | — | Missing | Not run |
 | workspace.bundled_tab_icons | Ignore local tab card additions and replacements, preserve built-in selection and fall back from stale keys | — | `gpui/workspace/tab_icons.rs`, `gpui/workspace/sheep.rs`, `gpui/workspace/view.rs` | Different | Passed 2026-12-14 |
