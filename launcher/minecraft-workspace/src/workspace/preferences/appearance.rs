@@ -103,6 +103,24 @@ impl Preferences {
             .into_any_element()
     }
 
+    pub(in crate::workspace::preferences) fn prepare_dock_previews(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = dock_icon::preview_scale(window.scale_factor());
+        let task = &mut self.dock_preview_tasks[scale - 1];
+        if task.is_some() || dock_icon::previews_loaded(scale) {
+            return;
+        }
+        *task = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .spawn(async move { dock_icon::load_previews(scale) })
+                .await;
+            let _ = weak.update(cx, |_, cx| cx.notify());
+        }));
+    }
+
     pub(in crate::workspace::preferences) fn dock_icon_card(
         &self,
         window: &Window,
@@ -110,7 +128,7 @@ impl Preferences {
     ) -> AnyElement {
         let current = dock_icon::resolve(self.initial.get("DockIcon").map_or("", String::as_str));
         let accent = color("window.accent");
-        let scale = window.scale_factor();
+        let scale = dock_icon::preview_scale(window.scale_factor());
         let scroll = &self.dock_icon_scroll;
         let tile = |width, selected| {
             div()
@@ -146,11 +164,7 @@ impl Preferences {
                         .child(dynamic),
                 )
                 .child(tile(272., dynamic_selected).gap(px(2.)).children(
-                    dock_icon::DYNAMIC.iter().filter_map(|artwork| {
-                        artwork
-                            .preview(scale)
-                            .map(|preview| img(preview).size(px(artwork.size as f32)))
-                    }),
+                    dock_icon::DYNAMIC.iter().map(|artwork| dock_preview(artwork, scale)),
                 ))
                 .child(shell::picker_caption("Sheep Launcher", dynamic_selected)),
             cx,
@@ -196,12 +210,7 @@ impl Preferences {
                                 .flex()
                                 .flex_col()
                                 .items_center()
-                                .child(tile(68., selected).when_some(
-                                    icon.artwork.preview(scale),
-                                    |tile, preview| {
-                                        tile.child(img(preview).size(px(icon.artwork.size as f32)))
-                                    },
-                                ))
+                                .child(tile(68., selected).child(dock_preview(&icon.artwork, scale)))
                                 .child(shell::picker_caption(label, selected).w_full()),
                             cx,
                         )
@@ -293,6 +302,16 @@ impl Preferences {
                 Preview::Classic | Preview::Glass => prefs.set("InterfaceStyle", id, cx),
             }))
     }
+}
+
+fn dock_preview(artwork: &dock_icon::DockPreview, scale: usize) -> Div {
+    let side = px(artwork.size as f32);
+    div()
+        .flex_none()
+        .size(side)
+        .when_some(artwork.preview(scale), |preview, image| {
+            preview.child(img(image).size(side))
+        })
 }
 
 fn dock_icon_option(

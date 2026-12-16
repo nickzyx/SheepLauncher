@@ -40,8 +40,11 @@ impl DockPreview {
         }
     }
 
-    pub(crate) fn preview(&self, scale_factor: f32) -> Option<Arc<RenderImage>> {
-        let scale = if scale_factor > 1. { 2 } else { 1 };
+    pub(crate) fn preview(&self, scale: usize) -> Option<Arc<RenderImage>> {
+        self.previews[scale - 1].get().cloned().flatten()
+    }
+
+    fn load_preview(&self, scale: usize) {
         self.previews[scale - 1]
             .get_or_init(|| {
                 let source = image::load_from_memory_with_format(self.png, image::ImageFormat::Png)
@@ -58,8 +61,7 @@ impl DockPreview {
                     pixel.0.swap(0, 2);
                 }
                 Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
-            })
-            .clone()
+            });
     }
 }
 
@@ -124,6 +126,24 @@ pub(crate) static ARTWORK: [DockIcon; 8] = [
         include_bytes!("../../../../branding/macos/dock/noir.png"),
     ),
 ];
+
+pub(crate) fn preview_scale(scale_factor: f32) -> usize {
+    if scale_factor > 1. { 2 } else { 1 }
+}
+
+fn previews() -> impl Iterator<Item = &'static DockPreview> {
+    DYNAMIC.iter().chain(ARTWORK.iter().map(|icon| &icon.artwork))
+}
+
+pub(crate) fn previews_loaded(scale: usize) -> bool {
+    previews().all(|artwork| artwork.previews[scale - 1].get().is_some())
+}
+
+pub(crate) fn load_previews(scale: usize) {
+    for artwork in previews() {
+        artwork.load_preview(scale);
+    }
+}
 
 thread_local! {
     static SELECTED: Cell<Option<&'static DockIcon>> = const { Cell::new(None) };

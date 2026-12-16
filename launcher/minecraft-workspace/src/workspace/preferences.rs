@@ -133,6 +133,7 @@ pub(super) struct Preferences {
     color_themes: launcher::ColorThemeCache,
     icon_gallery: launcher::IconGallery,
     dock_icon_scroll: ScrollHandle,
+    dock_preview_tasks: [Option<gpui::Task<()>>; 2],
 }
 
 impl Workspace {
@@ -355,6 +356,7 @@ impl Workspace {
                         color_themes: Default::default(),
                         icon_gallery: launcher::IconGallery::new(cx),
                         dock_icon_scroll,
+                        dock_preview_tasks: Default::default(),
                     };
                     prefs.load_global_settings(cx);
                     prefs.prepare_java_page(cx);
@@ -756,6 +758,7 @@ impl Preferences {
 impl Render for Preferences {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::sync_background(window, &mut self.background);
+        self.prepare_dock_previews(window, cx);
         if self.page.label == launcher::APPEARANCE_PAGE {
             self.load_theme_gallery();
         }
