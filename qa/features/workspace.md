@@ -69,7 +69,7 @@
 | workspace.next_tab | Select the next workspace tab | — | `gpui/workspace.rs` | Different | Not run |
 | workspace.previous_tab | Select the previous workspace tab | — | `gpui/workspace.rs` | Different | Not run |
 | workspace.rename_tab | Give a workspace tab a custom name | — | `gpui/workspace.rs` | Different | Not run |
-| workspace.close_tab | Close a workspace tab from its close control or keyboard action | — | `gpui/workspace.rs` | Different | Not run |
+| workspace.close_tab | Close a workspace tab from its close control or keyboard action | — | `gpui/workspace.rs`, `gpui/workspace/view.rs` Remaining tabs stay visible as the strip shrinks. | Different | Not run |
 | workspace.reorder_tab | Reorder workspace tabs by dragging them | — | `gpui/workspace/view/tab_motion.rs`, `gpui/workspace/view.rs` A faint placeholder appears with the expanded drag preview and disappears when the dragged tab returns to the strip. | Different | Not run |
 | workspace.tab_preview | Preview a tab by hovering over it in the tab strip | — | `gpui/workspace/view/tab_preview.rs` | Different | Not run |
 | workspace.focus_tab_bar | Focus the tab bar from the launcher or the game with the configured shortcut | — | `gpui/workspace.rs` | Different | Not run |

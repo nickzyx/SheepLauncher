@@ -774,7 +774,7 @@ impl Workspace {
         let target = self.tab_visual_index(index);
         let pitch = self.tab_pitch();
         let tab = div().size_full().child(tab).with_spring(
-            ("tab-slide", id),
+            ("tab-slide", index as u64),
             SpringAnimation::new(TAB_SPRING).to(target as f32),
             move |tab, position| tab.relative().left(pitch * (position - index as f32)),
         );
