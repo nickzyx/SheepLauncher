@@ -137,6 +137,8 @@ cp build/sheep/cargo/debug/minecraft-workspace build/sheep/SheepLauncher
 
 For subsequent launches, run `./build/sheep/SheepLauncher`. Keep `sheep-backend` and its `jars/` directory together. The client looks for the backend beside its own executable unless you set `SHEEP_BACKEND` to the backend’s absolute path.
 
+The first macOS Cargo build downloads checksum-pinned Nayuki QR Code Generator and OpenCV sources. To build without network access, set `SHEEP_QR_ARCHIVE_DIR` to an absolute directory containing the [Nayuki v1.8.0 archive](https://codeload.github.com/nayuki/QR-Code-generator/tar.gz/refs/tags/v1.8.0) as `nayuki.tar.gz` and the [OpenCV 4.13.0 archive](https://codeload.github.com/opencv/opencv/tar.gz/refs/tags/4.13.0) as `opencv.tar.gz`.
+
 JDK 17 builds the launcher’s Java helpers. Minecraft may need a different Java version depending on the instance.
 
 ## Parallel development and test builds

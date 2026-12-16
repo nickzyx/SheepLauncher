@@ -14,6 +14,7 @@ app: $(BUILD)/SheepLauncher $(BUILD)/sheep-backend
 		--enable-on-demand-resources NO --target-device mac \
 		--minimum-deployment-target 13.0 --platform macosx
 	install -m 644 "$(CURDIR)/SheepLauncher.icns" "$(CONTENTS)/Resources/"
+	install -m 644 "$(CURDIR)/../../THIRD_PARTY_NOTICES.md" "$(CONTENTS)/Resources/"
 	plutil -insert CFBundlePackageType -string APPL "$(PLIST)"
 	plutil -insert CFBundleExecutable -string SheepLauncher "$(PLIST)"
 	plutil -insert CFBundleIdentifier -string local.sheeplauncher.SheepLauncher "$(PLIST)"

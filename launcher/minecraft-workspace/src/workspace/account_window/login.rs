@@ -31,22 +31,38 @@ fn qr_image(link: &str) -> Option<Arc<RenderImage>> {
     unsafe extern "C" {
         fn mw_login_qr(link: *const u8, length: usize, pixels: *mut u8, capacity: usize) -> i32;
     }
-    let mut pixels = vec![255u8; 179 * 179];
+    const MAX_SIDE: usize = 1080;
+    let mut pixels = vec![0; MAX_SIDE * MAX_SIDE];
     let side = unsafe { mw_login_qr(link.as_ptr(), link.len(), pixels.as_mut_ptr(), pixels.len()) };
-    if !(21..=179).contains(&side) {
+    if !(1..=MAX_SIDE as i32).contains(&side) {
         return None;
     }
     let side = side as u32;
-    let size = (side + 8) * 6;
-    let image = image::RgbaImage::from_fn(size, size, |x, y| {
-        let (x, y) = ((x / 6).wrapping_sub(4), (y / 6).wrapping_sub(4));
-        let value = if x < side && y < side && pixels[(y * side + x) as usize] < 128 {
-            0
-        } else {
-            255
-        };
+    let mut image = image::RgbaImage::from_fn(side, side, |x, y| {
+        let value = pixels[(y * side + x) as usize];
         image::Rgba([value, value, value, 255])
     });
+    let logo = image::load_from_memory_with_format(
+        include_bytes!("../../../../../branding/artwork/noir.png"),
+        image::ImageFormat::Png,
+    )
+    .ok()?
+    .into_luma_alpha8();
+    let logo = image::GrayImage::from_fn(logo.width(), logo.height(), |x, y| {
+        let [luma, alpha] = logo.get_pixel(x, y).0;
+        let ink = if luma < 128 { alpha } else { 0 };
+        image::Luma([255 - ink])
+    });
+    let logo_size = side / 8;
+    let logo = image::imageops::resize(
+        &logo,
+        logo_size,
+        logo_size,
+        image::imageops::FilterType::Lanczos3,
+    );
+    let logo = image::DynamicImage::ImageLuma8(logo).into_rgba8();
+    let offset = i64::from((side - logo_size) / 2);
+    image::imageops::overlay(&mut image, &logo, offset, offset);
     Some(Arc::new(RenderImage::new([image::Frame::new(image)])))
 }
 
@@ -169,7 +185,7 @@ impl AccountsWindow {
         }
         self.opening_sign_in = true;
         let owner = cx.weak_entity();
-        let bounds = Bounds::centered(None, size(px(420.), px(414.)), cx);
+        let bounds = Bounds::centered(None, size(px(420.), px(519.)), cx);
         let pending = cx.open_window(
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
@@ -338,7 +354,16 @@ impl AccountsWindow {
                 let copy_code = code.clone();
                 page = page
                     .when_some(qr, |page, image| {
-                        page.child(img(image).size(px(155.)).flex_none())
+                        page.child(
+                            div()
+                                .id("sign-in-qr")
+                                .accessibility_id("sign-in-qr")
+                                .role(Role::Image)
+                                .aria_label(translate("Microsoft sign-in QR code"))
+                                .size(px(260.))
+                                .flex_none()
+                                .child(img(image).size_full().rounded(px(16.))),
+                        )
                     })
                     .child(
                         div()

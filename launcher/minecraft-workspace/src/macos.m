@@ -1,6 +1,5 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
-#import <CoreImage/CoreImage.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <libproc.h>
@@ -9,21 +8,6 @@
 
 #include "live_pane.h"
 #include "shortcut_keys.h"
-
-int mw_login_qr(const uint8_t *link, size_t length, uint8_t *pixels, size_t capacity) {
-    @autoreleasepool {
-        CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
-        [filter setValue:[NSData dataWithBytes:link length:length] forKey:@"inputMessage"];
-        [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
-        CIImage *qr = filter.outputImage;
-        if (!qr || qr.extent.size.width != qr.extent.size.height) return 0;
-        size_t side = (size_t)qr.extent.size.width;
-        if (side < 21 || side > 179 || side * side > capacity) return 0;
-        [[CIContext contextWithOptions:nil] render:qr toBitmap:pixels rowBytes:side
-                                            bounds:qr.extent format:kCIFormatL8 colorSpace:nil];
-        return (int)side;
-    }
-}
 
 bool mw_copy_screenshots(const char *const *paths, size_t count, bool image) {
     if (count == 0 || (image && count != 1)) {
