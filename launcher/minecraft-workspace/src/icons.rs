@@ -14,6 +14,15 @@ const DARK_MANAGE_ICON: &str = "workspace/manage-dark.png";
 pub(crate) const KUBAI_LINE: &str = "kubai-line";
 
 pub(crate) const THEMES: &[&str] = &["workspace", KUBAI_LINE];
+type PreviewGroup = (&'static str, &'static [(&'static str, &'static str)]);
+
+pub(crate) fn preview_groups() -> impl Iterator<Item = PreviewGroup> {
+    const INSTANCE_ARTWORK: PreviewGroup = ("Instance artwork", &[(INSTANCE_GRASS, "Default instance")]);
+    registry::PREVIEW_GROUPS
+        .iter()
+        .copied()
+        .chain(std::iter::once(INSTANCE_ARTWORK))
+}
 
 #[derive(Debug)]
 pub(crate) enum IconLayer {
@@ -143,7 +152,7 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
         };
         return img(path).size_full().into_any_element();
     }
-    if matches!(key, "providers/ftb" | "providers/atlauncher") {
+    if matches!(key, "providers/ftb" | "providers/atlauncher" | INSTANCE_GRASS) {
         return img(key).size_full().into_any_element();
     }
     let colors = match key {

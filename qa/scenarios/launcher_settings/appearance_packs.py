@@ -128,6 +128,11 @@ def exercise(ui, app, *, icons):
         card.click()
         card.expect_selected()
         if icons:
+            preview = ax.within("icon-theme-preview-grid")
+            for icon_id, label in (("java", "Java"), ("add-account", "Add account")):
+                icon = preview.get_by_id(f"icon-preview/{icon_id}", name=label)
+                if icon.wait_until_visible().inspect()[:2] != ["AXImage", "id"]:
+                    raise AssertionError(f"Expected a named icon preview for {label}")
             apply = ax.get_by_id("apply-icon-theme", name="Apply Theme")
             cancel = ax.get_by_id("cancel-icon-theme", name="Cancel")
             for button in (apply, cancel):
