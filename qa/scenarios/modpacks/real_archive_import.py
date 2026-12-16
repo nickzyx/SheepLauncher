@@ -10,7 +10,7 @@ import uuid
 from ax import AXError
 
 from ..instance_management.creation_flow import identified
-from .archives import cancel, name_field, open_import, set_source, submit
+from .archives import cancel, dismiss_launcher_error, name_field, open_import, set_source, submit
 from .import_page import COMMANDS_WARNING, guest
 from .live_archives import present
 from .pack_prompts import MR_TITLE, TRUST_TITLE, approve, default_optional, prompt
@@ -165,14 +165,16 @@ def packwiz_decision(ax, scheme, choice):
     ax.get_by_id(TRUST_DIALOG).expect_absent(30)
 
 
-def wait_import(ax, form, name, bundled):
+def wait_import(ax, form, name, bundled, warning):
     deadline = time.monotonic() + 420
     confirmed = False
     chose_optional = False
     while time.monotonic() < deadline:
         if present(ax.get_by_id(TRUST_DIALOG)):
             raise AssertionError("Archive displayed an unexpected Packwiz prompt.")
-        if present(ax.get_by_id("instance/" + name)):
+        if present(ax.get_by_id("instance/" + name)) or (
+            warning and present(ax.get_by_id("launcher-error", name=warning))
+        ):
             return None, confirmed
         if present(form.get_by_id("creation-error")):
             for message, reason in REJECTIONS.items():
@@ -215,6 +217,12 @@ def run_sample(ui, app, base, tag, filename, kind, suffix, *, setup="approved"):
     refs, bundled, packwiz = metadata
     if kind != "instance":
         setup = "none"
+    warning = COMMANDS_WARNING if setup == "skipped" else None
+    if kind == "curseforge" and refs:
+        warning = (
+            f"Imported overrides only. {refs} CurseForge files were not downloaded. "
+            "Check curseforge-files.json in the instance folder and install required files before playing."
+        )
     guest(ui, base, 'snapshot > "$dir/case-before"', "Could not snapshot the guest library")
 
     result = "FAILED"
@@ -241,7 +249,7 @@ def run_sample(ui, app, base, tag, filename, kind, suffix, *, setup="approved"):
                 print("Cancel at the Packwiz prompt preserved the source and cleaned staging. Retrying.", flush=True)
                 submit(form).click()
             packwiz_decision(ax, packwiz, "confirm" if setup == "approved" else "skip")
-        rejection, confirmed = wait_import(ax, form, name, bundled)
+        rejection, confirmed = wait_import(ax, form, name, bundled, warning)
         if rejection:
             cancel(ax, form)
             if kind == "server" and rejection == "unrecognized instance layout":
@@ -251,13 +259,9 @@ def run_sample(ui, app, base, tag, filename, kind, suffix, *, setup="approved"):
         else:
             installed = True
             ax.get_by_id("creation-dialog").expect_absent(30)
-            status = COMMANDS_WARNING if setup == "skipped" else "Instance imported."
-            if kind == "curseforge" and refs:
-                status = (
-                    f"Imported overrides only. {refs} CurseForge files were not downloaded. "
-                    "Check curseforge-files.json in the instance folder and install required files before playing."
-                )
-            ax.get_by_id("library-status", name=status).wait_until_visible(30)
+            if warning:
+                dismiss_launcher_error(ax, warning)
+                ax.get_by_id("instance/" + name).wait_until_visible(30)
             if bundled and not confirmed:
                 raise AssertionError("Bundled Modrinth content imported without a confirmed warning.")
             if kind == "server":

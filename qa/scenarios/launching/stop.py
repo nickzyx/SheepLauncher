@@ -2,14 +2,15 @@
 """Cancel and confirm a force stop at the disposable game's title screen."""
 import time
 from contextlib import contextmanager
+from . import expect_quiet_abort
 from .restart import show_sidebar
 from ..instance_management.copy import fixture
 from ..instance_management import shortcut_game as game
 
 
 @contextmanager
-def preserve_workspace(ui, app):
-    with fixture(ui, app, "shortcut_game") as root:
+def preserve_workspace(ui, app, *, playable=True):
+    with fixture(ui, app, "shortcut_game" if playable else "shortcut") as root:
         root += r'''
             settings="$HOME/Library/Application Support/Minecraft Workspace/Sheep/workspace/launcher-settings.json"
             safe="WoolSource/settings-$tag"
@@ -114,6 +115,7 @@ def exercise(ui, app, *, restart=False):
             ax.get_by_id("instance/WoolSource").wait_until_visible(30)
             ax.get_by_id("stop-game-dialog").expect_absent()
             ax.get_by_id("sidebar-stop").expect_absent()
+            expect_quiet_abort(ax)
             print("Sheep confirmed stop released Java process and control", flush=True)
         except Exception:
             if ui.shell(base + r'''if /usr/sbin/lsof -a -c java -t "$log" >/dev/null 2>&1; then echo alive; fi''') == "alive":

@@ -4,6 +4,7 @@ import subprocess
 import uuid
 
 from . import verify_profiles
+from ..launching import expect_console_diagnostic
 from ..instance_management import shortcut, shortcut_game as game
 from ..instance_management.copy import fixture
 
@@ -110,13 +111,13 @@ def missing_profile(ui, app, base):
     shell_check(ui, base + game.profile_settings(True) + r'''
         unavailable=00000000000000000000000000000001
         test "$unavailable" != "$profile" && test "$unavailable" != "$default_id" || exit 64
-        # Keep the library's AX alert focused instead of opening a separate console.
+        # Open the console from the library after the failed launch.
         printf 'OverrideConsole=true\nShowConsoleOnError=false\n' >> "$cfg"
         printf 'UseAccountForInstance=true\nInstanceAccountId=%s\n' "$unavailable" >> "$cfg"
     ''')
     ax = select_instance(ui, app)
     ax.get_by_id("sidebar-launch").click()
-    ax.get_by_id("launcher-error", name="The account selected for this instance is unavailable. Choose a saved account in instance settings or use the launcher account.").wait_until_visible(20)
+    expect_console_diagnostic(ax, "The account selected for this instance is unavailable. Choose a saved account in instance settings or use the launcher account.")
     print("Sheep unavailable instance profile rejected", flush=True)
     ui.stop(app, menu=False)
     shell_check(ui, base + 'test ! -e "$log" || exit 63')

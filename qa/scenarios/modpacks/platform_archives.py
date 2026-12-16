@@ -3,7 +3,7 @@
 import json
 import shlex
 
-from .archives import (action, busy, cancel, check, checked, expect_error,
+from .archives import (action, busy, cancel, check, checked, dismiss_launcher_error, expect_error,
                        expect_submit_disabled, held_fixture_backend,
                        import_file, name_field, open_import, persisted, sample, set_source,
                        submit, unchanged)
@@ -54,8 +54,8 @@ def local_cf(ui, app, ax, base, key, invalid=False):
     import_file(ui, ax, f"/tmp/{key}/{key}.zip", wait_for_picker=invalid)
     warning = ("Imported overrides only. 1 CurseForge files were not downloaded. "
                "Check curseforge-files.json in the instance folder and install required files before playing.")
-    ax.get_by_id("library-status", name=warning).wait_until_visible(35)
-    print("QA offline warning present",flush=True)
+    ax.get_by_id("creation-dialog").expect_absent(35)
+    dismiss_launcher_error(ax, warning, 35)
     ax.get_by_id("instance/" + key).wait_until_visible()
     ui.stop(app, menu=False)
     ui.launch(app)
@@ -193,8 +193,7 @@ def platform(ui, app, *, mode):
                 refs.expect_disabled()
             if mode in ("overrides", "instance"):
                 dialog.get_by_id("export-file-1").expect_disabled()
-        ax.get_by_id("library-status",name="Instance exported.").wait_until_visible(40)
-        ax.get_by_id("export-instance-dialog").expect_absent()
+        ax.get_by_id("export-instance-dialog").expect_absent(40)
         prefix = "minecraft" if fmt == "instance" else "overrides"
         check(ui,base+f'prefix={prefix}\n'+r"""
             [[ -s "$out" && ! -L "$out" ]]
@@ -478,7 +477,6 @@ def verify_download(ui, app, ax, base, key, dialog):
         submit(dialog).click()
         busy(dialog, "Importing instance…")
     wait_done(ui, ax, "instance/"+key, "creation-error", "QA direct import", 450, optional_provider="modrinth")
-    ax.get_by_id("library-status",name="Instance imported.").wait_until_visible(10)
     ax.get_by_id("creation-dialog").expect_absent()
     ax.get_by_id("instance/"+key,name=key).wait_until_visible(30)
     ui.stop(app,menu=False)

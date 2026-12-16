@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise the shipped CLI against the original signed-in Sheep process in Tart."""
+from contextlib import contextmanager
 import subprocess
 import uuid
 
@@ -8,6 +9,7 @@ from ..instance_management import shortcut_game as game
 from ..instance_management.copy import fixture
 from ..instance_settings.quick_play import leave_world
 from ..instance_settings.window_layout_guards import quit_game
+from ..launching import expect_console_diagnostic
 from ..launching.stop import preserve_workspace
 from ..modpacks import archives
 
@@ -189,6 +191,7 @@ def forward_import(ui, app):
             "launcher-error", name="Unsupported Modrinth link. Use modrinth://modpack/<project>."
         ).wait_until_visible()
         ax.get_by_id("creation-dialog").expect_absent()
+        ax.get_by_id("launcher-error-close").click()
         print("Awaiting forwarded resource-target-file", flush=True)
         send(ui, cwd, "Canopy.jar")
         resource = ax.within("resource-target-dialog")
@@ -205,8 +208,9 @@ def forward_import(ui, app):
         archives.persisted(ui, app, ax, base, key, mrpack=True)
 
 
-def forward_launch(ui, app):
-    with preserve_workspace(ui, app) as root:
+@contextmanager
+def launch_fixture(ui, app, *, playable=True):
+    with preserve_workspace(ui, app, playable=playable) as root:
         base = root + r'''
             cfg=WoolSource/instance.cfg
             log=WoolSource/.minecraft/logs/latest.log
@@ -219,17 +223,31 @@ def forward_launch(ui, app):
         ''', "Launch fixture was not fresh")
         ax = select_instance(ui, app)
         remember(ui, base)
+        yield base, ax
+
+
+def forward_launch_validation(ui, app):
+    with launch_fixture(ui, app, playable=False) as (base, ax):
         for command, message in (
             ("--launch qa-no-instance", "Launch instance not found."),
             ("-l WoolSource -a qa" + uuid.uuid4().hex[:13], "Launch profile not found."),
-            ("--launch WoolSource --world qa-no-save", "Choose an existing world in this instance's saves folder."),
         ):
             send(ui, base, command)
-            ax.get_by_id("launcher-error", name=message).wait_until_visible(25)
+            archives.dismiss_launcher_error(ax, message)
+            print("Forwarded request validation dialog dismissed", flush=True)
             same_process(ui, base)
             archives.check(ui, base + 'test ! -e "$log"', "Invalid forwarding started Minecraft")
-        print("Missing instance, profile and save rejected in the original window", flush=True)
+        print("Missing instance and profile rejected in the original window", flush=True)
 
+        send(ui, base, "--launch WoolSource --world qa-no-save")
+        expect_console_diagnostic(ax, "Choose an existing world in this instance's saves folder.")
+        same_process(ui, base)
+        archives.check(ui, base + 'test ! -e "$log"', "Missing world started Minecraft")
+        print("Missing save rejected and logged in the original process", flush=True)
+
+
+def forward_launch(ui, app):
+    with launch_fixture(ui, app) as (base, ax):
         # Only the guest resolves and compares the secondary profile name.
         game.mark_launch(ui, base)
         send(ui, base + game.profile_settings(True), '--launch WoolSource --profile "$player"')

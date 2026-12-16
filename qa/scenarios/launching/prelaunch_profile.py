@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Check profile replacement across the pre-launch command and deferred save."""
+from . import expect_console_diagnostic
 from ..instance_settings.command_variables import guest_check
 from .restart import command_fixture, release_command, wait_for_marker
 
@@ -89,22 +90,24 @@ JSON
         launch = ax.get_by_id("sidebar-launch")
         ax.get_by_id("launcher-error").expect_absent()
         launch.click()
+        # Account service backoff can delay the command itself. Measure the
+        # deferred-save interval only once the synthetic command is running.
+        wait_for_marker(ui, base, 'test -s .minecraft/qa-attempts',
+                        "The pre-launch command never started.")
         wait_for_marker(ui, base, 'test -f .minecraft/qa-preserved',
                         "The profile replacement did not survive the deferred save interval.", 30)
         guest_check(ui, fresh_log_contains(base, GUARDED_SAVE),
                     "The pending save guard was not observed during the held command.")
         release_command(ui, base)
         if case == "malformed":
-            # The parse error includes the guest's absolute path. Confirm visible
-            # failure by ID and verify the diagnostic only inside the guest.
-            ax.get_by_id("launcher-error").wait_until_visible(60)
+            # Search only the stable prefix. Keep the guest path private.
+            expect_console_diagnostic(ax, "Instance update failed because: Couldn't parse file:")
             guest_check(ui, fresh_log_contains(base, "Failed to load the component config"),
                         "The launch did not diagnose the malformed external profile.")
         elif case == "conflict":
-            ax.get_by_id("launcher-error", name=CONFLICT).wait_until_visible(60)
+            expect_console_diagnostic(ax, CONFLICT)
         else:
-            ax.get_by_id("launcher-error", name="Incompatible Java major version").wait_until_visible(60)
-        launch.wait_until_actionable()
+            expect_console_diagnostic(ax, "Incompatible Java major version")
         ui.stop(app, menu=False)
         guest_check(ui, base + 'test "$(wc -l < .minecraft/qa-attempts)" -eq 1',
                     "Reloading the profile repeated the pre-launch command.")

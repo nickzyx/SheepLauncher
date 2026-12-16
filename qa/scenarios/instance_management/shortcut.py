@@ -175,6 +175,14 @@ def check_activation(ui, base):
              '"-XX:InitialHeapSize", "-Xmx" or "-Xms").\n'
              'There are dedicated boxes for these in the settings (Java tab, in the Memory group at the top).\n'
              'This message will be displayed until you remove them from the JVM arguments.')
-    ui.ax("sheep").get_by_id("launcher-error", name=error).wait_until_visible(30)
+    from ..launching import expect_console_diagnostic
+    ax = ui.ax("sheep")
+    ax.get_by_id("instance/WoolSource").click()
+    first, *remaining = error.splitlines()
+    expect_console_diagnostic(ax, first)
+    for line in remaining:
+        ax.get_by_id("console-search").fill(line)
+        ax.get_by_id("console-next").click()
+        ax.get_by_id("console-search-status", name="Match 1 of 1").wait_until_visible()
     ui.shell(base + 'test ! -e WoolSource/.minecraft/logs/latest.log')
     ui.stop('sheep', menu=False)

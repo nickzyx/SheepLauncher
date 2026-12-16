@@ -5,6 +5,7 @@ import json
 import shlex
 import time
 
+from . import expect_quiet_abort
 from .stop import preserve_workspace
 from ..instance_content.world_refresh import guest_check
 
@@ -189,6 +190,7 @@ MOCK
                 print("Cancel Launch exposes its AX label but uses a visual click for activation.", flush=True)
                 ui.click("Cancel Launch")
             launch.wait_until_actionable(20)
+            expect_quiet_abort(ax)
             ax.get_by_id(dialog_id).expect_absent()
             guest_check(ui, fixture + "cmp -s patches/net.minecraft.json patch-before; test ! -e .minecraft/logs/latest.log",
                         "Cancellation changed the saved instance or started Minecraft")

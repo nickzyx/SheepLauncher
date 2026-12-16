@@ -94,6 +94,7 @@ impl Render for Workspace {
             return prompt.text_color(color("window.text")).text_size(px(14.0));
         }
         self.show_next_download_failure(cx);
+        self.show_pending_error(cx);
         if std::mem::take(&mut self.focus_dialog) || window.focused(cx).is_none() {
             let focus = self
                 .palette_focus(cx)
@@ -931,11 +932,6 @@ impl Workspace {
                 });
                 pane.child(div().flex().gap_2().children(buttons))
             })
-            .children(self.notice.as_ref().map(|notice| {
-                div()
-                    .text_color(color("window.warning"))
-                    .child(notice.clone())
-            }))
             .into_any_element()
     }
 
@@ -946,18 +942,14 @@ impl Workspace {
             .entry(pane)
             .or_default()
             .clone();
-        self.library_menu_target(
-            pane,
-            super::scrollbar::with_scrollbar(
-                "library-scrollbar",
-                &scroll,
-                self.library_contents(pane, Some(cx))
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll),
-            )
-            .size_full(),
-            cx,
-        )
+        let grid = super::scrollbar::with_scrollbar(
+            "library-scrollbar",
+            &scroll,
+            self.library_contents(pane, Some(cx))
+                .overflow_y_scroll()
+                .track_scroll(&scroll),
+        );
+        self.library_menu_target(pane, grid.size_full(), cx)
     }
 
     pub(super) fn library_preview(&self, pane: u64, scale: f32) -> Div {
@@ -965,113 +957,24 @@ impl Workspace {
         if let Some(source) = self.library_scrolls.borrow().get(&pane) {
             scroll.set_offset(source.offset() * scale);
         }
-        super::scrollbar::with_preview_scrollbar(
+        let grid = super::scrollbar::with_preview_scrollbar(
             &scroll,
             scale,
             self.library_contents(pane, None)
                 .overflow_hidden()
                 .track_scroll(&scroll),
-        )
-        .size_full()
+        );
+        grid.size_full()
     }
 
     fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {
         let ready = self.sheep_backend().is_some() && !self.busy;
-        let rejected = (!self.pack_drop_errors.is_empty() && self.pending_pack_drops.is_empty())
-            .then(|| self.pack_drop_errors.join("\n"));
-        let error = self.launcher_error.as_ref().or(rejected.as_ref());
         instance_panel_content()
             .id("instance-picker")
             .size_full()
             .flex()
             .flex_col()
             .gap_2()
-            .when_some(
-                cx.filter(|_| {
-                    self.sheep.can_undo_trash && self.tabs.selected() == &Tab::Library(pane)
-                }),
-                |list, cx| {
-                    let undo = control("undo-instance-trash", "Undo Move to Trash", ready);
-                    list.child(div().flex().justify_end().flex_none().child(
-                        undo.on_workspace_action(cx, |this, _, cx| {
-                            if this.sheep.can_undo_trash
-                                && this.dialog.is_none()
-                                && this.palette.is_none()
-                            {
-                                this.mutate_sheep(
-                                    "instances.undoTrash",
-                                    serde_json::json!({}),
-                                    false,
-                                    cx,
-                                );
-                            }
-                        }),
-                    ))
-                },
-            )
-            .when_some(error, |list, error| {
-                list.child(
-                    error_box(error)
-                        .id("launcher-error")
-                        .when(cx.is_some(), |region| {
-                            region
-                                .accessibility_id("launcher-error")
-                                .role(Role::Alert)
-                                .aria_label(error.clone())
-                                .a11y_synthetic_children(|tree| {
-                                    tree.parent_node().set_live(accesskit::Live::Assertive);
-                                })
-                        }),
-                )
-            })
-            .when_some(self.notice.as_ref(), |list, notice| {
-                list.child(
-                    div()
-                        .id("library-status")
-                        .text_sm()
-                        .text_color(color("window.warning"))
-                        .when(
-                            cx.is_some() && self.tabs.selected() == &Tab::Library(pane),
-                            |status| {
-                                status
-                                    .accessibility_id("library-status")
-                                    .role(Role::Status)
-                                    .aria_label(notice.clone())
-                            },
-                        )
-                        .child(notice.clone()),
-                )
-            })
-            .when(
-                self.launcher_error.is_some() && self.sheep_backend().is_none(),
-                |list| {
-                    let retry = button_with_hover(
-                        "refresh-library",
-                        "Retry",
-                        !self.busy,
-                        Style::Control,
-                        cx.is_some(),
-                    );
-                    list.child(match cx {
-                        Some(cx) => {
-                            retry.on_click(cx.listener(|this, _, _, cx| this.open_library(cx)))
-                        }
-                        None => retry.visual(),
-                    })
-                },
-            )
-            .when(
-                error.is_none() && self.instances.is_empty() && self.groups.is_empty(),
-                |list| {
-                    list.child(div().text_sm().text_color(color("window.mutedText")).child(
-                        if self.sheep_backend().is_some() {
-                            "Right-click the library to create an instance or group."
-                        } else {
-                            "Connecting to the Sheep backend…"
-                        },
-                    ))
-                },
-            )
             .children(self.library_groups(pane, ready, cx))
     }
 
@@ -1620,8 +1523,10 @@ impl Workspace {
         );
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let export_dialog = matches!(dialog, Dialog::Export(_));
-        let use_accessible_actions = matches!(dialog, Dialog::CreateGroup { .. })
-            || shortcut_dialog
+        let use_accessible_actions = matches!(
+            dialog,
+            Dialog::CreateGroup { .. } | Dialog::LauncherError { .. }
+        ) || shortcut_dialog
             || destructive_dialog
             || account_dialog
             || profiler_dialog
@@ -1630,6 +1535,14 @@ impl Workspace {
             || export_dialog
             || download_failure;
         let (title, body, confirm): (&str, AnyElement, Option<(&str, bool, bool)>) = match dialog {
+            Dialog::LauncherError { message, retry, .. } => (
+                "Launcher Error",
+                div().id("launcher-error").accessibility_id("launcher-error")
+                    .role(Role::Alert).aria_label(message.clone())
+                    .a11y_synthetic_children(|tree| tree.parent_node().set_live(accesskit::Live::Assertive))
+                    .min_h_0().overflow_y_scroll().p_4().child(message.clone()).into_any_element(),
+                retry.then_some(("Retry", ready, false)),
+            ),
             Dialog::DownloadFailure(failure) => (
                 "Download Failed",
                 self.download_failure_body(failure, cx).into_any_element(),
@@ -1849,6 +1762,7 @@ impl Workspace {
             (self.dialog_error.as_deref(), None)
         };
         let (close_id, submit_id) = match dialog {
+            Dialog::LauncherError { .. } => ("launcher-error-close", "refresh-library"),
             Dialog::CreateGroup { .. } => ("new-group-cancel", "new-group-submit"),
             Dialog::Shortcut(_) => ("shortcut-close", "shortcut-submit"),
             Dialog::ResourceTarget(_) => ("resource-target-cancel", "resource-target-submit"),
@@ -1871,6 +1785,7 @@ impl Workspace {
             _ => ("close-dialog", "confirm-dialog"),
         };
         let accessible_dialog = match dialog {
+            Dialog::LauncherError { .. } => Some(("launcher-error-dialog", title.to_owned())),
             Dialog::CreateGroup { .. } => Some(("new-group-dialog", title.to_owned())),
             Dialog::Shortcut(_) => Some(("shortcut-dialog", title.to_owned())),
             Dialog::ResourceTarget(_) => Some(("resource-target-dialog", title.to_owned())),
@@ -1949,7 +1864,8 @@ impl Workspace {
                         match dialog {
                             Dialog::LaunchAccount(account) => Some(&account.focus),
                             Dialog::Profiler(profiler) => Some(&profiler.focus),
-                            Dialog::LaunchRecovery { focus, .. } => Some(focus),
+                            Dialog::LaunchRecovery { focus, .. }
+                            | Dialog::LauncherError { focus, .. } => Some(focus),
                             Dialog::Icon(picker) => Some(&picker.focus),
                             Dialog::Export(export) => Some(&export.focus),
                             Dialog::DownloadFailure(failure) => Some(&failure.focus),

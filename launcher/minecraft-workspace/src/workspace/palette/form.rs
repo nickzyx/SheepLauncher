@@ -317,33 +317,35 @@ impl Workspace {
             _ => ("palette-form-submit", "palette-form-error"),
         };
         let fallback = action_id == "delete-fallback-confirm";
-        let action = palette_row(action_id, enabled && !secondary_selected && !fallback)
-            .accessibility_id(action_id)
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .font_weight(FontWeight::MEDIUM)
-            .when(danger && enabled, |row| {
-                crate::workspace::theme::ButtonStyle::Danger.interactive(
-                    row.bg(color("controls.dangerButton"))
-                        .text_color(color("commandPalette.danger")),
-                )
-            })
-            .when(!enabled, |row| {
-                row.bg(color("commandPalette.input"))
-                    .text_color(color("commandPalette.mutedText"))
-            })
-            .child(div().min_w_0().truncate().child(if self.busy {
-                "Working…".into()
+        let action = if danger && enabled {
+            crate::workspace::theme::ButtonStyle::Danger.interactive(
+                super::palette_row_base(action_id)
+                    .bg(color("controls.dangerButton"))
+                    .text_color(color("commandPalette.danger")),
+            )
+        } else {
+            palette_row(action_id, enabled && !secondary_selected && !fallback)
+        }
+        .accessibility_id(action_id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .font_weight(FontWeight::MEDIUM)
+        .when(!enabled, |row| {
+            row.bg(color("commandPalette.input"))
+                .text_color(color("commandPalette.mutedText"))
+        })
+        .child(div().min_w_0().truncate().child(if self.busy {
+            "Working…".into()
+        } else {
+            label
+        }))
+        .when(!fallback, |row| {
+            row.child(div().flex_none().opacity(0.8).child(if secondary_selected {
+                "⌘↩"
             } else {
-                label
+                "↩"
             }))
-            .when(!fallback, |row| {
-                row.child(div().flex_none().opacity(0.8).child(if secondary_selected {
-                    "⌘↩"
-                } else {
-                    "↩"
-                }))
-            });
+        });
         let action = if enabled && fallback {
             permanent_delete_action(action, cx)
         } else if enabled {
