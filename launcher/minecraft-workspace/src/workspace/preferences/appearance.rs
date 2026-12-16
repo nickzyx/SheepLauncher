@@ -103,24 +103,6 @@ impl Preferences {
             .into_any_element()
     }
 
-    pub(in crate::workspace::preferences) fn prepare_dock_previews(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let scale = dock_icon::preview_scale(window.scale_factor());
-        let task = &mut self.dock_preview_tasks[scale - 1];
-        if task.is_some() || dock_icon::previews_loaded(scale) {
-            return;
-        }
-        *task = Some(cx.spawn(async move |weak, cx| {
-            cx.background_executor()
-                .spawn(async move { dock_icon::load_previews(scale) })
-                .await;
-            let _ = weak.update(cx, |_, cx| cx.notify());
-        }));
-    }
-
     pub(in crate::workspace::preferences) fn dock_icon_card(
         &self,
         window: &Window,
@@ -295,13 +277,11 @@ impl Preferences {
 }
 
 fn dock_preview(artwork: &dock_icon::DockPreview, scale: usize) -> Div {
-    let side = px(artwork.size as f32);
+    let side = px(dock_icon::PREVIEW_SIZE as f32);
     div()
         .flex_none()
         .size(side)
-        .when_some(artwork.preview(scale), |preview, image| {
-            preview.child(img(image).size(side))
-        })
+        .child(img(artwork.preview(scale)).size(side))
 }
 
 fn dock_icon_option(

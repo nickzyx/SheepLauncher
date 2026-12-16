@@ -56,3 +56,4 @@ zip = { version = "4.6", default-features = false, features = ["deflate"], optio
 
 [build-dependencies]
 cc = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }

@@ -1,4 +1,8 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn main() {
     println!("cargo:rerun-if-changed=src/macos.m");
@@ -11,8 +15,14 @@ fn main() {
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     println!("cargo:rustc-check-cfg=cfg(workspace_linux_lint)");
     let target = env::var("CARGO_CFG_TARGET_OS");
-    if target.as_deref() == Ok("linux") && env::var_os("CARGO_FEATURE_LINUX_LINT").is_some() {
+    let linux_lint =
+        target.as_deref() == Ok("linux") && env::var_os("CARGO_FEATURE_LINUX_LINT").is_some();
+    if linux_lint {
         println!("cargo:rustc-cfg=workspace_linux_lint");
+    }
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo build directory"));
+    if target.as_deref() == Ok("macos") || linux_lint {
+        build_dock_previews(&out);
     }
     if target.as_deref() != Ok("macos") {
         return;
@@ -23,7 +33,6 @@ fn main() {
         .flag("-fobjc-arc")
         .compile("minecraft_workspace_macos");
 
-    let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo build directory"));
     build_login_qr(&out);
 
     let agent = out.join("libminecraft_workspace_window.dylib");
@@ -64,6 +73,39 @@ fn main() {
 
     for framework in ["AppKit", "Carbon", "QuartzCore"] {
         println!("cargo:rustc-link-lib=framework={framework}");
+    }
+}
+
+fn build_dock_previews(out: &Path) {
+    let artwork = Path::new("../../branding/macos/dock");
+    println!("cargo:rerun-if-changed={}", artwork.display());
+    let destination = out.join("dock-previews");
+    fs::create_dir_all(&destination).expect("create Dock preview directory");
+    for entry in fs::read_dir(artwork).expect("list Dock artwork") {
+        let path = entry.expect("read Dock artwork entry").path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("png") {
+            continue;
+        }
+        let source = image::open(&path)
+            .unwrap_or_else(|err| panic!("load Dock artwork {}: {err}", path.display()))
+            .into_rgba8();
+        let name = path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .expect("Dock artwork name");
+        for side in [64, 128] {
+            let mut pixels =
+                image::imageops::resize(&source, side, side, image::imageops::FilterType::Lanczos3);
+            // GPUI uploads RenderImage frames as BGRA.
+            for pixel in pixels.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            fs::write(
+                destination.join(format!("{name}-{side}.bgra")),
+                pixels.as_raw(),
+            )
+            .expect("write Dock preview");
+        }
     }
 }
 

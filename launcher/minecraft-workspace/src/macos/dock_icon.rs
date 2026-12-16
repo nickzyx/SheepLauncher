@@ -13,119 +13,78 @@ const MIDNIGHT: &str = "midnight";
 pub(crate) struct DockIcon {
     pub id: &'static str,
     pub label: &'static str,
+    png: &'static [u8],
     pub artwork: DockPreview,
 }
 
 pub(crate) struct DockPreview {
-    png: &'static [u8],
-    pub size: u32,
-    previews: [OnceLock<Option<Arc<RenderImage>>>; 2],
-}
-
-impl DockIcon {
-    const fn new(id: &'static str, label: &'static str, png: &'static [u8]) -> Self {
-        Self {
-            id,
-            label,
-            artwork: DockPreview::new(png, PREVIEW_SIZE),
-        }
-    }
+    pixels: [&'static [u8]; 2],
+    previews: [OnceLock<Arc<RenderImage>>; 2],
 }
 
 impl DockPreview {
-    const fn new(png: &'static [u8], size: u32) -> Self {
-        Self {
-            png,
-            size,
-            previews: [OnceLock::new(), OnceLock::new()],
-        }
-    }
-
-    pub(crate) fn preview(&self, scale: usize) -> Option<Arc<RenderImage>> {
-        self.previews[scale - 1].get().cloned().flatten()
-    }
-
-    fn load_preview(&self, scale: usize) {
+    pub(crate) fn preview(&self, scale: usize) -> Arc<RenderImage> {
         self.previews[scale - 1]
             .get_or_init(|| {
-                let source = image::load_from_memory_with_format(self.png, image::ImageFormat::Png)
-                    .ok()?
-                    .into_rgba8();
-                let side = self.size * scale as u32;
-                let mut pixels = image::imageops::resize(
-                    &source,
-                    side,
-                    side,
-                    image::imageops::FilterType::Lanczos3,
-                );
-                for pixel in pixels.pixels_mut() {
-                    pixel.0.swap(0, 2);
-                }
-                Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
-            });
+                let side = PREVIEW_SIZE * scale as u32;
+                let pixels =
+                    image::RgbaImage::from_raw(side, side, self.pixels[scale - 1].to_vec())
+                        .expect("build-generated Dock preview dimensions");
+                Arc::new(RenderImage::new([image::Frame::new(pixels)]))
+            })
+            .clone()
     }
 }
 
+macro_rules! dock_preview {
+    ($name:literal) => {
+        DockPreview {
+            pixels: [
+                include_bytes!(concat!(
+                    env!("OUT_DIR"),
+                    "/dock-previews/",
+                    $name,
+                    "-64.bgra"
+                )),
+                include_bytes!(concat!(
+                    env!("OUT_DIR"),
+                    "/dock-previews/",
+                    $name,
+                    "-128.bgra"
+                )),
+            ],
+            previews: [OnceLock::new(), OnceLock::new()],
+        }
+    };
+}
+
+macro_rules! dock_icon {
+    ($name:literal, $label:literal) => {
+        DockIcon {
+            id: $name,
+            label: $label,
+            png: include_bytes!(concat!("../../../../branding/macos/dock/", $name, ".png")),
+            artwork: dock_preview!($name),
+        }
+    };
+}
+
 static DYNAMIC: [DockPreview; 4] = [
-    DockPreview::new(
-        include_bytes!("../../../../branding/macos/dock/Default.png"),
-        PREVIEW_SIZE,
-    ),
-    DockPreview::new(
-        include_bytes!("../../../../branding/macos/dock/Dark.png"),
-        PREVIEW_SIZE,
-    ),
-    DockPreview::new(
-        include_bytes!("../../../../branding/macos/dock/ClearLight.png"),
-        PREVIEW_SIZE,
-    ),
-    DockPreview::new(
-        include_bytes!("../../../../branding/macos/dock/ClearDark.png"),
-        PREVIEW_SIZE,
-    ),
+    dock_preview!("Default"),
+    dock_preview!("Dark"),
+    dock_preview!("ClearLight"),
+    dock_preview!("ClearDark"),
 ];
 
 pub(crate) static ARTWORK: [DockIcon; 8] = [
-    DockIcon::new(
-        "sky",
-        "Sky",
-        include_bytes!("../../../../branding/macos/dock/sky.png"),
-    ),
-    DockIcon::new(
-        "blue",
-        "Blue",
-        include_bytes!("../../../../branding/macos/dock/blue.png"),
-    ),
-    DockIcon::new(
-        "coral",
-        "Coral",
-        include_bytes!("../../../../branding/macos/dock/coral.png"),
-    ),
-    DockIcon::new(
-        "gold",
-        "Gold",
-        include_bytes!("../../../../branding/macos/dock/gold.png"),
-    ),
-    DockIcon::new(
-        "green",
-        "Green",
-        include_bytes!("../../../../branding/macos/dock/green.png"),
-    ),
-    DockIcon::new(
-        "marshmallow",
-        "Charcoal",
-        include_bytes!("../../../../branding/macos/dock/marshmallow.png"),
-    ),
-    DockIcon::new(
-        MIDNIGHT,
-        "Midnight",
-        include_bytes!("../../../../branding/macos/dock/midnight.png"),
-    ),
-    DockIcon::new(
-        "noir",
-        "Noir",
-        include_bytes!("../../../../branding/macos/dock/noir.png"),
-    ),
+    dock_icon!("sky", "Sky"),
+    dock_icon!("blue", "Blue"),
+    dock_icon!("coral", "Coral"),
+    dock_icon!("gold", "Gold"),
+    dock_icon!("green", "Green"),
+    dock_icon!("marshmallow", "Charcoal"),
+    dock_icon!("midnight", "Midnight"),
+    dock_icon!("noir", "Noir"),
 ];
 
 pub(crate) fn preview_scale(scale_factor: f32) -> usize {
@@ -138,20 +97,6 @@ pub(crate) fn dynamic_previews(color_scheme: &str) -> [&'static DockPreview; 4] 
         previews[DYNAMIC_DARK] = &icon.artwork;
     }
     previews
-}
-
-fn previews() -> impl Iterator<Item = &'static DockPreview> {
-    DYNAMIC.iter().chain(ARTWORK.iter().map(|icon| &icon.artwork))
-}
-
-pub(crate) fn previews_loaded(scale: usize) -> bool {
-    previews().all(|artwork| artwork.previews[scale - 1].get().is_some())
-}
-
-pub(crate) fn load_previews(scale: usize) {
-    for artwork in previews() {
-        artwork.load_preview(scale);
-    }
 }
 
 thread_local! {
@@ -189,7 +134,7 @@ pub(crate) fn sync(light: bool) {
         return;
     }
     let bytes: &[u8] = if let Some(icon) = icon {
-        icon.artwork.png
+        icon.png
     } else if light {
         include_bytes!("../../../../branding/macos/SheepLauncher.icns")
     } else {
