@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Inspect real library transfers on a signed-in instance using gated loopback responses."""
 
+from . import expect_quiet_abort
 from ..accounts.instance_profile import select_instance
 from ..instance_management import shortcut_game as game
 from ..instance_settings.window_layout_guards import fixture_paths, quit_game, wait_game
@@ -167,7 +168,8 @@ def exercise(ui, app, mode):
                 if not {"AXButton", "id", "AXPress"}.issubset(cancel.inspect()):
                     raise AssertionError("Expected an identified Cancel Launch action.")
                 cancel.click()
-                ax.get_by_id("launcher-error", name="Aborted").wait_until_visible(45)
+                ax.get_by_id("sidebar-launch", name="Launch").wait_until_actionable(45)
+                expect_quiet_abort(ax)
             else:
                 guest_check(ui, base + "touch WoolSource/mock/advance-alpha", "Could not advance the fixture download.")
                 ax.get_by_role(role, name=f"65536 / {size}").wait_until_visible()
@@ -194,6 +196,11 @@ def exercise(ui, app, mode):
             if mode != "success":
                 guest_check(ui, base + 'test ! -e "$log"',
                             "A failed or cancelled preparation started the game.")
+            if mode == "cancel":
+                ax.get_by_id("sidebar-logs").click()
+                ax.get_by_id("console-search").fill("[Launcher] Aborted")
+                ax.get_by_id("console-next").click()
+                ax.get_by_id("console-search-status", name="Match 1 of 1").wait_until_visible()
             ui.stop(app, menu=False)
             verify_cache(ui, base, alpha=mode != "cancel", beta=mode == "success")
         finally:

@@ -76,6 +76,7 @@ use tabs::{Tab, Tabs};
 
 const TAB_BAR_HEIGHT: f32 = 44.0;
 const LAUNCHER_TITLE: &str = "Sheep Launcher";
+const LAUNCH_ABORTED: &str = "Aborted";
 
 #[derive(Clone, Copy)]
 enum Restart {
@@ -654,7 +655,9 @@ impl Workspace {
             {
                 return true;
             }
-            let (message, failed) = match game.result.take() {
+            let result = game.result.take();
+            let show_notice = !matches!(&result, Some(Err(error)) if error == LAUNCH_ABORTED);
+            let (message, failed) = match result {
                 None => return true,
                 Some(Ok(0)) => (format!("{} closed.", session.name), false),
                 Some(Ok(code)) if code < 0 => (
@@ -672,7 +675,9 @@ impl Workspace {
                 Some(Err(error)) => (format!("{} stopped. {error}", session.name), true),
             };
             launch::console::report(&session.key, &message);
-            self.notice = Some(message);
+            if show_notice {
+                self.notice = Some(message);
+            }
             if let Ok(selection) = &self.selection {
                 selection.forget_game(game.id());
             }
@@ -1396,10 +1401,12 @@ impl Workspace {
                     self.cancel_pane_resize();
                 }
                 self.tabs.launch_failed(&game_tab, session.replaced_tab);
-                if selected && matches!(self.tabs.selected(), Tab::Library(_)) {
-                    self.launcher_error = Some(error);
-                } else {
-                    self.notice = Some(error);
+                if error != LAUNCH_ABORTED {
+                    if selected && matches!(self.tabs.selected(), Tab::Library(_)) {
+                        self.launcher_error = Some(error);
+                    } else {
+                        self.notice = Some(error);
+                    }
                 }
                 if session.console.show_on_error {
                     self.open_instance_console(&session.id, cx);

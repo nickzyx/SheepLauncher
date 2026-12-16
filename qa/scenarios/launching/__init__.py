@@ -3,6 +3,12 @@ import re
 import time
 
 
+def expect_quiet_abort(ax):
+    ax.get_by_id("launcher-error", name="Aborted").expect_absent()
+    ax.get_by_id("library-status", name="Aborted").expect_absent()
+    ax.get_by_id("library-status", name="WoolSource stopped. Aborted").expect_absent()
+
+
 def launch_control(ui, app):
     """Check the selected instance's action row. No game process is started."""
     from ..instance_management.restore_selection import selected

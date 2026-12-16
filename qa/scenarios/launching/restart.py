@@ -5,6 +5,7 @@ from contextlib import contextmanager
 
 from ax import AXError
 
+from . import expect_quiet_abort
 from ..accounts.instance_profile import select_instance
 from ..instance_management.copy import fixture
 from ..instance_settings.command_variables import guest_check
@@ -166,6 +167,8 @@ JSON
             ax.get_by_id("sidebar-launch", name="Launch").wait_until_actionable(60)
         ax.get_by_id(restart_id).expect_absent()
         ax.get_by_id(cancel_id).expect_absent()
+        if not replacement_failure:
+            expect_quiet_abort(ax)
         guest_check(ui, base + '''
             if kill -0 "$(tail -1 .minecraft/qa-attempts)" 2>/dev/null; then exit 1; fi
         ''', "The replacement command stayed alive after the launcher returned to idle.")
