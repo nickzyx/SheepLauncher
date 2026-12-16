@@ -37,6 +37,7 @@ class LaunchSession : public QObject {
    private:
     void observeLaunch(LaunchTask* launch);
     void observeStep(Task* step);
+    void reportStarted(qint64 pid);
     void requestConfirmation(const QString& title, const QString& message, std::function<void(bool)> reply);
     void reportProgress();
     QString progressText(QString text) const;
@@ -57,6 +58,8 @@ class LaunchSession : public QObject {
     QJsonObject m_accountRecovery;
     QString m_promptId;
     std::function<void(bool)> m_promptReply;
+    bool m_profiled = false;
+    bool m_reportedStarted = false;
     bool m_finished = false;
 };
 

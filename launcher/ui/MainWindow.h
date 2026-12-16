@@ -46,11 +46,9 @@
 
 #include "minecraft/auth/MinecraftAccount.h"
 
-class EditableLabel;
 class LaunchController;
 class QLabel;
 class QTextEdit;
-class QToolButton;
 class InstanceProxyModel;
 class MinecraftInstance;
 class MinecraftLauncher;
@@ -178,8 +176,6 @@ class MainWindow : public QMainWindow {
 
     void startTask(Task* task);
 
-    void defaultAccountChanged();
-
     void changeActiveAccount();
 
     void repopulateAccountsMenu();
@@ -194,7 +190,7 @@ class MainWindow : public QMainWindow {
     void retranslateUi();
 
     void addInstance(const QString& url = QString(), const QMap<QString, QString>& extra_info = {});
-    void updateInstanceToolIcon(QString new_icon);
+    void updateInstanceIconAction(const QString& iconKey);
     void setSelectedInstanceById(const QString& id);
     void updateStatusCenter();
     void setInstanceActionsEnabled(bool enabled);
@@ -211,12 +207,7 @@ class MainWindow : public QMainWindow {
     InstanceProxyModel* proxymodel = nullptr;
     QLabel* m_statusLeft = nullptr;
     QLabel* m_statusCenter = nullptr;
-    QToolButton* m_changeIconButton = nullptr;
-    EditableLabel* m_nameLabel = nullptr;
-    QToolButton* helpMenuButton = nullptr;
-
     MinecraftInstance* m_selectedInstance = nullptr;
-    QString m_currentInstIcon;
 
     // managed by the application object
     Task* m_versionLoadTask = nullptr;

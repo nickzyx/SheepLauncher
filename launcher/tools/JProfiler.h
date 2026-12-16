@@ -8,5 +8,6 @@ class JProfilerFactory : public BaseProfilerFactory {
     void registerSettings(SettingsObject* settings) override;
     BaseExternalTool* createTool(BaseInstance* instance, QObject* parent = 0) override;
     bool check(QString* error) override;
+    bool checkForLaunch(QString* error) override;
     bool check(const QString& path, QString* error) override;
 };

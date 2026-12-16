@@ -46,7 +46,7 @@ impl Configuration {
         };
         if !executable.is_file() {
             return Err(format!(
-                "Couldn’t find the Prism backend at {}. Place sheep-backend beside SheepLauncher or set SHEEP_BACKEND.",
+                "Couldn’t find the Sheep backend at {}. Place sheep-backend beside SheepLauncher or set SHEEP_BACKEND.",
                 executable.display()
             ));
         }
@@ -688,6 +688,12 @@ pub enum LaunchState {
         hide_launcher: bool,
         #[serde(default, rename = "quitAfterGameStop")]
         quit_after_game_stop: bool,
+    },
+    ProfilerWait {
+        #[serde(rename = "promptId")]
+        prompt_id: String,
+        name: String,
+        message: String,
     },
     Prompt {
         #[serde(rename = "promptId")]

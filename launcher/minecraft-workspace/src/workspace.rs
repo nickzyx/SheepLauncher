@@ -15,6 +15,7 @@ mod pack_prompt;
 mod palette;
 mod panes;
 mod preferences;
+mod profiler;
 mod remote_pack;
 mod resource_target;
 mod scrollbar;
@@ -118,6 +119,7 @@ struct Session {
     progress: Option<crate::backend::LaunchProgress>,
     replaced_tab: Option<Tab>,
     console: ConsoleBehavior,
+    profiler_wait: Option<profiler::ProfilerWait>,
     hide_launcher_pending: bool,
     quit_after_game_stop: bool,
 }
@@ -237,6 +239,7 @@ enum Dialog {
         reason: String,
     },
     LaunchAccount(Box<launch_account::LaunchAccountDialog>),
+    Profiler(profiler::ProfilerDialog),
     StopGame {
         restart: Option<Size<Pixels>>,
         launch_id: String,
@@ -298,6 +301,9 @@ impl Dialog {
             return Some(focus.clone());
         }
         if let Self::LaunchAccount(dialog) = self {
+            return Some(dialog.focus.clone());
+        }
+        if let Self::Profiler(dialog) = self {
             return Some(dialog.focus.clone());
         }
         if let Self::Icon(dialog) = self {
@@ -1116,7 +1122,7 @@ impl Workspace {
             return;
         }
         if self.sheep_backend().is_none() {
-            self.report_error("The Prism backend is unavailable.".into(), cx);
+            self.report_error("The Sheep backend is unavailable.".into(), cx);
             return;
         }
         let Some(launcher) = self.launcher.clone() else {
@@ -1316,6 +1322,7 @@ impl Workspace {
             progress: None,
             replaced_tab,
             console,
+            profiler_wait: None,
             hide_launcher_pending: false,
             quit_after_game_stop: false,
         });
@@ -1357,6 +1364,7 @@ impl Workspace {
                 let session = &mut self.sessions[index];
                 session.game = Some(game);
                 session.progress = None;
+                session.profiler_wait = None;
                 session.replaced_tab = None;
                 if self.sheep.refresh_after_launch {
                     self.discover_sheep(cx);
@@ -1858,6 +1866,7 @@ impl Workspace {
             }
             Some(Dialog::Icon(_) | Dialog::DownloadFailure(_)) => self.close_dialog(cx),
             Some(Dialog::GroupIcon(_)) => self.submit_group_icon(cx),
+            Some(Dialog::Profiler(_)) => self.submit_profiler(cx),
             None => {}
         }
     }

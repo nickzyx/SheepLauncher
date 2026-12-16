@@ -189,16 +189,25 @@ impl Workspace {
             .find(|p| p.id == self.sheep.active_id)
     }
 
-    pub(super) fn account_label(&self) -> String {
+    pub(super) fn backend_status(&self) -> &'static str {
         if self.sheep.account_error.is_some() {
-            "Accounts unavailable · Open Accounts for details".into()
-        } else if let Some(account) = self.active_account() {
-            format!("Prism backend · {}", account.name)
-        } else if self.sheep.demo_selected {
-            "Prism backend · Minecraft demo mode".into()
+            "Accounts unavailable"
         } else {
-            "Prism backend · Ask for an account at launch".into()
+            "Sheep backend"
         }
+    }
+
+    pub(super) fn account_label(&self) -> String {
+        let detail = if self.sheep.account_error.is_some() {
+            "Open Accounts for details"
+        } else if let Some(account) = self.active_account() {
+            account.name.as_str()
+        } else if self.sheep.demo_selected {
+            "Minecraft demo mode"
+        } else {
+            "Ask for an account at launch"
+        };
+        format!("{} · {detail}", self.backend_status())
     }
 
     pub(super) fn discover_sheep(&mut self, cx: &mut Context<Self>) {
@@ -852,6 +861,21 @@ impl Workspace {
                 session.quit_after_game_stop = quit_after_game_stop;
                 let key = session.key.clone();
                 self.finish_start(&key, Ok(RunningGame { pid, result: None }), cx);
+            }
+            LaunchState::ProfilerWait {
+                prompt_id,
+                name,
+                message,
+            } => {
+                session.profiler_wait = Some(super::profiler::ProfilerWait {
+                    prompt_id,
+                    name,
+                    message,
+                    disable: false,
+                    responding: false,
+                    error: None,
+                });
+                cx.notify();
             }
             LaunchState::Prompt {
                 prompt_id,

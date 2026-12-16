@@ -569,7 +569,7 @@ void testInstanceJava(MinecraftInstance* instance,
         return;
     }
     if (JavaUtils::getJavaCheckPath().isEmpty()) {
-        reply({}, tr("The Prism Java checker is missing from this installation."));
+        reply({}, tr("The Java checker is missing from this installation."));
         return;
     }
 

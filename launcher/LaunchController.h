@@ -34,6 +34,7 @@
  */
 
 #pragma once
+#include <cstdint>
 #include <memory>
 
 #include <QPointer>
@@ -80,9 +81,11 @@ class LaunchController : public Task {
     void setLaunchOptions(MinecraftLaunchOptions options) { m_options = std::move(options); }
 
     bool abort() override;
+    bool proceedWithProfiler(bool disableOnNextLaunch);
 
    signals:
     void launchTaskCreated(LaunchTask* task);
+    void waitingForProfiler(const QString& name, const QString& message);
     void headlessAccountRecovery(const QString& accountId);
 
    private:
@@ -100,6 +103,7 @@ class LaunchController : public Task {
 
    private slots:
     void readyForLaunch();
+    void failProfiler(const QString& message);
 
     void onSucceeded();
     void onFailed(QString reason);
@@ -110,6 +114,9 @@ class LaunchController : public Task {
     LaunchMode m_wantedLaunchMode = LaunchMode::Normal;
     LaunchMode m_actualLaunchMode = LaunchMode::Normal;
     BaseProfilerFactory* m_profiler = nullptr;
+    QString m_profilerFailure;
+    enum class ProfilerState : std::uint8_t { Idle, Starting, Waiting };
+    ProfilerState m_profilerState = ProfilerState::Idle;
     QString m_offlineName;
     QPointer<MinecraftInstance> m_instance;
     QWidget* m_parentWidget = nullptr;

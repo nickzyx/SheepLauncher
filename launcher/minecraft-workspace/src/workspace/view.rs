@@ -14,6 +14,7 @@ mod launch_account;
 mod launch_progress;
 mod library_keyboard;
 mod library_menu;
+mod profiler;
 pub(super) use library_keyboard::LibraryKeyboard;
 pub(super) use library_menu::LibraryMenu;
 mod resource_target;
@@ -842,6 +843,11 @@ impl Workspace {
         let Some(session) = self.pane_session(tab) else {
             return div().into_any_element();
         };
+        if let Some(wait) = &session.profiler_wait {
+            return self
+                .profiler_wait_body(tab, &session.backend_id, wait, cx)
+                .into_any_element();
+        }
         let members = self.tabs.tab_members(tab);
         let pane_index = (members.len() > 1)
             .then(|| members.iter().position(|member| *member == tab))
@@ -995,6 +1001,16 @@ impl Workspace {
             )
             .child(
                 div()
+                    .id("library-backend-status")
+                    .when(
+                        cx.is_some() && self.tabs.selected() == &Tab::Library(pane),
+                        |status| {
+                            status
+                                .accessibility_id("library-backend-status")
+                                .role(Role::Status)
+                                .aria_label(self.backend_status())
+                        },
+                    )
                     .text_sm()
                     .text_color(color("window.mutedText"))
                     .child(self.account_label()),
@@ -1609,6 +1625,7 @@ impl Workspace {
             }
         );
         let download_failure = matches!(dialog, Dialog::DownloadFailure(_));
+        let profiler_dialog = matches!(dialog, Dialog::Profiler(_));
         let account_dialog = matches!(
             dialog,
             Dialog::LaunchAccount(_) | Dialog::OfflineLaunch { .. } | Dialog::LaunchRecovery { .. }
@@ -1620,6 +1637,7 @@ impl Workspace {
             || shortcut_dialog
             || destructive_dialog
             || account_dialog
+            || profiler_dialog
             || icon_dialog
             || group_icon_dialog
             || resource_target_dialog
@@ -1741,6 +1759,11 @@ impl Workspace {
                     .into_any_element(),
                 Some(("Rename", ready, false)),
             ),
+            Dialog::Profiler(profiler) => (
+                "Launch Profiler",
+                self.profiler_choice_body(profiler, cx).into_any_element(),
+                Some(("Apply", ready && profiler.ready(), false)),
+            ),
             Dialog::StopGame { name, restart: Some(_), .. } => (
                 "Force Restart Minecraft?",
                 form()
@@ -1828,6 +1851,7 @@ impl Workspace {
         let (body_error, footer_error) = if matches!(dialog, Dialog::CreateGroup { .. })
             || shortcut_dialog
             || account_dialog
+            || profiler_dialog
             || icon_dialog
             || group_icon_dialog
             || fallback_dialog
@@ -1855,6 +1879,7 @@ impl Workspace {
             Dialog::OfflineLaunch { .. } => ("launch-offline-cancel", "launch-offline-submit"),
             Dialog::LaunchRecovery { .. } => ("launch-recovery-cancel", "launch-recovery-submit"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
+            Dialog::Profiler(_) => ("instance-profiler-cancel", "instance-profiler-apply"),
             Dialog::StopGame {
                 restart: Some(_), ..
             } => ("restart-game-cancel", "restart-game-confirm"),
@@ -1882,6 +1907,7 @@ impl Workspace {
             Dialog::GroupIcon(picker) => {
                 Some(("group-icon-dialog", format!("{title}: {}", picker.name)))
             }
+            Dialog::Profiler(_) => Some(("instance-profiler-dialog", title.to_owned())),
             Dialog::OfflineLaunch { .. } => Some(("launch-offline-dialog", title.to_owned())),
             Dialog::LaunchRecovery { reason, .. } => {
                 Some(("launch-recovery-dialog", format!("{title}: {reason}")))
@@ -1946,6 +1972,7 @@ impl Workspace {
                     .when_some(
                         match dialog {
                             Dialog::LaunchAccount(account) => Some(&account.focus),
+                            Dialog::Profiler(profiler) => Some(&profiler.focus),
                             Dialog::LaunchRecovery { focus, .. } => Some(focus),
                             Dialog::Icon(picker) => Some(&picker.focus),
                             Dialog::GroupIcon(picker) => Some(&picker.focus),

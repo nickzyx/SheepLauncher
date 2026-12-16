@@ -629,7 +629,7 @@ impl Editor {
 
     fn fetch_version_profile(&mut self, request: ProfileRequest, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
-            self.versions.notice = Some("The Prism backend is unavailable.".into());
+            self.versions.notice = Some("The Sheep backend is unavailable.".into());
             cx.notify();
             return;
         };
@@ -962,13 +962,13 @@ impl Editor {
         let (title, detail, confirm) = if action == "revert" {
             (
                 format!("Revert “{name}”?"),
-                "Prism will discard this component’s local override.",
+                "Sheep will discard this component’s local override.",
                 "Revert",
             )
         } else {
             (
                 format!("Remove “{name}”?"),
-                "Prism will remove this component from the instance.",
+                "Sheep will remove this component from the instance.",
                 "Remove",
             )
         };

@@ -853,7 +853,7 @@ void Library::editor(const QString& method, const QJsonObject& params, Reply rep
                         auto snapshot = instanceVersions(guard, {}, error);
                         if (!task->wasSuccessful()) {
                             const auto failure = reload ? tr("Could not resolve the reloaded components. %1")
-                                                        : tr("Version saved. Prism could not resolve its dependencies. %1");
+                                                        : tr("Version saved. Sheep could not resolve its dependencies. %1");
                             snapshot.insert("warning", failure.arg(task->failReason()));
                         }
                         lock.reset();
@@ -2192,7 +2192,7 @@ void Library::stage(InstanceTask* task,
             return;
         }
         if (id.isEmpty()) {
-            reply({}, tr("Prism did not return an instance ID."));
+            reply({}, tr("Sheep did not return an instance ID."));
             return;
         }
         // A first commit can trigger lazy loading of the existing group file.
