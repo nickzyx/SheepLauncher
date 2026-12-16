@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Inspect real library transfers on a signed-in instance using gated loopback responses."""
 
-from . import expect_quiet_abort
+from . import expect_console_diagnostic, expect_quiet_abort
 from ..accounts.instance_profile import select_instance
 from ..instance_management import shortcut_game as game
 from ..instance_settings.window_layout_guards import fixture_paths, quit_game, wait_game
@@ -221,18 +221,15 @@ def exercise(ui, app, mode):
                     ax.get_by_id("launch-download-reason-0").wait_until_visible()
                     ax.get_by_id("launch-download-failure-close", name="Done").click()
                     dialog.expect_absent()
-                    ax.get_by_id("launcher-error", name="Minecraft could not download all required files.").wait_until_visible(45)
-                    expect_quiet_abort(ax)
             group.expect_absent()
             ax.get_by_id("cancel-launch").expect_absent()
             if mode != "success":
                 guest_check(ui, base + 'test ! -e "$log"',
                             "A failed or cancelled preparation started the game.")
             if mode == "cancel":
-                ax.get_by_id("sidebar-logs").click()
-                ax.get_by_id("console-search").fill("[Launcher] Aborted")
-                ax.get_by_id("console-next").click()
-                ax.get_by_id("console-search-status", name="Match 1 of 1").wait_until_visible()
+                expect_console_diagnostic(ax, "Aborted")
+            elif mode != "success":
+                expect_console_diagnostic(ax, "Minecraft could not download all required files.")
             ui.stop(app, menu=False)
             verify_cache(ui, base, alpha=mode != "cancel", beta=mode == "success")
         finally:

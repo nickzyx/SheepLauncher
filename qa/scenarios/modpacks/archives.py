@@ -66,7 +66,7 @@ def sample(ui, app):
                 print(f"Archive AX failure at {PurePosixPath(source.filename).name}:{source.lineno}", flush=True)
             if ui.process and ui.process.poll() is None:
                 for control in ("export-instance-dialog", "export-instance-error", "export-instance-status",
-                                "library-status", "launcher-error", "creation-error",
+                                "launcher-error", "creation-error",
                                 "creation-import-status", "creation-import-browse", "creation-dialog",
                                 "pack-prompt", "pack-prompt-cancel", "pack-prompt-accept",
                                 "pack-prompt-trust", "pane/0/library"):
@@ -255,9 +255,17 @@ def import_file(ui, ax, path, *, wait_for_picker=False):
     return dialog
 
 
+def dismiss_launcher_error(ax, message, timeout=30):
+    dialog_id = "launcher-error-dialog"
+    dialog = ax.within(dialog_id)
+    dialog.get_by_id("launcher-error", name=message).wait_until_visible(timeout)
+    identified(dialog.get_by_id("launcher-error-close"), "AXButton", press=True).click()
+    ax.get_by_id(dialog_id).expect_absent()
+
+
 def persisted(ui, app, ax, base, key, mrpack=False, *, saves=False):
-    ax.get_by_id("library-status", name="Instance imported.").wait_until_visible(45)
-    ax.get_by_id("instance/" + key).wait_until_visible()
+    ax.get_by_id("instance/" + key).wait_until_visible(45)
+    ax.get_by_id("creation-dialog").expect_absent()
     ui.stop(app, menu=False)
     check(ui, base + r'''
         cd "$key"
@@ -509,8 +517,7 @@ def export(ui, app, *, selection):
                 save.expect_disabled()
                 for suffix in ("cancel", "mods", "pack-data", "game-options"):
                     dialog.get_by_id("export-instance-" + suffix).expect_disabled()
-        ax.get_by_id("library-status", name="Instance exported.").wait_until_visible(60)
-        ax.get_by_id("export-instance-dialog").expect_absent()
+        ax.get_by_id("export-instance-dialog").expect_absent(60)
         check(ui, base + r'''
             [[ -s "$homezip" && ! -L "$homezip" && ! -e "$file" && ! -L "$file" ]]
             if [[ "$(unzip -p "$homezip" minecraft/config/"$key" 2>/dev/null || :)" != "$tag" &&

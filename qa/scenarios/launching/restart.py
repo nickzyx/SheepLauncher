@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 from ax import AXError
 
-from . import expect_quiet_abort
+from . import expect_console_diagnostic, expect_quiet_abort
 from ..accounts.instance_profile import select_instance
 from ..instance_management.copy import fixture
 from ..instance_settings.command_variables import guest_check
@@ -152,7 +152,6 @@ JSON
         ''', "Restart did not release the original command before starting exactly one replacement.")
         if replacement_failure:
             release_command(ui, base)
-            ax.get_by_id("launcher-error", name="Pre-Launch command failed with code 72.").wait_until_visible(60)
         else:
             focus_surface(ax, surface)
             pending_action(ui, ax, surface, restart, cancel, restarting=False)
@@ -167,7 +166,9 @@ JSON
             ax.get_by_id("sidebar-launch", name="Launch").wait_until_actionable(60)
         ax.get_by_id(restart_id).expect_absent()
         ax.get_by_id(cancel_id).expect_absent()
-        if not replacement_failure:
+        if replacement_failure:
+            expect_console_diagnostic(ax, "Pre-Launch command failed with code 72.")
+        else:
             expect_quiet_abort(ax)
         guest_check(ui, base + '''
             if kill -0 "$(tail -1 .minecraft/qa-attempts)" 2>/dev/null; then exit 1; fi

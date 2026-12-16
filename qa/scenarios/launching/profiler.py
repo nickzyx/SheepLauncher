@@ -5,6 +5,7 @@ import time
 
 from ax import AXError
 
+from . import expect_console_diagnostic
 from ..instance_management import shortcut_game as game
 from ..launcher_settings.profilers import guest
 from .stop import preserve_workspace
@@ -238,10 +239,12 @@ def failures(ui, app):
         dialog.get_by_id("instance-profiler-jprofiler").expect_disabled()
         dialog.get_by_id("instance-profiler-cancel").click()
         ax.get_by_id("sidebar-launch").click()
-        ax.get_by_id(
-            "launcher-error",
-            name="Couldn't start JProfiler: JProfiler's attachment helper is missing or is not executable.",
-        ).wait_until_visible(45)
+        wait_for_ax(ui, base, ax.get_by_id("sidebar-launch", name="Launch").wait_until_actionable,
+                    "Profiler failure did not release the instance.")
+        ax.get_by_id("profiler-wait").expect_absent()
+        expect_console_diagnostic(ax, "Couldn't start JProfiler: JProfiler's attachment helper is missing or is not executable.")
+        ui.stop(app, menu=False)
+        ax = select_instance(ui, app)
         guest(ui, base + r'''
             test ! -e "$log" && test ! -e "$probe/invocation"
             grep -qx "Profiler=jprofiler" "$instance"
@@ -250,13 +253,12 @@ def failures(ui, app):
         ''')
         game.mark_launch(ui, base)
         ax.get_by_id("sidebar-launch").click()
-        alert = ax.get_by_id(
-            "launcher-error",
-            name="Couldn't start JProfiler: The profiler process could not be started. Check its installation in Settings.",
-        )
-        wait_for_ax(ui, base, alert.wait_until_visible, "Profiler process startup failure did not surface.")
+        wait_for_ax(ui, base, ax.get_by_id("sidebar-launch", name="Launch").wait_until_actionable,
+                    "Profiler failure did not release the instance.")
         ax.get_by_id("profiler-wait").expect_absent()
-        ax.get_by_id("sidebar-launch").wait_until_actionable()
+        expect_console_diagnostic(ax, "Couldn't start JProfiler: The profiler process could not be started. Check its installation in Settings.")
+        ui.stop(app, menu=False)
+        ax = select_instance(ui, app)
         guest(ui, base + r'''
             test ! -e "$log" && test ! -e "$probe/invocation"
             ! /usr/sbin/lsof -a -c java -d cwd -t "$PWD/WoolSource/.minecraft" >/dev/null 2>&1
@@ -265,10 +267,12 @@ def failures(ui, app):
         guest(ui, base + r'''printf '#!/bin/sh\nexit 7\n' > "$executable"''')
         game.mark_launch(ui, base)
         ax.get_by_id("sidebar-launch").click()
-        alert = ax.get_by_id("launcher-error", name="Couldn't start JProfiler: The profiler process exited unsuccessfully.")
-        wait_for_ax(ui, base, alert.wait_until_visible, "Profiler process exit failure did not surface.")
+        wait_for_ax(ui, base, ax.get_by_id("sidebar-launch", name="Launch").wait_until_actionable,
+                    "Profiler failure did not release the instance.")
         ax.get_by_id("profiler-wait").expect_absent()
-        ax.get_by_id("sidebar-launch").wait_until_actionable()
+        expect_console_diagnostic(ax, "Couldn't start JProfiler: The profiler process exited unsuccessfully.")
+        ui.stop(app, menu=False)
+        ax = select_instance(ui, app)
         guest(ui, base + r'''
             test ! -e "$log"
             ! /usr/sbin/lsof -a -c java -d cwd -t "$PWD/WoolSource/.minecraft" >/dev/null 2>&1

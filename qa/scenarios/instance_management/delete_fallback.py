@@ -2,6 +2,7 @@
 """Check explicit deletion after a failed Trash operation on a tagged fixture."""
 
 from .creation_root import configured_root
+from .undo_trash import unavailable
 
 
 def request_trash(ax, target, palette=None):
@@ -19,6 +20,7 @@ def request_trash(ax, target, palette=None):
         ax.get_by_id("sidebar-delete").click()
         title = "Remove Instance: "
     ax.get_by_id("delete-instance-dialog", name=title + target).wait_until_visible()
+    print("Verified Trash confirmation dialog", flush=True)
     ax.within("delete-instance-dialog").get_by_id("delete-instance-confirm", name="Move to Trash").click()
     ax.get_by_id("delete-fallback-dialog", name="Permanently Delete Instance: " + target).wait_until_visible()
     fallback = ax.within("delete-fallback-dialog")
@@ -131,7 +133,7 @@ def exercise(ui, app):
         confirm.click()
         ax.get_by_id("delete-fallback-dialog").expect_absent()
         ax.get_by_id("instance/" + target).expect_absent()
-        ax.get_by_id("undo-instance-trash").expect_absent()
+        unavailable(ax)
         ui.stop(app, menu=False)
 
         ui.launch(app)

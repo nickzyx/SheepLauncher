@@ -9,8 +9,8 @@ from ..instance_management import shortcut_game as game
 
 
 @contextmanager
-def preserve_workspace(ui, app):
-    with fixture(ui, app, "shortcut_game") as root:
+def preserve_workspace(ui, app, *, playable=True):
+    with fixture(ui, app, "shortcut_game" if playable else "shortcut") as root:
         root += r'''
             settings="$HOME/Library/Application Support/Minecraft Workspace/Sheep/workspace/launcher-settings.json"
             safe="WoolSource/settings-$tag"

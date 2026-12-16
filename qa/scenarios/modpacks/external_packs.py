@@ -6,11 +6,16 @@ import time
 
 from ..instance_content.resource_drag_drop import drag
 from .archives import (
-    action, cancel, check, expect_error, name_field, persisted, prepare_archive,
-    sample, source_field, submit, unchanged,
+    action, cancel, check, dismiss_launcher_error, expect_error, name_field, persisted,
+    prepare_archive, sample, source_field, submit, unchanged,
 )
 from .live_archives import sample as catalog_sample
 from .platform_archives import URL, verify_download
+
+
+HTTPS_ERROR = (
+    "Use a direct HTTPS download link without credentials. Import CurseForge files from disk."
+)
 
 
 def drop(ui, *values, cancel=False):
@@ -56,11 +61,11 @@ def archives(ui, app):
                 ax.get_by_id("creation-dialog").expect_absent()
                 unchanged(ui, base)
                 drop(ui, f"/tmp/{key}/unsupported.txt")
-                ax.get_by_id("launcher-error", name="Choose an existing .zip or .mrpack file.").wait_until_visible()
+                dismiss_launcher_error(ax, "Choose an existing .zip or .mrpack file.")
                 ax.get_by_id("creation-dialog").expect_absent()
                 unchanged(ui, base)
                 drop(ui, "http://example.invalid/archive.zip")
-                ax.get_by_id("launcher-error", name="Use a direct HTTPS download link without credentials. Import CurseForge files from disk.").wait_until_visible()
+                dismiss_launcher_error(ax, HTTPS_ERROR)
                 ax.get_by_id("creation-dialog").expect_absent()
                 unchanged(ui, base)
                 drop(ui, URL)
@@ -128,7 +133,7 @@ def links(ui, app):
         review(ax, "Simply Optimized")
         unchanged(ui, base)
         check(ui, send + 'modrinth://mod/sodium', "Could not deliver unsupported URL")
-        ax.get_by_id("launcher-error", name="Unsupported Modrinth link. Use modrinth://modpack/<project>.").wait_until_visible()
+        dismiss_launcher_error(ax, "Unsupported Modrinth link. Use modrinth://modpack/<project>.")
         ax.get_by_id("creation-dialog").expect_absent()
         check(ui, send + 'modrinth://modpack/sodium', "Could not deliver non-pack project")
         ax.get_by_id("pack-status", name="Choose a Modrinth modpack project.").wait_until_visible(45)
@@ -152,7 +157,7 @@ def batch(ui, app):
         dialog = archive_draft(ax, name="Simply Optimized-1.21.1-6.0")
         action(dialog, "creation-import-cancel", "Cancel").click()
         review(ax, "Simply Optimized")
-        ax.get_by_id("launcher-error", name="Use a direct HTTPS download link without credentials. Import CurseForge files from disk.").wait_until_visible()
+        dismiss_launcher_error(ax, HTTPS_ERROR)
         unchanged(ui, base)
 
         prepare_archive(ui, base, mrpack=False)
@@ -183,8 +188,7 @@ def batch(ui, app):
                 find . -mindepth 1 -maxdepth 1 -type d ! -name .tmp | sort | cmp -s - "$dir/expected"
             ''', "Expected only the confirmed ZIP before accepting the last item")
             submit(last).click()
-            ax.get_by_id("instance/" + key).wait_until_visible(45)
-            ax.get_by_id("launcher-error", name="Choose an existing .zip or .mrpack file.").wait_until_visible()
+            dismiss_launcher_error(ax, "Choose an existing .zip or .mrpack file.", 45)
             persisted(ui, app, ax, base, key, mrpack=True)
             ax.get_by_id("instance/" + key + "zip").wait_until_visible()
             check(ui, base + r'''

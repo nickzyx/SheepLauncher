@@ -91,6 +91,8 @@ CASES = (
              single_instance.activate, manages_app=True),
     Scenario("workspace.forward_import", "Check forwarded archives, local resources and exact Modrinth projects, and verify a pack after restart",
              single_instance.forward_import, manages_app=True),
+    Scenario("workspace.forward_launch_validation", "Check missing instance, profile and world feedback without starting Minecraft",
+             single_instance.forward_launch_validation, manages_app=True),
     Scenario("workspace.forward_launch", "Forward profile, offline world and loopback server launches to one running Sheep",
              single_instance.forward_launch, manages_app=True, game=True),
     *copy_options.cases(Scenario),
