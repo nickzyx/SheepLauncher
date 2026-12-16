@@ -322,8 +322,23 @@ void mw_mask_game_blur(const float (*rects)[4], size_t count, float top, float r
             const float *r = rects[i];
             NSRect rect = NSMakeRect(r[0], content.isFlipped ? top + r[1] : NSHeight(content.bounds) - top - r[3],
                                      r[2] - r[0], r[3] - r[1]);
-            CGFloat corner = MIN(radius, MIN(rect.size.width, rect.size.height) / 2);
-            CGPathAddRoundedRect(path, NULL, [view convertRectToLayer:[view convertRect:rect fromView:content]], corner, corner);
+            CGRect opening = [view convertRectToLayer:[view convertRect:rect fromView:content]];
+            CGFloat corner = MIN(radius, MIN(CGRectGetWidth(opening), CGRectGetHeight(opening)) / 2);
+            if (corner <= 0) {
+                CGPathAddRect(path, NULL, opening);
+                continue;
+            }
+            NSPoint bottomPoint = NSMakePoint(NSMidX(rect), content.isFlipped ? NSMaxY(rect) : NSMinY(rect));
+            CGPoint layerBottom = [view convertPointToLayer:[view convertPoint:bottomPoint fromView:content]];
+            BOOL bottomIsMaxY = layerBottom.y > CGRectGetMidY(opening);
+            CGFloat bottom = bottomIsMaxY ? CGRectGetMaxY(opening) : CGRectGetMinY(opening);
+            CGFloat header = bottomIsMaxY ? CGRectGetMinY(opening) : CGRectGetMaxY(opening);
+            CGFloat left = CGRectGetMinX(opening), right = CGRectGetMaxX(opening);
+            CGPathMoveToPoint(path, NULL, left, header);
+            CGPathAddLineToPoint(path, NULL, right, header);
+            CGPathAddArcToPoint(path, NULL, right, bottom, left, bottom, corner);
+            CGPathAddArcToPoint(path, NULL, left, bottom, left, header, corner);
+            CGPathCloseSubpath(path);
         }
         [CATransaction begin];
         [CATransaction setDisableActions:YES];

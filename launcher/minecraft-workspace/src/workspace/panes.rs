@@ -376,7 +376,7 @@ impl Workspace {
                 Tab::Library(id) => body.child(self.library(*id, rect.width * w, cx)),
                 Tab::Game(_) if transparent => body,
                 Tab::Game(_) => body
-                    .when(pid.is_some(), |body| body.rounded(px(GAME_RADIUS)))
+                    .when(pid.is_some(), |body| body.rounded_b(px(GAME_RADIUS)))
                     .when(pid.is_none(), |body| {
                         body.rounded_b(px(
                             (super::theme::number("sidebar.borderRadius") - BORDER).max(0.)
@@ -552,7 +552,7 @@ fn native_pane_rect(rect: PaneRect, [w, h]: [f32; 2], [full_w, full_h]: [f32; 2]
     ]
 }
 
-pub(super) fn game_pane_background() -> Rgba {
+fn game_pane_background() -> Rgba {
     color("panes.background").alpha(1.)
 }
 
