@@ -239,8 +239,13 @@ void mw_configure_settings_window(void *nativeView) {
     [delegate updateLevel:window];
 }
 
-void mw_set_development_icon(const uint8_t *bytes, size_t length) {
-    if ([NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleIconName"]) return;
+void mw_set_dock_icon(const uint8_t *bytes, size_t length, bool systemDefault) {
+    NSBundle *bundle = NSBundle.mainBundle;
+    if (systemDefault && ([bundle objectForInfoDictionaryKey:@"CFBundleIconName"] ||
+                          [bundle objectForInfoDictionaryKey:@"CFBundleIconFile"])) {
+        NSApp.applicationIconImage = nil;
+        return;
+    }
     NSImage *icon = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
     if (icon.isValid) NSApp.applicationIconImage = icon;
 }

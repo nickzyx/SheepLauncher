@@ -1,11 +1,14 @@
 use gpui::{
     AnyElement, Background, Bounds, Context, Div, FontWeight, PathBuilder, Pixels, Role, Stateful,
-    Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
-    rgba, size,
+    Toggled, Window, canvas, div, fill, img, linear_color_stop, linear_gradient, point, prelude::*,
+    px, rgb, rgba, size,
 };
 
 use super::{Preferences, translate};
-use crate::workspace::{preferences::shell, theme::color};
+use crate::{
+    macos::dock_icon,
+    workspace::{preferences::shell, scrollbar, theme::color},
+};
 
 #[derive(Clone, Copy)]
 enum Preview {
@@ -100,6 +103,112 @@ impl Preferences {
             .into_any_element()
     }
 
+    pub(in crate::workspace::preferences) fn dock_icon_card(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let current = dock_icon::resolve(self.initial.get("DockIcon").map_or("", String::as_str));
+        let accent = color("window.accent");
+        let scale = window.scale_factor();
+        let scroll = &self.dock_icon_scroll;
+        let tile = |width, selected| {
+            div()
+                .w(px(width))
+                .h(px(68.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(12.))
+                .border_2()
+                .border_color(if selected {
+                    accent
+                } else {
+                    gpui::transparent_black().into()
+                })
+        };
+        let dynamic = translate("Dynamic");
+        let dynamic_tile = dock_icon_option(
+            dock_icon::SYSTEM,
+            dynamic.clone(),
+            current.is_none(),
+            div()
+                .child(
+                    div()
+                        .h(px(18.))
+                        .pl_1()
+                        .text_size(px(12.))
+                        .text_color(color("controls.secondary"))
+                        .child(dynamic),
+                )
+                .child(tile(156., current.is_none()).gap(px(2.)).children(
+                    dock_icon::DYNAMIC.iter().filter_map(|artwork| {
+                        artwork
+                            .preview(scale)
+                            .map(|preview| img(preview).size(px(artwork.size as f32)))
+                    }),
+                )),
+            cx,
+        );
+        shell::preferences_card()
+            .min_w_0()
+            .overflow_hidden()
+            .on_scroll(scrollbar::Axis::Horizontal.contain_scroll(scroll))
+            .child(
+                scrollbar::Axis::Horizontal
+                    .region("dock-icon-options", scroll)
+                    .accessibility_id("preferences-dock-icons")
+                    .role(Role::RadioGroup)
+                    .aria_label(translate("Dock Icon"))
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .pt_2()
+                    .pb(px(6.))
+                    .child(
+                        div().flex().flex_none().gap_2().child(dynamic_tile).child(
+                            div()
+                                .mt(px(22.))
+                                .w(px(1.))
+                                .h(px(68.))
+                                .bg(color("controls.divider")),
+                        ),
+                    )
+                    .children(dock_icon::ARTWORK.iter().map(|icon| {
+                        let label = translate(icon.label);
+                        let selected = current.is_some_and(|current| current.id == icon.id);
+                        dock_icon_option(
+                            icon.id,
+                            label.clone(),
+                            selected,
+                            div()
+                                .pt(px(18.))
+                                .w(px(86.))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_1()
+                                .child(tile(68., selected).when_some(
+                                    icon.artwork.preview(scale),
+                                    |tile, preview| {
+                                        tile.child(img(preview).size(px(icon.artwork.size as f32)))
+                                    },
+                                ))
+                                .child(div().text_size(px(11.)).text_center().child(label)),
+                            cx,
+                        )
+                    })),
+            )
+            .child(
+                div()
+                    .pb_2()
+                    .child(scrollbar::horizontal_track("dock-icons", scroll)),
+            )
+            .into_any_element()
+    }
+
     fn appearance_option(
         &self,
         preview: Preview,
@@ -177,6 +286,41 @@ impl Preferences {
                 Preview::Classic | Preview::Glass => prefs.set("InterfaceStyle", id, cx),
             }))
     }
+}
+
+fn dock_icon_option(
+    id: &'static str,
+    label: gpui::SharedString,
+    selected: bool,
+    content: Div,
+    cx: &Context<Preferences>,
+) -> Stateful<Div> {
+    let control_id = format!("preferences-dock-icon/{id}");
+    let accent = color("window.accent");
+    shell::action(
+        div()
+            .id(control_id.clone())
+            .role(Role::RadioButton)
+            .aria_label(label)
+            .aria_toggled(if selected {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .flex_none()
+            .py_1()
+            .rounded(px(10.))
+            .hover(move |option| option.bg(accent.opacity(0.08)))
+            .focus_visible(move |option| option.bg(accent.opacity(0.15)))
+            .child(content),
+        control_id,
+        true,
+        cx,
+        move |prefs, _, cx| prefs.set("DockIcon", id, cx),
+    )
 }
 
 fn option_group(

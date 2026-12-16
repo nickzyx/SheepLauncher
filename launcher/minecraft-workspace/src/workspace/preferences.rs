@@ -52,6 +52,7 @@ enum Field {
     Action(&'static str, &'static str),
     Custom(&'static str),
     Appearance,
+    DockIcon,
     ThemeGallery(bool),
     ThemeTools,
     IconThemes,
@@ -67,6 +68,7 @@ impl Field {
             | Self::Number(key, _, value)
             | Self::Choice(key, _, value, _) => Some((key, value)),
             Self::IconThemes => Some(("IconTheme", "workspace")),
+            Self::DockIcon => Some(("DockIcon", macos::dock_icon::SYSTEM)),
             _ => None,
         }
     }
@@ -82,6 +84,7 @@ impl Field {
             | Self::Action(_, label)
             | Self::Custom(label) => label,
             Self::Appearance => "Color scheme, interface style, glass, tint with theme",
+            Self::DockIcon => "Dock icon",
             Self::IconThemes => "Icons, icon themes",
             Self::ThemeTools => "Import, edit and manage themes",
             Self::ThemeGallery(_) => "Color theme",
@@ -129,6 +132,7 @@ pub(super) struct Preferences {
     background: Option<WindowBackgroundAppearance>,
     color_themes: launcher::ColorThemeCache,
     icon_gallery: launcher::IconGallery,
+    dock_icon_scroll: ScrollHandle,
 }
 
 impl Workspace {
@@ -223,6 +227,13 @@ impl Workspace {
                         values.insert(key, value);
                     }
                     launcher::normalize_preferences(&mut values);
+                    let dock_icon_scroll = ScrollHandle::new();
+                    if let Some(index) = macos::dock_icon::ARTWORK
+                        .iter()
+                        .position(|icon| icon.id == values["DockIcon"])
+                    {
+                        dock_icon_scroll.scroll_to_item(index + 1);
+                    }
                     let inputs: BTreeMap<_, _> = pages()
                         .flat_map(|page| page.sections)
                         .flat_map(|group| group.fields)
@@ -343,6 +354,7 @@ impl Workspace {
                         background: None,
                         color_themes: Default::default(),
                         icon_gallery: launcher::IconGallery::new(cx),
+                        dock_icon_scroll,
                     };
                     prefs.load_global_settings(cx);
                     prefs.prepare_java_page(cx);
@@ -496,10 +508,15 @@ impl Preferences {
             }) {
                 launcher::apply_appearance(&self.launcher, cx);
             }
-            let _ = self.owner.update(cx, |workspace, cx| {
-                workspace.load_library(cx);
-                cx.notify();
-            });
+            if let Some(icon) = changes.get("DockIcon") {
+                macos::dock_icon::select(icon, theme::light_mode());
+            }
+            if changes.keys().any(|key| *key != "DockIcon") {
+                let _ = self.owner.update(cx, |workspace, cx| {
+                    workspace.load_library(cx);
+                    cx.notify();
+                });
+            }
         }
         error.or(remote_error).map_or(Ok(()), Err)
     }
@@ -648,6 +665,7 @@ impl Preferences {
             Field::Custom("language-selector") => return self.language_selector(cx),
             Field::ThemeGallery(light) => return self.theme_gallery(light, cx),
             Field::Appearance => return self.appearance_card(cx),
+            Field::DockIcon => return self.dock_icon_card(window, cx),
             Field::ThemeTools => return self.theme_tools(cx),
             Field::IconThemes => return self.icon_themes(window, cx).into_any_element(),
             Field::Custom("console-preview") => return self.console_preview(cx),
@@ -762,6 +780,7 @@ impl Render for Preferences {
                     if let [
                         field @ (Field::ThemeGallery(_)
                         | Field::Appearance
+                        | Field::DockIcon
                         | Field::ThemeTools
                         | Field::IconThemes),
                     ] = group.fields

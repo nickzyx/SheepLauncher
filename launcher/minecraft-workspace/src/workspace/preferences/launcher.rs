@@ -67,6 +67,10 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
                 fields: &[Field::Appearance],
             },
             Group {
+                label: "Dock Icon",
+                fields: &[Field::DockIcon],
+            },
+            Group {
                 label: "Light Mode",
                 fields: &[Field::ThemeGallery(true)],
             },
@@ -389,6 +393,10 @@ pub(super) fn apply_appearance(launcher: &WorkspaceStore, cx: &mut App) {
         preferences["TintWithTheme"] != "false",
     );
     crate::workspace::theme::sync_appearance(appearance.unwrap_or_else(|| cx.window_appearance()));
+    macos::dock_icon::select(
+        &setting(&defaults, "DockIcon").unwrap_or_default(),
+        crate::workspace::theme::light_mode(),
+    );
     let icon_id = setting(&defaults, "IconTheme");
     let icon_sources = icon_id
         .as_deref()

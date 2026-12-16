@@ -123,7 +123,7 @@ impl Render for Workspace {
             self.hovered_tab = None;
         }
         theme::sync_appearance(window.appearance());
-        macos::sync_development_icon(theme::light_mode());
+        macos::dock_icon::sync(theme::light_mode());
         if let Some(prompt) = self.packwiz_warning(false, cx) {
             return prompt.text_color(color("window.text")).text_size(px(14.0));
         }

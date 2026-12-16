@@ -1,0 +1,159 @@
+use std::{
+    cell::Cell,
+    sync::{Arc, OnceLock},
+};
+
+use gpui::RenderImage;
+
+pub(crate) const SYSTEM: &str = "system";
+
+pub(crate) struct DockIcon {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub artwork: DockPreview,
+}
+
+pub(crate) struct DockPreview {
+    png: &'static [u8],
+    pub size: u32,
+    previews: [OnceLock<Option<Arc<RenderImage>>>; 2],
+}
+
+impl DockIcon {
+    const fn new(id: &'static str, label: &'static str, png: &'static [u8]) -> Self {
+        Self {
+            id,
+            label,
+            artwork: DockPreview::new(png, 64),
+        }
+    }
+}
+
+impl DockPreview {
+    const fn new(png: &'static [u8], size: u32) -> Self {
+        Self {
+            png,
+            size,
+            previews: [OnceLock::new(), OnceLock::new()],
+        }
+    }
+
+    pub(crate) fn preview(&self, scale_factor: f32) -> Option<Arc<RenderImage>> {
+        let scale = if scale_factor > 1. { 2 } else { 1 };
+        self.previews[scale - 1]
+            .get_or_init(|| {
+                let source = image::load_from_memory_with_format(self.png, image::ImageFormat::Png)
+                    .ok()?
+                    .into_rgba8();
+                let side = self.size * scale as u32;
+                let mut pixels = image::imageops::resize(
+                    &source,
+                    side,
+                    side,
+                    image::imageops::FilterType::Lanczos3,
+                );
+                for pixel in pixels.pixels_mut() {
+                    pixel.0.swap(0, 2);
+                }
+                Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+            })
+            .clone()
+    }
+}
+
+pub(crate) static DYNAMIC: [DockPreview; 4] = [
+    DockPreview::new(
+        include_bytes!("../../../../branding/macos/dock/Default.png"),
+        36,
+    ),
+    DockPreview::new(
+        include_bytes!("../../../../branding/macos/dock/Dark.png"),
+        36,
+    ),
+    DockPreview::new(
+        include_bytes!("../../../../branding/macos/dock/ClearLight.png"),
+        36,
+    ),
+    DockPreview::new(
+        include_bytes!("../../../../branding/macos/dock/ClearDark.png"),
+        36,
+    ),
+];
+
+pub(crate) static ARTWORK: [DockIcon; 8] = [
+    DockIcon::new(
+        "sky",
+        "Sky",
+        include_bytes!("../../../../branding/macos/dock/sky.png"),
+    ),
+    DockIcon::new(
+        "blue",
+        "Blue",
+        include_bytes!("../../../../branding/macos/dock/blue.png"),
+    ),
+    DockIcon::new(
+        "coral",
+        "Coral",
+        include_bytes!("../../../../branding/macos/dock/coral.png"),
+    ),
+    DockIcon::new(
+        "gold",
+        "Gold",
+        include_bytes!("../../../../branding/macos/dock/gold.png"),
+    ),
+    DockIcon::new(
+        "green",
+        "Green",
+        include_bytes!("../../../../branding/macos/dock/green.png"),
+    ),
+    DockIcon::new(
+        "marshmallow",
+        "Marshmallow",
+        include_bytes!("../../../../branding/macos/dock/marshmallow.png"),
+    ),
+    DockIcon::new(
+        "midnight",
+        "Midnight",
+        include_bytes!("../../../../branding/macos/dock/midnight.png"),
+    ),
+    DockIcon::new(
+        "noir",
+        "Noir",
+        include_bytes!("../../../../branding/macos/dock/noir.png"),
+    ),
+];
+
+thread_local! {
+    static SELECTED: Cell<Option<&'static DockIcon>> = const { Cell::new(None) };
+    static APPLIED: Cell<Option<(&'static str, bool)>> = const { Cell::new(None) };
+}
+
+unsafe extern "C" {
+    fn mw_set_dock_icon(bytes: *const u8, length: usize, system_default: bool);
+}
+
+pub(crate) fn resolve(id: &str) -> Option<&'static DockIcon> {
+    ARTWORK.iter().find(|icon| icon.id == id)
+}
+
+pub(crate) fn select(id: &str, light: bool) {
+    SELECTED.set(resolve(id));
+    sync(light);
+}
+
+pub(crate) fn sync(light: bool) {
+    let icon = SELECTED.get();
+    let system_default = icon.is_none();
+    let key = (icon.map_or(SYSTEM, |icon| icon.id), system_default && light);
+    if APPLIED.replace(Some(key)) == Some(key) {
+        return;
+    }
+    let bytes: &[u8] = if let Some(icon) = icon {
+        icon.artwork.png
+    } else if light {
+        include_bytes!("../../../../branding/macos/SheepLauncher.icns")
+    } else {
+        include_bytes!("../../../../branding/macos/SheepLauncher-dark.icns")
+    };
+    unsafe { mw_set_dock_icon(bytes.as_ptr(), bytes.len(), system_default) };
+}
