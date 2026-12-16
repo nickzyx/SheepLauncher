@@ -32,6 +32,9 @@ def cancel_draft(ax):
 def archive_draft(ax, *, name=None):
     ax.get_by_id("creation-source/import", name="Import, selected").wait_until_visible(45)
     dialog = ax.within("creation-dialog")
+    if name is not None:
+        # The previous draft can still be closing while the next archive is prepared.
+        dialog.get_by_id("creation-instance-name", name="Instance name").run("value", timeout=45, value=name)
     source_field(dialog)
     if name is not None:
         name_field(dialog).run("value", value=name)
