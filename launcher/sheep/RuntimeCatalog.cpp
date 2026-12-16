@@ -226,7 +226,7 @@ void RuntimeCatalog::versions(Reply reply, bool refresh)
             const auto replies = std::exchange(m_versionReplies, {});
             auto error = completed->wasSuccessful() ? QString{} : completed->failReason();
             if (!completed->wasSuccessful() && error.isEmpty()) {
-                error = tr("Prism could not load the Minecraft version catalog.");
+                error = tr("Sheep could not load the Minecraft version catalog.");
             }
             QJsonObject result;
             if (completed->wasSuccessful()) {
@@ -291,7 +291,7 @@ void RuntimeCatalog::selectJava(const QString& path, Reply reply, bool preserveA
         return;
     }
     if (JavaUtils::getJavaCheckPath().isEmpty()) {
-        reply({}, tr("The Prism Java checker is missing from this installation."));
+        reply({}, tr("The Java checker is missing from this installation."));
         return;
     }
 
@@ -308,7 +308,7 @@ void RuntimeCatalog::selectJava(const QString& path, Reply reply, bool preserveA
                 return;
             }
             if (result.validity != JavaChecker::Result::Validity::Valid) {
-                reply({}, tr("Prism could not verify the selected Java binary."));
+                reply({}, tr("Sheep could not verify the selected Java binary."));
                 return;
             }
             saveJavaSelection(absolutePath, result, preserveAutomatic);
@@ -336,7 +336,7 @@ void RuntimeCatalog::testJava(const QJsonObject& params, Reply reply)
         return;
     }
     if (JavaUtils::getJavaCheckPath().isEmpty()) {
-        reply({}, tr("The Prism Java checker is missing from this installation."));
+        reply({}, tr("The Java checker is missing from this installation."));
         return;
     }
     if (const auto problem = JavaCommon::jvmArgsError(args.toString()); !problem.isEmpty()) {
@@ -376,7 +376,7 @@ void RuntimeCatalog::detectJava(bool managed, Reply reply)
         return;
     }
     if (JavaUtils::getJavaCheckPath().isEmpty()) {
-        reply({}, tr("The Prism Java checker is missing from this installation."));
+        reply({}, tr("The Java checker is missing from this installation."));
         return;
     }
 

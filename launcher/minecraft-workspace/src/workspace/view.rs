@@ -958,6 +958,16 @@ impl Workspace {
             )
             .child(
                 div()
+                    .id("library-backend-status")
+                    .when(
+                        cx.is_some() && self.tabs.selected() == &Tab::Library(pane),
+                        |status| {
+                            status
+                                .accessibility_id("library-backend-status")
+                                .role(Role::Status)
+                                .aria_label(self.backend_status())
+                        },
+                    )
                     .text_sm()
                     .text_color(color("window.mutedText"))
                     .child(self.account_label()),

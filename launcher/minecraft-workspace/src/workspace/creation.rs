@@ -1369,7 +1369,7 @@ impl Workspace {
         cx.spawn(async move |view, cx| {
             let result = backend.request(method, params).await.and_then(|value| {
                 serde_json::from_value::<Results>(value)
-                    .map_err(|e| format!("Could not read Prism’s catalog. {e}"))
+                    .map_err(|e| format!("Could not read the version catalog. {e}"))
             });
             _ = view.update(cx, |this, cx| {
                 let Some(Dialog::Add {

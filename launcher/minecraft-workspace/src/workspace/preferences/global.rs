@@ -233,7 +233,7 @@ impl Preferences {
         let backend = self
             .sheep
             .clone()
-            .ok_or("Connect to the Prism backend to save these settings.")?;
+            .ok_or("Connect to the Sheep backend to save these settings.")?;
         let response = backend.queue_request("settings.update", json!({"changes":changes}))?;
         self.global.saving = true;
         self.global.loading += 1;
