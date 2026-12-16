@@ -90,7 +90,7 @@ def exercise(ui, app, mode):
                 if mode == "desktop":
                     check_activation(ui, base)
                 elif mode == "delete":
-                    shortcut_delete.exercise(ui, app, base)
+                    shortcut_delete.exercise(ui, app, base, name)
                 elif game:
                     shortcut_game.run_game(ui, app, base, mode)
         finally:
@@ -165,11 +165,16 @@ def check_activation(ui, base):
     # argument stops the launch at validation before login or game preparation.
     ui.shell(base + r'''
         sed -i '' "s/^uuid=.*/uuid=$id/;s/^name=.*/name=WoolRenamed/" "$cfg"
-        printf 'OverrideJavaArgs=true\nJvmArgs=-Xmx64M\n' >> "$cfg"
+        printf 'OverrideConsole=true\nShowConsoleOnError=false\nOverrideJavaArgs=true\nJvmArgs=-Xmx64M\n' >> "$cfg"
         grep -qx 'JvmArgs=-Xmx64M' "$cfg"
     ''')
     ui.launch('sheep')
     ui.ax("sheep").get_by_role("AXButton", name="WoolRenamed").wait_until_visible(40)
     ui.shell(command, timeout=12)
-    ui.wait("JVM memory option")
+    error = ('You tried to manually set a JVM memory option (using "-XX:PermSize", "-XX-MaxHeapSize", '
+             '"-XX:InitialHeapSize", "-Xmx" or "-Xms").\n'
+             'There are dedicated boxes for these in the settings (Java tab, in the Memory group at the top).\n'
+             'This message will be displayed until you remove them from the JVM arguments.')
+    ui.ax("sheep").get_by_id("launcher-error", name=error).wait_until_visible(30)
+    ui.shell(base + 'test ! -e WoolSource/.minecraft/logs/latest.log')
     ui.stop('sheep', menu=False)

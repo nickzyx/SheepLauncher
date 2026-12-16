@@ -2,10 +2,7 @@ use std::path::PathBuf;
 
 use gpui::{Context, ExternalPaths};
 
-use super::{
-    Dialog, Workspace,
-    creation::{archive_import, is_modrinth_link},
-};
+use super::{Workspace, creation::is_modrinth_link};
 
 impl Workspace {
     pub(super) fn can_drop_pack(&self) -> bool {
@@ -48,15 +45,6 @@ impl Workspace {
         if is_modrinth_link(input) {
             return self.open_modrinth_link(input, cx);
         }
-        let mut dialog = Self::creation_form(None, cx);
-        let Dialog::Add { creation, .. } = &mut dialog else {
-            unreachable!()
-        };
-        creation.source = archive_import::SOURCE;
-        creation.archive_import.prefill(input, cx)?;
-        self.present_creation_window(dialog, cx);
-        self.update_creation_name(cx);
-        self.load_creation_options(cx);
-        Ok(())
+        self.open_archive_import(input, cx)
     }
 }

@@ -62,6 +62,23 @@ impl ArchiveImport {
 }
 
 impl Workspace {
+    pub(in crate::workspace) fn open_archive_import(
+        &mut self,
+        input: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut dialog = Self::creation_form(None, cx);
+        let Dialog::Add { creation, .. } = &mut dialog else {
+            unreachable!()
+        };
+        creation.source = SOURCE;
+        creation.archive_import.prefill(input, cx)?;
+        self.present_creation_window(dialog, cx);
+        self.update_creation_name(cx);
+        self.load_creation_options(cx);
+        Ok(())
+    }
+
     fn validate_creation_archive(
         &mut self,
         input: &Entity<TextInput>,

@@ -24,7 +24,7 @@ from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_ca
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
 from .launching import account as launch_identity
 from .launching import prelaunch_profile, restart, stop
-from .workspace import bundled_tabs, application_icon, library_actions, clear_metadata
+from .workspace import bundled_tabs, application_icon, library_actions, clear_metadata, single_instance
 
 
 @dataclass(frozen=True)
@@ -87,6 +87,12 @@ REAL_ARCHIVES = Scenario("modpacks.real_archive_import", "Import public archives
 ARCHIVE_CLIENTS = tuple(archive_clients.cases(Scenario))
 CASES = (
     SESSION,
+    Scenario("workspace.activate_existing", "Check startup forwarding, activation, concurrent senders and the primary PID",
+             single_instance.activate, manages_app=True),
+    Scenario("workspace.forward_import", "Check forwarded archives, local resources and exact Modrinth projects, and verify a pack after restart",
+             single_instance.forward_import, manages_app=True),
+    Scenario("workspace.forward_launch", "Forward profile, offline world and loopback server launches to one running Sheep",
+             single_instance.forward_launch, manages_app=True, game=True),
     *copy_options.cases(Scenario),
     *groups.cases(Scenario),
     *library.cases(Scenario),

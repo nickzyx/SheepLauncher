@@ -70,40 +70,10 @@ impl ResourceTarget {
 }
 
 impl Workspace {
-    pub(super) fn handle_resource_open(&mut self, cx: &mut Context<Self>) {
-        if self.busy
-            || self.dialog.is_some()
-            || self.palette.is_some()
-            || self.creation_window.is_some()
-        {
-            return;
-        }
+    pub(super) fn open_resource_target(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(backend) = self.sheep_backend().cloned() else {
             return;
         };
-        let Ok(raw_url) = self.resource_urls.try_recv() else {
-            return;
-        };
-        if super::is_modrinth_link(&raw_url) {
-            if let Err(error) = self.open_modrinth_link(&raw_url, cx) {
-                self.report_error(error, cx);
-            }
-            return;
-        }
-        let Ok(url) = url::Url::parse(&raw_url) else {
-            return;
-        };
-        if url.scheme() != "file"
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.host_str().is_some_and(|host| host != "localhost")
-        {
-            return;
-        }
-        let Ok(path) = url.to_file_path() else {
-            return;
-        };
-
         let query = cx.new(|cx| {
             TextInput::new("", "Filter instances", cx)
                 .inline()

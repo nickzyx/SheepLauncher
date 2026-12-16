@@ -41,6 +41,7 @@
 #include "LocalPeer.h"
 #include <QCoreApplication>
 #include <QDataStream>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -62,8 +63,10 @@ static PProcessIdToSessionId pProcessIdToSessionId = 0;
 #endif
 
 #include <QCryptographicHash>
+#include <algorithm>
 #include <chrono>
 #include <thread>
+#include <utility>
 
 static const char* ack = "ack";
 
@@ -157,39 +160,51 @@ bool LocalPeer::sendMessage(const QByteArray& message, int timeout)
     if (!isClient())
         return false;
 
+    return sendToServer(id, message, timeout);
+}
+
+bool LocalPeer::sendToServer(ApplicationId id, const QByteArray& message, int timeout)
+{
+    const auto name = id.toString();
+    const QDeadlineTimer deadline(timeout);
+    const auto remaining = [&deadline] { return static_cast<int>(deadline.remainingTime()); };
     QLocalSocket socket;
-    bool connOk = false;
-    int tries = 2;
-    for (int i = 0; i < tries; i++) {
-        // Try twice, in case the other instance is just starting up
-        socket.connectToServer(socketName);
-        connOk = socket.waitForConnected(timeout / 2);
-        if (!connOk && i < (tries - 1)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    // Only the owner calls isClient and may create the listening socket.
+    while (!deadline.hasExpired()) {
+        socket.connectToServer(name);
+        if (socket.state() == QLocalSocket::ConnectedState || socket.waitForConnected(std::min(100, remaining()))) {
+            break;
+        }
+        socket.abort();
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::min(50, remaining())));
+    }
+    if (socket.state() != QLocalSocket::ConnectedState || deadline.hasExpired()) {
+        return false;
+    }
+
+    QDataStream ds(&socket);
+    ds.writeBytes(message.constData(), message.size());
+    if (ds.status() != QDataStream::Ok) {
+        return false;
+    }
+    while (socket.bytesToWrite() > 0) {
+        if (deadline.hasExpired() || !socket.waitForBytesWritten(remaining())) {
+            return false;
         }
     }
-    if (!connOk) {
-        return false;
-    }
 
-    QByteArray uMsg(message);
-    QDataStream ds(&socket);
-
-    ds.writeBytes(uMsg.constData(), uMsg.size());
-    if (!socket.waitForBytesWritten(timeout)) {
-        return false;
+    const auto ackLength = static_cast<qsizetype>(qstrlen(ack));
+    while (socket.bytesAvailable() < ackLength) {
+        if (deadline.hasExpired() || !socket.waitForReadyRead(remaining())) {
+            return false;
+        }
     }
+    return socket.read(ackLength) == ack;
+}
 
-    // wait for 'ack'
-    if (!socket.waitForReadyRead(timeout)) {
-        return false;
-    }
-
-    // make sure we got 'ack'
-    if (!(socket.read(qstrlen(ack)) == ack)) {
-        return false;
-    }
-    return true;
+void LocalPeer::setMessageHandler(std::function<bool(const QByteArray&)> handler)
+{
+    m_messageHandler = std::move(handler);
 }
 
 void LocalPeer::receiveConnection()
@@ -220,9 +235,15 @@ void LocalPeer::receiveConnection()
         socket->disconnect(this);
         socket->skip(header);
         const auto message = socket->read(size);
+        if (m_messageHandler && !m_messageHandler(message)) {
+            socket->abort();
+            return;
+        }
         socket->write(ack, qstrlen(ack));
         socket->disconnectFromServer();
-        emit messageReceived(message);
+        if (!m_messageHandler) {
+            emit messageReceived(message);
+        }
     };
     connect(socket, &QLocalSocket::readyRead, this, readFrame);
     readFrame();

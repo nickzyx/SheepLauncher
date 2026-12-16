@@ -60,7 +60,7 @@ pub(super) fn import_source(input: &str) -> Result<ImportSource, String> {
     })
 }
 
-fn direct_url(input: &str) -> Result<Url, String> {
+pub(super) fn direct_url(input: &str) -> Result<Url, String> {
     let url = Url::parse(input.trim()).map_err(|_| "Enter a direct HTTPS archive URL.")?;
     let host = url.host_str().unwrap_or_default().trim_end_matches('.');
     if !input

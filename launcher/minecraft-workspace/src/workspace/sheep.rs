@@ -27,7 +27,7 @@ pub(super) struct Connection {
     pub(super) archive_download: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(super) data_override: Option<PathBuf>,
     pub(super) pending_recoveries: VecDeque<(backend::AccountRecovery, String)>,
-    pub(super) pending_shortcuts: VecDeque<backend::ShortcutLaunch>,
+    pub(super) pending_launches: VecDeque<backend::OpenRequest>,
     pub(super) mods_directory: Option<PathBuf>,
     pub(super) skins_directory: Option<PathBuf>,
     pub(super) refresh_after_launch: bool,
@@ -585,55 +585,11 @@ impl Workspace {
             self.select_library_instance(*pane, &id, cx);
         }
         cx.notify();
-        for request in self.sheep.pending_shortcuts.drain(..) {
+        for request in self.sheep.pending_launches.drain(..) {
             let home = self.home;
             cx.defer(move |cx| {
                 let _ = home.update(cx, |workspace, window, cx| {
-                    cx.activate(true);
-                    window.activate_window();
-                    let mut matches = workspace
-                        .instances
-                        .iter()
-                        .filter(|i| i.uuid == request.uuid);
-                    let Some(instance) = matches.next() else {
-                        workspace.report_error(
-                            "Shortcut instance not found. It may have been removed.".into(),
-                            cx,
-                        );
-                        return;
-                    };
-                    if matches.next().is_some() {
-                        workspace.report_error(
-                            "More than one instance has this shortcut ID.".into(),
-                            cx,
-                        );
-                        return;
-                    }
-                    if workspace.busy {
-                        workspace.report_error(
-                            "The launcher is busy. Open the shortcut again when it finishes."
-                                .into(),
-                            cx,
-                        );
-                        return;
-                    }
-                    let id = instance.id.clone();
-                    let target = request
-                        .world
-                        .clone()
-                        .map(super::QuickPlay::World)
-                        .or_else(|| request.server.clone().map(super::QuickPlay::Server));
-                    workspace.launch_with_options(
-                        &id,
-                        None,
-                        window.viewport_size(),
-                        super::LaunchOptions {
-                            target,
-                            shortcut: Some(&request),
-                            ..Default::default()
-                        },
-                        cx,
-                    );
+                    workspace.launch_request(request, window, cx);
                 });
             });
         }
@@ -785,10 +741,7 @@ impl Workspace {
     fn sheep_event(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::LibraryChanged => self.request_sheep_discovery(true, cx),
-            Event::Shortcut(request) => {
-                self.sheep.pending_shortcuts.push_back(request);
-                self.discover_sheep(cx);
-            }
+            Event::Open(request) => self.receive_open_request(request, cx),
             Event::Launch(event) => self.sheep_launch_event(event, cx),
             Event::Disconnected(error) => {
                 crate::macos::set_backend_pid(None);

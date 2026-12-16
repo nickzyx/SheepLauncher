@@ -37,16 +37,16 @@ pub(super) const SOURCES: [(&str, &str); 8] = [
 
 pub(super) const CURSEFORGE_NOTICE: &str = "CurseForge is not available in Sheep Launcher yet.";
 
-const UNSUPPORTED_MODRINTH_LINK: &str =
+pub(super) const UNSUPPORTED_MODRINTH_LINK: &str =
     "Unsupported Modrinth link. Use modrinth://modpack/<project>.";
 
-pub(crate) fn is_modrinth_link(raw_url: &str) -> bool {
+pub(super) fn is_modrinth_link(raw_url: &str) -> bool {
     raw_url
         .split_once(':')
         .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("modrinth"))
 }
 
-fn modrinth_link_project(raw_url: &str) -> Option<String> {
+pub(super) fn modrinth_link_project(raw_url: &str) -> Option<String> {
     let (_, target) = raw_url.split_once("://")?;
     let (host, path) = target.split_once('/')?;
     if !is_modrinth_link(raw_url) || !host.eq_ignore_ascii_case("modpack") {
@@ -935,12 +935,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let project = modrinth_link_project(raw_url).ok_or(UNSUPPORTED_MODRINTH_LINK)?;
+        self.open_modrinth_project(&project, cx);
+        Ok(())
+    }
+
+    pub(super) fn open_modrinth_project(&mut self, project: &str, cx: &mut Context<Self>) {
         if self.launcher_error.as_deref() == Some(UNSUPPORTED_MODRINTH_LINK) {
             self.launcher_error = None;
         }
         self.open_add(cx);
-        self.set_creation_source("modrinth", None, Some(&project), cx);
-        Ok(())
+        self.set_creation_source("modrinth", None, Some(project), cx);
     }
 
     pub(super) fn set_source(&mut self, source: &'static str, cx: &mut Context<Self>) {

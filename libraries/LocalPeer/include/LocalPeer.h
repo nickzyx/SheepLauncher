@@ -41,6 +41,7 @@
 #pragma once
 #include <QObject>
 #include <QString>
+#include <functional>
 #include <memory>
 
 class QLocalServer;
@@ -74,6 +75,8 @@ class LocalPeer : public QObject {
     ~LocalPeer();
     bool isClient();
     bool sendMessage(const QByteArray& message, int timeout);
+    static bool sendToServer(ApplicationId id, const QByteArray& message, int timeout);
+    void setMessageHandler(std::function<bool(const QByteArray&)> handler);
     ApplicationId applicationId() const;
 
    Q_SIGNALS:
@@ -87,4 +90,7 @@ class LocalPeer : public QObject {
     QString socketName;
     std::unique_ptr<QLocalServer> server;
     std::unique_ptr<LockedFile> lockFile;
+
+   private:
+    std::function<bool(const QByteArray&)> m_messageHandler;
 };
