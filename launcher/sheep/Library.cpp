@@ -92,11 +92,14 @@ bool InstanceLock::matches(const QString& path) const
 
 namespace {
 
-const QString g_defaultInstanceIcon = QStringLiteral("grass");
+QString defaultInstanceIcon()
+{
+    return QStringLiteral("grass");
+}
 
 bool isBuiltInIcon(const QString& key)
 {
-    return key == g_defaultInstanceIcon;
+    return key == defaultInstanceIcon();
 }
 
 QString ownedInstancePath(const MinecraftInstance& instance)
@@ -354,7 +357,7 @@ QJsonArray Library::instances(bool withoutDays, const QJsonArray& customIcons)
             { "group", list->getInstanceGroup(instance->id()) },
             { "lastLaunch", qMax<qint64>(0, instance->lastLaunch()) },
             { "version", version },
-            { "icon", customIconKeys.contains(instance->iconKey()) ? instance->iconKey() : g_defaultInstanceIcon },
+            { "icon", customIconKeys.contains(instance->iconKey()) ? instance->iconKey() : defaultInstanceIcon() },
             { "loaders", loaders },
             { "instanceAccountId", pinnedAccount ? QJsonValue(*pinnedAccount) : QJsonValue(QJsonValue::Null) },
             { "showGameTime", settings->get("ShowGameTime").toBool() },
@@ -1417,7 +1420,7 @@ void Library::copy(const QString& id, const QJsonObject& params, Reply reply)
     // Hold an independent snapshot for the worker if the original is removed while the copy is in flight.
     const auto source = std::make_shared<CopySource>(path, gameRoot);
     const auto group = params.contains("group") ? params.value("group").toString().trimmed() : list->getInstanceGroup(id);
-    const auto iconKey = icon.toString(isCustomInstanceIcon(original->iconKey()) ? original->iconKey() : g_defaultInstanceIcon);
+    const auto iconKey = icon.toString(isCustomInstanceIcon(original->iconKey()) ? original->iconKey() : defaultInstanceIcon());
     m_creating = true;
     stage(
         new InstanceCopyTask(source.get(), preferences), name, group,
@@ -2034,7 +2037,7 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
                 }
                 reply(std::move(result), std::move(error));
             },
-            icon == "default" ? g_defaultInstanceIcon : icon, root);
+            icon == "default" ? defaultInstanceIcon() : icon, root);
         return;
     }
 
@@ -2108,7 +2111,7 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
                     reply(result, error);
                 }
             },
-            icon == "default" ? g_defaultInstanceIcon : icon, root, params.value("interactive").toBool());
+            icon == "default" ? defaultInstanceIcon() : icon, root, params.value("interactive").toBool());
         return;
     }
 
@@ -2145,7 +2148,7 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
         }
         task->setCopyTemplateDir(!templateId.isEmpty());
         task->setProperty("templateId", templateId);
-        stage(task, name, group, reply, icon == "default" ? g_defaultInstanceIcon : icon, root);
+        stage(task, name, group, reply, icon == "default" ? defaultInstanceIcon() : icon, root);
     });
 }
 
