@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::creation::{Creation, CreationIconPicker};
+use crate::workspace::creation::{Creation, CreationIconPicker, PackLogo};
 
 impl Workspace {
     pub(super) fn creation_source_artwork(&self, source: &str) -> Div {
@@ -18,8 +18,31 @@ impl Workspace {
         creation: &Creation,
         cx: &Context<Self>,
     ) -> Div {
-        let label = creation.icon.as_deref().unwrap_or("Grass · Default");
-        let key = creation.icon.as_deref().unwrap_or("grass");
+        let pack = creation
+            .project
+            .as_ref()
+            .filter(|_| creation.modrinth_logo_key().is_some());
+        let artwork = pack.and_then(|project| match creation.pack_logo(project, cx) {
+            PackLogo::Ready(image) => Some(ImageSource::from(image)),
+            _ => None,
+        });
+        let grass = if pack.is_some() {
+            "Grass"
+        } else {
+            "Grass · Default"
+        };
+        let label = match creation.icon.as_deref() {
+            None if pack.is_some() => "Modrinth artwork",
+            None | Some("grass") => grass,
+            Some(key) => key,
+        };
+        let preview = match (&creation.icon, &artwork) {
+            (None, Some(source)) => rounded_icon(source.clone(), px(6.)),
+            _ => library_icon(
+                self.launcher.as_ref(),
+                creation.icon.as_deref().unwrap_or("grass"),
+            ),
+        };
         let enabled = !self.busy;
         let palette = self.creation_window.is_none();
         let image = div()
@@ -40,7 +63,7 @@ impl Workspace {
             .border_color(gpui::transparent_black())
             .text_color(gpui::transparent_black())
             .child(
-                library_icon(self.launcher.as_ref(), key)
+                preview
                     .size_full()
                     .group_hover("creation-edit-icon", |style| style.opacity(0.22)),
             )
@@ -77,7 +100,9 @@ impl Workspace {
                         creation.choosing_group = false;
                         creation.choosing_root = false;
                         creation.icon_picker = Some(CreationIconPicker {
-                            selected: creation.icon.clone(),
+                            selected: creation.icon.clone().filter(|key| {
+                                key != "grass" || creation.modrinth_logo_key().is_some()
+                            }),
                             scroll: ScrollHandle::new(),
                         });
                         this.clear_creation_error();
@@ -103,17 +128,29 @@ impl Workspace {
                 .track_scroll(&picker.scroll)
                 .child(self.creation_icon_choice(
                     "creation-icon-default".into(),
+                    pack.is_some().then_some("grass"),
+                    grass,
                     None,
-                    "Grass · Default",
                     picker,
                     cx,
                 ))
+                .when(pack.is_some(), |choices| {
+                    choices.child(self.creation_icon_choice(
+                        "creation-icon-modrinth".into(),
+                        None,
+                        "Modrinth artwork",
+                        artwork,
+                        picker,
+                        cx,
+                    ))
+                })
                 .children(self.installed_icon_keys().into_iter().enumerate().map(
                     |(index, key)| {
                         self.creation_icon_choice(
                             format!("creation-icon-custom/{index}"),
                             Some(key),
                             key,
+                            None,
                             picker,
                             cx,
                         )
@@ -174,6 +211,7 @@ impl Workspace {
         id: String,
         choice: Option<&str>,
         label: &str,
+        artwork: Option<ImageSource>,
         picker: &CreationIconPicker,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
@@ -205,7 +243,13 @@ impl Workspace {
                     .font_weight(FontWeight::SEMIBOLD)
             })
             .when(!checked, |tile| tile.hover(|s| s.bg(color("window.hover"))))
-            .child(library_icon(self.launcher.as_ref(), choice.unwrap_or("grass")).size(px(37.)))
+            .child(
+                match artwork {
+                    Some(source) => rounded_icon(source, px(6.)),
+                    None => library_icon(self.launcher.as_ref(), choice.unwrap_or("grass")),
+                }
+                .size(px(37.)),
+            )
             .child(
                 div()
                     .w_full()

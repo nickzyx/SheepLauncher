@@ -317,6 +317,16 @@ impl Workspace {
         } else {
             None
         };
+        let logo = match self.creation_dialog() {
+            Some(Dialog::Add { creation, .. })
+                if method == "instances.create"
+                    && params["provider"] == "modrinth"
+                    && params["icon"].is_null() =>
+            {
+                creation.modrinth_logo_key().map(str::to_owned)
+            }
+            _ => None,
+        };
         cx.spawn(async move |workspace, cx| {
             let renamed = renaming
                 .then(|| params["instanceId"].as_str().map(str::to_owned))
@@ -329,7 +339,14 @@ impl Workspace {
                     prompt_window,
                 }.run(params, transfer, cx).await
             } else if interactive {
-                super::pack_prompt::run(&backend, method, params, workspace.clone(), Some(prompt_window), cx).await
+                let result = super::pack_prompt::run(&backend, method, params, workspace.clone(), Some(prompt_window), cx).await;
+                if let (Some(key), Ok(created)) = (logo, &result)
+                    && let Some(id) = created["id"].as_str()
+                {
+                    // Artwork is optional. Its absence must never fail a completed install.
+                    super::creation::install_pack_icon(&backend, id, &key, cx).await;
+                }
+                result
             } else {
                 backend.request(method, params).await
             };
