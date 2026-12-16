@@ -250,10 +250,12 @@ impl PaletteSearch {
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", format!("{label}…"), cx);
             input.present_in_palette(label);
-            if version_page {
-                input.accessible_id("palette-creation-version-search")
-            } else {
-                input
+            match &page {
+                Page::Commands => input.accessible_id("palette-command-search"),
+                Page::CreateChoice(ChoiceKind::Version) => {
+                    input.accessible_id("palette-creation-version-search")
+                }
+                _ => input,
             }
         });
         let observe_query = cx.observe(&input, move |workspace, input, cx| {

@@ -73,6 +73,7 @@
 | workspace.reorder_tab | Reorder workspace tabs by dragging them | — | `gpui/workspace/view/tab_motion.rs` | Different | Not run |
 | workspace.tab_preview | Preview a tab by hovering over it in the tab strip | — | `gpui/workspace/view/tab_preview.rs` | Different | Not run |
 | workspace.focus_tab_bar | Focus the tab bar from the launcher or the game with the configured shortcut | — | `gpui/workspace.rs` | Different | Not run |
+| workspace.caret_blink | Fit the insertion caret to the text, fade it in and out across fields, restart on edits and hide for selection and blur | `ui/instanceview/InstanceDelegate.cpp`, `ui/pages/instance/NotesPage.cpp` Qt manages the caret. | `gpui/workspace/input.rs`, `gpui/workspace/input/caret.rs` Sheep shares caret drawing and fade timing across its text fields and keeps the caret steady with reduced motion. | Different | Passed 2026-12-15 |
 | workspace.command_palette | Open the searchable command palette and run a command | — | `gpui/workspace/palette.rs` | Different | Not run |
 | workspace.shortcut_record | Record or replace a workspace shortcut | — | `gpui/workspace.rs` | Different | Not run |
 | workspace.shortcut_reset | Reset a workspace shortcut to its default | — | `gpui/workspace.rs` | Different | Not run |

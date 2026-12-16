@@ -39,7 +39,7 @@ def discard(ui, ax, field, previous):
 
 
 def exercise(ui, app, view=False):
-    with fixture(ui, app, "notes_long") as root:
+    with fixture(ui, app, "notes_long", unique=True) as root:
         base = root + r'''
             test -d WoolSource && test ! -L WoolSource && test -f "WoolSource/$tag"
             cd WoolSource

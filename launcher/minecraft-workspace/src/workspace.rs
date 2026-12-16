@@ -1616,7 +1616,11 @@ impl Workspace {
             Some("PhysicalDir") => RenameFolder::Always,
             _ => RenameFolder::Ask(false),
         };
-        let value = cx.new(|cx| TextInput::new(instance.name, "Name", cx));
+        let value = cx.new(|cx| {
+            TextInput::new(instance.name, "Name", cx)
+                .accessible_label("Name")
+                .accessible_id("rename-instance-name")
+        });
         self.show_dialog(
             Dialog::Rename {
                 id: instance.id,
