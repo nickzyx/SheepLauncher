@@ -2,7 +2,7 @@
 
 SheepLauncher is a Minecraft Java Edition launcher for macOS. You can run two instances side by side in one window, move between them with keyboard shortcuts, and keep other instances open in tabs. Each game runs in its own JVM.
 
-Choose **Accounts → Manage Accounts → Add Account** to sign in with Microsoft. Scan the QR code or open the link and enter the displayed code. You can also choose **Sign In with Browser** to sign in without entering a code. Use the Accounts menu to switch profiles or choose Minecraft Demo. Skin and cape previews are local and leave your online appearance unchanged.
+Choose **Accounts → Manage Accounts → Add Account** to open the Microsoft sign-in window. Scan the QR code or enter the displayed code on Microsoft's device sign-in page. The copy icon beside the code puts it on the clipboard. Click **Microsoft** below the code to sign in through your browser without entering a code. Use the Accounts menu to switch profiles or choose Minecraft Demo. Skin and cape previews are local and leave your online appearance unchanged.
 
 SheepLauncher is an independent fork of [Prism Launcher](https://prismlauncher.org/). The Prism Launcher project is unaffiliated with SheepLauncher and does not endorse it.
 

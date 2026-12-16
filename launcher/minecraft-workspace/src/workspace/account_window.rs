@@ -10,7 +10,7 @@ mod wardrobe;
 
 use gpui::{
     Bounds, Context, FocusHandle, Render, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowOptions, div, point, prelude::*, px, size,
+    WindowHandle, WindowOptions, div, point, prelude::*, px, size,
 };
 
 use super::{Workspace, theme};
@@ -90,6 +90,8 @@ pub(super) struct AccountsWindow {
     back: Vec<Page>,
     forward: Vec<Page>,
     session: session::Session,
+    sign_in_window: Option<WindowHandle<login::SignInWindow>>,
+    opening_sign_in: bool,
     wardrobe: wardrobe::Wardrobe,
     offline_name: gpui::Entity<super::TextInput>,
     confirm_removal: bool,
@@ -128,6 +130,8 @@ impl AccountsWindow {
             back: Vec::new(),
             forward: Vec::new(),
             session: session::Session::new(owner),
+            sign_in_window: None,
+            opening_sign_in: false,
             wardrobe: wardrobe::Wardrobe::new(),
         };
         if let Some(workspace) = workspace {
@@ -159,7 +163,7 @@ impl AccountsWindow {
 
     fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         if page != Page::SignIn {
-            self.cancel_sign_in(cx);
+            self.dismiss_sign_in(cx);
         }
         self.confirm_removal = false;
         if self.page == Page::Offline {

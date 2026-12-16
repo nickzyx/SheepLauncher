@@ -125,6 +125,7 @@ impl AccountsWindow {
         self.session.backend = next;
         self.session.accounts = None;
         self.session.sign_in = None;
+        self.close_sign_in_window(cx);
         self.session.notice = None;
         self.session.busy = false;
         self.session.operation = None;
@@ -162,7 +163,7 @@ impl AccountsWindow {
         if self.session.sign_in.as_ref().is_some_and(SignIn::pending) {
             return;
         }
-        self.session.sign_in = None;
+        self.dismiss_sign_in(cx);
         if id == self.session.active_id() {
             cx.notify();
             return;
@@ -230,7 +231,6 @@ impl AccountsWindow {
     }
 
     fn begin_recovery(&mut self, cx: &mut Context<Self>) {
-        self.open_page(Page::SignIn, cx);
         if self.session.can_sign_in() {
             self.start_sign_in(cx);
         } else {
@@ -246,7 +246,6 @@ impl AccountsWindow {
         if !self.session.can_sign_in() {
             return;
         }
-        self.open_page(Page::SignIn, cx);
         static NEXT_LOGIN: AtomicU64 = AtomicU64::new(1);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -270,6 +269,7 @@ impl AccountsWindow {
             parameters["accountId"] = json!(account_id);
         }
         self.request_accounts("accounts.login", parameters, None, cx);
+        self.open_sign_in_window(cx);
     }
 
     pub(super) fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
@@ -328,6 +328,7 @@ impl AccountsWindow {
     }
 
     pub(super) fn close_session(&mut self, cx: &mut App) {
+        self.close_sign_in_window(cx);
         if let Some(sign_in) = self.session.sign_in.as_mut() {
             sign_in.drop_qr(cx);
         }
@@ -551,6 +552,7 @@ impl AccountsWindow {
                 }
                 self.session.accounts = Some(snapshot);
                 if signed_in {
+                    self.close_sign_in_window(cx);
                     let recovered = self.session.recovery.take().is_some();
                     self.open_page(self.preferred_page(), cx);
                     self.session.notice = Some(Notice::Status(if recovered {

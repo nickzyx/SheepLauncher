@@ -4,10 +4,10 @@
 | --- | --- | --- | --- | --- | --- |
 | accounts.open_manager | Open the account manager from the launcher | `ui/MainWindow.cpp` | `gpui/workspace/account_window.rs` | Present | Not run |
 | accounts.saved_session | Load previously saved Microsoft sessions and restore the default account | `minecraft/auth/AccountList.cpp` | `sheep/Accounts.cpp` | Present | Passed 2026-12-15 |
-| accounts.microsoft_sign_in | Start Microsoft device-code sign-in and enroll the resulting Minecraft profile | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` | Present | Not run |
-| accounts.open_login_page | Open the Microsoft verification page from the sign-in UI | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` | Present | Not run |
-| accounts.copy_device_code | Copy the device code from the sign-in UI | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` | Present | Not run |
-| accounts.scan_login_qr | Display a QR code for Microsoft verification | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` | Present | Not run |
+| accounts.microsoft_sign_in | Start Microsoft device-code sign-in and enroll the resulting Minecraft profile | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` Opens in a dedicated sign-in window. | Present | Not run |
+| accounts.open_login_page | Open the Microsoft device verification page | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` Sheep presents the device verification URL through the scannable QR code. | Different | Not run |
+| accounts.copy_device_code | Copy the device code from the sign-in UI | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` An accessible copy icon sits next to the current code. | Present | Not run |
+| accounts.scan_login_qr | Display a QR code for Microsoft verification | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` The QR opens Microsoft's verification URL for manual code entry. | Different | Not run |
 | accounts.cancel_sign_in | Cancel a pending Microsoft sign-in | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/session.rs` | Present | Not run |
 | accounts.restart_sign_in | Retry a failed or expired device challenge without closing the account manager | — | `gpui/workspace/account_window/session.rs` | Different | Not run |
 | accounts.profile_setup | Set a Minecraft Java profile name when the Microsoft account owns Minecraft but lacks a profile | `ui/dialogs/ProfileSetupDialog.cpp` | — | Missing | Not run |
@@ -49,6 +49,6 @@
 | accounts.cape_select | Choose and equip a cape owned by the selected profile | `ui/dialogs/skins/SkinManageDialog.cpp` | `sheep/Accounts.cpp` | Present | Not run |
 | accounts.cape_remove | Select No Cape and remove the active cape from the profile | `ui/dialogs/skins/SkinManageDialog.cpp` | `sheep/Accounts.cpp` | Present | Not run |
 | accounts.cape_preview | Preview a selected owned cape on the player model | `ui/dialogs/skins/SkinManageDialog.cpp` | `gpui/workspace/account_window/wardrobe.rs` | Present | Not run |
-| accounts.copy_login_link | Copy the Microsoft verification link through a dedicated button | — | `gpui/workspace/account_window/login.rs` | Different | Not run |
+| accounts.copy_login_link | Copy the Microsoft verification link through a dedicated button | — | — The sign-in window offers a QR code and a browser sign-in link. | Unavailable | Not run |
 | accounts.browser_sign_in | Enroll a Microsoft profile through the browser authorization flow | `ui/dialogs/MSALoginDialog.cpp`, `minecraft/auth/steps/MSAStep.cpp` | `gpui/workspace/account_window/login.rs`, `sheep/Accounts.cpp`, `minecraft/auth/steps/MSAStep.cpp` Sheep opens the browser with a loopback callback and PKCE. | Present | Not run |
 | accounts.reauthenticate | Start a fresh sign-in for an expired saved profile | `LaunchController.cpp` | `gpui/workspace/account_window/view.rs` | Present | Not run |

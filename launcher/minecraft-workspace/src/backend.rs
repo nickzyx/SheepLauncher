@@ -398,7 +398,6 @@ fn read_messages(
 #[serde(rename_all = "camelCase")]
 pub struct Accounts {
     pub configured: bool,
-    pub provider: Option<String>,
     pub accounts: Vec<Account>,
     pub active_id: String,
     #[serde(default)]
