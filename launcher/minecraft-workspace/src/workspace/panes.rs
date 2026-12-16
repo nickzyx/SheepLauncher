@@ -531,19 +531,22 @@ impl Workspace {
     }
 }
 
-pub(super) fn game_size(rect: PaneRect, [w, h]: [f32; 2]) -> [f32; 2] {
-    [
-        (w * rect.width - 2. * BORDER).round().max(1.),
-        (h * rect.height - 2. * BORDER - HEADER_HEIGHT)
-            .round()
-            .max(1.),
-    ]
+fn game_bounds(rect: PaneRect, [w, h]: [f32; 2]) -> [f32; 4] {
+    let left = (INSTANCE_PANEL_INSET + rect.x * w + BORDER).round();
+    let top = (INSTANCE_PANEL_TOP_INSET + rect.y * h + BORDER + HEADER_HEIGHT).round();
+    let right = (INSTANCE_PANEL_INSET + (rect.x + rect.width) * w - BORDER).round();
+    let bottom = (INSTANCE_PANEL_TOP_INSET + (rect.y + rect.height) * h - BORDER).round();
+    [left, top, (right - left).max(1.), (bottom - top).max(1.)]
 }
 
-fn native_pane_rect(rect: PaneRect, [w, h]: [f32; 2], [full_w, full_h]: [f32; 2]) -> [f32; 4] {
-    let [width, height] = game_size(rect, [w, h]);
-    let x = INSTANCE_PANEL_INSET + rect.x * w + BORDER;
-    let y = INSTANCE_PANEL_TOP_INSET + rect.y * h + BORDER + HEADER_HEIGHT;
+pub(super) fn game_size(rect: PaneRect, area: [f32; 2]) -> [f32; 2] {
+    let [_, _, width, height] = game_bounds(rect, area);
+    [width, height]
+}
+
+fn native_pane_rect(rect: PaneRect, area: [f32; 2], [full_w, full_h]: [f32; 2]) -> [f32; 4] {
+    // Round both edges before computing the size so fractional splits cannot shift the bottom edge.
+    let [x, y, width, height] = game_bounds(rect, area);
     [
         x.min(full_w - width) / full_w,
         y.min(full_h - height) / full_h,

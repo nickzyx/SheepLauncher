@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "live_pane.h"
+#include "pane_corners.h"
 #include "shortcut_keys.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -1245,6 +1246,9 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                 objc_setAssociatedObject(game, &managedPaneStyleKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 // The launcher's pane header supplies the chrome for this window.
                 game.styleMask = NSWindowStyleMaskBorderless;
+                game.opaque = NO;
+                game.backgroundColor = NSColor.clearColor;
+                game.contentView.superview.wantsLayer = YES;
                 markPaneAccessibility(game);
                 game.animationBehavior = NSWindowAnimationBehaviorNone;
                 NSNumber *originalBehavior = objc_getAssociatedObject(game, &originalBehaviorKey);
@@ -1292,6 +1296,7 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             NSRect area = frame;
             if (show) {
                 frame = mw_pane_rect(area, selection.ownPane, NO);
+                mw_clip_pane_bottom(game.contentView.superview, mw_pane_corner_radius(selection.ownPane));
             }
             if (@available(macOS 14, *)) {
                 BOOL changingFocus = overviewVisible && selection.pid > 0 && selection.pid != getpid() &&
@@ -1382,7 +1387,7 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             }
             BOOL sizeSettling = !fullScreen && !splitting && !NSEqualSizes(game.frame.size, frame.size) &&
                 now - sizeChangedAt < 0.20 && preview.phase != MWLivePaneResume;
-            if (sizeSettling && wasShown) {
+            if (sizeSettling && wasShown && NSWidth(game.frame) <= NSWidth(frame) && NSHeight(game.frame) <= NSHeight(frame)) {
                 frame.origin.y = NSMaxY(frame) - NSHeight(game.frame);
                 frame.size = game.frame.size;
             }

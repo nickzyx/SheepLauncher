@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/game_window_agent.m");
     println!("cargo:rerun-if-changed=src/game_gl_preview.h");
     println!("cargo:rerun-if-changed=src/live_pane.h");
+    println!("cargo:rerun-if-changed=src/pane_corners.h");
     println!("cargo:rerun-if-changed=src/shortcut_keys.h");
     println!("cargo:rerun-if-changed=native/qr");
     println!("cargo:rerun-if-env-changed=SHEEP_QR_ARCHIVE_DIR");
@@ -59,6 +60,8 @@ fn main() {
             "ImageIO",
             "-framework",
             "OpenGL",
+            "-framework",
+            "QuartzCore",
             "-framework",
             "ScreenCaptureKit",
             "src/game_window_agent.m",

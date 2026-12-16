@@ -8,6 +8,7 @@
 
 #include "dock_tile_preferences.h"
 #include "live_pane.h"
+#include "pane_corners.h"
 #include "shortcut_keys.h"
 
 bool mw_copy_screenshots(const char *const *paths, size_t count, bool image) {
@@ -950,7 +951,7 @@ static BOOL showLivePane(NSWindow *window, MWLivePresentation *pane) {
     if (!content || NSIsEmptyRect(bounds)) return NO;
     MWLivePaneView *view = [[MWLivePaneView alloc] initWithFrame:bounds];
     view.wantsLayer = YES;
-    view.layer.masksToBounds = YES;
+    mw_clip_pane_bottom(view, mw_pane_corner_radius(pane.bounds));
     view.layer.contentsGravity = kCAGravityResize;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
