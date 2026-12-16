@@ -273,8 +273,13 @@ fn toggled(checked: bool) -> gpui::Toggled {
     }
 }
 
-fn radio(id: String, label: impl Into<SharedString>, checked: bool) -> Stateful<Div> {
-    pick(id.clone(), label, checked)
+fn radio(
+    id: String,
+    label: impl Into<SharedString>,
+    checked: bool,
+    icon: Option<Div>,
+) -> Stateful<Div> {
+    pick(id.clone(), label, checked, icon)
         .accessibility_id(id)
         .role(Role::RadioButton)
         .aria_toggled(toggled(checked))
@@ -307,7 +312,12 @@ fn refresh_button(id: &'static str, loading: bool, enabled: bool) -> Button {
     Button::new(button, enabled)
 }
 
-fn pick(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool) -> Stateful<Div> {
+fn pick(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    active: bool,
+    icon: Option<Div>,
+) -> Stateful<Div> {
     let label = label.into();
     div()
         .id(id)
@@ -332,6 +342,7 @@ fn pick(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool) 
                 .font_weight(FontWeight::SEMIBOLD)
         })
         .when(!active, |s| s.hover(|s| s.bg(color("window.hover"))))
+        .when_some(icon, |row, icon| row.gap_2().child(icon))
         .child(div().min_w_0().truncate().child(label))
 }
 
@@ -374,7 +385,13 @@ impl Workspace {
                     .filter(|(id, _)| *id != "import")
                     .map(|(id, label)| {
                         let active = state.source == id;
-                        self.creation_source_button(pick(id, label, active), id, label, active, cx)
+                        self.creation_source_button(
+                            pick(id, label, active, None),
+                            id,
+                            label,
+                            active,
+                            cx,
+                        )
                     }),
             )
     }
@@ -510,7 +527,7 @@ impl Workspace {
                         } else {
                             "pack-version"
                         };
-                        let row = radio(format!("{prefix}/{i}"), label, selected)
+                        let row = radio(format!("{prefix}/{i}"), label, selected, None)
                             .w_full()
                             .h(px(29.));
                         if this.busy {
