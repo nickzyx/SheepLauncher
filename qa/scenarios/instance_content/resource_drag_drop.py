@@ -25,7 +25,7 @@ def drag(ui, start, target, *, cancel=False):
 
 
 def exercise(ui, app):
-    with fixture(ui, app, "resource_drag_drop") as root:
+    with fixture(ui, app, "resource_drag_drop", unique=True) as root:
         base = root + 'test -f "WoolSource/$tag" && cd WoolSource/.minecraft\n'
         disk = r'''
             test -f WoolDrop/Juniper.zip && test ! -L WoolDrop/Juniper.zip

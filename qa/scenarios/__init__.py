@@ -121,6 +121,8 @@ CASES = (
     Scenario("instance_settings.nested_scroll", "Scroll saved Quick Play destinations independently", settings_scroll.instance, manages_app=True),
     Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
     Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),
+    Scenario("launching.restart_running", "Cancel then confirm a restart and verify the replacement Java owner",
+             stop.restart_running, manages_app=True, game=True),
     Scenario("launching.restart", "Restart from the launch pane, sidebar and editor, then cancel or report failure",
              restart.exercise, manages_app=True, game=True),
     Scenario("launching.prelaunch_profile_reload", "Preserve and resolve an external component profile after the pre-launch command",
