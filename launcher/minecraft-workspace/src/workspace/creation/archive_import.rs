@@ -38,6 +38,20 @@ impl ArchiveImport {
         }
     }
 
+    pub(in crate::workspace) fn prefill(
+        &mut self,
+        input: &str,
+        cx: &mut Context<Workspace>,
+    ) -> Result<(), String> {
+        let input = input.trim();
+        let source = import_source(input)?;
+        self.validated_input = input.to_owned();
+        self.selection = Some(Ok(source));
+        self.input
+            .update(cx, |field, cx| field.set_value(input.to_owned(), cx));
+        Ok(())
+    }
+
     pub(super) fn selected(&self, cx: &Context<Workspace>) -> Option<&ImportSource> {
         let field = self.input.read(cx);
         if field.is_composing() || field.value().trim() != self.validated_input {

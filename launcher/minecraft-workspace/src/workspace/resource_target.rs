@@ -71,7 +71,11 @@ impl ResourceTarget {
 
 impl Workspace {
     pub(super) fn handle_resource_open(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.dialog.is_some() || self.palette.is_some() {
+        if self.busy
+            || self.dialog.is_some()
+            || self.palette.is_some()
+            || self.creation_window.is_some()
+        {
             return;
         }
         let Some(backend) = self.sheep_backend().cloned() else {
@@ -80,6 +84,12 @@ impl Workspace {
         let Ok(raw_url) = self.resource_urls.try_recv() else {
             return;
         };
+        if super::is_modrinth_link(&raw_url) {
+            if let Err(error) = self.open_modrinth_link(&raw_url, cx) {
+                self.report_error(error, cx);
+            }
+            return;
+        }
         let Ok(url) = url::Url::parse(&raw_url) else {
             return;
         };

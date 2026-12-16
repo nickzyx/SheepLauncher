@@ -3,7 +3,8 @@
 import json
 import shlex
 
-from .archives import (action, busy, cancel, check, checked, expect_error, expect_submit_disabled, held_fixture_backend,
+from .archives import (action, busy, cancel, check, checked, expect_error,
+                       expect_submit_disabled, held_fixture_backend,
                        import_file, name_field, open_import, persisted, sample, set_source,
                        submit, unchanged)
 from .live_archives import guest, sample as catalog_sample, wait_done
@@ -466,31 +467,34 @@ def direct(ui, app, *, after_import=None):
         dialog = enter_url(ax, key)
         print("QA checking public pack download",flush=True)
         set_source(dialog, URL)
-        with held_fixture_backend(ui):
-            submit(dialog).click()
-            busy(dialog, "Importing instance…")
-        wait_done(ui, ax, "instance/"+key, "creation-error", "QA direct import", 450,
-                  optional_provider="modrinth")
-        ax.get_by_id("library-status",name="Instance imported.").wait_until_visible(10)
-        ax.get_by_id("creation-dialog").expect_absent()
-        ax.get_by_id("instance/"+key,name=key).wait_until_visible(30)
-        ui.stop(app,menu=False)
-        ui.launch(app)
-        ax.get_by_id("instance/"+key,name=key).click(45)
-        ax.get_by_id("instance-sidebar",name="Selected instance: "+key).wait_until_visible()
-        check(ui,base+r"""
-            cd "$key"
-            grep -Fxq "name=$key" instance.cfg
-            grep -q 1.21.1 mmc-pack.json
-            grep -q 0.17.3 mmc-pack.json
-            test -s mrpack/modrinth.index.json
-            game=minecraft
-            if [[ -d .minecraft ]]; then game=.minecraft; fi
-            test "$(shasum "$game/mods/AsyncParticles-3.3.11+1.21.1.jar" | cut -d' ' -f1)" = 52d8dbe80cf49400d8bf4571e7f70dfe21f91273
-        """, "Downloaded pack, exact loader, mod digest or name missing after restart")
+        verify_download(ui, app, ax, base, key, dialog)
         if after_import:
             ui.stop(app, menu=False)
             after_import(ui, app, key)
+
+
+def verify_download(ui, app, ax, base, key, dialog):
+    with held_fixture_backend(ui):
+        submit(dialog).click()
+        busy(dialog, "Importing instance…")
+    wait_done(ui, ax, "instance/"+key, "creation-error", "QA direct import", 450, optional_provider="modrinth")
+    ax.get_by_id("library-status",name="Instance imported.").wait_until_visible(10)
+    ax.get_by_id("creation-dialog").expect_absent()
+    ax.get_by_id("instance/"+key,name=key).wait_until_visible(30)
+    ui.stop(app,menu=False)
+    ui.launch(app)
+    ax.get_by_id("instance/"+key,name=key).click(45)
+    ax.get_by_id("instance-sidebar",name="Selected instance: "+key).wait_until_visible()
+    check(ui,base+r"""
+        cd "$key"
+        grep -Fxq "name=$key" instance.cfg
+        grep -q 1.21.1 mmc-pack.json
+        grep -q 0.17.3 mmc-pack.json
+        test -s mrpack/modrinth.index.json
+        game=minecraft
+        if [[ -d .minecraft ]]; then game=.minecraft; fi
+        test "$(shasum "$game/mods/AsyncParticles-3.3.11+1.21.1.jar" | cut -d' ' -f1)" = 52d8dbe80cf49400d8bf4571e7f70dfe21f91273
+    """, "Downloaded pack, exact loader, mod digest or name missing after restart")
 
 
 def backend_denials(ui,base):

@@ -296,32 +296,37 @@ def persisted(ui, app, ax, base, key, mrpack=False, *, saves=False):
     print("Imported synthetic instance persisted through restart", flush=True)
 
 
+def prepare_archive(ui, base, *, mrpack):
+    if mrpack:
+        check(ui, base + r'''
+            cp "$src/config/$key" "$dir/$key"
+            cd "$dir"
+            mkdir -p overrides/config
+            mv "$key" overrides/config/
+            printf '%s' '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"Wool Local","files":[],"dependencies":{"minecraft":"1.21.1"}}' > modrinth.index.json
+            # JSON permits whitespace after the object. Exercise indexes over 1 MiB.
+            dd if=/dev/zero bs=1m count=1 2>/dev/null | tr '\000' ' ' >> modrinth.index.json
+            zip -qr "$key.mrpack" modrinth.index.json overrides
+        ''', "Could not prepare local Modrinth sample")
+    else:
+        check(ui, base + r'''
+            mkdir "$dir/wrapped"
+            cp WoolSource/{instance.cfg,mmc-pack.json} "$dir/wrapped/"
+            mkdir "$dir/wrapped/.minecraft"
+            cp -R "$src"/{mods,config,saves,logs,asm,datapacks,fancymenu_data,resources,bin,options.txt,options.txt.bak} "$dir/wrapped/.minecraft/"
+            cd "$dir"
+            zip -qr "$file" wrapped
+            mkdir -p bad/minecraft/bin/modpack.jar
+            cp wrapped/{instance.cfg,mmc-pack.json} bad/
+            printf excluded > bad/minecraft/bin/modpack.jar/check
+            zip -qr wrongtype.zip bad
+        ''', "Could not prepare wrapped instance")
+
+
 def local_import(ui, app, *, mrpack):
     with sample(ui, app) as (ax, base, key):
-        if mrpack:
-            check(ui, base + r'''
-                cp "$src/config/$key" "$dir/$key"
-                cd "$dir"
-                mkdir -p overrides/config
-                mv "$key" overrides/config/
-                printf '%s' '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"Wool Local","files":[],"dependencies":{"minecraft":"1.21.1"}}' > modrinth.index.json
-                # JSON permits whitespace after the object. Exercise indexes over 1 MiB.
-                dd if=/dev/zero bs=1m count=1 2>/dev/null | tr '\000' ' ' >> modrinth.index.json
-                zip -qr "$key.mrpack" modrinth.index.json overrides
-            ''', "Could not prepare local Modrinth sample")
-        else:
-            check(ui, base + r'''
-                mkdir "$dir/wrapped"
-                cp WoolSource/{instance.cfg,mmc-pack.json} "$dir/wrapped/"
-                mkdir "$dir/wrapped/.minecraft"
-                cp -R "$src"/{mods,config,saves,logs,asm,datapacks,fancymenu_data,resources,bin,options.txt,options.txt.bak} "$dir/wrapped/.minecraft/"
-                cd "$dir"
-                zip -qr "$file" wrapped
-                mkdir -p bad/minecraft/bin/modpack.jar
-                cp wrapped/{instance.cfg,mmc-pack.json} bad/
-                printf excluded > bad/minecraft/bin/modpack.jar/check
-                zip -qr wrongtype.zip bad
-            ''', "Could not prepare wrapped instance")
+        prepare_archive(ui, base, mrpack=mrpack)
+        if not mrpack:
             open_palette_creation(ui, ax)
             action(ax, "palette-import-instance", "Import Instance…").click(45)
             ax.get_by_id("command-palette").expect_absent()

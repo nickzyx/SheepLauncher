@@ -66,6 +66,128 @@ static NSDictionary<NSNumber *, NSValue *> *selectedPanes;
 static BOOL overviewWasBound;
 static pid_t backendPID;
 
+typedef uint8_t (^MWLibraryURLDropHandler)(uint8_t, double, double, const char *const *, size_t);
+
+@interface MWLibraryURLDrop : NSObject
+@property (nonatomic, copy) MWLibraryURLDropHandler handler;
+@property (nonatomic) NSDragOperation operation;
+@end
+
+@implementation MWLibraryURLDrop
+@end
+
+static char libraryURLDropKey;
+static Class libraryURLDropSuperclass;
+
+static NSPoint mw_url_drop_position(NSWindow *window, id<NSDraggingInfo> sender) {
+    NSPoint location = sender.draggingLocation;
+    return NSMakePoint(location.x, NSHeight(window.contentView.frame) - location.y);
+}
+
+static NSDragOperation mw_url_drag_entered(NSWindow *window, SEL selector, id<NSDraggingInfo> sender) {
+    MWLibraryURLDrop *drop = objc_getAssociatedObject(window, &libraryURLDropKey);
+    drop.operation = NSDragOperationNone;
+    NSPasteboard *board = sender.draggingPasteboard;
+    __attribute__((objc_precise_lifetime)) NSMutableArray<NSString *> *urls = [NSMutableArray array];
+    BOOL containsRemoteURL = NO;
+    for (NSPasteboardItem *item in board.pasteboardItems) {
+        NSString *url = [item stringForType:NSPasteboardTypeURL] ?: [item stringForType:NSPasteboardTypeFileURL];
+        if (url.length) {
+            [urls addObject:url];
+            containsRemoteURL |= ![NSURL URLWithString:url].isFileURL;
+        }
+    }
+
+    if (!urls.count || (!containsRemoteURL && [board availableTypeFromArray:@[@"NSFilenamesPboardType"]])) {
+        NSDragOperation (*original)(id, SEL, id) = (void *)class_getMethodImplementation(libraryURLDropSuperclass, selector);
+        return original(window, selector, sender);
+    }
+
+    NSDragOperation allowed = sender.draggingSourceOperationMask;
+    NSDragOperation operation = allowed & NSDragOperationCopy ? NSDragOperationCopy
+        : allowed & NSDragOperationLink ? NSDragOperationLink
+        : allowed & NSDragOperationGeneric ? NSDragOperationGeneric
+        : NSDragOperationNone;
+    if (operation == NSDragOperationNone) return operation;
+
+    size_t count = urls.count;
+    __attribute__((objc_precise_lifetime)) NSMutableData *storage =
+        [NSMutableData dataWithLength:count * sizeof(const char *)];
+    const char **items = storage.mutableBytes;
+    for (size_t index = 0; index < count; index++) {
+        items[index] = urls[index].UTF8String;
+        if (!items[index]) return NSDragOperationNone;
+    }
+    NSPoint point = mw_url_drop_position(window, sender);
+    if (drop.handler(0, point.x, point.y, items, count)) drop.operation = operation;
+    return drop.operation;
+}
+
+static NSDragOperation mw_url_drag_updated(NSWindow *window, SEL selector, id<NSDraggingInfo> sender) {
+    MWLibraryURLDrop *drop = objc_getAssociatedObject(window, &libraryURLDropKey);
+    if (drop.operation != NSDragOperationNone) {
+        NSPoint point = mw_url_drop_position(window, sender);
+        return drop.handler(1, point.x, point.y, NULL, 0) ? drop.operation : NSDragOperationNone;
+    }
+    NSDragOperation (*original)(id, SEL, id) = (void *)class_getMethodImplementation(libraryURLDropSuperclass, selector);
+    return original(window, selector, sender);
+}
+
+static BOOL mw_url_drag_submitted(NSWindow *window, SEL selector, id<NSDraggingInfo> sender) {
+    MWLibraryURLDrop *drop = objc_getAssociatedObject(window, &libraryURLDropKey);
+    if (drop.operation != NSDragOperationNone) {
+        NSPoint point = mw_url_drop_position(window, sender);
+        BOOL handled = drop.handler(2, point.x, point.y, NULL, 0);
+        drop.handler(3, 0, 0, NULL, 0);
+        return handled;
+    }
+    BOOL (*original)(id, SEL, id) = (void *)class_getMethodImplementation(libraryURLDropSuperclass, selector);
+    return original(window, selector, sender);
+}
+
+static void mw_url_drag_ended(NSWindow *window, SEL selector, id<NSDraggingInfo> sender) {
+    MWLibraryURLDrop *drop = objc_getAssociatedObject(window, &libraryURLDropKey);
+    if (drop.operation != NSDragOperationNone) {
+        drop.operation = NSDragOperationNone;
+        drop.handler(3, 0, 0, NULL, 0);
+        return;
+    }
+    void (*original)(id, SEL, id) = (void *)class_getMethodImplementation(libraryURLDropSuperclass, selector);
+    original(window, selector, sender);
+}
+
+void mw_accept_library_url_drops(void *nativeView, MWLibraryURLDropHandler handler) {
+    NSWindow *window = [(__bridge NSView *)nativeView window];
+    if (!window || objc_getAssociatedObject(window, &libraryURLDropKey)) return;
+
+    static Class dropClass;
+    if (!dropClass) {
+        libraryURLDropSuperclass = object_getClass(window);
+        dropClass = objc_allocateClassPair(libraryURLDropSuperclass, "MWLibraryURLDropWindow", 0);
+        if (!dropClass) return;
+
+        SEL selectors[] = {@selector(draggingEntered:), @selector(draggingUpdated:), @selector(performDragOperation:),
+                           @selector(draggingExited:), @selector(concludeDragOperation:)};
+        IMP methods[] = {(IMP)mw_url_drag_entered, (IMP)mw_url_drag_updated, (IMP)mw_url_drag_submitted,
+                         (IMP)mw_url_drag_ended, (IMP)mw_url_drag_ended};
+        for (size_t index = 0; index < sizeof(selectors) / sizeof(selectors[0]); index++) {
+            Method method = class_getInstanceMethod(libraryURLDropSuperclass, selectors[index]);
+            if (!method || !class_addMethod(dropClass, selectors[index], methods[index], method_getTypeEncoding(method))) {
+                objc_disposeClassPair(dropClass);
+                dropClass = Nil;
+                return;
+            }
+        }
+        objc_registerClassPair(dropClass);
+    }
+
+    MWLibraryURLDrop *drop = [MWLibraryURLDrop new];
+    drop.handler = handler;
+    objc_setAssociatedObject(window, &libraryURLDropKey, drop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    object_setClass(window, dropClass);
+    [window registerForDraggedTypes:@[@"NSFilenamesPboardType", NSPasteboardTypeURL, NSPasteboardTypeFileURL]];
+}
+
 void mw_set_backend_pid(pid_t pid) {
     backendPID = pid;
 }

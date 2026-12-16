@@ -37,6 +37,35 @@ pub(super) const SOURCES: [(&str, &str); 8] = [
 
 pub(super) const CURSEFORGE_NOTICE: &str = "CurseForge is not available in Sheep Launcher yet.";
 
+const UNSUPPORTED_MODRINTH_LINK: &str =
+    "Unsupported Modrinth link. Use modrinth://modpack/<project>.";
+
+pub(crate) fn is_modrinth_link(raw_url: &str) -> bool {
+    raw_url
+        .split_once(':')
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("modrinth"))
+}
+
+fn modrinth_link_project(raw_url: &str) -> Option<String> {
+    let (_, target) = raw_url.split_once("://")?;
+    let (host, path) = target.split_once('/')?;
+    if !is_modrinth_link(raw_url) || !host.eq_ignore_ascii_case("modpack") {
+        return None;
+    }
+    let segment = path.strip_suffix('/').unwrap_or(path);
+    let project = percent_encoding::percent_decode_str(segment)
+        .decode_utf8()
+        .ok()?;
+    if !(1..=64).contains(&project.len())
+        || !project
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(project.into_owned())
+}
+
 pub(super) fn pack_sorts(source: &str) -> &'static [(&'static str, &'static str)] {
     match source {
         "modrinth" => &[
@@ -361,6 +390,7 @@ pub(super) struct Creation {
     pub results_scroll: UniformListScrollHandle,
     pub choice_scroll: UniformListScrollHandle,
     query: String,
+    select_linked_project: bool,
     offset: usize,
     pub generation: u64,
     base: Option<String>,
@@ -465,6 +495,7 @@ impl Creation {
             results_scroll: UniformListScrollHandle::new(),
             choice_scroll: UniformListScrollHandle::new(),
             query: String::new(),
+            select_linked_project: false,
             offset: 0,
             generation: 0,
             base: None,
@@ -898,6 +929,20 @@ impl Workspace {
 }
 
 impl Workspace {
+    pub(super) fn open_modrinth_link(
+        &mut self,
+        raw_url: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let project = modrinth_link_project(raw_url).ok_or(UNSUPPORTED_MODRINTH_LINK)?;
+        if self.launcher_error.as_deref() == Some(UNSUPPORTED_MODRINTH_LINK) {
+            self.launcher_error = None;
+        }
+        self.open_add(cx);
+        self.set_creation_source("modrinth", None, Some(&project), cx);
+        Ok(())
+    }
+
     pub(super) fn set_source(&mut self, source: &'static str, cx: &mut Context<Self>) {
         self.restore_source(source, None, cx);
     }
@@ -906,6 +951,16 @@ impl Workspace {
         &mut self,
         source: &'static str,
         state: Option<CatalogState>,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_creation_source(source, state, None, cx);
+    }
+
+    fn set_creation_source(
+        &mut self,
+        source: &'static str,
+        state: Option<CatalogState>,
+        linked_project: Option<&str>,
         cx: &mut Context<Self>,
     ) {
         if self.busy {
@@ -917,7 +972,7 @@ impl Workspace {
         else {
             return;
         };
-        if creation.source == source && state.is_none() {
+        if creation.source == source && state.is_none() && linked_project.is_none() {
             return;
         }
         let same_results = state
@@ -939,7 +994,7 @@ impl Workspace {
         creation.loader = None;
         creation.base = version.clone();
         creation.project = None;
-        creation.query.clear();
+        creation.select_linked_project = linked_project.is_some();
         creation.pack_options = None;
         creation.pack_filters = PackFilters::default();
         creation.pack_menu = None;
@@ -951,10 +1006,9 @@ impl Workspace {
         creation.filter_versions_scroll = UniformListScrollHandle::new();
         creation.pack_sort = pack_sorts(source).first().map_or("", |(id, _)| *id);
         creation.restored_choice = None;
-        let mut input = String::new();
+        let mut input = linked_project.map_or_else(String::new, |project| format!("#{project}"));
         if let Some(state) = state {
             input = state.query;
-            creation.query = input.trim().to_owned();
             creation.pack_sort = state.sort;
             creation.pack_filters = state.filters;
             creation.pack_list_view = state.list_view;
@@ -990,6 +1044,7 @@ impl Workspace {
                 creation.reset_pack_results();
             }
         }
+        creation.query = input.trim().to_owned();
         creation
             .search
             .update(cx, |field, cx| field.set_value(input, cx));
@@ -1141,6 +1196,7 @@ impl Workspace {
             return;
         }
         creation.reset_pack_results();
+        creation.select_linked_project = false;
         creation.query = creation.search.read(cx).value().trim().to_owned();
         creation.fetching = true;
         let generation = creation.generation;
@@ -1218,6 +1274,7 @@ impl Workspace {
             return;
         };
         creation.clear_choices();
+        creation.select_linked_project = false;
         creation.pack_menu = None;
         creation.search_timer = None;
         let load = project.is_some() || creation.projects.is_empty();
@@ -1332,6 +1389,11 @@ impl Workspace {
                             !incoming.is_empty() && next > creation.offset && next <= 10_000
                         });
                         Arc::make_mut(&mut creation.projects).extend(incoming);
+                        if creation.select_linked_project && creation.projects.len() == 1 {
+                            let project = creation.projects[0].clone();
+                            this.choose_project(Some(project), cx);
+                            return;
+                        }
                         if creation.projects.is_empty() {
                             creation.message = Some("No matching modpacks.".into());
                         }
@@ -1370,5 +1432,41 @@ impl Workspace {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod modrinth_link_tests {
+    use super::modrinth_link_project;
+
+    #[test]
+    fn accepts_modpack_ids_and_slugs() {
+        for (link, expected) in [
+            (
+                "modrinth://modpack/fabulously-optimized",
+                "fabulously-optimized",
+            ),
+            ("MoDrInTh://MODPACK/BYfVnHa7/", "BYfVnHa7"),
+            ("modrinth://modpack/test%5Fpack", "test_pack"),
+        ] {
+            assert_eq!(modrinth_link_project(link).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn rejects_other_targets_and_ambiguous_project_ids() {
+        for url in [
+            "https://modrinth.com/modpack/sop",
+            "modrinth://mod/sodium",
+            "modrinth://modpack/",
+            "modrinth://modpack/sop/version/latest",
+            "modrinth://modpack/a%2Fb",
+            "modrinth://modpack/..",
+            "modrinth://modpack/foo?bar",
+            "modrinth://modpack/foo#bar",
+            "modrinth://user@modpack/sop",
+        ] {
+            assert!(modrinth_link_project(url).is_none(), "{url}");
+        }
     }
 }
