@@ -45,20 +45,7 @@ bool validKey(const QString& key)
 
 QSet<QString> builtInKeys()
 {
-    const auto* icons = APPLICATION->icons();
-    QSet<QString> reserved{ "default", "ftb_glow", "infinity" };
-    for (int row = 0; row < icons->rowCount(); ++row) {
-        const auto key = icons->data(icons->index(row), Qt::UserRole).toString();
-        const auto* icon = icons->icon(key);
-        if (icon && icon->has(IconType::Builtin)) {
-            reserved.insert(key.toCaseFolded());
-        }
-    }
-    const QDir bundled(":/sheep/instances");
-    for (const auto& file : bundled.entryInfoList(QDir::Files)) {
-        reserved.insert(file.completeBaseName().toCaseFolded());
-    }
-    return reserved;
+    return { "default", "grass" };
 }
 
 bool regularIcon(const QFileInfo& file)
@@ -225,6 +212,12 @@ QString instanceIconsDirectory()
     return root.isDir() && !root.isSymLink() && root.canonicalFilePath() == root.absoluteFilePath() ? root.absoluteFilePath() : QString();
 }
 
+QFileInfo installedCustomIcon(const QString& key)
+{
+    const auto path = instanceIconsDirectory();
+    return path.isEmpty() ? QFileInfo{} : customFile(QDir(path), key);
+}
+
 }  // namespace
 
 QJsonArray customInstanceIcons()
@@ -242,8 +235,13 @@ QJsonArray customInstanceIcons()
 
 bool isCustomInstanceIcon(const QString& key)
 {
-    const auto path = instanceIconsDirectory();
-    return !path.isEmpty() && customFile(QDir(path), key).isFile();
+    return installedCustomIcon(key).isFile();
+}
+
+QImage loadCustomInstanceIcon(const QString& key)
+{
+    const auto file = installedCustomIcon(key);
+    return file.isFile() ? readIcon(file) : QImage{};
 }
 
 QJsonObject instanceIcons(const QString& method, const QJsonObject& params, QString& error)

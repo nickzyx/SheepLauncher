@@ -219,6 +219,7 @@ macro_rules! icons {
     ($($path:literal),+ $(,)?) => {
         const ICONS: &[(&str, &[u8])] = &[
             $(($path, include_bytes!(concat!("../resources/multimc/32x32/", $path, ".png")))),+,
+            ("instances/grass", include_bytes!("../resources/grass.png")),
             ("java", include_bytes!("../resources/multimc/scalable/java.svg")),
             ("language", include_bytes!("../resources/multimc/scalable/language.svg")),
             ("launcher", include_bytes!("../resources/multimc/scalable/launcher.svg")),
@@ -247,42 +248,18 @@ icons!(
     "instance-settings",
     "noaccount",
     "help",
-    "instances/brick",
-    "instances/chicken",
-    "instances/creeper",
-    "instances/diamond",
-    "instances/dirt",
-    "instances/enderpearl",
-    "instances/flame",
-    "instances/ftb_glow",
-    "instances/ftb_logo",
-    "instances/gear",
-    "instances/gold",
-    "instances/grass",
-    "instances/herobrine",
-    "instances/infinity",
-    "instances/iron",
-    "instances/magitech",
-    "instances/meat",
-    "instances/netherstar",
-    "instances/planks",
-    "instances/skeleton",
-    "instances/squarecreeper",
-    "instances/steve",
-    "instances/stone",
-    "instances/tnt",
 );
 
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         if path == LIGHT_MANAGE_ICON {
             return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../resources/tab-icons/launcher/noir-light@3x.png"
+                "../resources/settings/manage-light.png"
             ))));
         }
         if path == DARK_MANAGE_ICON {
             return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../resources/tab-icons/launcher/dark@3x.png"
+                "../resources/settings/manage-dark.png"
             ))));
         }
         let (assets, path) = match path
@@ -320,17 +297,6 @@ pub fn icon(name: &'static str) -> Div {
     })
 }
 
-fn instance_icon_source(key: &str) -> ImageSource {
-    let candidate = format!("instances/{key}");
-    if let Some(source) = themed_source(&candidate) {
-        source
-    } else if ICONS.iter().any(|(name, _)| *name == candidate) {
-        candidate.into()
-    } else {
-        "instances/grass".into()
-    }
-}
-
 pub fn library_icon(launcher: Option<&crate::client::WorkspaceStore>, key: &str) -> Img {
     img(library_icon_source(launcher, key))
         .with_fallback(|| img("instances/grass").size_full().into_any_element())
@@ -345,38 +311,5 @@ pub(crate) fn library_icon_source(
     {
         return path.as_path().into();
     }
-    instance_icon_source(key)
-}
-
-pub fn instance_icon_choices() -> Vec<(String, String)> {
-    const BUILT_INS: &[(&str, &str)] = &[
-        ("grass", "Grass · Default"),
-        ("stone", "Stone"),
-        ("diamond", "Diamond"),
-        ("creeper", "Creeper"),
-        ("chicken", "Chicken"),
-        ("tnt", "TNT"),
-        ("flame", "Flame"),
-        ("gold", "Gold"),
-        ("brick", "Brick"),
-        ("dirt", "Dirt"),
-        ("enderpearl", "Ender Pearl"),
-        ("ftb_glow", "FTB Glow"),
-        ("ftb_logo", "FTB"),
-        ("gear", "Gear"),
-        ("herobrine", "Herobrine"),
-        ("infinity", "Infinity"),
-        ("iron", "Iron"),
-        ("magitech", "Magitech"),
-        ("meat", "Meat"),
-        ("netherstar", "Nether Star"),
-        ("planks", "Planks"),
-        ("skeleton", "Skeleton"),
-        ("squarecreeper", "Square Creeper"),
-        ("steve", "Steve"),
-    ];
-    BUILT_INS
-        .iter()
-        .map(|(key, name)| (key.to_string(), name.to_string()))
-        .collect()
+    themed_source("instances/grass").unwrap_or_else(|| "instances/grass".into())
 }

@@ -1614,12 +1614,7 @@ if(TARGET sheep-backend)
     qt_add_resources(sheep-backend "sheep_logo" PREFIX "/"
         BASE "${CMAKE_SOURCE_DIR}/branding/artwork"
         FILES "${CMAKE_SOURCE_DIR}/branding/artwork/blue.svg")
-endif()
-
-if(APPLE AND TARGET sheep-backend)
-    # The headless backend has no active Qt icon theme. Use the GPUI picker artwork.
-    set(SHEEP_INSTANCE_ICONS "${CMAKE_CURRENT_SOURCE_DIR}/minecraft-workspace/resources/multimc/32x32/instances")
-    file(GLOB SHEEP_INSTANCE_PNGS CONFIGURE_DEPENDS "${SHEEP_INSTANCE_ICONS}/*.png")
-    qt_add_resources(sheep-backend "sheep_shortcuts" PREFIX "/sheep/instances"
-                     BASE "${SHEEP_INSTANCE_ICONS}" FILES ${SHEEP_INSTANCE_PNGS})
+    set(SHEEP_ARTWORK "${CMAKE_CURRENT_SOURCE_DIR}/minecraft-workspace/resources")
+    qt_add_resources(sheep-backend "sheep_instances" PREFIX "/icons/multimc/32x32/instances"
+                     BASE "${SHEEP_ARTWORK}" FILES "${SHEEP_ARTWORK}/grass.png")
 endif()

@@ -11,7 +11,7 @@ from . import shortcut_game
 
 def grid_icon(ui):
     from PIL import Image
-    # The bundled grass block fills the artwork. Find the green turf and
+    # The grass block occupies 56 × 61 of its 64-unit transparent canvas. Find turf and
     # brown soil independently of the current workspace color scheme.
     center, baseline = ui.wait("Azalea", leftmost=True)
     image = Image.open(BytesIO(ui.frame)).convert("RGB")
@@ -26,9 +26,9 @@ def grid_icon(ui):
     xs, ys = zip(*points)
     x, y = min(xs), min(ys)
     width, height = max(xs) - x + 1, max(ys) - y + 1
-    if not (78 <= width <= 82 and 78 <= height <= 82):
+    if not (69 <= width <= 71 and 75 <= height <= 78):
         raise AssertionError(f"Expected an 80-point grid icon, got {width} by {height}")
-    return image, x, y
+    return image, x - 5, y - 2
 
 
 def verify_selection(ui, app, root):

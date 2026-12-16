@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::Tab;
-use crate::workspace::tab_icons::SIDE;
+use crate::{icons::library_icon, workspace::tab_icons::SIDE};
 
 const STEP: f32 = 7.;
 const SHRINK: f32 = 2.;
@@ -25,19 +25,12 @@ pub(super) struct TabLabel {
 }
 
 pub(super) fn card(source: ImageSource, scale: f32) -> Div {
-    let face = matches!(source, ImageSource::Render(_));
     let side = SIDE as f32 * scale;
     div().relative().flex_none().size(px(side)).child(
         img(source)
             .absolute()
             .size_full()
-            .when(face, |face| {
-                face.top(px(scale))
-                    .left(px(scale))
-                    .size(px(side - 2. * scale))
-                    .rounded(px(4. * scale))
-            })
-            .with_fallback(|| img("instances/grass").size_full().into_any_element()),
+            .with_fallback(|| library_icon(None, "grass").size_full().into_any_element()),
     )
 }
 
@@ -61,13 +54,12 @@ fn rear_layer(source: ImageSource, depth: usize) -> Div {
         )
 }
 
-fn tilted(source: &RenderImage, face: bool, scale: u32) -> Arc<RenderImage> {
+fn tilted(source: &RenderImage, scale: u32) -> Arc<RenderImage> {
     let size = source.size(0);
     let (width, height) = (usize::from(size.width), usize::from(size.height));
     let bytes = source.as_bytes(0).expect("decoded tab artwork");
     let (sin, cos) = 7_f32.to_radians().sin_cos();
     let half = SIDE as f32 / 2.;
-    let extent = if face { half - 1. } else { half };
     let side = SIDE * scale;
     const SAMPLES: u32 = 4;
     let coord = |p, i| (p as f32 + (i as f32 + 0.5) / SAMPLES as f32) / scale as f32 - half;
@@ -77,18 +69,11 @@ fn tilted(source: &RenderImage, face: bool, scale: u32) -> Arc<RenderImage> {
             for i in 0..SAMPLES {
                 let (x, y) = (coord(x, i), coord(y, j));
                 let (u, v) = (cos * x - sin * y, sin * x + cos * y);
-                if u.abs() >= extent || v.abs() >= extent {
+                if u.abs() >= half || v.abs() >= half {
                     continue;
                 }
-                if face {
-                    let dx = (u.abs() - (extent - 4.)).max(0.);
-                    let dy = (v.abs() - (extent - 4.)).max(0.);
-                    if dx * dx + dy * dy > 16. {
-                        continue;
-                    }
-                }
-                let col = (((u / extent + 1.) * 0.5 * width as f32) as usize).min(width - 1);
-                let row = (((v / extent + 1.) * 0.5 * height as f32) as usize).min(height - 1);
+                let col = (((u / half + 1.) * 0.5 * width as f32) as usize).min(width - 1);
+                let row = (((v / half + 1.) * 0.5 * height as f32) as usize).min(height - 1);
                 let offset = 4 * (row * width + col);
                 let alpha = u32::from(bytes[offset + 3]);
                 for c in 0..3 {
@@ -173,7 +158,7 @@ impl TabLabel {
         };
         let scale = window.scale_factor().ceil().clamp(1., 3.) as u32;
         let key = (source.id, scale);
-        let render = || tilted(&source, matches!(self.front, ImageSource::Render(_)), scale);
+        let render = || tilted(&source, scale);
         let animate = !cx.reduce_motion();
         window.with_global_id("stack-front".into(), |id, window| {
             window.with_element_state(id, |state: Option<Front>, window| {

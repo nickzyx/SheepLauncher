@@ -485,7 +485,6 @@ impl Workspace {
                     id: record.id,
                     name: record.name,
                     icon_key,
-                    loaders: record.loaders,
                     path: record.path,
                     game_root: record.game_root,
                     instance_account_id: record.instance_account_id,

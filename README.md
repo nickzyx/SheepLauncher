@@ -71,23 +71,6 @@ Modrinth and CurseForge exports bundle selected files directly as overrides, inc
 - Sheep includes mods, mod configuration and scripts, resource packs, shader packs, and modpack data by default. **Modpack data** includes recipes and other data packs in `datapacks`, menu assets in `fancymenu_data`, and files in `resources` and `asm`. **Mods** also includes `bin/modpack.jar` and `bin/version.json` when present.
 - Select **Game options** to include `options.txt` or **World saves** to include your worlds. Both are off by default.
 
-## Color themes and icon packs
-
-Open **Settings → Appearance** and click a theme card to apply it. Sheep remembers separate light and dark choices. In **Auto**, macOS determines which choice is visible. The gallery includes 62 themes. All work offline without Rex installed. In addition to 41 palettes adapted from Rex and three Sheep originals, the gallery groups the following themes by family.
-
-| Family | Light Mode | Dark Mode |
-| --- | --- | --- |
-| [Catppuccin](https://github.com/catppuccin/catppuccin/blob/main/docs/style-guide.md) | Latte | Frappé, Macchiato, Mocha |
-| [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme) | Light | Night, Storm |
-| [Rosé Pine](https://github.com/rose-pine/rose-pine-theme) | Dawn | Main, Moon |
-| [Gruvbox](https://github.com/morhetz/gruvbox) | Light | Dark |
-| [Solarized](https://github.com/altercation/solarized) | Light | Dark |
-| [Nord](https://github.com/nordtheme/nord) | Snow Storm | Polar Night, Frost, Aurora |
-
-The Nord variants are Sheep designs based on Nord’s four color groups. Catppuccin uses Blue as its default accent.
-
-For the closest match to Rex, use **Classic** with **Tint with theme** enabled. Each pane header shares the pane’s background. The active tab uses the focused tab color, and instance tiles use the selected navigation color. You can still override individual colors in a copy of a theme.
-
 ### Create a theme
 
 1. In **Settings → Appearance**, click **New** beside Light Mode or Dark Mode. To start with an existing preset, choose it and click **Edit Theme**.
@@ -102,6 +85,8 @@ Use **More → Export Theme** and import the ZIP from Appearance. Put one theme 
 
 - New color themes use `sheep-theme-v2`. The [Midnight example](launcher/minecraft-workspace/examples/themes/Midnight/theme.json) is a complete four-color theme. Existing `sheep-theme-v1` themes retain their original editor and format. Earlier Sheep files with `"launcher": {"version": 1}` also load.
 - For an icon pack, put `sheep-icons.json` beside your artwork folders. For example, `{"name":"Meadow","directories":["scalable","instances"],"inherits":["workspace"]}` searches the listed folders in order for SVG or PNG files, then falls back to the built-in workspace icons. Use `scalable/settings.svg` for the settings icon and `instances/grass.png` for the grass instance icon.
+
+Instances and tabs share one built-in grass block. To use your own image, select an instance, click its icon in the sidebar and choose **Add Icon…**. Automatic tabs follow the instance artwork.
 
 Sheep skips Prism widget themes and `index.theme` icon definitions. Existing files stay on disk.
 
@@ -263,6 +248,6 @@ By default, SheepLauncher stores data under `~/Library/Application Support/Minec
 
 ## License and credits
 
-The launcher code is licensed under [GPL-3.0-only](LICENSE). See [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0.
+The launcher code is licensed under [GPL-3.0-only](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0.
 
 SheepLauncher ships with empty Microsoft, CurseForge, and Imgur credentials. If you distribute a fork, use your own registrations or leave those integrations disabled. See [CMakeLists.txt](CMakeLists.txt) for the build settings.

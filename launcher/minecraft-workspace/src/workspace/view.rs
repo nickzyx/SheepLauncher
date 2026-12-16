@@ -39,9 +39,7 @@ use gpui::{
 
 use crate::{
     client::Instance,
-    icons::{
-        glyph, icon, inherited_glyph, instance_icon_choices, library_icon, library_icon_source,
-    },
+    icons::{glyph, icon, inherited_glyph, library_icon, library_icon_source},
     keybindings::TabCommand,
     macos::{self, GameShortcut},
 };
@@ -49,7 +47,7 @@ use crate::{
 use super::{
     CloseTab, Dialog, FocusTabBar, GroupChoice, NewTab, OpenCommandPalette, RenameFolder,
     TAB_BAR_HEIGHT, Tab, Workspace, instance_actions::InstanceAction, scrollbar::with_scrollbar,
-    version_list,
+    tab_icons::Selection as TabIconSelection, version_list,
 };
 
 const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
@@ -89,7 +87,6 @@ impl Render for Workspace {
         }
         theme::sync_appearance(window.appearance());
         macos::sync_development_icon(theme::light_mode());
-        self.tab_icons.scale = window.scale_factor();
         if let Some(prompt) = self.packwiz_warning(false, cx) {
             return prompt.text_color(color("window.text")).text_size(px(14.0));
         }
@@ -773,72 +770,46 @@ impl Workspace {
     }
 
     fn instance_artwork(&self, instance: &Instance) -> gpui::Img {
-        match self
-            .session_for(&instance.id)
-            .and_then(|s| s.player_face.clone())
-        {
-            Some(face) => img(face).rounded(px(3.)),
-            None => library_icon(self.launcher.as_ref(), &instance.icon_key),
-        }
+        library_icon(self.launcher.as_ref(), &instance.icon_key)
     }
 
     pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
-        match pane {
-            Tab::Library(_) => inherited_glyph("manage").size(size),
-            Tab::Game(path) => {
-                let artwork = self
-                    .instances
-                    .iter()
-                    .find(|i| &i.path == path)
-                    .map(|instance| self.instance_artwork(instance))
-                    .unwrap_or_else(|| library_icon(self.launcher.as_ref(), "grass"));
-                div()
-                    .size(size)
-                    .flex_none()
-                    .child(artwork.size_full().rounded(px(3.)))
-            }
-        }
+        div().size(size).flex_none().child(
+            img(self.tab_artwork(pane))
+                .size_full()
+                .rounded(px(3.))
+                .with_fallback(|| library_icon(None, "grass").size_full().into_any_element()),
+        )
     }
 
-    fn automatic_tab_artwork(&self, instance: &Instance, scale: f32) -> ImageSource {
-        if let Some(face) = self
-            .session_for(&instance.id)
-            .and_then(|s| s.player_face.clone())
-        {
-            return ImageSource::Render(face);
-        }
-        self.tab_icons
-            .automatic(instance)
-            .map(|card| card.image(theme::light_mode(), scale))
-            .unwrap_or_else(|| library_icon_source(self.launcher.as_ref(), &instance.icon_key))
+    fn selected_tab_icon(&self, instance: &Instance) -> TabIconSelection<'_> {
+        TabIconSelection::from_saved(
+            self.settings
+                .tab_icons
+                .get(&instance.id)
+                .map(String::as_str),
+            |key| {
+                self.launcher
+                    .as_ref()
+                    .is_some_and(|store| store.custom_icons.contains_key(key))
+            },
+        )
     }
 
     fn tab_artwork(&self, pane: &Tab) -> ImageSource {
-        let icons = &self.tab_icons;
-        let card = match pane {
-            Tab::Library(_) => {
-                &icons.cards[if theme::light_mode() {
-                    "noir"
-                } else {
-                    "launcher"
-                }]
-            }
-            Tab::Game(path) => {
-                let Some(instance) = self.instances.iter().find(|i| &i.path == path) else {
-                    return icons.cards["grass"].image(theme::light_mode(), icons.scale);
-                };
-                let Some(card) = self
-                    .settings
-                    .tab_icons
-                    .get(&instance.id)
-                    .and_then(|id| icons.cards.get(id))
-                else {
-                    return self.automatic_tab_artwork(instance, icons.scale);
-                };
-                card
-            }
-        };
-        card.image(theme::light_mode(), icons.scale)
+        if let Tab::Game(path) = pane
+            && let Some(instance) = self
+                .instances
+                .iter()
+                .find(|instance| &instance.path == path)
+        {
+            return library_icon_source(
+                self.launcher.as_ref(),
+                self.selected_tab_icon(instance)
+                    .icon_key(&instance.icon_key),
+            );
+        }
+        library_icon_source(None, "grass")
     }
 
     fn tab_label(&self, pane: &Tab) -> TabLabel {
@@ -1368,30 +1339,39 @@ impl Workspace {
         scroll: &ScrollHandle,
         cx: &Context<Self>,
     ) -> Div {
-        let icons = &self.tab_icons;
-        let selected = self
-            .settings
-            .tab_icons
-            .get(&instance.id)
-            .filter(|id| icons.cards.contains_key(*id));
-        let choices = std::iter::once((None, "Automatic", None)).chain(
-            icons
-                .cards
-                .iter()
-                .map(|(id, card)| (Some(id), card.name(), Some(card))),
+        let selected = self.selected_tab_icon(instance);
+        let mut custom: Vec<_> = self
+            .launcher
+            .iter()
+            .flat_map(|store| store.custom_icons.keys().map(String::as_str))
+            .collect();
+        custom.sort_unstable();
+        let count = custom.len() + 2;
+        let choices = [
+            (TabIconSelection::Automatic, "Automatic"),
+            (TabIconSelection::Grass, "Grass block"),
+        ]
+        .into_iter()
+        .chain(
+            custom
+                .into_iter()
+                .map(|key| (TabIconSelection::Custom(key), key)),
         );
-        let count = icons.cards.len() + 1;
-        let tiles = choices.enumerate().map(|(index, (key, label, card))| {
-            let current = selected == key;
+        let tiles = choices.enumerate().map(|(index, (choice, label))| {
+            let current = selected == choice;
             if current && scroll.bounds().size.width == px(0.) {
                 scroll.scroll_to_item(index);
             }
-            let scale = icons.scale * 2.;
-            let source = card
-                .map(|card| card.image(theme::light_mode(), scale))
-                .unwrap_or_else(|| self.automatic_tab_artwork(instance, scale));
+            let source =
+                library_icon_source(self.launcher.as_ref(), choice.icon_key(&instance.icon_key));
+            let id = match choice {
+                TabIconSelection::Automatic => "tab-icon-automatic".to_owned(),
+                TabIconSelection::Grass => "tab-icon-grass".to_owned(),
+                TabIconSelection::Custom(_) => format!("tab-icon-custom/{index}"),
+            };
             let button = div()
-                .id(("tab-icon", index))
+                .id(id.clone())
+                .accessibility_id(id)
                 .role(Role::Button)
                 .aria_label(if current {
                     format!("Tab icon {label}, selected")
@@ -1399,6 +1379,11 @@ impl Workspace {
                     format!("Tab icon {label}")
                 })
                 .aria_selected(current)
+                .when(!enabled, |button| {
+                    button
+                        .opacity(theme::DISABLED_OPACITY)
+                        .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+                })
                 .flex_none()
                 .flex()
                 .flex_col()
@@ -1423,7 +1408,7 @@ impl Workspace {
                         .child(label.to_owned()),
                 );
             let instance_id = instance.id.clone();
-            let key = key.cloned();
+            let key = choice.saved_key();
             let button = general_click(button, enabled, cx, move |this, _, cx| {
                 let mut choices = this.settings.tab_icons.clone();
                 if let Some(key) = &key {
@@ -1458,133 +1443,110 @@ impl Workspace {
             .child(general_icon_scroll("tab", scroll, cx))
     }
 
-    fn instance_icon_strip(
-        &self,
-        instance: &Instance,
-        enabled: bool,
-        scroll: &ScrollHandle,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn instance_icon_strip(&self, instance: &Instance, enabled: bool, cx: &Context<Self>) -> Div {
         let id = instance.id.clone();
-        self.icon_strip(
-            &instance.icon_key,
-            enabled,
-            scroll,
-            cx,
-            move |this, icon, cx| {
-                if !this.busy && this.session_for(&id).is_none() {
-                    this.mutate_sheep(
-                        "instances.icon",
-                        serde_json::json!({"instanceId": id, "icon": icon}),
-                        false,
-                        cx,
-                    );
-                }
-            },
-        )
+        self.icon_strip(&instance.icon_key, enabled, cx, move |this, icon, cx| {
+            if !this.busy && this.session_for(&id).is_none() {
+                this.mutate_sheep(
+                    "instances.icon",
+                    serde_json::json!({"instanceId": id, "icon": icon}),
+                    false,
+                    cx,
+                );
+            }
+        })
     }
 
     fn icon_strip(
         &self,
         current_icon: &str,
         enabled: bool,
-        scroll: &ScrollHandle,
         cx: &Context<Self>,
         activate: impl Fn(&mut Self, &str, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
-        let choices = instance_icon_choices();
-        let count = choices.len();
-        if scroll.bounds().size.width == px(0.0)
-            && let Some(index) = choices.iter().position(|(key, _)| key == current_icon)
-        {
-            scroll.scroll_to_item(index);
-        }
-        let tiles = choices
-            .into_iter()
-            .enumerate()
-            .map(|(index, (icon_key, label))| {
-                let selected = current_icon == icon_key;
-                let active = enabled && !selected;
-                let activate = activate.clone();
-                let tile = div()
-                    .id(format!("general-icon/{icon_key}"))
-                    .when(matches!(self.dialog, Some(Dialog::Icon(_))), |tile| {
-                        tile.accessibility_id(format!("instance-icon-built-in/{icon_key}"))
-                    })
-                    .role(Role::Button)
-                    .aria_label(if selected {
-                        format!("{label}, selected")
-                    } else {
-                        label.clone()
-                    })
-                    .aria_selected(selected)
-                    .w(px(100.0))
-                    .rounded(px(14.0))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.0))
-                    .items_center()
-                    .child(
-                        div()
-                            .h(px(60.0))
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(14.0))
-                            .border_2()
-                            .border_color(color(if selected {
-                                "controls.link"
-                            } else {
-                                "controls.divider"
-                            }))
-                            .bg(gpui::linear_gradient(
-                                130.0,
-                                gpui::linear_color_stop(color("controls.selectedItem"), 0.0),
-                                gpui::linear_color_stop(color("controls.iconTile"), 1.0),
-                            ))
-                            .child(library_icon(self.launcher.as_ref(), &icon_key).size(px(35.0))),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .text_center()
-                            .truncate()
-                            .text_size(px(11.0))
-                            .text_color(if selected {
-                                color("window.text")
-                            } else {
-                                color("controls.subdued")
-                            })
-                            .child(label),
-                    );
-                let tile = general_click(tile, enabled, cx, move |this, _, cx| {
-                    if active {
-                        activate(this, &icon_key, cx);
-                    }
-                });
-                icon_navigation(tile, scroll, index, count, enabled)
-            });
-        general_group()
+        let id = match self.dialog {
+            Some(Dialog::Copy(_)) => "copy-icon-built-in/grass",
+            Some(Dialog::Shortcut(_)) => "shortcut-icon-built-in/grass",
+            _ => "instance-icon-built-in/grass",
+        };
+        let has_custom = self
+            .launcher
+            .as_ref()
+            .is_some_and(|store| store.custom_icons.contains_key(current_icon));
+        let selected = !has_custom;
+        let can_apply = enabled && current_icon != "grass";
+        let label = super::preferences::translate("Grass · Default");
+        let tile = div()
+            .id(id)
+            .accessibility_id(id)
+            .role(Role::Button)
+            .aria_label(if selected {
+                format!("{label}, selected").into()
+            } else {
+                label.clone()
+            })
+            .aria_selected(selected)
+            .when(!can_apply, |tile| {
+                tile.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+            })
+            .w(px(100.0))
+            .max_w_full()
+            .rounded(px(14.0))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(5.0))
+            .items_center()
             .child(
                 div()
-                    .id("general-instance-icon-strip")
+                    .h(px(60.0))
                     .w_full()
-                    .min_w_0()
-                    .overflow_x_scroll()
-                    .track_scroll(scroll)
                     .flex()
-                    .items_start()
-                    .gap(px(8.0))
-                    .px_3()
-                    .pt_3()
-                    .pb_2()
-                    .children(tiles),
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(14.0))
+                    .border_2()
+                    .border_color(color(if selected {
+                        "controls.link"
+                    } else {
+                        "controls.divider"
+                    }))
+                    .bg(gpui::linear_gradient(
+                        130.0,
+                        gpui::linear_color_stop(color("controls.selectedItem"), 0.0),
+                        gpui::linear_color_stop(color("controls.iconTile"), 1.0),
+                    ))
+                    .child(library_icon(None, "grass").size(px(35.0))),
             )
-            .child(general_icon_scroll("instance", scroll, cx))
+            .child(
+                div()
+                    .w_full()
+                    .text_center()
+                    .truncate()
+                    .text_size(px(11.0))
+                    .text_color(if selected {
+                        color("window.text")
+                    } else {
+                        color("controls.subdued")
+                    })
+                    .child(label),
+            );
+        general_group().child(
+            div()
+                .id("general-instance-icon-strip")
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_start()
+                .px_3()
+                .pt_3()
+                .pb_2()
+                .child(general_click(tile, can_apply, cx, move |this, _, cx| {
+                    activate(this, "grass", cx)
+                })),
+        )
     }
 
     pub(in crate::workspace) fn deletion_failure_notice(name: &str) -> Stateful<Div> {
@@ -1641,10 +1603,10 @@ impl Workspace {
                 "Change Icon",
                 form()
                     .child(section_title("Instance icon"))
-                    .child(self.instance_icon_strip(&picker.instance, ready && !picker.instance.locked && self.session_for(&picker.instance.id).is_none(), &picker.scroll, cx))
+                    .child(self.instance_icon_strip(&picker.instance, ready && !picker.instance.locked && self.session_for(&picker.instance.id).is_none(), cx))
                     .child(self.custom_instance_icons(picker, cx))
                     .child(section_title("Tab icon"))
-                    .child(self.tab_icon_strip(&picker.instance, ready, &picker.tab_scroll, cx))
+                    .child(self.tab_icon_strip(&picker.instance, ready && !picker.loading, &picker.tab_scroll, cx))
                     .into_any_element(),
                 None,
             ),

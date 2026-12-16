@@ -45,7 +45,7 @@ stdenv.mkDerivation {
     root = ../.;
     fileset = lib.fileset.unions [
       ../CMakeLists.txt
-      ../THIRD_PARTY_NOTICES
+      ../THIRD_PARTY_NOTICES.md
 
       ../buildconfig
       ../cmake

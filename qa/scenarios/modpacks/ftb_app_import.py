@@ -245,7 +245,7 @@ def persisted(ui, base):
         if cmp -s <(grep '^uuid=' "$saved/instance.cfg") <(grep '^uuid=' "$direct/instance.cfg"); then exit 64; fi
         grep -Fxq OverrideJavaArgs=true "$saved/instance.cfg" || exit 80
         grep -Fxq -e 'JvmArgs="-Dftb.qa=true"' -e 'JvmArgs=-Dftb.qa=true' "$saved/instance.cfg" || exit 81
-        grep -Fxq iconKey=ftb_logo "$direct/instance.cfg" || exit 82
+        grep -Fxq iconKey=grass "$direct/instance.cfg" || exit 82
         if grep -Eq '^(JvmArgs=.+|OverrideJavaArgs=true)' "$direct/instance.cfg"; then exit 65; fi
         for spec in "$saved net.minecraft 1.20.1" "$saved net.fabricmc.fabric-loader 0.16.10" \
                     "$direct net.minecraft 1.10.2" "$direct net.minecraftforge 12.18.3.2511"; do

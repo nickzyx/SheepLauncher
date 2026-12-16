@@ -524,7 +524,7 @@ impl Workspace {
                         .text_size(px(11.))
                         .text_color(color("window.mutedText"))
                         .child(
-                            self.creation_artwork(state.source, true)
+                            self.creation_source_artwork(state.source)
                                 .size(px(13.))
                                 .flex_none(),
                         )

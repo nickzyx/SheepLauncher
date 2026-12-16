@@ -64,15 +64,14 @@ def icon_match(ui, light, general=False):
     from PIL import Image, ImageChops, ImageStat
 
     root = Path(__file__).resolve().parents[3]
+    artwork = root / "launcher/minecraft-workspace/resources"
     if general:
         x, y = ui.wait("General", exact=True, leftmost=True)
-        artwork = root / "launcher/minecraft-workspace/resources/tab-icons/launcher"
-        paths = ("noir-light@3x.png", "dark@3x.png")
+        paths = ("settings/manage-light.png", "settings/manage-dark.png")
         offsets, sizes = range(26, 61), range(13, 22)
     else:
         x, y = library_tab_center(ui)
-        artwork = root / "launcher/minecraft-workspace/resources/tab-icons/launcher"
-        paths = ("noir-light@3x.png", "dark@3x.png")
+        paths = ("grass.png", "settings/manage-light.png" if light else "settings/manage-dark.png")
         offsets, sizes = range(42, 93), [18]
     frame = Image.open(BytesIO(ui.frame)).convert("L")
     if not general:
@@ -105,7 +104,7 @@ def icon_match(ui, light, general=False):
                         error = score
                         opposite = ImageStat.Stat(ImageChops.difference(alternate_ink, region), mask).mean[0]
         return error, opposite
-    expected, opposite = best(*(paths if light else reversed(paths)))
+    expected, opposite = best(*(paths if light or not general else reversed(paths)))
     print("Icon comparison", "General" if general else "library", "light" if light else "dark",
           round(expected, 1), round(opposite, 1), flush=True)
     if expected > 45 or expected + 10 >= opposite:

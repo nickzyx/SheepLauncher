@@ -269,7 +269,7 @@ impl Workspace {
                     .size_full()
                     .object_fit(gpui::ObjectFit::Contain),
             ),
-            None => self.creation_artwork("ftb", true),
+            None => div().child(library_icon(None, "grass").size_full()),
         }
     }
 }

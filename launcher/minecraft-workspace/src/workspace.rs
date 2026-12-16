@@ -112,7 +112,6 @@ struct Session {
     id: String,
     key: PathBuf,
     name: String,
-    player_face: Option<std::sync::Arc<gpui::RenderImage>>,
     game: Option<RunningGame>,
     backend_id: String,
     progress: Option<crate::backend::LaunchProgress>,
@@ -348,7 +347,6 @@ pub struct Workspace {
     selection: io::Result<TabSelection>,
     sessions: Vec<Session>,
     tabs: Tabs,
-    tab_icons: tab_icons::Catalogue,
     hovered_tab: Option<u64>,
     tooltip: Option<view::Tooltip>,
     tab_press: Option<(u64, gpui::Point<Pixels>)>,
@@ -552,7 +550,6 @@ impl Workspace {
             library_menu: None,
             notice: shortcut_error,
             launcher: None,
-            tab_icons: tab_icons::Catalogue::bundled(),
             sheep: sheep::Connection::default(),
             instances: Vec::new(),
             groups: Default::default(),
@@ -1286,14 +1283,6 @@ impl Workspace {
         let name = instance.name.clone();
         let console = ConsoleBehavior::load(&launcher, instance);
         let pinned = pinned.or(account_choice.map(|choice| choice.profile_id.as_str()));
-        let player_face = match pinned {
-            Some(profile) => self
-                .profiles()
-                .iter()
-                .find(|account| account.id.eq_ignore_ascii_case(profile)),
-            None => self.active_account(),
-        }
-        .and_then(|account| account.face());
         let backend_id = self.sheep.next_launch();
         self.launcher_error = None;
         let replaced_tab = self
@@ -1315,7 +1304,6 @@ impl Workspace {
             id: id.clone(),
             key: key.clone(),
             name,
-            player_face,
             game: None,
             backend_id: backend_id.clone(),
             progress: None,

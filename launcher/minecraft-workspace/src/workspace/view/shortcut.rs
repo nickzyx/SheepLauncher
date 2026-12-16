@@ -158,17 +158,9 @@ impl Workspace {
             )
             .when(shortcut.choosing_icon, |body| {
                 body.child(
-                    self.icon_strip(
-                        icon,
-                        enabled,
-                        &shortcut.icon_scroll,
-                        cx,
-                        |this, icon, cx| {
-                            this.update_shortcut(cx, |shortcut| {
-                                shortcut.icon = Some(icon.to_owned())
-                            });
-                        },
-                    )
+                    self.icon_strip(icon, enabled, cx, |this, icon, cx| {
+                        this.update_shortcut(cx, |shortcut| shortcut.icon = Some(icon.to_owned()));
+                    })
                     .on_key_down(|event, _, cx| {
                         if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
                             cx.stop_propagation();

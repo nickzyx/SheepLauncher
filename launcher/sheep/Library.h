@@ -37,7 +37,7 @@ class Library : public QObject {
     RuntimeCatalog catalog;
     PackPrompts prompts;
     bool staging() const { return m_creating || m_pendingEdits > 0; }
-    static QJsonArray instances(bool withoutDays);
+    static QJsonArray instances(bool withoutDays, const QJsonArray& customIcons);
     static QJsonArray groups();
     static QJsonObject groupIcons();
     static QJsonObject details(const QString& id, QString& error);

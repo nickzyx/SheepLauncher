@@ -470,7 +470,8 @@ class Server final : public QObject {
             m_libraryChanged.stop();
             auto* const settings = APPLICATION->settings();
             const bool withoutDays = settings->get("ShowGameTimeWithoutDays").toBool();
-            result.insert("instances", Sheep::Library::instances(withoutDays));
+            const auto customIcons = Sheep::customInstanceIcons();
+            result.insert("instances", Sheep::Library::instances(withoutDays, customIcons));
             result.insert("groups", Sheep::Library::groups());
             result.insert("groupIcons", Sheep::Library::groupIcons());
             result.insert("canUndoTrash", APPLICATION->instances()->trashedSomething());
@@ -484,7 +485,7 @@ class Server final : public QObject {
             result.insert("skinsDirectory", QDir(settings->get("SkinsDir").toString()).absolutePath());
             result.insert("showModIssues", settings->get("ShowModIncompat").toBool() && !settings->get("ModMetadataDisabled").toBool());
             result.insert("refreshAfterLaunch", settings->get("InstSortMode").toString() == "LastLaunch");
-            result.insert("customIcons", Sheep::customInstanceIcons());
+            result.insert("customIcons", customIcons);
         } else if (method == "instances.icons.list" || method == "instances.icons.import" || method == "instances.icons.remove") {
             QString failure;
             const auto icons = Sheep::instanceIcons(method, params, failure);
@@ -805,7 +806,6 @@ class Server final : public QObject {
 
 int main(int argc, char** argv)
 {
-    Q_INIT_RESOURCE(multimc);
     // GPUI spawns us from a dispatch worker. Its blocked signal mask survives
     // exec, but Qt needs SIGCHLD to reap JavaCheck and the game processes.
     sigset_t signalsToUnblock{};

@@ -620,6 +620,7 @@ pub struct InstanceRecord {
     pub auto_close_console: bool,
     pub version: Option<String>,
     pub icon: Option<String>,
+    #[cfg(test)]
     #[serde(default)]
     pub loaders: Vec<String>,
     #[serde(default)]

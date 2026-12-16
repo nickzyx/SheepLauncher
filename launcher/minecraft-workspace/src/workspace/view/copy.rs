@@ -71,7 +71,7 @@ impl Workspace {
             })
             .when(copy.choosing_icon, |form| {
                 form.child(
-                    self.icon_strip(icon, enabled, &copy.icon_scroll, cx, |this, icon, cx| {
+                    self.icon_strip(icon, enabled, cx, |this, icon, cx| {
                         this.update_copy(cx, |copy| copy.icon = Some(icon.to_owned()));
                     })
                     .on_key_down(|event, _, cx| {

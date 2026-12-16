@@ -101,24 +101,31 @@ def picker(ui, tag, external):
     dialog = ax.within("instance-icon-dialog")
     def tile(name):
         return dialog.get_by_role("AXButton", name="Tab icon " + name)
-    for label in ("Wool Extra", "Wool Replacement"):
+    for label in ("Wool Extra", "Wool Replacement", "Brick", "Forge", "Noir"):
         tile(label).expect_absent()
         tile(label + ", selected").expect_absent()
     return tile
 
 
 def exercise(ui, app):
-    with local_cards(ui) as (base, tag):
+    from ..instance_management.creation_icon import creation_fixture
+    with local_cards(ui) as (base, tag), creation_fixture(ui) as (_, _, key):
         for external in (False, True):
             ui.shell(base + r'''printf '{"tab_icons":{"Seed":"%s"}}\n' "$tag" > "$settings"''')
             tile = picker(ui, tag, external)
             tile("Automatic, selected").wait_until_visible()
-            tile("Brick").click()
-            tile("Brick, selected").wait_until_visible()
+            tile("Grass block").click()
+            tile("Grass block, selected").wait_until_visible()
             ui.stop(app, menu=False)
-            ui.shell(base + 'test "$(plutil -extract tab_icons.Seed raw "$settings")" = brick')
+            ui.shell(base + 'test "$(plutil -extract tab_icons.Seed raw "$settings")" = grass')
             tile = picker(ui, tag, external)
-            tile("Brick, selected").wait_until_visible()
+            tile("Grass block, selected").wait_until_visible()
+            tile(key).click()
+            tile(key + ", selected").wait_until_visible()
+            ui.stop(app, menu=False)
+            ui.shell(base + f'test "$(plutil -extract tab_icons.Seed raw "$settings")" = "custom/{key}"')
+            tile = picker(ui, tag, external)
+            tile(key + ", selected").wait_until_visible()
             tile("Automatic").click()
             tile("Automatic, selected").wait_until_visible()
             ui.stop(app, menu=False)

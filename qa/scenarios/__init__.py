@@ -309,7 +309,7 @@ CASES = (
     Scenario("modpacks.local_mrpack_import", "Import a local Modrinth archive and verify index and overrides after restart", partial(archives.local_import, mrpack=True), manages_app=True),
     Scenario("modpacks.open_modrinth_catalog", "Open the Modrinth catalog and find search controls", modpacks.modrinth, manages_app=True),
     Scenario("modpacks.curseforge_notice", "Sheep only, check the unavailable notice", modpacks.curseforge_notice),
-    Scenario("workspace.bundled_tab_icons", "Ignore local additions and replacements, restore a built-in choice and fall back from stale IDs", bundled_tabs.exercise, manages_app=True),
+    Scenario("workspace.bundled_tab_icons", "Ignore local tab packs, restore grass and uploaded artwork and fall back from stale IDs", bundled_tabs.exercise, manages_app=True),
     Scenario("instance_management.details", "Check four folder glyph colors, six management icons, cancellation and restart", workspace.sidebar_details, manages_app=True),
     Scenario("workspace.application_icon", "Check Sheep icons, guest bundle, AppKit rendering and absence of backend status and retired controls", application_icon.exercise, manages_app=True),
     Scenario("workspace.library_icon", "Check library and General artwork in light and dark appearances", workspace.library_icon, manages_app=True),

@@ -3,7 +3,7 @@
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | modpacks.curseforge_notice | Show the unavailable notice when selecting the online CurseForge catalog | — | `gpui/workspace/creation.rs` | Different | Not run |
-| modpacks.open_modrinth_catalog | Open the Modrinth modpack catalog | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | `gpui/workspace/view/add.rs` | Present | Passed 2026-12-15 |
+| modpacks.open_modrinth_catalog | Open the Modrinth modpack catalog | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | `gpui/workspace/view/add.rs` | Present | Not run |
 | modpacks.modrinth_search | Search the Modrinth modpack catalog by name or keyword | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | `sheep/ModrinthCatalog.cpp` | Present | Not run |
 | modpacks.modrinth_sort | Change Modrinth catalog sorting | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | — | Missing | Not run |
 | modpacks.modrinth_filter | Filter Modrinth packs by game version, loader and category | `ui/pages/modplatform/modrinth/ModrinthPage.cpp` | — | Missing | Not run |
@@ -29,7 +29,7 @@
 | modpacks.ftb_legacy_versions | Select and install a legacy FTB pack version | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — Sheep supports the current FTB catalog only. | Unavailable | Not run |
 | modpacks.ftb_private_code | Add a legacy private FTB pack by code | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — Sheep supports the current FTB catalog only. | Unavailable | Not run |
 | modpacks.ftb_private_remove | Remove a saved legacy private pack code | `ui/pages/modplatform/legacy_ftb/Page.cpp` | — Sheep supports the current FTB catalog only. | Unavailable | Not run |
-| modpacks.ftb_app_import | Discover and import installations from the FTB App | `ui/pages/modplatform/import_ftb/ImportFTBPage.cpp`, `ui/pages/modplatform/import_ftb/ListModel.cpp`, `modplatform/import_ftb/PackHelpers.cpp`, `modplatform/import_ftb/PackInstallTask.cpp` | `gpui/workspace/creation/ftb_app.rs`, `gpui/workspace/view/add/ftb_app.rs`, `sheep/FtbAppImport.cpp`, `sheep/Library.cpp` · Sheep imports locally, skips unsupported JVM arguments and rejects links and special files. | Different | Passed 2026-12-15 |
+| modpacks.ftb_app_import | Discover and import installations from the FTB App | `ui/pages/modplatform/import_ftb/ImportFTBPage.cpp`, `ui/pages/modplatform/import_ftb/ListModel.cpp`, `modplatform/import_ftb/PackHelpers.cpp`, `modplatform/import_ftb/PackInstallTask.cpp` | `gpui/workspace/creation/ftb_app.rs`, `gpui/workspace/view/add/ftb_app.rs`, `sheep/FtbAppImport.cpp`, `sheep/Library.cpp` · Sheep imports locally, skips unsupported JVM arguments and rejects links and special files. | Different | Not run |
 | modpacks.open_technic_catalog | Open the Technic catalog | `ui/pages/modplatform/technic/TechnicPage.cpp` | `gpui/workspace/view/add.rs` | Present | Not run |
 | modpacks.technic_search | Search Technic packs | `ui/pages/modplatform/technic/TechnicPage.cpp` | `sheep/TechnicCatalog.cpp` | Present | Not run |
 | modpacks.technic_details | Read Technic pack descriptions and project links | `ui/pages/modplatform/technic/TechnicPage.cpp` | `gpui/workspace/view/add.rs` Shows a short description in search results. | Partial | Not run |

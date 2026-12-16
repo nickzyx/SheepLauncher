@@ -98,7 +98,16 @@ impl Editor {
         });
     }
 
-    fn instance_summary(&self) -> Div {
+    fn instance_artwork(&self, cx: &Context<Self>) -> gpui::Img {
+        let store = self
+            .home
+            .read(cx)
+            .ok()
+            .and_then(|workspace| workspace.launcher.as_ref());
+        library_icon(store, &self.instance.icon_key)
+    }
+
+    fn instance_summary(&self, cx: &Context<Self>) -> Div {
         let (status, ink) = if !self.available {
             ("Unavailable", "window.danger")
         } else if self.running {
@@ -117,7 +126,7 @@ impl Editor {
             .flex()
             .items_center()
             .gap_2()
-            .child(library_icon(None, &self.instance.icon_key).size(px(28.)))
+            .child(self.instance_artwork(cx).size(px(28.)))
             .child(
                 div()
                     .flex()
@@ -265,7 +274,7 @@ impl Editor {
                 })),
             );
         }
-        shell::sidebar(self.search.clone(), &self.navigation, rows).child(self.instance_summary())
+        shell::sidebar(self.search.clone(), &self.navigation, rows).child(self.instance_summary(cx))
     }
 
     fn session_button(&self, action: InstanceAction, cx: &Context<Self>) -> Stateful<Div> {
@@ -479,7 +488,7 @@ impl Editor {
                         .flex_none()
                         .items_center()
                         .gap_4()
-                        .child(library_icon(None, &instance.icon_key).size(px(60.)))
+                        .child(self.instance_artwork(cx).size(px(60.)))
                         .child(
                             div()
                                 .flex()
