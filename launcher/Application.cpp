@@ -954,8 +954,7 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
     // Instance icons
     {
         auto setting = APPLICATION->settings()->getSetting("IconsDir");
-        QStringList instFolders = { ":/icons/multimc/32x32/instances/", ":/icons/multimc/50x50/instances/",
-                                    ":/icons/multimc/128x128/instances/", ":/icons/multimc/scalable/instances/" };
+        QStringList instFolders = { ":/icons/sheep/instances/" };
         m_icons.reset(new IconList(instFolders, setting->get().toString()));
         connect(setting.get(), &Setting::SettingChanged, this,
                 [this](const Setting&, const QVariant& value) { m_icons->directoryChanged(value.toString()); });
@@ -1286,14 +1285,7 @@ bool Application::createSetupWizard()
         const bool darkMode = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
         // set default theme after going into theme wizard
         if (!validIcons) {
-            QString defaultIconTheme;
-            if (QApplication::style()->name() == "breeze") {
-                defaultIconTheme = darkMode ? "breeze_dark" : "breeze_light";
-            } else {
-                defaultIconTheme = darkMode ? "flat_white" : "flat";
-            }
-
-            settings()->set("IconTheme", defaultIconTheme);
+            settings()->set("IconTheme", darkMode ? "breeze_dark" : "breeze_light");
         }
         if (!validWidgets) {
 #if defined(Q_OS_LINUX)

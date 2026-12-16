@@ -284,17 +284,13 @@ impl Preferences {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let id = p.id.clone();
-        let (title, description) = if p.custom {
-            (p.name.as_str(), "Custom theme")
+        let title = p.name.as_str();
+        let description = if p.custom {
+            "Custom theme"
         } else if id == "workspace" {
-            (p.name.as_str(), "Default")
-        } else if id == icons::KUBAI_LINE {
-            (p.name.as_str(), "Kubai Icons")
+            "Default"
         } else {
-            (
-                p.name.strip_prefix("MultiMC · ").unwrap_or(&p.name),
-                "MultiMC",
-            )
+            "Kubai Icons"
         };
         let card = div()
             .id(("icon-theme", index))

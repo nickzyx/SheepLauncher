@@ -1,7 +1,6 @@
 [Icon Theme]
 Name=Breeze (White)
 Comment=Breeze Dark Icons
-Inherits=multimc
 Directories=scalable
 
 [scalable]

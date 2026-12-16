@@ -13,18 +13,7 @@ const LIGHT_MANAGE_ICON: &str = "workspace/manage-light.png";
 const DARK_MANAGE_ICON: &str = "workspace/manage-dark.png";
 pub(crate) const KUBAI_LINE: &str = "kubai-line";
 
-pub(crate) const THEMES: &[&str] = &[
-    "workspace",
-    KUBAI_LINE,
-    "multimc",
-    "pe_colored",
-    "pe_blue",
-    "pe_dark",
-    "pe_light",
-    "flat",
-    "OSX",
-    "iOS",
-];
+pub(crate) const THEMES: &[&str] = &["workspace", KUBAI_LINE];
 
 #[derive(Debug)]
 pub(crate) enum IconLayer {
@@ -66,35 +55,9 @@ pub(crate) fn invalidate_theme_images(cx: &mut gpui::App) {
     });
 }
 
-macro_rules! themed_icons {
-    ($($theme:literal),+; $names:tt) => {
-        const THEMES_ASSETS: &[(&str, &[(&str, &[u8])])] = &[
-            $(($theme, themed_icons!(@icons $theme; $names))),+
-        ];
-    };
-    (@icons $theme:literal; [$($name:literal),+ $(,)?]) => {
-        &[$(($name, include_bytes!(concat!("../resources/", $theme, "/scalable/", $name, ".svg")))),+]
-    };
-}
-
-themed_icons!("pe_colored", "pe_blue", "pe_dark", "pe_light", "flat", "OSX", "iOS"; [
-    "copy", "help", "new", "refresh", "accounts", "centralmods", "checkupdate", "coremods", "custom-commands", "externaltools", "instance-settings", "jarmods", "java", "language", "launcher", "loadermods", "log", "minecraft", "notes", "proxy", "resourcepacks", "screenshots", "settings", "shaderpacks", "viewfolder", "worlds",
-]);
-
-fn theme_assets(theme: &str) -> &[(&'static str, &'static [u8])] {
-    if theme == "multimc" {
-        return ICONS;
-    }
-    THEMES_ASSETS
-        .iter()
-        .find(|(name, _)| *name == theme)
-        .map_or(&[], |(_, icons)| icons)
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum Artwork {
     File(PathBuf),
-    Embedded(String),
     TintedSvg(&'static str, &'static [u8]),
 }
 
@@ -102,7 +65,6 @@ impl Artwork {
     fn source(self) -> Option<ImageSource> {
         match self {
             Self::File(path) => Some(path.into()),
-            Self::Embedded(path) => Some(path.into()),
             Self::TintedSvg(..) => None,
         }
     }
@@ -118,10 +80,7 @@ fn resolve(layers: &[IconLayer], key: &str) -> Option<Artwork> {
                 IconLayer::Builtin(KUBAI_LINE) => {
                     kubai::lookup(name).map(|(path, svg)| Artwork::TintedSvg(path, svg))
                 }
-                IconLayer::Builtin(theme) => theme_assets(theme)
-                    .iter()
-                    .any(|(key, _)| *key == name)
-                    .then(|| Artwork::Embedded(format!("theme/{theme}/{name}"))),
+                IconLayer::Builtin(_) => None,
             })
     })
 }
@@ -235,40 +194,7 @@ pub(crate) fn monochrome_glyph(key: &'static str) -> Div {
     container.child(monochrome(key, None))
 }
 
-macro_rules! icons {
-    ($($path:literal),+ $(,)?) => {
-        const ICONS: &[(&str, &[u8])] = &[
-            $(($path, include_bytes!(concat!("../resources/multimc/32x32/", $path, ".png")))),+,
-            ("instances/grass", include_bytes!("../resources/grass.png")),
-            ("java", include_bytes!("../resources/multimc/scalable/java.svg")),
-            ("language", include_bytes!("../resources/multimc/scalable/language.svg")),
-            ("launcher", include_bytes!("../resources/multimc/scalable/launcher.svg")),
-            ("custom-commands", include_bytes!("../resources/multimc/scalable/custom-commands.svg")),
-            ("proxy", include_bytes!("../resources/multimc/scalable/proxy.svg")),
-        ];
-    };
-}
-
-icons!(
-    "new",
-    "coremods",
-    "loadermods",
-    "resourcepacks",
-    "screenshots",
-    "worlds",
-    "copy",
-    "settings",
-    "viewfolder",
-    "refresh",
-    "centralmods",
-    "checkupdate",
-    "jarmods",
-    "log",
-    "minecraft",
-    "instance-settings",
-    "noaccount",
-    "help",
-);
+const INSTANCE_GRASS: &str = "instances/grass";
 
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
@@ -282,27 +208,18 @@ impl AssetSource for LauncherIcons {
                 "../resources/settings/manage-dark.png"
             ))));
         }
-        let (assets, path) = match path
-            .strip_prefix("theme/")
-            .and_then(|path| path.split_once('/'))
-        {
-            Some((theme, icon)) => (theme_assets(theme), icon),
-            None if path.starts_with("providers/") => {
-                return Ok(Some(Cow::Borrowed(registry::lookup(path).svg)));
-            }
-            None => (ICONS, path),
-        };
-        Ok(assets
-            .iter()
-            .find(|(name, _)| *name == path)
-            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+        if path.starts_with("providers/") {
+            return Ok(Some(Cow::Borrowed(registry::lookup(path).svg)));
+        }
+        Ok((path == INSTANCE_GRASS)
+            .then(|| Cow::Borrowed(include_bytes!("../resources/grass.png").as_slice())))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(ICONS
-            .iter()
-            .filter(|(name, _)| name.starts_with(path))
-            .map(|(name, _)| (*name).into())
+        Ok([INSTANCE_GRASS]
+            .into_iter()
+            .filter(|name| name.starts_with(path))
+            .map(SharedString::from)
             .collect())
     }
 }

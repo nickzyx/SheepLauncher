@@ -74,7 +74,7 @@ def outer(ui, heading, point):
 
 
 def launcher(ui, app):
-    with packs.packs(ui, app) as base:
+    with packs.packs(ui, app, extra_icons=True) as base:
         ax, _ = packs.gallery(ui, app, False)
         # Narrow the 900-point Settings window so the icon grid wraps to three columns.
         left, top = map(int, ui.shell('"$HOME/SheepQA/runtime/window-bounds" prefs-close').split())

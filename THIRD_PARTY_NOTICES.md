@@ -193,8 +193,6 @@
 
 ## Kubai Icons
 
-The bundled Kubai Line pack uses SVGs from [`kubai-icons-static` 0.24.2](https://registry.npmjs.org/kubai-icons-static/-/kubai-icons-static-0.24.2.tgz). The [Kubai Icons gallery](https://icons.kubai.design/icons/?style=line) shows the original line set.
-
     MIT License
 
     Copyright (c) 2026 Kubai087 and the Kubai Icons contributors
@@ -216,115 +214,6 @@ The bundled Kubai Line pack uses SVGs from [`kubai-icons-static` 0.24.2](https:/
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
-
-## MultiMC assets
-
-    The Java card uses the Java logo paths from [MultiMC Simple (Colored)](launcher/minecraft-workspace/resources/pe_colored/scalable/java.svg) by pexner.
-
-    The legacy application icon packs were copied from MultiMC. Its default pack is labeled Legacy here. The four Simple sets (Colored, Blue, Dark and Light) and OS X and iOS themes are by pexner. The MultiMC Flat set by Michael uses Material Design Icons. The original theme IDs are preserved.
-
-    Portions are licensed under Apache 2.0 License:
-
-        Copyright 2012-2021 MultiMC Contributors
-        Licensed under the Apache License, Version 2.0 (the "License");
-        you may not use this file except in compliance with the License.
-        You may obtain a copy of the License at
-
-            http://www.apache.org/licenses/LICENSE-2.0
-
-        Unless required by applicable law or agreed to in writing, software
-        distributed under the License is distributed on an "AS IS" BASIS,
-        WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-        See the License for the specific language governing permissions and
-        limitations under the License.
-
-    Portions are licensed under MS-PL:
-
-        This license governs use of the accompanying software. If you use the
-        software, you accept this license. If you do not accept the license,
-        do not use the software.
-
-        1. Definitions
-        The terms "reproduce," "reproduction," "derivative works," and
-        "distribution" have the same meaning here as under U.S. copyright law.
-
-        A "contribution" is the original software, or any additions or
-        changes to the software.
-
-        A "contributor" is any person that distributes its contribution
-        under this license.
-
-        "Licensed patents" are a contributor's patent claims that read
-        directly on its contribution.
-
-        2. Grant of Rights
-
-        (A) Copyright Grant- Subject to the terms of this license,
-        including the license conditions and limitations in section 3,
-        each contributor grants you a non-exclusive, worldwide, royalty-free
-        copyright license to reproduce its contribution, prepare derivative
-        works of its contribution, and distribute its contribution or any
-        derivative works that you create.
-
-        (B) Patent Grant- Subject to the terms of this license, including
-        the license conditions and limitations in section 3, each contributor
-        grants you a non-exclusive, worldwide, royalty-free license under its
-        licensed patents to make, have made, use, sell, offer for sale, import,
-        and/or otherwise dispose of its contribution in the software or derivative
-        works of the contribution in the software.
-
-        3. Conditions and Limitations
-
-        (A) No Trademark License- This license does not grant you rights to
-        use any contributors' name, logo, or trademarks.
-
-        (B) If you bring a patent claim against any contributor over patents
-        that you claim are infringed by the software, your patent license
-        from such contributor to the software ends automatically.
-
-        (C) If you distribute any portion of the software, you must retain all
-        copyright, patent, trademark, and attribution notices that are present
-        in the software.
-
-        (D) If you distribute any portion of the software in source code form,
-        you may do so only under this license by including a complete copy of
-        this license with your distribution. If you distribute any portion of
-        the software in compiled or object code form, you may only do so under
-        a license that complies with this license.
-
-        (E) The software is licensed "as-is." You bear the risk of using it.
-        The contributors give no express warranties, guarantees or conditions.
-        You may have additional consumer rights under your local laws which
-        this license cannot change. To the extent permitted under your local
-        laws, the contributors exclude the implied warranties of merchantability,
-        fitness for a particular purpose and non-infringement.
-
-## Batch icon set
-
-    You are free to use Batch (the "icon set") or any part thereof (the "icons")
-    in any personal, open-source or commercial work without obligation of payment
-    (monetary or otherwise) or attribution. Do not sell the icon set, host
-    the icon set or rent the icon set (either in existing or modified form).
-
-    While attribution is optional, it is always appreciated.
-
-    Intellectual property rights are not transferred with the download of the icons.
-
-    EXCEPT TO THE EXTENT REQUIRED BY APPLICABLE LAW, IN NO EVENT WILL ADAM WHITCROFT
-    BE LIABLE TO YOU ON ANY LEGAL THEORY FOR ANY SPECIAL, INCIDENTAL, CONSEQUENTIAL,
-    PUNITIVE OR EXEMPLARY DAMAGES ARISING OUT OF THE USE OF THE ICONS,
-    EVEN IF LICENSOR HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
-
-## Material Design Icons
-
-    Copyright (c) 2014, Austin Andrews (http://materialdesignicons.com/),
-    with Reserved Font Name Material Design Icons.
-    Copyright (c) 2014, Google (http://www.google.com/design/)
-    uses the license at https://github.com/google/material-design-icons/blob/master/LICENSE
-
-    This Font Software is licensed under the SIL Open Font License, Version 1.1.
-    This license is copied below, and is also available with a FAQ at:
-    http://scripts.sil.org/OFL
 
 ## launcher (`libraries/launcher`)
 
@@ -452,66 +341,6 @@ The bundled Kubai Line pack uses SVGs from [`kubai-icons-static` 0.24.2](https:/
     ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
     POSSIBILITY OF SUCH DAMAGE.
 
-## Breeze icons
-
-    Copyright (C) 2014 Uri Herrera <uri_herrera@nitrux.in> and others
-
-    This library is free software; you can redistribute it and/or
-    modify it under the terms of the GNU Lesser General Public
-    License as published by the Free Software Foundation; either
-    version 3 of the License, or (at your option) any later version.
-
-    This library is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-    Lesser General Public License for more details.
-
-    You should have received a copy of the GNU Lesser General Public
-    License along with this library. If not, see <http://www.gnu.org/licenses/>.
-
-## Oxygen Icons
-
-    The Oxygen Icon Theme
-        Copyright (C) 2007 Nuno Pinheiro <nuno@oxygen-icons.org>
-        Copyright (C) 2007 David Vignoni <david@icon-king.com>
-        Copyright (C) 2007 David Miller <miller@oxygen-icons.org>
-        Copyright (C) 2007 Johann Ollivier Lapeyre <johann@oxygen-icons.org>
-        Copyright (C) 2007 Kenneth Wimer <kwwii@bootsplash.org>
-        Copyright (C) 2007 Riccardo Iaconelli <riccardo@oxygen-icons.org>
-
-    and others
-
-    This library is free software; you can redistribute it and/or
-    modify it under the terms of the GNU Lesser General Public
-    License as published by the Free Software Foundation; either
-    version 3 of the License, or (at your option) any later version.
-
-    This library is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-    Lesser General Public License for more details.
-
-    You should have received a copy of the GNU Lesser General Public
-    License along with this library. If not, see <http://www.gnu.org/licenses/>.
-
-## libqrencode (`fukuchi/libqrencode`)
-
-    Copyright (C) 2020 libqrencode Authors
-
-    This library is free software; you can redistribute it and/or
-    modify it under the terms of the GNU Lesser General Public
-    License as published by the Free Software Foundation; either
-    version 2.1 of the License, or (at your option) any later version.
-
-    This library is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-    Lesser General Public License for more details.
-
-    You should have received a copy of the GNU Lesser General Public
-    License along with this library; if not, write to the Free Software
-    Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
-
 ## vcpkg (`cmake/vcpkg-ports`)
 
     MIT License
@@ -536,8 +365,6 @@ The bundled Kubai Line pack uses SVGs from [`kubai-icons-static` 0.24.2](https:/
     OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Color themes
-
-Sheep adapts the following palettes to its launcher, settings, and console.
 
 ### [Catppuccin](https://github.com/catppuccin/catppuccin)
 

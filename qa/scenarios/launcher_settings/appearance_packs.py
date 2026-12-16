@@ -21,7 +21,7 @@ def guest(ui, command):
 
 
 @contextmanager
-def packs(ui, app):
+def packs(ui, app, extra_icons=False):
     with fixture(ui, app, "appearance") as root, preferences(ui, app, root) as base:
         base += r"""
             cd "$prefs"
@@ -49,6 +49,16 @@ def packs(ui, app):
                 sed -Ei '' '/^(ColorScheme|DarkTheme|Theme|IconTheme)=/d' "$localcfg"
                 printf '\nColorScheme=dark\nDarkTheme=dark\nTheme=dark\nIconTheme=workspace\n' >> "$localcfg"
             """)
+            if extra_icons:
+                guest(ui, base + r"""
+                    for index in $(seq 1 16); do
+                        dir="iconthemes/WoolPackScroll$index"
+                        mkdir "$dir" && touch "$dir/$tag" || exit 71
+                        mkdir "$dir/scalable"
+                        printf '{"name":"Scroll Sample %s","directories":["scalable"]}\n' "$index" > "$dir/sheep-icons.json"
+                        cp iconthemes/WoolPack/scalable/java.svg "$dir/scalable/java.svg"
+                    done
+                """)
             yield base
         finally:
             if ui.process and ui.process.poll() is None:
@@ -58,6 +68,9 @@ def packs(ui, app):
                     for name in WoolPack WoolForeign WoolBroken; do
                         if test -f "$dir/$name/$tag"; then rm -rf -- "$dir/$name"; fi
                     done
+                done
+                for dir in iconthemes/WoolPackScroll*; do
+                    if test -f "$dir/$tag"; then rm -rf -- "$dir"; fi
                 done
                 sync
             """)
