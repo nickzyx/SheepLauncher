@@ -21,22 +21,25 @@ void MinecraftLoadAndCheck::executeTask()
             const auto list = APPLICATION->metadataIndex()->get("net.minecraft");
             m_task = list->getLoadTask();
             collectDownloadFailuresFrom(m_task.get());
-            connect(m_task.get(), &Task::finished, this, [this, list, components, onlyRelease] {
-                const auto completed = std::exchange(m_task, Task::Ptr{});
-                if (!completed->wasSuccessful()) {
-                    emitFailed(tr("Could not fetch the latest Minecraft version: %1").arg(completed->failReason()));
-                    return;
-                }
-                const auto latest = list->getLatest(onlyRelease);
-                if (!latest) {
-                    emitFailed(tr("No matching Minecraft version was found."));
-                    return;
-                }
-                if (components->storedComponentVersion("net.minecraft") != latest->version()) {
-                    components->setComponentVersion("net.minecraft", latest->version(), true);
-                }
-                loadComponents();
-            }, Qt::SingleShotConnection);
+            connect(
+                m_task.get(), &Task::finished, this,
+                [this, list, components, onlyRelease] {
+                    const auto completed = std::exchange(m_task, Task::Ptr{});
+                    if (!completed->wasSuccessful()) {
+                        emitFailed(tr("Could not fetch the latest Minecraft version: %1").arg(completed->failReason()));
+                        return;
+                    }
+                    const auto latest = list->getLatest(onlyRelease);
+                    if (!latest) {
+                        emitFailed(tr("No matching Minecraft version was found."));
+                        return;
+                    }
+                    if (components->storedComponentVersion("net.minecraft") != latest->version()) {
+                        components->setComponentVersion("net.minecraft", latest->version(), true);
+                    }
+                    loadComponents();
+                },
+                Qt::SingleShotConnection);
             propagateFromOther(m_task.get());
             m_task->start();
             return;
@@ -79,6 +82,10 @@ void MinecraftLoadAndCheck::loadComponents()
 
 void MinecraftLoadAndCheck::finishLoad()
 {
+    if (m_headlessDemo && m_inst->getPackProfile()->hasExternalChanges()) {
+        emitFailed(tr("The component profile changed during resolution. Please launch again."));
+        return;
+    }
     if (m_headlessDemo && m_netmode != Net::Mode::Offline && !m_inst->supportsDemo()) {
         emitFailed(tr("This instance's Minecraft version does not support demo mode."));
         return;

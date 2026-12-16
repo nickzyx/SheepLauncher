@@ -1,9 +1,11 @@
 #pragma once
 
+#include <QByteArray>
 #include <QList>
 #include <QMap>
 #include <QTimer>
 #include "Component.h"
+#include "ComponentUpdateTask.h"
 #include "tasks/Task.h"
 
 class MinecraftInstance;
@@ -21,6 +23,9 @@ struct PackProfileData {
     ComponentContainer components;
     ComponentIndex componentIndex;
     bool dirty = false;
+    QByteArray savedDigest;
+    bool saveConflict = false;
+    bool protectExternalChanges = false;
     QTimer m_saveTimer;
     shared_qobject_ptr<ComponentUpdateTask> m_updateTask;
     bool loaded = false;

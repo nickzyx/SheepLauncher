@@ -149,6 +149,13 @@ enum ReloadState {
     Failed(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProfileRequest {
+    Snapshot,
+    Open,
+    Reload,
+}
+
 enum DownloadState {
     Running { message: String, cancelling: bool },
     Complete,
@@ -455,7 +462,7 @@ impl Editor {
                 editor.versions.download_poll = None;
                 let complete =
                     matches!(&result, Ok(reply) if reply["cancelled"].as_bool() == Some(false));
-                editor.load_versions(cx);
+                editor.fetch_version_profile(ProfileRequest::Snapshot, cx);
                 editor.versions.download = Some(match result {
                     Ok(reply) if reply["cancelled"].as_bool() == Some(true) => {
                         DownloadState::Cancelled
@@ -611,24 +618,34 @@ impl Editor {
             })
     }
 
-    pub(super) fn load_versions(&mut self, cx: &mut Context<Self>) {
-        self.fetch_version_profile(false, cx);
+    pub(super) fn open_version_profile(&mut self, cx: &mut Context<Self>) {
+        let request = if self.editable() {
+            ProfileRequest::Open
+        } else {
+            ProfileRequest::Snapshot
+        };
+        self.fetch_version_profile(request, cx);
     }
 
-    fn fetch_version_profile(&mut self, reload: bool, cx: &mut Context<Self>) {
+    fn fetch_version_profile(&mut self, request: ProfileRequest, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             self.versions.notice = Some("The Sheep backend is unavailable.".into());
             cx.notify();
             return;
         };
-        if self.versions.busy || (reload && !self.editable()) {
+        let resolve = request != ProfileRequest::Snapshot;
+        if self.versions.busy || (resolve && !self.editable()) {
             return;
         }
         let mut params = json!({ "instanceId": self.instance.id });
         self.versions.download = None;
-        let method = if reload {
+        let method = if resolve {
             self.versions.reload_state = Some(ReloadState::Running);
-            params["action"] = json!("reload");
+            params["action"] = json!(if request == ProfileRequest::Open {
+                "open"
+            } else {
+                "reload"
+            });
             "instances.versions.update"
         } else {
             self.versions.reload_state = None;
@@ -645,20 +662,29 @@ impl Editor {
                 editor.versions.busy = false;
                 match result {
                     Ok(profile) => {
-                        if reload {
-                            editor.versions.reload_state = Some(
-                                profile
-                                    .warning
-                                    .clone()
-                                    .map_or(ReloadState::Complete, ReloadState::Failed),
-                            );
+                        if resolve {
+                            editor.versions.reload_state = profile
+                                .warning
+                                .clone()
+                                .map(ReloadState::Failed)
+                                .or_else(|| {
+                                    (request == ProfileRequest::Reload)
+                                        .then_some(ReloadState::Complete)
+                                });
                         }
                         editor.versions.set_profile(profile);
-                        if reload {
+                        if resolve {
                             editor.rediscover(cx);
                         }
                     }
-                    Err(error) if reload => {
+                    Err(error) if resolve => {
+                        if request == ProfileRequest::Open {
+                            editor.versions.profile = None;
+                            editor.versions.pack_picker = None;
+                            editor.versions.picker = None;
+                            editor.versions.conflict_prompt = None;
+                            editor.versions.empty_form = false;
+                        }
                         editor.versions.reload_state = Some(ReloadState::Failed(error));
                     }
                     Err(error) => editor.versions.notice = Some(error),
@@ -1212,7 +1238,9 @@ impl Editor {
                                 "Reload Components",
                                 self.editable() && !self.versions.busy,
                                 cx,
-                                |editor, cx| editor.fetch_version_profile(true, cx),
+                                |editor, cx| {
+                                    editor.fetch_version_profile(ProfileRequest::Reload, cx)
+                                },
                             ))
                             .child(self.version_action_button(
                                 "instance-version-download",

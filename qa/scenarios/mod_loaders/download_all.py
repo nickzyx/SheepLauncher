@@ -5,7 +5,7 @@ from ..instance_management.copy import fixture
 
 
 def download_all(ui, app):
-    with fixture(ui, app, "download-all") as root:
+    with fixture(ui, app, "download-all", unique=True) as root:
         source = root + '''
             cd WoolSource
             test -f "$tag"

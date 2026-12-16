@@ -2,6 +2,7 @@
 """Cancel and confirm a force stop at the disposable game's title screen."""
 import time
 from contextlib import contextmanager
+from .restart import show_sidebar
 from ..instance_management.copy import fixture
 from ..instance_management import shortcut_game as game
 
@@ -26,7 +27,11 @@ def preserve_workspace(ui, app):
             ''')
 
 
-def exercise(ui, app):
+def restart_running(ui, app):
+    exercise(ui, app, restart=True)
+
+
+def exercise(ui, app, *, restart=False):
     with preserve_workspace(ui, app) as root:
         base = root + r'''
             test -f "WoolSource/$tag"
@@ -61,6 +66,30 @@ def exercise(ui, app):
             time.sleep(2)
             stop.wait_until_actionable(20)
             print("Sheep stop button actionable", flush=True)
+            if restart:
+                again = ax.get_by_id("sidebar-restart", name="Restart Game")
+                confirm = ax.within("restart-game-dialog")
+                again.click()
+                confirm.get_by_id("restart-game-cancel").click()
+                ax.get_by_id("restart-game-dialog").expect_absent()
+                ui.shell(base + r'''test "$(cat "$owner")" = "$(/usr/sbin/lsof -a -c java -t "$log")"''')
+                again.click()
+                confirm.get_by_id("restart-game-confirm").click()
+                game.wait_for(ui, base, r'''! kill -0 "$(cat "$owner")" 2>/dev/null &&
+                    grep -q 'Setting user: ' "$log" &&
+                    /usr/sbin/lsof -a -c java -t "$log" 2>/dev/null | grep -q .''',
+                              "Replacement client did not take over after restart", 600, starting=True)
+                ui.wait("Singleplayer", timeout=180)
+                ui.wait("Quit Game")
+                ui.shell(base + r'''
+                    replacement="$(/usr/sbin/lsof -a -c java -t "$log")"
+                    test -n "$replacement" && test "$replacement" != "$(cat "$owner")" || exit 1
+                    test "$(echo "$replacement" | wc -l)" -eq 1 || exit 1
+                    echo "$replacement" > "$owner"
+                ''')
+                print("Restart cancellation retained the owner and confirmation replaced it once", flush=True)
+                show_sidebar(ax)
+                stop.wait_until_actionable(20)
             dialog = ax.within("stop-game-dialog")
             def request_stop():
                 try:

@@ -1,5 +1,6 @@
 mod account_manager;
 mod add;
+mod archive_import;
 mod backdrop;
 mod copy;
 mod creation_icon;
@@ -48,7 +49,8 @@ use crate::{
 
 use super::{
     CloseTab, Dialog, FocusTabBar, GroupChoice, NewTab, OpenCommandPalette, RenameFolder,
-    TAB_BAR_HEIGHT, Tab, Workspace, scrollbar::with_scrollbar, version_list,
+    TAB_BAR_HEIGHT, Tab, Workspace, instance_actions::InstanceAction, scrollbar::with_scrollbar,
+    version_list,
 };
 
 const TAB_SPRING: SpringConfig = SpringConfig::new(520., 44., 1.);
@@ -89,6 +91,9 @@ impl Render for Workspace {
         theme::sync_appearance(window.appearance());
         macos::sync_development_icon(theme::light_mode());
         self.tab_icons.scale = window.scale_factor();
+        if let Some(prompt) = self.packwiz_warning(false, cx) {
+            return prompt.text_color(color("window.text")).text_size(px(14.0));
+        }
         self.show_next_download_failure(cx);
         if std::mem::take(&mut self.focus_dialog) || window.focused(cx).is_none() {
             let focus = self
@@ -232,6 +237,15 @@ impl Render for Workspace {
                     this.command_palette_key(event, window, cx);
                     return;
                 }
+                if event.keystroke.key == "escape"
+                    && this.dialog.is_none()
+                    && this.archive_can_cancel_extraction()
+                {
+                    this.cancel_archive_extraction(cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.dialog.is_none() || (this.busy && event.keystroke.key != "escape") {
                     return;
                 }
@@ -296,6 +310,7 @@ impl Render for Workspace {
                     .map(|dialog| self.dialog(dialog, cx)),
             )
             .children(self.command_palette(window, cx))
+            .children(self.standalone_local_import(cx))
             .children(tooltip)
     }
 }
@@ -833,6 +848,23 @@ impl Workspace {
                 .profiler_wait_body(tab, &session.backend_id, wait, cx)
                 .into_any_element();
         }
+        let members = self.tabs.tab_members(tab);
+        let pane_index = (members.len() > 1)
+            .then(|| members.iter().position(|member| *member == tab))
+            .flatten();
+        let label = if !matches!(session.restart, super::Restart::None) {
+            format!("Restarting {}…", session.name)
+        } else if session.canceling_preparation {
+            format!("Canceling {}…", session.name)
+        } else if session.game.is_none() {
+            format!("Starting {}…", session.name)
+        } else {
+            format!("Waiting for {}’s game window…", session.name)
+        };
+        let accessible_id = |base: &'static str| match pane_index {
+            Some(index) => format!("{base}/pane/{index}"),
+            None => base.to_owned(),
+        };
         div()
             .size_full()
             .p_4()
@@ -843,38 +875,43 @@ impl Workspace {
             .gap_2()
             .text_center()
             .text_color(color("window.mutedText"))
-            .child(if session.game.is_none() {
-                format!("Starting {}…", session.name)
-            } else {
-                format!("Waiting for {}’s game window…", session.name)
-            })
+            .child(
+                div()
+                    .id("launch-status")
+                    .when(cx.is_some(), |status| {
+                        status
+                            .accessibility_id(accessible_id("launch-status"))
+                            .role(Role::Status)
+                            .aria_label(label.clone())
+                    })
+                    .child(label),
+            )
             .when_some(session.progress.as_ref(), |pane, progress| {
                 pane.child(launch_progress::panel(&session.backend_id, progress))
             })
-            .when_some(
-                session
-                    .game
-                    .is_none()
-                    .then_some(&session.backend_id)
-                    .zip(cx),
-                |pane, (id, cx)| {
-                    let element_id = format!("cancel-launch/{id}");
-                    let id = id.clone();
-                    let members = self.tabs.tab_members(tab);
-                    let pane_index = (members.len() > 1)
-                        .then(|| members.iter().position(|member| *member == tab))
-                        .flatten();
-                    let button = control("cancel-launch", "Cancel Launch", true)
-                        .on_workspace_action(cx, move |workspace, _, _| {
-                            workspace.cancel_sheep_launch(&id);
+            .when_some(cx.filter(|_| session.game.is_none()), |pane, cx| {
+                let instance = self.instances.iter().find(|i| i.id == session.id);
+                let buttons = [
+                    (InstanceAction::Restart, "restart-launch", "Restart Launch"),
+                    (InstanceAction::Stop, "cancel-launch", "Cancel Launch"),
+                ]
+                .map(|(action, key, label)| {
+                    let id = session.id.clone();
+                    let launch_id = session.backend_id.clone();
+                    let enabled = instance
+                        .is_some_and(|instance| self.instance_action_enabled(instance, action));
+                    control(key, label, enabled)
+                        .on_workspace_action(cx, move |workspace, window, cx| {
+                            if workspace.session_for(&id).is_some_and(|session| {
+                                session.backend_id == launch_id && session.game.is_none()
+                            }) {
+                                workspace.request_game_stop(&id, action, window, cx);
+                            }
                         })
-                        .id(element_id)
-                        .when_some(pane_index, |button, index| {
-                            button.accessibility_id(format!("cancel-launch/pane/{index}"))
-                        });
-                    pane.child(button)
-                },
-            )
+                        .accessibility_id(accessible_id(key))
+                });
+                pane.child(div().flex().gap_2().children(buttons))
+            })
             .children(self.notice.as_ref().map(|notice| {
                 div()
                     .text_color(color("window.warning"))

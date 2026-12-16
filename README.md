@@ -46,13 +46,23 @@ Choose Classic or Slim and preview the result before choosing **Apply**. **Reset
 
 ## Import and export instances
 
-Drop a Prism, MultiMC or CurseForge ZIP, a Modrinth `.mrpack`, or a direct HTTPS archive link onto the instance library. When you drop several archives, Sheep opens them in order. Confirm or cancel each import to move to the next archive. You can also right-click the instance pane and choose **New Instance → Import** to browse for a file or paste a link. HTTPS downloads are limited to 2 GiB and cannot redirect. Review the name, group and destination folder, then choose **Import Instance**. You can cancel while the archive downloads. Only import files from sources you trust. Mods can run code when you launch the game.
+To copy a pack you already play in the **FTB App**, close the game and choose **New Instance → FTB App**. Sheep looks for installed packs in the folder configured by the FTB App. If a pack is missing, browse to the folder containing the individual instance folders. Sheep remembers that location.
 
-Drop a Modrinth link such as `modrinth://modpack/fabulously-optimized` onto the library to review the project and choose a version. If macOS uses Sheep for `modrinth://` links, opening one in a browser brings up the same project. Choose **Create Instance** to install it.
+Search by pack name or sort by Minecraft version or name. Select a pack, edit its name or group if desired, then choose **Import Instance**. Sheep creates an independent copy in its primary instances folder, including saves, mods, playtime and available artwork. It records the Minecraft and supported loader versions for launch. Changes to the copy stay in Sheep.
+
+Only import installations you trust. Mods and Java arguments can affect what runs at launch. Sheep warns when it skips unsupported Java arguments or cannot identify the specified loader. Check the instance settings before launching if you see a warning. Imports containing file links or special files are rejected. FTB Legacy packs and private codes are unsupported.
+
+Choose **New Instance → Import** to browse for a Prism, MultiMC, PolyMC, Technic or CurseForge ZIP, or a Modrinth client pack (`.mrpack` or `.zip`). You can also paste an absolute file path, a local `file://` URL or a direct HTTPS download link. Sheep suggests a name from the filename. Edit the name or choose a group, then select **Import Instance**. Only import files from sources you trust. Mods can run code when you launch the game.
+
+HTTPS downloads must be direct links up to 2 GiB without redirects. You can cancel during download and while Sheep extracts the archive. If an import fails, correct the path or link and retry.
+
+You can also drop a supported archive or a direct HTTPS link onto the instance library. Sheep opens multiple dropped items in order. Confirm or close each import to move to the next item. Drop a Modrinth project link such as `modrinth://modpack/fabulously-optimized` onto the library to review the project and choose a version. If macOS uses Sheep for `modrinth://` links, opening one in a browser brings up the same project.
 
 CurseForge imports require a local ZIP. For v1 archives, Sheep installs the Minecraft and loader profile and bundled overrides. Sheep does not fetch CurseForge files. If the manifest lists dependencies, open **Instance Folder** and review `curseforge-files.json`. Install required files manually before playing. The list records the original project IDs, file IDs and required flags. It does not track subsequent changes.
 
-Instance ZIPs transfer standard Minecraft and loader versions and the selected game files. Imported instances have a new identity and are independent of the original provider’s update service. Sheep skips server lists, screenshots, custom icons, launcher commands, and folders outside the supported categories. Instances with custom launcher components are unsupported. Keep the original if you need a complete backup.
+Instance ZIPs transfer standard Minecraft and loader versions and the selected game files. Imported instances have a new identity and are independent of the original provider’s update service. Sheep skips server lists, screenshots, custom icons and folders outside the supported categories. Instances with custom launcher components are unsupported. Keep the original if you need a complete backup.
+
+Some local instance ZIPs include a Packwiz installer. Sheep shows the pack host and asks before enabling the installer. Approval lets the bundled JAR run before each game launch and download files. Only approve archives and hosts you trust. Plain HTTP lets others alter those downloads in transit. You can skip setup to keep the included files, but the pack may be incomplete. Sheep discards other imported launch commands.
 
 To share an instance, stop the game, select the instance and choose **Export Instance…**. Choose Instance ZIP, Modrinth (`.mrpack`) or CurseForge ZIP. Select categories, then optionally choose individual files within them. File preview supports up to 5,000 files. Save to a new file outside the instance folder.
 

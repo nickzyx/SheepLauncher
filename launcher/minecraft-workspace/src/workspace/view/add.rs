@@ -1,5 +1,7 @@
+mod archive_import;
 mod catalog;
 mod custom;
+mod ftb_app;
 mod identity;
 mod layout;
 use super::*;
@@ -92,6 +94,7 @@ impl Workspace {
             workspace_button_action(trigger, cx, |this, _, cx| {
                 if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
                     creation.choosing_group = false;
+                    creation.ftb_app.choosing_sort = false;
                     creation.choosing_root = !creation.choosing_root;
                     cx.notify();
                 }
@@ -358,6 +361,14 @@ impl Workspace {
         let Some(input) = creation.focused_pack_input(window, cx) else {
             return false;
         };
+        if creation.source == crate::workspace::creation::ftb_app::SOURCE {
+            if !input.read(cx).is_composing()
+                && let Some(index) = creation.ftb_app.visible(cx).first()
+            {
+                self.select_ftb_app(*index, cx);
+            }
+            return true;
+        }
         if creation.project.is_some()
             || matches!(creation.source, "custom" | "import" | "curseforge")
         {
@@ -379,21 +390,10 @@ impl Workspace {
             .flex_wrap()
             .gap_1()
             .text_size(px(12.))
-            .children(
-                SOURCES
-                    .into_iter()
-                    .filter(|(id, _)| *id != "import")
-                    .map(|(id, label)| {
-                        let active = state.source == id;
-                        self.creation_source_button(
-                            pick(id, label, active, None),
-                            id,
-                            label,
-                            active,
-                            cx,
-                        )
-                    }),
-            )
+            .children(SOURCES.into_iter().map(|(id, label)| {
+                let active = state.source == id;
+                self.creation_source_button(pick(id, label, active, None), id, label, active, cx)
+            }))
     }
 
     pub(in crate::workspace) fn creation_picker(
@@ -403,6 +403,12 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Div {
         let mut body = div().flex().flex_col().gap_2().text_size(px(13.));
+        if state.source == crate::workspace::creation::archive_import::SOURCE {
+            return self.archive_import_picker(&state.archive_import, compact, cx);
+        }
+        if state.source == crate::workspace::creation::ftb_app::SOURCE {
+            return body.child(self.ftb_app_picker(&state.ftb_app, compact, cx));
+        }
         if state.source == "curseforge" {
             return body.child(
                 div()

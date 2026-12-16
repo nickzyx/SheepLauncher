@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Download public catalog packs in Sheep, without ever launching the game."""
+"""Download public catalog packs in Sheep, with separately opted-in launch checks."""
 from contextlib import contextmanager
 import subprocess
 import time
@@ -56,6 +56,9 @@ def sample(ui, app, provider):
         if ui.process and ui.process.poll() is None:
             ui.key("esc")
             ui.stop(app, menu=False)
+        if getattr(ui, "import_launch_fixture", None):
+            from .import_launch import LaunchBlocked
+            raise LaunchBlocked("Could not confirm shutdown. Preserved the imported fixture.")
         guest(ui, base, r'''
             [[ -d "$dir" && ! -L "$dir" && -f "$dir/$key" ]]
             if [[ -e "$archive" || -L "$archive" ]]; then
@@ -71,6 +74,7 @@ def sample(ui, app, provider):
                 fi
             done
             rm -rf -- "$dir"
+            sync
         ''',"Could not confirm disposable catalog instance cleanup")
 
 
@@ -378,7 +382,7 @@ def roundtrip(ui, app, ax, base, key, provider):
     print(guest(ui,base,COMPARE,"Compare identities, managed metadata, components and selected SHA-256 hashes"), flush=True)
 
 
-def exercise(ui, app, *, provider):
+def exercise(ui, app, *, provider, after_import=None):
     for i, (query,title) in enumerate(CANDIDATES[provider]):
         with sample(ui,app,provider) as (ax,base,key):
             try:
@@ -393,4 +397,6 @@ def exercise(ui, app, *, provider):
                 continue
             # Once an instance exists, never hide export or persistence failures with a retry.
             roundtrip(ui,app,ax,base,key,provider)
+            if after_import:
+                after_import(ui, app, key + "copy")
             return

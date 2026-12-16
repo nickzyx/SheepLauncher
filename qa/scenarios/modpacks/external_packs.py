@@ -5,7 +5,10 @@ import subprocess
 import time
 
 from ..instance_content.resource_drag_drop import drag
-from .archives import check, persisted, prepare_archive, sample, unchanged
+from .archives import (
+    action, cancel, check, expect_error, name_field, persisted, prepare_archive,
+    sample, source_field, submit, unchanged,
+)
 from .live_archives import sample as catalog_sample
 from .platform_archives import URL, verify_download
 
@@ -26,6 +29,19 @@ def cancel_draft(ax):
     ax.get_by_id("creation-dialog").expect_absent()
 
 
+def archive_draft(ax, *, name=None):
+    ax.get_by_id("creation-source/import", name="Import, selected").wait_until_visible(45)
+    dialog = ax.within("creation-dialog")
+    if name is not None:
+        # The previous draft can still be closing while the next archive is prepared.
+        dialog.get_by_id("creation-instance-name", name="Instance name").run("value", timeout=45, value=name)
+    source_field(dialog)
+    if name is not None:
+        name_field(dialog).run("value", value=name)
+    submit(dialog).wait_until_actionable()
+    return dialog
+
+
 def archives(ui, app):
     for mrpack in (False, True):
         with sample(ui, app) as (ax, base, key):
@@ -40,7 +56,7 @@ def archives(ui, app):
                 ax.get_by_id("creation-dialog").expect_absent()
                 unchanged(ui, base)
                 drop(ui, f"/tmp/{key}/unsupported.txt")
-                ax.get_by_id("launcher-error", name="Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.").wait_until_visible()
+                ax.get_by_id("launcher-error", name="Choose an existing .zip or .mrpack file.").wait_until_visible()
                 ax.get_by_id("creation-dialog").expect_absent()
                 unchanged(ui, base)
                 drop(ui, "http://example.invalid/archive.zip")
@@ -48,28 +64,24 @@ def archives(ui, app):
                 ax.get_by_id("creation-dialog").expect_absent()
                 unchanged(ui, base)
                 drop(ui, URL)
-                ax.get_by_id("import-url-address", name="Archive URL").wait_until_visible()
-                ax.get_by_id("confirm-dialog", name="Import Instance").wait_until_actionable()
-                cancel_draft(ax)
+                dialog = archive_draft(ax, name="Simply Optimized-1.21.1-6.0")
+                cancel(ax, dialog)
                 unchanged(ui, base)
                 drop(ui, path)
-                ax.get_by_id("import-file-name", name=name).wait_until_visible()
-                cancel_draft(ax)
+                dialog = archive_draft(ax, name=key)
+                cancel(ax, dialog)
                 unchanged(ui, base)
             drop(ui, path)
-            ax.get_by_id("import-file-name", name=name).wait_until_visible()
-            ax.get_by_id("import-url-name", name="Instance name").run("value", value=key)
-            ax.get_by_id("confirm-dialog", name="Import Instance").click()
+            dialog = archive_draft(ax, name=key)
+            submit(dialog).click()
             persisted(ui, app, ax, base, key, mrpack, saves=not mrpack)
 
     # URL values are private in AX. Confirm the dropped URL through its installed bytes.
     with catalog_sample(ui, app, "modrinth") as (ax, base, key):
         drop(ui, URL)
-        dialog = ax.within("creation-dialog")
-        dialog.get_by_id("import-url-name", name="Instance name").fill(key)
-        submit = dialog.get_by_id("confirm-dialog", name="Import Instance")
-        cancel = dialog.get_by_id("close-dialog", name="Cancel")
-        verify_download(ui, app, ax, base, key, dialog, submit, cancel)
+        dialog = archive_draft(ax, name="Simply Optimized-1.21.1-6.0")
+        name_field(dialog).fill(key)
+        verify_download(ui, app, ax, base, key, dialog)
 
 
 def review(ax, title, *, before_cancel=None):
@@ -137,8 +149,8 @@ def batch(ui, app):
 
         # Native URL items must still work, including items after a rejected URL.
         drop(ui, URL, "http://example.invalid/unsupported.zip", "modrinth://modpack/sop")
-        ax.get_by_id("import-url-address", name="Archive URL").wait_until_visible()
-        ax.get_by_id("close-dialog", name="Cancel").click()
+        dialog = archive_draft(ax, name="Simply Optimized-1.21.1-6.0")
+        action(dialog, "creation-import-cancel", "Cancel").click()
         review(ax, "Simply Optimized")
         ax.get_by_id("launcher-error", name="Use a direct HTTPS download link without credentials. Import CurseForge files from disk.").wait_until_visible()
         unchanged(ui, base)
@@ -152,29 +164,27 @@ def batch(ui, app):
         ''', "Failed to prepare distinct archive names")
 
         def draft(name):
-            ax.get_by_id("import-file-name", name=name).wait_until_visible(45)
-            ax.get_by_id("import-url-name").run("value", value=name.rsplit(".", 1)[0])
-            return ax.get_by_id("confirm-dialog", name="Import Instance").wait_until_actionable()
+            return archive_draft(ax, name=name.rsplit(".", 1)[0])
 
         try:
             names = [key + "skip.zip", key + "zip.zip", "broken.zip", key + ".mrpack"]
             items = [names[0], names[1], "unsupported.txt", names[2], names[3]]
             drop(ui, *(f"/tmp/{key}/{name}" for name in items))
-            draft(names[0])
-            ax.get_by_id("close-dialog", name="Cancel").click()
-            draft(names[1]).click()
-            draft(names[2]).click()
-            ax.get_by_id("creation-error", name="Could not open the selected ZIP archive.").wait_until_visible()
-            ax.get_by_id("close-dialog", name="Cancel").click()
+            action(draft(names[0]), "creation-import-cancel", "Cancel").click()
+            submit(draft(names[1])).click()
+            broken = draft(names[2])
+            submit(broken).click()
+            expect_error(broken, "Could not open the selected ZIP archive.")
+            action(broken, "creation-import-cancel", "Cancel").click()
             last = draft(names[3])
             check(ui, base + r'''
                 test -f "${key}zip/instance.cfg" && test ! -e "$key"
                 (cat "$dir/before"; echo "./${key}zip") | sort > "$dir/expected"
                 find . -mindepth 1 -maxdepth 1 -type d ! -name .tmp | sort | cmp -s - "$dir/expected"
             ''', "Expected only the confirmed ZIP before accepting the last item")
-            last.click()
+            submit(last).click()
             ax.get_by_id("instance/" + key).wait_until_visible(45)
-            ax.get_by_id("launcher-error", name="Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.").wait_until_visible()
+            ax.get_by_id("launcher-error", name="Choose an existing .zip or .mrpack file.").wait_until_visible()
             persisted(ui, app, ax, base, key, mrpack=True)
             ax.get_by_id("instance/" + key + "zip").wait_until_visible()
             check(ui, base + r'''

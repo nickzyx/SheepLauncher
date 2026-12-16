@@ -1,3 +1,6 @@
+pub(super) mod archive_import;
+pub(super) mod ftb_app;
+
 use super::{Dialog, TextInput, Workspace};
 use crate::backend::{Backend, Loader, Release};
 use gpui::{
@@ -21,9 +24,10 @@ pub(super) const FILTERS: [(&str, &str); 6] = [
     ("experiment", "Experiments"),
 ];
 
-pub(super) const SOURCES: [(&str, &str); 7] = [
+pub(super) const SOURCES: [(&str, &str); 8] = [
     ("custom", "Custom"),
-    ("import", "Import"),
+    (archive_import::SOURCE, "Import"),
+    (ftb_app::SOURCE, "FTB App"),
     ("modrinth", "Modrinth"),
     ("atlauncher", "ATLauncher"),
     ("ftb", "FTB"),
@@ -341,66 +345,7 @@ pub(super) struct CatalogState {
     body_offset: gpui::Point<gpui::Pixels>,
 }
 
-pub(super) struct ArchiveImport {
-    pub url: Entity<TextInput>,
-    pub name: Entity<TextInput>,
-    pub file: Option<PathBuf>,
-}
-
-impl ArchiveImport {
-    fn new(cx: &mut Context<Workspace>) -> Self {
-        let url = cx.new(|cx| {
-            TextInput::new("", "https://…", cx)
-                .accessible_label("Archive URL")
-                .accessible_id("import-url-address")
-                .hide_accessible_value()
-        });
-        let name = cx.new(|cx| {
-            TextInput::new("", "Instance name", cx)
-                .accessible_label("Instance name")
-                .accessible_id("import-url-name")
-        });
-        cx.observe(&url, |_, _, cx| cx.notify()).detach();
-        cx.observe(&name, |_, _, cx| cx.notify()).detach();
-        Self {
-            url,
-            name,
-            file: None,
-        }
-    }
-
-    fn ready(&self, cx: &Context<Workspace>) -> bool {
-        !self.name.read(cx).value().trim().is_empty()
-            && (self.file.is_some() || !self.url.read(cx).value().trim().is_empty())
-    }
-
-    pub(super) fn select_file(
-        &mut self,
-        path: PathBuf,
-        cx: &mut Context<Workspace>,
-    ) -> Result<(), String> {
-        if !path.extension().is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("mrpack") || ext.eq_ignore_ascii_case("zip")
-        }) {
-            return Err("Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.".into());
-        }
-        let (Some(_), Some(stem)) = (path.to_str(), path.file_stem().and_then(|s| s.to_str()))
-        else {
-            return Err("The archive filename must be valid UTF-8.".into());
-        };
-        let current = self.name.read(cx).value();
-        let previous = self.file.as_ref().and_then(|p| p.file_stem()?.to_str());
-        if current.trim().is_empty() || Some(current) == previous {
-            self.name
-                .update(cx, |field, cx| field.set_value(stem.to_owned(), cx));
-        }
-        self.file = Some(path);
-        Ok(())
-    }
-}
-
 pub(super) struct Creation {
-    pub archive: ArchiveImport,
     pub template: Template,
     template_id: String,
     pub roots: Option<Vec<CreationRoot>>,
@@ -408,6 +353,8 @@ pub(super) struct Creation {
     pub choosing_root: bool,
     pub root_scroll: ScrollHandle,
     pub source: &'static str,
+    pub archive_import: archive_import::ArchiveImport,
+    pub ftb_app: ftb_app::FtbApp,
     pub icon: Option<String>,
     pub icon_picker: Option<CreationIconPicker>,
     pub loaders: Vec<Loader>,
@@ -505,7 +452,8 @@ impl Creation {
         .detach();
         Self {
             source: "custom",
-            archive: ArchiveImport::new(cx),
+            archive_import: archive_import::ArchiveImport::new(cx),
+            ftb_app: ftb_app::FtbApp::new(cx),
             template: Template::Loading,
             template_id: String::new(),
             roots: None,
@@ -595,15 +543,22 @@ impl Creation {
         window: &Window,
         cx: &Context<Workspace>,
     ) -> Option<&Entity<TextInput>> {
-        self.search
+        let input = if self.source == ftb_app::SOURCE {
+            &self.ftb_app.search
+        } else {
+            &self.search
+        };
+        input
             .read(cx)
             .focus_handle()
             .is_focused(window)
-            .then_some(&self.search)
+            .then_some(input)
     }
 
     pub fn dismiss_pack_menu(&mut self) -> bool {
-        self.pack_menu.take().is_some() || std::mem::take(&mut self.pack_filters_open)
+        self.pack_menu.take().is_some()
+            || std::mem::take(&mut self.pack_filters_open)
+            || std::mem::take(&mut self.ftb_app.choosing_sort)
     }
 
     fn reset_pack_results(&mut self) {
@@ -633,16 +588,29 @@ impl Creation {
         }
     }
 
-    pub fn name_input<'a>(&'a self, default: &'a Entity<TextInput>) -> &'a Entity<TextInput> {
-        if self.source == "import" {
-            &self.archive.name
-        } else {
-            default
-        }
-    }
-
     pub fn ready(&self, version: Option<&str>, cx: &Context<Workspace>) -> bool {
-        if (self.source != "import" && matches!(self.template, Template::Loading))
+        if matches!(self.source, archive_import::SOURCE | ftb_app::SOURCE)
+            && (self.roots.as_ref().is_none_or(Vec::is_empty)
+                || self.choosing_root
+                || self.icon_picker.is_some())
+        {
+            return false;
+        }
+        if self.source == archive_import::SOURCE {
+            return !self.archive_import.browsing
+                && self.archive_import.selected(cx).is_some()
+                && !self.choosing_group
+                && self.group(&None, cx).is_ok();
+        }
+        if self.source == ftb_app::SOURCE {
+            return !self.ftb_app.loading
+                && !self.ftb_app.browsing
+                && !self.ftb_app.choosing_sort
+                && !self.choosing_group
+                && self.ftb_app.selected(cx).is_some()
+                && (!self.editing_group || !self.new_group.read(cx).value().trim().is_empty());
+        }
+        if matches!(self.template, Template::Loading)
             || self.roots.as_ref().is_none_or(Vec::is_empty)
             || self.fetching
             || self.source == "curseforge"
@@ -653,9 +621,7 @@ impl Creation {
             return false;
         }
         let selected = self.choice().is_some();
-        let valid = if self.source == "import" {
-            self.archive.ready(cx)
-        } else if self.source == "custom" {
+        let valid = if self.source == "custom" {
             version.is_some()
                 && (self.loader.is_none() || (self.base.as_deref() == version && selected))
         } else {
@@ -668,7 +634,21 @@ impl Creation {
         self.choices.get(self.selected?)
     }
 
-    fn suggestion(&self, version: Option<&str>) -> String {
+    fn suggestion(&self, version: Option<&str>, cx: &Context<Workspace>) -> String {
+        if self.source == archive_import::SOURCE {
+            return self
+                .archive_import
+                .selected(cx)
+                .map(|source| source.suggestion.clone())
+                .unwrap_or_default();
+        }
+        if self.source == ftb_app::SOURCE {
+            return self
+                .ftb_app
+                .selected(cx)
+                .map(|pack| pack.name.clone())
+                .unwrap_or_default();
+        }
         if self.source != "custom" {
             return self
                 .project
@@ -750,7 +730,7 @@ impl Workspace {
             ..
         }) = self.creation_dialog_mut()
         {
-            let suggestion = creation.suggestion(version.as_deref());
+            let suggestion = creation.suggestion(version.as_deref(), cx);
             let current = name.read(cx).value();
             if current.is_empty() || creation.automatic_name.as_deref() == Some(current) {
                 if current != suggestion && !name.read(cx).is_composing() {
@@ -869,6 +849,9 @@ impl Workspace {
     }
 
     pub(super) fn submit_creation(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(Dialog::Add {
             name,
             group,
@@ -882,11 +865,9 @@ impl Workspace {
         if !creation.ready(version.as_deref(), cx) {
             return;
         }
-        let importing = creation.source == "import";
-        let name = creation.name_input(name);
         let typed = name.read(cx).value().trim();
         let name = if typed.is_empty() {
-            creation.suggestion(version.as_deref())
+            creation.suggestion(version.as_deref(), cx)
         } else {
             typed.into()
         };
@@ -897,7 +878,6 @@ impl Workspace {
                 return;
             }
         };
-        let use_template = !importing && matches!(creation.template, Template::Ready(true));
         let Some(root) = creation
             .roots
             .as_ref()
@@ -908,22 +888,29 @@ impl Workspace {
         let mut params = json!({
             "name": name,
             "group": group.unwrap_or_default(),
-            "useTemplate": use_template,
-            "templateId": creation.template_id,
             "creationRoot": root.path,
         });
         if let Some(icon) = &creation.icon {
             params["icon"] = json!(icon);
         }
-        if importing {
-            if let Some(path) = &creation.archive.file {
-                params["path"] = json!(path);
-            } else {
-                params["url"] = json!(creation.archive.url.read(cx).value().trim());
+        if creation.source == archive_import::SOURCE {
+            if let Some(source) = creation.archive_import.selected(cx) {
+                for (key, value) in source.location.as_object().expect("archive import source") {
+                    params[key.as_str()] = value.clone();
+                }
+                self.import_from_creation(params, cx);
             }
-            self.mutate_sheep("instances.import", params, true, cx);
             return;
         }
+        if creation.source == ftb_app::SOURCE {
+            if let Some(pack) = creation.ftb_app.selected(cx) {
+                params["ftbAppPath"] = json!(pack.path);
+                self.mutate_sheep("instances.import", params, true, cx);
+            }
+            return;
+        }
+        params["useTemplate"] = json!(matches!(creation.template, Template::Ready(true)));
+        params["templateId"] = json!(creation.template_id);
         if creation.source == "custom" {
             params["version"] = json!(version);
             if let (Some(loader), Some(choice)) = (&creation.loader, creation.choice()) {
@@ -1001,6 +988,7 @@ impl Workspace {
             .flatten();
         let last_project = creation.last_project;
         creation.reset_pack_results();
+        creation.ftb_app.choosing_sort = false;
         creation.source = source;
         creation.source_revision += 1;
         creation.icon_picker = None;
@@ -1076,7 +1064,9 @@ impl Workspace {
         if load_options {
             self.load_pack_options(cx);
         }
-        if load && !matches!(source, "custom" | "import" | "curseforge") {
+        if source == ftb_app::SOURCE {
+            self.load_ftb_app(None, cx);
+        } else if load && !matches!(source, "custom" | "curseforge" | archive_import::SOURCE) {
             self.fetch_choices(false, cx);
         }
         cx.notify();

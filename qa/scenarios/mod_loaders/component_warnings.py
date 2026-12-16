@@ -5,7 +5,7 @@ from ..instance_management.copy import fixture
 
 
 def component_warnings(ui, app):
-    with fixture(ui, app, "component-warnings") as root:
+    with fixture(ui, app, "component-warnings", unique=True) as root:
         ui.shell(root + r'''
             cd WoolSource
             test -f "$tag"

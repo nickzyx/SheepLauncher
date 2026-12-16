@@ -46,7 +46,7 @@ impl Workspace {
         };
         if creation.choosing_group && event.keystroke.key == "escape" {
             creation.choosing_group = false;
-            window.focus(&creation.name_input(name).read(cx).focus_handle(), cx);
+            window.focus(&name.read(cx).focus_handle(), cx);
             cx.notify();
             return true;
         }

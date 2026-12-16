@@ -17,8 +17,14 @@ use crate::{
     macos::TabTarget,
 };
 
+pub(super) mod archive;
+
 #[derive(Default)]
 pub(super) struct Connection {
+    pub(super) archive_cancelled: bool,
+    pub(super) archive_extraction: Option<archive::Extraction>,
+    pub(super) packwiz_prompt: Option<archive::PackwizPrompt>,
+    pub(super) archive_download: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(super) data_override: Option<PathBuf>,
     pub(super) pending_recoveries: VecDeque<(backend::AccountRecovery, String)>,
     pub(super) pending_launches: VecDeque<backend::OpenRequest>,
@@ -240,56 +246,34 @@ impl Workspace {
         .detach();
     }
 
-    pub(super) fn choose_import_archive(&mut self, cx: &mut Context<Self>) {
-        let Some(super::Dialog::Add { creation, .. }) = self.creation_dialog() else {
-            return;
+    pub(super) fn cancel_archive_download(&mut self) -> bool {
+        let Some(cancel) = self.sheep.archive_download.take() else {
+            return false;
         };
-        if self.busy || creation.source != "import" {
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.busy = false;
+        self.notice = None;
+        true
+    }
+
+    pub(super) fn import_from_creation(
+        &mut self,
+        mut params: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
             return;
         }
-        let name = creation.archive.name.clone();
-        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(super::preferences::translate("Choose File")),
-        });
-        self.busy = true;
-        self.clear_creation_error();
-        cx.notify();
-        cx.spawn(async move |workspace, cx| {
-            let result = prompt.await;
-            let _ = workspace.update(cx, |workspace, cx| {
-                workspace.busy = false;
-                cx.notify();
-                let Some(super::Dialog::Add { creation, .. }) = workspace.creation_dialog_mut()
-                else {
-                    return;
-                };
-                let archive = &mut creation.archive;
-                if archive.name != name || creation.source != "import" {
-                    return;
-                }
-                let path = match result {
-                    Ok(Ok(Some(paths))) => {
-                        let Some(path) = paths.into_iter().next() else {
-                            return;
-                        };
-                        path
-                    }
-                    Ok(Ok(None)) => return,
-                    Ok(Err(error)) => return workspace.creation_error(error.to_string(), cx),
-                    Err(_) => {
-                        return workspace
-                            .creation_error("Couldn’t open the file picker.".into(), cx);
-                    }
-                };
-                if let Err(error) = archive.select_file(path, cx) {
-                    workspace.creation_error(error, cx);
-                }
-            });
-        })
-        .detach();
+        if params["path"].is_string() {
+            params["allowBundledMods"] = json!(false);
+        }
+        self.run_mutation(
+            "instances.import",
+            params,
+            true,
+            self.creation_window.is_some(),
+            cx,
+        );
     }
 
     pub(super) fn mutate_sheep(
@@ -299,8 +283,21 @@ impl Workspace {
         created: bool,
         cx: &mut Context<Self>,
     ) {
+        let creating_in_window = self.creation_window.is_some()
+            && (method == "instances.create"
+                || (method == "instances.import" && params["ftbAppPath"].is_string()));
+        self.run_mutation(method, params, created, creating_in_window, cx);
+    }
+
+    fn run_mutation(
+        &mut self,
+        method: &'static str,
+        params: serde_json::Value,
+        created: bool,
+        creating_in_window: bool,
+        cx: &mut Context<Self>,
+    ) {
         let interactive = matches!(method, "instances.create" | "instances.import");
-        let creating_in_window = interactive && self.creation_window.is_some();
         let Some(backend) = self.sheep_backend().cloned() else {
             if creating_in_window {
                 self.creation_error("The Sheep backend is unavailable.".into(), cx);
@@ -315,7 +312,8 @@ impl Workspace {
         let renaming = method == "instances.rename";
         self.sheep.renaming_instance |= renaming;
         self.busy = true;
-        if method == "instances.import" {
+        if method == archive::IMPORT {
+            self.sheep.archive_cancelled = false;
             self.notice = Some(super::preferences::translate("Importing instance…").to_string());
         }
         if creating_in_window && let Some(draft) = &mut self.creation_window {
@@ -326,17 +324,16 @@ impl Workspace {
             self.launcher_error = None;
         }
         cx.notify();
-        let parent = self
+        let prompt_window: gpui::AnyWindowHandle = self
             .creation_window
             .as_ref()
+            .filter(|_| creating_in_window)
             .and_then(|draft| draft.handle)
             .map(Into::into)
-            .or_else(|| cx.active_window());
-        let transfer = if method == "instances.import" && params.get("url").is_some() {
+            .unwrap_or_else(|| self.home.into());
+        let transfer = if method == "instances.import" && params["url"].is_string() {
             let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            if let Some(draft) = &mut self.creation_window {
-                draft.download = Some(cancel.clone());
-            }
+            self.sheep.archive_download = Some(cancel.clone());
             Some(cancel)
         } else {
             None
@@ -345,43 +342,34 @@ impl Workspace {
             let renamed = renaming
                 .then(|| params["instanceId"].as_str().map(str::to_owned))
                 .flatten();
-            let result = if let Some(cancel) = transfer {
-                let url = params["url"].as_str().unwrap_or_default().to_owned();
-                let flag = cancel.clone();
-                let download = cx.background_executor().spawn(async move {
-                    super::remote_pack::download(&url, &flag)
-                }).await;
-                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                    return;
-                }
-                if workspace.update(cx, |this, cx| {
-                    if let Some(draft) = &mut this.creation_window {
-                        draft.download = None;
-                        cx.notify();
-                    }
-                }).is_err() {
-                    return;
-                }
-                match download {
-                    Ok(folder) => {
-                        let path = folder.path().join("archive.zip");
-                        let mut request = params;
-                        request.as_object_mut().unwrap().remove("url");
-                        request["path"] = json!(path);
-                        request["remote"] = json!(true);
-                        super::pack_prompt::run(&backend, method, request, workspace.clone(), parent, cx).await
-                    }
-                    Err(error) => Err(error),
-                }
+            let result = if method == archive::IMPORT {
+                archive::ArchiveRequest {
+                    backend,
+                    workspace: workspace.clone(),
+                    creating_in_window,
+                    prompt_window,
+                }.run(params, transfer, cx).await
             } else if interactive {
-                super::pack_prompt::run(&backend, method, params, workspace.clone(), parent, cx).await
+                super::pack_prompt::run(&backend, method, params, workspace.clone(), Some(prompt_window), cx).await
             } else {
                 backend.request(method, params).await
             };
+            if matches!(&result, Ok(reply) if reply["downloadClosed"] == true) {
+                return;
+            }
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.busy = false;
                 workspace.notice = None;
                 match result {
+                    Ok(result) if method == archive::IMPORT && result["cancelled"] == true => {
+                        if creating_in_window && let Some(draft) = &mut workspace.creation_window {
+                            draft.submitting = false;
+                        }
+                        workspace.sheep.archive_cancelled = true;
+                        if !creating_in_window && workspace.dialog.is_none() {
+                            workspace.notice = Some(super::preferences::translate("Import cancelled.").to_string());
+                        }
+                    }
                     Ok(result) => {
                         if method == "instances.remove"
                             && let Some(token) = result["permanentToken"].as_str()
@@ -676,8 +664,19 @@ impl Workspace {
         if let Some(name) = options.offline_name {
             parameters["offlineName"] = json!(name);
         }
-        if let Some(uuid) = options.restart_uuid {
+        if let Some(uuid) = options
+            .restart
+            .map(|restart| restart.uuid.as_str())
+            .or(options.expected_uuid)
+        {
             parameters["instanceUuid"] = json!(uuid);
+        }
+        if let Some(profile) = options
+            .restart
+            .and_then(|restart| restart.preparation.as_ref())
+            .and_then(|launch| launch.profile.as_deref())
+        {
+            parameters["profileId"] = json!(profile);
         }
         if let Some(request) = options.shortcut {
             parameters["instanceUuid"] = json!(request.uuid);

@@ -119,8 +119,8 @@ impl Workspace {
                         target,
                         offline_name,
                         shortcut: shortcut.as_ref(),
-                        restart_uuid: None,
                         account_choice: Some(&choice),
+                        ..Default::default()
                     },
                     cx,
                 );
@@ -222,7 +222,7 @@ impl Workspace {
                         window.viewport_size(),
                         super::LaunchOptions {
                             offline_name: Some(name),
-                            restart_uuid: Some(&uuid),
+                            expected_uuid: Some(&uuid),
                             ..Default::default()
                         },
                         cx,

@@ -7,14 +7,18 @@
 #include <unistd.h>
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPromise>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSet>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
+#include <QUrl>
 #include <QUuid>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -27,7 +31,6 @@
 #include "FileDescriptor.h"
 #include "archive/ArchiveReader.h"
 #include "archive/ArchiveWriter.h"
-#include "modplatform/modrinth/ModrinthInstanceCreationTask.h"
 #include "settings/INIFile.h"
 
 namespace Sheep {
@@ -42,6 +45,7 @@ constexpr qsizetype g_maxModrinthIndex = 16LL * 1024 * 1024;
 constexpr qint64 g_maxExpanded = 32LL * 1024 * 1024 * 1024;
 constexpr std::array g_legacyPackFiles{ "modpack.jar", "version.json" };
 constexpr auto g_gameOptionsFile = "options.txt";
+constexpr auto g_packwizBootstrap = "packwiz-installer-bootstrap.jar";
 
 enum class EntryType : std::uint8_t { Any, Directory, File };
 
@@ -160,7 +164,7 @@ Result<QByteArray> portableProfile(const QByteArray& bytes)
     return QJsonDocument(QJsonObject{ { "formatVersion", 1 }, { "components", sanitized } }).toJson(QJsonDocument::Indented);
 }
 
-bool writeConfig(const QString& path, const QString& name, const QString& icon, bool imported)
+bool writeConfig(const QString& path, const QString& name, const QString& icon, bool imported, const QString& preLaunch = {})
 {
     INIFile config;
     config.set("name", name);
@@ -169,20 +173,54 @@ bool writeConfig(const QString& path, const QString& name, const QString& icon, 
     if (imported) {
         config.set("uuid", QUuid::createUuid().toString(QUuid::Id128));
     }
+    if (!preLaunch.isEmpty()) {
+        config.set("OverrideCommands", true);
+        config.set("PreLaunchCommand", preLaunch);
+        config.set("PreLoadCommand", QString());
+        config.set("PostExitCommand", QString());
+        config.set("WrapperCommand", QString());
+    }
     return config.saveFile(path);
 }
 
+struct Extraction {
+    const std::atomic_bool* cancelled;
+    std::function<void(int)> progress;
+    int entries = 0;
+    int processed = 0;
+
+    Result<> check() const
+    {
+        if (cancelled->load(std::memory_order_relaxed)) {
+            return std::unexpected(tr("Archive import cancelled."));
+        }
+        return {};
+    }
+
+    void advance()
+    {
+        ++processed;
+        progress(400 + (550 * processed / std::max(entries, processed)));
+    }
+};
+
 Result<> scanZip(int descriptor,
                  const std::function<Result<>(MMCZip::ArchiveReader::File*, const QStringList&)>& visit,
-                 qsizetype metadataLimit = g_maxMetadata)
+                 Extraction& work,
+                 qsizetype metadataLimit = g_maxMetadata,
+                 bool reportProgress = false)
 {
     if (::lseek(descriptor, 0, SEEK_SET) != 0) {
         return std::unexpected(tr("Could not read the local archive."));
     }
     MMCZip::ArchiveReader archive(descriptor, metadataLimit);
     qsizetype count = 0;
-    QSet<QString> seen;
+    QHash<QString, bool> seen;
     const auto parsed = archive.parse([&](MMCZip::ArchiveReader::File* file) -> Result<> {
+        TRY(work.check());
+        if (reportProgress) {
+            work.advance();
+        }
         if (++count > g_maxEntries || file->isLink() || (!file->isFile() && !file->isDirectory())) {
             return std::unexpected(tr("The archive contains links, unsupported entries, or too many files."));
         }
@@ -204,16 +242,32 @@ Result<> scanZip(int descriptor,
         if (seen.contains(key)) {
             return std::unexpected(tr("The archive contains conflicting file paths."));
         }
-        seen.insert(key);
+        seen.insert(key, file->isDirectory());
         return visit(file, parts);
     });
     if (!parsed && parsed.error().startsWith("Failed to open ZIP descriptor")) {
         return std::unexpected(tr("Could not open the selected ZIP archive."));
     }
-    return parsed;
+    TRY(parsed);
+    const auto& paths = std::as_const(seen);
+    for (auto path = paths.begin(); path != paths.end(); ++path) {
+        TRY(work.check());
+        const auto& key = path.key();
+        for (auto separator = key.lastIndexOf('/'); separator >= 0; separator = key.lastIndexOf('/', separator - 1)) {
+            if (!paths.value(key.left(separator), true)) {
+                return std::unexpected(tr("The archive contains conflicting file paths."));
+            }
+        }
+    }
+    return {};
 }
 
-Result<> unpackEntry(MMCZip::ArchiveReader::File* entry, const QDir& destination, const QStringList& parts, qint64& expanded)
+Result<> unpackEntry(MMCZip::ArchiveReader::File* entry,
+                     const QDir& destination,
+                     const QStringList& parts,
+                     qint64& expanded,
+                     const Extraction& work,
+                     qint64 entryLimit = g_maxExpanded)
 {
     const auto path = destination.filePath(parts.join('/'));
     if (entry->isDirectory()) {
@@ -229,14 +283,16 @@ Result<> unpackEntry(MMCZip::ArchiveReader::File* entry, const QDir& destination
 
     std::array<char, 64UL * 1024> buffer{};
     for (;;) {
+        TRY(work.check());
         const auto size = entry->read(buffer.data(), buffer.size());
         if (size == 0) {
             break;
         }
-        if (size < 0 || size > g_maxExpanded - expanded || file.write(buffer.data(), size) != size) {
+        if (size < 0 || size > g_maxExpanded - expanded || size > entryLimit || file.write(buffer.data(), size) != size) {
             return std::unexpected(tr("Could not read or unpack the archive within the size limit."));
         }
         expanded += size;
+        entryLimit -= size;
     }
     if (!file.flush()) {
         return std::unexpected(tr("Could not save an imported archive file."));
@@ -244,7 +300,7 @@ Result<> unpackEntry(MMCZip::ArchiveReader::File* entry, const QDir& destination
     return {};
 }
 
-Result<> unpackModrinth(int descriptor, const QDir& staging)
+Result<> unpackModrinth(int descriptor, const QDir& staging, Extraction& work)
 {
     bool hasIndex = false;
     qint64 expanded = 0;
@@ -263,37 +319,128 @@ Result<> unpackModrinth(int descriptor, const QDir& staging)
             }
             if ((parts.first() == "overrides" || parts.first() == "client-overrides") && (parts.size() > 1 || entry->isDirectory()) &&
                 std::ranges::none_of(parts, privateDirectory) && (!entry->isFile() || !excludedFile(parts.last()))) {
-                return unpackEntry(entry, staging, parts, expanded);
+                return unpackEntry(entry, staging, parts, expanded, work);
             }
             return entry->skip();
         },
-        g_maxModrinthIndex));
+        work, g_maxModrinthIndex, true));
     if (!hasIndex) {
         return std::unexpected(tr("The archive does not contain a Modrinth pack index."));
     }
     return {};
 }
 
-Result<> unpackInstance(int descriptor, const QDir& staging, const QString& name, const QString& icon)
+struct PackwizSetup {
+    QString command;
+    QString scheme;
+    QString host;
+};
+
+std::optional<PackwizSetup> packwizSetup(const INIFile& settings)
+{
+    if (!settings.value("OverrideCommands").toBool()) {
+        return {};
+    }
+    static const QRegularExpression s_command(QStringLiteral(
+        R"re(\A(?:"\$INST_JAVA"|\$INST_JAVA)[ \t]+-jar[ \t]+(?:"\$INST_MC_DIR/packwiz-installer-bootstrap\.jar"|"packwiz-installer-bootstrap\.jar"|packwiz-installer-bootstrap\.jar)[ \t]+(-g[ \t]+)?(?:"([^" \t]+)"|([^" \t]+))[ \t]*\z)re"));
+    static const QRegularExpression s_urlText(QStringLiteral(R"(\A[0-9A-Za-z._~:/%+-]{1,2048}\z)"));
+    static const QRegularExpression s_host(QStringLiteral(R"(\A[0-9a-zA-Z.-]{1,253}\z)"));
+    const auto match = s_command.match(settings.value("PreLaunchCommand").toString());
+    if (!match.hasMatch()) {
+        return {};
+    }
+    const auto urlText = match.captured(2).isEmpty() ? match.captured(3) : match.captured(2);
+    if (!s_urlText.match(urlText).hasMatch()) {
+        return {};
+    }
+    const QUrl url(urlText, QUrl::StrictMode);
+    const auto scheme = url.scheme();
+    const auto host = QString::fromLatin1(QUrl::toAce(url.host()));
+    if (!url.isValid() || (scheme != "https" && scheme != "http") || !s_host.match(host).hasMatch() || url.fileName() != "pack.toml" ||
+        url.port() == 0) {
+        return {};
+    }
+    const auto command = QStringLiteral("\"$INST_JAVA\" -jar packwiz-installer-bootstrap.jar ") +
+                         (match.captured(1).isEmpty() ? QString{} : QStringLiteral("-g ")) + url.toString(QUrl::FullyEncoded);
+    return PackwizSetup{ .command = command, .scheme = scheme, .host = host };
+}
+
+bool hasCommands(const INIFile& settings)
+{
+    return !settings.value("PreLaunchCommand").toString().isEmpty() || !settings.value("PreLoadCommand").toString().isEmpty() ||
+           !settings.value("PostExitCommand").toString().isEmpty() || !settings.value("WrapperCommand").toString().isEmpty();
+}
+
+Result<> unpackGameEntry(MMCZip::ArchiveReader::File* entry,
+                         const QDir& staging,
+                         const QStringList& parts,
+                         qint64& expanded,
+                         const Extraction& work,
+                         bool trustPackwiz = false,
+                         qint64 versionLimit = g_maxExpanded)
+{
+    if (parts.size() < 2 || std::ranges::any_of(parts, privateDirectory) || (entry->isFile() && excludedFile(parts.last()))) {
+        return entry->skip();
+    }
+    const InstanceExportOptions supported{ .saves = true, .gameOptions = true };
+    const auto& folder = parts.at(1);
+    qint64 limit = g_maxExpanded;
+    if (supported.includesFolder(folder)) {
+        if (parts.size() == 2 && !entry->isDirectory()) {
+            return std::unexpected(tr("A selected Minecraft content folder is not a directory."));
+        }
+    } else {
+        const bool packwiz = trustPackwiz && parts.size() == 2 && folder == g_packwizBootstrap;
+        const bool legacy = parts.size() == 3 && folder == "bin" &&
+                            std::ranges::any_of(g_legacyPackFiles, [&](const char* file) { return parts.last() == file; });
+        const bool gameOptions = parts.size() == 2 && folder == g_gameOptionsFile;
+        if (!(packwiz || legacy || gameOptions)) {
+            return entry->skip();
+        }
+        if (!entry->isFile()) {
+            return std::unexpected(tr("A selected Minecraft content file is not a regular file."));
+        }
+        if (packwiz || (legacy && parts.last() == "version.json")) {
+            limit = packwiz ? g_maxModrinthIndex : versionLimit;
+        }
+    }
+    return unpackEntry(entry, staging, parts, expanded, work, limit);
+}
+
+Result<bool> unpackInstance(int descriptor,
+                            const QDir& staging,
+                            const QString& name,
+                            const QString& icon,
+                            const LocalInstanceImport::Options& options,
+                            const QString& digest,
+                            Extraction& work)
 {
     QHash<QString, QByteArray> configs;
     QHash<QString, QByteArray> profiles;
-    TRY(scanZip(descriptor, [&](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
-        if (!entry->isFile() || (parts.last() != "instance.cfg" && parts.last() != "mmc-pack.json")) {
-            return entry->skip();
-        }
-        auto& metadataFiles = parts.last() == "instance.cfg" ? configs : profiles;
-        if (configs.size() + profiles.size() >= 16) {
-            return std::unexpected(tr("The ZIP contains too many instance metadata files."));
-        }
-        auto data = entry->readAll();
-        if (!data) {
-            return std::unexpected(tr("Could not read the instance metadata."));
-        }
-        const auto parent = parts.sliced(0, parts.size() - 1).join('/');
-        metadataFiles.insert(parent, *data);
-        return {};
-    }));
+    QSet<QString> bootstraps;
+    TRY(scanZip(
+        descriptor,
+        [&](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
+            if (entry->isFile() && parts.size() >= 2 && parts.last() == g_packwizBootstrap &&
+                (parts.at(parts.size() - 2) == ".minecraft" || parts.at(parts.size() - 2) == "minecraft")) {
+                bootstraps.insert(parts.join('/'));
+            }
+            if (!entry->isFile() || (parts.last() != "instance.cfg" && parts.last() != "mmc-pack.json")) {
+                return entry->skip();
+            }
+            auto& metadataFiles = parts.last() == "instance.cfg" ? configs : profiles;
+            if (configs.size() + profiles.size() >= 16) {
+                return std::unexpected(tr("The ZIP contains too many instance metadata files."));
+            }
+            auto data = entry->readAll();
+            if (!data) {
+                return std::unexpected(tr("Could not read the instance metadata."));
+            }
+            const auto parent = parts.sliced(0, parts.size() - 1).join('/');
+            metadataFiles.insert(parent, *data);
+            return {};
+        },
+        work));
 
     QStringList roots;
     for (const auto& candidate : configs.keys()) {
@@ -316,54 +463,95 @@ Result<> unpackInstance(int descriptor, const QDir& staging, const QString& name
 
     TRY_INTO(const auto profile, portableProfile(profiles.value(root)));
     const auto prefix = root.isEmpty() ? QString() : root + '/';
+    const auto bootstrap = [&](const QString& game) { return prefix + game + '/' + g_packwizBootstrap; };
+    const auto setup = packwizSetup(original);
+    const bool hasBootstrap = bootstraps.contains(bootstrap(".minecraft")) || bootstraps.contains(bootstrap("minecraft"));
+    const bool supportedSetup = !options.remote && setup.has_value() && hasBootstrap;
+    if (supportedSetup && options.packwizConsent.isEmpty()) {
+        return std::unexpected(QStringLiteral("PACKWIZ_CONFIRMATION_REQUIRED:%1:%2:%3").arg(digest, setup->scheme, setup->host));
+    }
+    if (!supportedSetup && !options.packwizConsent.isEmpty()) {
+        return std::unexpected(tr("The archive no longer has a supported Packwiz setup."));
+    }
+    const bool trust = supportedSetup && options.packwizConsent == "trust";
+    const bool omittedCommands =
+        trust ? (!original.value("PreLoadCommand").toString().isEmpty() || !original.value("PostExitCommand").toString().isEmpty() ||
+                 !original.value("WrapperCommand").toString().isEmpty())
+              : hasCommands(original) || hasBootstrap;
     QString sourceGame;
     qint64 expanded = 0;
-    const InstanceExportOptions supported{ .saves = true, .gameOptions = true };
-    TRY(scanZip(descriptor, [&](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
-        const auto path = parts.join('/');
-        if (!path.startsWith(prefix) || path.size() == prefix.size()) {
-            return entry->skip();
-        }
-        auto relative = path.mid(prefix.size()).split('/');
-        if (relative.first() == "patches") {
-            if (entry->isFile()) {
-                return std::unexpected(tr("Instances with custom launcher components cannot be imported."));
+    TRY(scanZip(
+        descriptor,
+        [&](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
+            const auto path = parts.join('/');
+            if (!path.startsWith(prefix) || path.size() == prefix.size()) {
+                return entry->skip();
             }
-            return entry->skip();
-        }
-        if (relative.first() != ".minecraft" && relative.first() != "minecraft") {
-            return entry->skip();
-        }
-        if (sourceGame.isEmpty()) {
-            sourceGame = relative.first();
-        } else if (sourceGame != relative.first()) {
-            return std::unexpected(tr("The ZIP contains multiple Minecraft directories."));
-        }
-        if (relative.size() == 1 || std::ranges::any_of(relative, privateDirectory) || (entry->isFile() && excludedFile(relative.last()))) {
-            return entry->skip();
-        }
-        const auto& folder = relative.at(1);
-        if (supported.includesFolder(folder)) {
-            if (relative.size() == 2 && !entry->isDirectory()) {
-                return std::unexpected(tr("A selected Minecraft content folder is not a directory."));
+            auto relative = path.mid(prefix.size()).split('/');
+            if (relative.first() == "patches") {
+                if (entry->isFile()) {
+                    return std::unexpected(tr("Instances with custom launcher components cannot be imported."));
+                }
+                return entry->skip();
             }
-        } else if ((supported.gameOptions && relative.size() == 2 && folder == g_gameOptionsFile) ||
-                   (supported.mods && relative.size() == 3 && folder == "bin" &&
-                    std::ranges::any_of(g_legacyPackFiles, [&](const char* file) { return relative.last() == file; }))) {
-            if (!entry->isFile()) {
-                return std::unexpected(tr("A selected Minecraft content file is not a regular file."));
+            if (relative.first() != ".minecraft" && relative.first() != "minecraft") {
+                return entry->skip();
             }
-        } else {
-            return entry->skip();
-        }
-        relative.first() = "minecraft";
-        return unpackEntry(entry, staging, relative, expanded);
-    }));
+            if (sourceGame.isEmpty()) {
+                sourceGame = relative.first();
+            } else if (sourceGame != relative.first()) {
+                return std::unexpected(tr("The ZIP contains multiple Minecraft directories."));
+            }
+            relative.first() = "minecraft";
+            return unpackGameEntry(entry, staging, relative, expanded, work, trust);
+        },
+        work, g_maxMetadata, true));
 
     QFile target(staging.filePath("mmc-pack.json"));
     if (!staging.mkpath("minecraft") || !target.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
-        target.write(profile) != profile.size() || !target.flush() || !writeConfig(staging.filePath("instance.cfg"), name, icon, true)) {
+        target.write(profile) != profile.size() || !target.flush() ||
+        !writeConfig(staging.filePath("instance.cfg"), name, icon, true, trust ? setup->command : QString{})) {
         return std::unexpected(tr("Could not save the imported instance metadata."));
+    }
+    return omittedCommands;
+}
+
+Result<> unpackTechnic(int descriptor, const QDir& staging, bool hasJar, Extraction& work)
+{
+    qint64 expanded = 0;
+    TRY(scanZip(
+        descriptor,
+        [&](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
+            auto target = parts;
+            target.prepend("minecraft");
+            return unpackGameEntry(entry, staging, target, expanded, work, false, g_maxMetadata);
+        },
+        work, g_maxMetadata, true));
+    if (!hasJar) {
+        return {};
+    }
+
+    // The native processor opens this nested archive and reads its metadata.
+    // Bound and validate those reads before handing it the staged file.
+    const Descriptor jar(openFile(QFile::encodeName(staging.filePath("minecraft/bin/modpack.jar")).constData(), g_fileFlags));
+    struct stat info = {};
+    if (jar.get() < 0 || ::fstat(jar.get(), &info) != 0 || !S_ISREG(info.st_mode)) {
+        return std::unexpected(tr("Could not read the Technic modpack JAR."));
+    }
+    const auto scanned = scanZip(
+        jar.get(),
+        [](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
+            if (parts == QStringList{ "version.json" } || parts == QStringList{ "fmlversion.properties" }) {
+                if (!entry->isFile() || !entry->readAll()) {
+                    return std::unexpected(tr("Could not read the Technic modpack JAR metadata."));
+                }
+                return {};
+            }
+            return entry->skip();
+        },
+        work);
+    if (!scanned) {
+        return std::unexpected(tr("Could not read the Technic modpack JAR."));
     }
     return {};
 }
@@ -399,7 +587,12 @@ Result<QJsonArray> curseReferences(const QJsonValue& value)
     return files;
 }
 
-Result<qsizetype> unpackCurse(int descriptor, const QDir& staging, const QString& name, const QString& icon, const QJsonObject& manifest)
+Result<qsizetype> unpackCurse(int descriptor,
+                              const QDir& staging,
+                              const QString& name,
+                              const QString& icon,
+                              const QJsonObject& manifest,
+                              Extraction& work)
 {
     const auto minecraft = manifest.value("minecraft").toObject();
     const auto loaders = minecraft.value("modLoaders");
@@ -429,14 +622,18 @@ Result<qsizetype> unpackCurse(int descriptor, const QDir& staging, const QString
     TRY_INTO(const auto profile,
              portableProfile(QJsonDocument(QJsonObject{ { "formatVersion", 1 }, { "components", components } }).toJson()));
     qint64 expanded = 0;
-    TRY(scanZip(descriptor, [&](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
-        if (parts.first() != overrides || parts.size() < 2 || std::ranges::any_of(parts, privateDirectory) || excludedFile(parts.last())) {
-            return entry->skip();
-        }
-        auto relative = parts;
-        relative.first() = "minecraft";
-        return unpackEntry(entry, staging, relative, expanded);
-    }));
+    TRY(scanZip(
+        descriptor,
+        [&](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
+            if (parts.first() != overrides || parts.size() < 2 || std::ranges::any_of(parts, privateDirectory) ||
+                excludedFile(parts.last())) {
+                return entry->skip();
+            }
+            auto relative = parts;
+            relative.first() = "minecraft";
+            return unpackEntry(entry, staging, relative, expanded, work);
+        },
+        work, g_maxMetadata, true));
     QFile target(staging.filePath("mmc-pack.json"));
     if (!staging.mkpath("minecraft") || !target.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
         target.write(profile) != profile.size() || !target.flush() || !writeConfig(staging.filePath("instance.cfg"), name, icon, true)) {
@@ -734,13 +931,43 @@ Result<> writeArchive(int descriptor,
     return writer.close();
 }
 
+Result<QString> snapshotArchive(int descriptor, qint64 size, QTemporaryFile& snapshot, const Extraction& work)
+{
+    QFile source;
+    if (size < 0 || size > g_maxExpanded || !source.open(descriptor, QIODevice::ReadOnly) || !snapshot.open()) {
+        return std::unexpected(tr("Could not prepare a private copy of the local archive within the size limit."));
+    }
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    std::array<char, 128UL * 1024> buffer{};
+    qint64 copied = 0;
+    for (;;) {
+        TRY(work.check());
+        const auto read = source.read(buffer.data(), buffer.size());
+        if (read == 0) {
+            break;
+        }
+        if (read < 0 || read > size - copied || snapshot.write(buffer.data(), read) != read) {
+            return std::unexpected(tr("Could not copy the local archive. Select it again and retry."));
+        }
+        digest.addData(QByteArrayView(buffer.data(), read));
+        copied += read;
+        work.progress(static_cast<int>(copied * 250 / size));
+    }
+    if (copied != size || !snapshot.flush()) {
+        return std::unexpected(tr("Could not copy the local archive. Select it again and retry."));
+    }
+    return QString::fromLatin1(digest.result().toHex());
+}
+
 }  // namespace
 
 Result<LocalInstanceImport::ImportResult> LocalInstanceImport::unpackArchive(const QString& path,
                                                                              const QString& staging,
                                                                              const QString& name,
                                                                              const QString& icon,
-                                                                             Options options)
+                                                                             const Options& options,
+                                                                             const std::atomic_bool& cancelled,
+                                                                             std::function<void(int)> progress)
 {
     const Descriptor source(openFile(QFile::encodeName(path).constData(), g_fileFlags));
     struct stat info = {};
@@ -749,15 +976,42 @@ Result<LocalInstanceImport::ImportResult> LocalInstanceImport::unpackArchive(con
         target.canonicalFilePath() != target.absoluteFilePath()) {
         return std::unexpected(tr("Could not open the local archive or its staging folder."));
     }
+    const bool localZip = !options.remote && !options.modrinth;
+    const bool reviewed = !options.packwizConsent.isEmpty();
+    static const QRegularExpression s_digest(QStringLiteral("\\A[a-f0-9]{64}\\z"));
+    if (reviewed != !options.archiveSha256.isEmpty() ||
+        (reviewed && (!localZip || (options.packwizConsent != "trust" && options.packwizConsent != "skip") ||
+                      !s_digest.match(options.archiveSha256).hasMatch()))) {
+        return std::unexpected(tr("Invalid Packwiz archive approval."));
+    }
+
+    Extraction work{ .cancelled = &cancelled, .progress = std::move(progress) };
+    QTemporaryFile snapshot(QDir(staging).filePath(".sheep-archive-XXXXXX"));
+    int descriptor = source.get();
+    QString digest;
+    if (localZip) {
+        TRY_INTO(digest, snapshotArchive(descriptor, info.st_size, snapshot, work));
+        descriptor = snapshot.handle();
+        if (reviewed && digest != options.archiveSha256) {
+            return std::unexpected(tr("The local archive changed after review. Select it again to continue."));
+        }
+    }
+    work.progress(250);
+
     bool index = false;
     bool prism = false;
+    bool technicJar = false;
+    bool technicVersion = false;
     QByteArray manifest;
     TRY(scanZip(
-        source.get(),
+        descriptor,
         [&](MMCZip::ArchiveReader::File* entry, const QStringList& parts) -> Result<> {
+            ++work.entries;
             if (entry->isFile()) {
                 index |= parts == QStringList{ "modrinth.index.json" };
                 prism |= parts.last() == "instance.cfg" && parts.size() <= 2;
+                technicJar |= parts == QStringList{ "bin", "modpack.jar" };
+                technicVersion |= parts == QStringList{ "bin", "version.json" };
                 if (parts == QStringList{ "manifest.json" }) {
                     auto data = entry->readAll();
                     if (!data) {
@@ -769,75 +1023,121 @@ Result<LocalInstanceImport::ImportResult> LocalInstanceImport::unpackArchive(con
             }
             return entry->skip();
         },
-        g_maxModrinthIndex));
+        work, g_maxModrinthIndex));
+    work.progress(400);
     const auto curse = QJsonDocument::fromJson(manifest).object();
     const bool hasCurse = curse.contains("manifestType");
+    const bool technic = technicJar || technicVersion;
     if (hasCurse && options.remote) {
         return std::unexpected(tr("CurseForge modpacks can only be imported from local archive files."));
     }
-    if (static_cast<int>(index) + static_cast<int>(prism) + static_cast<int>(hasCurse) > 1 || (options.modrinth && !index)) {
+    if (static_cast<int>(index) + static_cast<int>(prism) + static_cast<int>(hasCurse) + static_cast<int>(technic) > 1 ||
+        (options.modrinth && !index) || (reviewed && (index || hasCurse || technic))) {
         return std::unexpected(tr("The archive has conflicting or missing pack metadata."));
     }
     if (index) {
-        TRY(unpackModrinth(source.get(), QDir(staging)));
-        return ImportResult{ .modrinth = true, .references = 0 };
+        TRY(unpackModrinth(descriptor, QDir(staging), work));
+        return ImportResult{ .type = ModpackType::Modrinth };
     }
     if (hasCurse) {
-        TRY_INTO(const auto references, unpackCurse(source.get(), QDir(staging), name, icon, curse));
-        return ImportResult{ .modrinth = false, .references = references };
+        TRY_INTO(const auto references, unpackCurse(descriptor, QDir(staging), name, icon, curse, work));
+        return ImportResult{ .type = ModpackType::Flame, .references = references };
     }
-    TRY(unpackInstance(source.get(), QDir(staging), name, icon));
-    return ImportResult{};
+    if (technic) {
+        TRY(unpackTechnic(descriptor, QDir(staging), technicJar, work));
+        return ImportResult{ .type = ModpackType::Technic };
+    }
+    TRY_INTO(const auto omittedCommands, unpackInstance(descriptor, QDir(staging), name, icon, options, digest, work));
+    return ImportResult{ .type = ModpackType::MultiMC, .omittedCommands = omittedCommands };
 }
 
-LocalInstanceImport::LocalInstanceImport(QString archivePath, Options options) : m_archivePath(std::move(archivePath)), m_options(options)
+LocalInstanceImport::LocalInstanceImport(QString archivePath, Options options)
+    : InstanceImportTask({}, false), m_archivePath(std::move(archivePath)), m_options(std::move(options))
 {}
+
+LocalInstanceImport::~LocalInstanceImport()
+{
+    if (m_extracting) {
+        m_cancelled->store(true, std::memory_order_relaxed);
+        m_unpack.waitForFinished();
+    }
+}
 
 void LocalInstanceImport::executeTask()
 {
+    m_extracting = true;
+    setAbortable(true);
     setStatus(tr("Extracting instance archive"));
+    setProgress(0, 1000);
     connect(&m_unpack, &QFutureWatcher<Result<ImportResult>>::finished, this, &LocalInstanceImport::unpacked);
-    m_unpack.setFuture(QtConcurrent::run(unpackArchive, m_archivePath, m_stagingPath, name(), m_instIcon, m_options));
+    connect(&m_unpack, &QFutureWatcher<Result<ImportResult>>::progressValueChanged, this, [this](int value) {
+        if (m_extracting) {
+            setProgress(value, 1000);
+        }
+    });
+    m_unpack.setFuture(QtConcurrent::run([path = m_archivePath, staging = m_stagingPath, instanceName = name(), icon = m_instIcon,
+                                          options = m_options, cancelled = m_cancelled](QPromise<Result<ImportResult>>& promise) {
+        promise.setProgressRange(0, 1000);
+        auto result =
+            unpackArchive(path, staging, instanceName, icon, options, *cancelled, [&](int value) { promise.setProgressValue(value); });
+        promise.addResult(std::move(result));
+    }));
 }
 
 bool LocalInstanceImport::abort()
 {
-    return m_install && m_install->abort();
+    if (canAbort() && m_extracting) {
+        m_cancelled->store(true, std::memory_order_relaxed);
+        setAbortable(false);
+        return true;
+    }
+    return InstanceImportTask::abort();
 }
 
 void LocalInstanceImport::unpacked()
 {
+    m_extracting = false;
+    setAbortable(false);
+    if (m_cancelled->load(std::memory_order_relaxed)) {
+        emitAborted();
+        return;
+    }
     const auto result = m_unpack.result();
     if (!result) {
         emitFailed(result.error());
         return;
     }
+    setProgress(1000, 1000);
     if (result->references != 0) {
         logWarning(tr("Imported overrides only. %1 CurseForge files were not downloaded. Check curseforge-files.json in the instance "
                       "folder and install required files before playing.")
                        .arg(result->references));
     }
-    if (!result->modrinth) {
+    if (result->omittedCommands) {
+        logWarning(tr("Imported without the archive's unsupported or unapproved launch commands."));
+    }
+    if (result->type == ModpackType::Flame) {
+        // The local CurseForge path has already written the overrides and dependency list.
         emitSucceeded();
         return;
     }
 
-    const auto install = makeShared<ModrinthCreationTask>(m_stagingPath, false, m_globalSettings, nullptr, QString());
-    install->modrinthPrompt = modrinthPrompt;
-    if (!modrinthPrompt && !m_options.remote && m_options.allowBundledMods.has_value()) {
-        install->setLocalBundledModsConsent(*m_options.allowBundledMods);
+    processStagedArchive(result->type, true, (modrinthPrompt || m_options.remote) ? std::nullopt : m_options.allowBundledMods);
+}
+
+void LocalInstanceImport::finishTechnic()
+{
+    const Descriptor staging(openFile(QFile::encodeName(m_stagingPath).constData(), g_folderOpenFlags));
+    if (staging.get() < 0) {
+        emitFailed(tr("Could not open the Technic instance staging folder."));
+        return;
     }
-    install->setName(modifiedName());
-    install->setIcon(m_instIcon);
-    install->setGroup(m_instGroup);
-    propagateFromOther(install.get());
-    connect(install.get(), &Task::succeeded, this, &LocalInstanceImport::emitSucceeded);
-    connect(install.get(), &Task::failed, this, &LocalInstanceImport::emitFailed);
-    connect(install.get(), &Task::aborted, this, &LocalInstanceImport::emitAborted);
-    connect(install.get(), &Task::abortStatusChanged, this, &LocalInstanceImport::setAbortable);
-    connect(install.get(), &Task::warningLogged, this, [this](const QString& warning) { logWarning(warning); });
-    m_install = install;
-    install->start();
+    const auto profile = readMetadata(staging.get(), "mmc-pack.json").and_then(portableProfile);
+    if (!profile) {
+        emitFailed(profile.error());
+        return;
+    }
+    InstanceImportTask::finishTechnic();
 }
 
 Result<InstanceExportOptions> InstanceExportOptions::parse(const QJsonValue& value)

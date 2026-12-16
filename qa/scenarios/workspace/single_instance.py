@@ -148,27 +148,22 @@ def forward_import(ui, app):
         cwd = base + 'cd "$dir"\n'
         send(ui, cwd, '--import "Wool Pack.zip" -I "https://example.invalid/Wool.mrpack"')
         dialog = ax.within("creation-dialog")
-        print("Awaiting forwarded ZIP import-file-name", flush=True)
-        dialog.get_by_id("import-file-name", name="Wool Pack.zip").wait_until_visible(30)
-        dialog.get_by_id("import-url-name", name="Instance name").run("value", value="Wool Pack")
-        archives.action(dialog, "close-dialog", "Cancel").click()
+        # The shared form hides archive paths and URLs from accessibility.
+        # Verify the derived name and the availability of the real action.
+        def queued_archive(stem):
+            print(f"Awaiting forwarded archive draft for {stem}", flush=True)
+            dialog.get_by_id("creation-source/import", name="Import, selected").wait_until_visible(30)
+            archives.source_field(dialog).run("value", value="")
+            archives.name_field(dialog).run("value", value=stem)
+            return archives.submit(dialog).wait_until_actionable()
 
-        # URL contents are deliberately hidden from accessibility. Assert
-        # the non-sensitive derived name and availability of the real action.
-        def queued_url(stem):
-            print(f"Awaiting {stem} import-url-address", flush=True)
-            dialog.get_by_id("import-url-address", name="Archive URL").wait_until_visible(25)
-            print(f"Checking {stem} import-url-name and confirm-dialog", flush=True)
-            dialog.get_by_id("import-url-name", name="Instance name").run("value", value=stem)
-            dialog.get_by_id("confirm-dialog", name="Import Instance").wait_until_actionable()
-
-        queued_url("Wool")
-        archives.action(dialog, "close-dialog", "Cancel").click()
-        ax.get_by_id("creation-dialog").expect_absent()
+        queued_archive("Wool Pack")
+        archives.action(dialog, "creation-import-cancel", "Cancel").click()
+        queued_archive("Wool")
+        archives.cancel(ax, dialog)
         send(ui, cwd, '-I "sheeplauncher://import?url=https%3A%2F%2Fexample.invalid%2FNext.zip"')
-        queued_url("Next")
-        archives.action(dialog, "close-dialog", "Cancel").click()
-        ax.get_by_id("creation-dialog").expect_absent()
+        queued_archive("Next")
+        archives.cancel(ax, dialog)
         # Force LaunchServices to start a fresh process with an Apple event
         # while the original launcher owns the data root.
         archives.check(ui, cwd + ENV + r"""
@@ -177,9 +172,8 @@ def forward_import(ui, app):
                 --env "QT_PLUGIN_PATH=$rt/plugins" --env "QT_QPA_PLATFORM_PLUGIN_PATH=$rt/plugins/platforms" \
                 "sheeplauncher://import?url=https%3A%2F%2Fexample.invalid%2FNative.zip"
         """, "LaunchServices could not forward the synthetic URL")
-        queued_url("Native")
-        archives.action(dialog, "close-dialog", "Cancel").click()
-        ax.get_by_id("creation-dialog").expect_absent()
+        queued_archive("Native")
+        archives.cancel(ax, dialog)
         same_process(ui, base)
         print("Queued local and URL imports and native launcher URL cancelled", flush=True)
         print("Awaiting exact forwarded Modrinth project selection", flush=True)
@@ -204,12 +198,10 @@ def forward_import(ui, app):
         archives.unchanged(ui, base)
         archives.check(ui, base + 'test ! -e "$src/mods/Canopy.jar"', "Cancel installed a resource")
         same_process(ui, base)
-        print("Awaiting forwarded mrpack import-file-name", flush=True)
         send(ui, cwd, '"$key.mrpack"')
-        dialog.get_by_id("import-file-name", name=key + ".mrpack").wait_until_visible(30)
-        dialog.get_by_id("import-url-name", name="Instance name").run("value", value=key)
+        submit = queued_archive(key)
         same_process(ui, base)
-        archives.action(dialog, "confirm-dialog", "Import Instance").click()
+        submit.click()
         archives.persisted(ui, app, ax, base, key, mrpack=True)
 
 

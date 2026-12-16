@@ -5,26 +5,33 @@
 #include <QJsonObject>
 #include <QSet>
 #include <QString>
+#include <atomic>
+#include <functional>
+#include <memory>
 #include <optional>
 
-#include "InstanceTask.h"
+#include "InstanceImportTask.h"
 #include "Result.h"
 
 namespace Sheep {
 
-class LocalInstanceImport final : public InstanceTask {
+class LocalInstanceImport final : public InstanceImportTask {
    public:
     struct Options {
         bool modrinth = false;
         bool remote = false;
         std::optional<bool> allowBundledMods;
+        QString packwizConsent;
+        QString archiveSha256;
     };
 
     LocalInstanceImport(QString archivePath, Options options);
+    ~LocalInstanceImport() override;
     bool abort() override;
 
    protected:
     void executeTask() override;
+    void finishTechnic() override;
 
    private:
     void unpacked();
@@ -32,16 +39,20 @@ class LocalInstanceImport final : public InstanceTask {
     QString m_archivePath;
     Options m_options;
     struct ImportResult {
-        bool modrinth = false;
+        ModpackType type = ModpackType::Unknown;
         qsizetype references = 0;
+        bool omittedCommands = false;
     };
     static Result<ImportResult> unpackArchive(const QString& path,
                                               const QString& staging,
                                               const QString& name,
                                               const QString& icon,
-                                              Options options);
+                                              const Options& options,
+                                              const std::atomic_bool& cancelled,
+                                              std::function<void(int)> progress);
     QFutureWatcher<Result<ImportResult>> m_unpack;
-    Task::Ptr m_install;
+    std::shared_ptr<std::atomic_bool> m_cancelled = std::make_shared<std::atomic_bool>(false);
+    bool m_extracting = false;
 };
 
 struct InstanceExportOptions {

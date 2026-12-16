@@ -1,6 +1,6 @@
 use super::{
     Dialog, TextInput, Workspace,
-    creation::CatalogState,
+    creation::{CatalogState, archive_import, ftb_app},
     preferences::{shell, translate},
     theme,
 };
@@ -13,7 +13,6 @@ use gpui::{
 pub(super) struct Draft {
     dialog: Dialog,
     pub(super) handle: Option<WindowHandle<CreationWindow>>,
-    pub download: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     viewport: [f32; 2],
     pub error: Option<String>,
     pub submitting: bool,
@@ -37,7 +36,11 @@ impl Draft {
         Page {
             source: creation.source,
             project_id: creation.project.as_ref().map(|project| project.id.clone()),
-            catalog: (creation.source != "curseforge").then(|| creation.catalog_state(cx)),
+            catalog: (!matches!(
+                creation.source,
+                "curseforge" | ftb_app::SOURCE | archive_import::SOURCE
+            ))
+            .then(|| creation.catalog_state(cx)),
             loader: creation.loader.clone(),
         }
     }
@@ -182,11 +185,11 @@ impl Workspace {
         let owner = cx.weak_entity();
         let viewport = [1040., 720.];
         let bounds = Bounds::centered(None, size(px(viewport[0]), px(viewport[1])), cx);
+        self.sheep.archive_cancelled = false;
         self.creation_window = Some(Draft {
             dialog,
             viewport,
             handle: None,
-            download: None,
             error: None,
             submitting: false,
             back: Vec::new(),
@@ -227,24 +230,16 @@ impl Workspace {
     }
 
     pub(super) fn cancel_creation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .creation_window
-            .as_ref()
-            .is_some_and(|draft| !draft.submitting || draft.download.is_some())
-        {
-            if let Some(flag) = self
-                .creation_window
-                .as_mut()
-                .and_then(|draft| draft.download.take())
-            {
-                flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                self.busy = false;
-                self.notice = None;
-            }
-            self.creation_window = None;
-            window.remove_window();
-            cx.notify();
+        let Some(draft) = &self.creation_window else {
+            return;
+        };
+        if draft.submitting && !self.cancel_archive_download() {
+            self.cancel_archive_extraction(cx);
+            return;
         }
+        self.creation_window = None;
+        window.remove_window();
+        cx.notify();
     }
 }
 
@@ -262,7 +257,7 @@ impl CreationWindow {
                 let workspace = workspace.read(cx);
                 if this.current(workspace) {
                     if let Some(Dialog::Add { creation, .. }) = workspace.creation_dialog() {
-                        let importing = creation.source == "import"
+                        let importing = creation.source == archive_import::SOURCE
                             && workspace
                                 .creation_window
                                 .as_ref()
@@ -270,17 +265,12 @@ impl CreationWindow {
                         let next = (creation.source, creation.project.is_some(), importing);
                         if page != next {
                             page = next;
-                            if creation.source == "import" && !importing {
-                                let archive = &creation.archive;
-                                let field = if archive.file.is_some() {
-                                    &archive.name
-                                } else {
-                                    &archive.url
-                                };
-                                window.focus(&field.read(cx).focus_handle(), cx);
+                            let focus = if creation.source == archive_import::SOURCE && !importing {
+                                creation.archive_import.input.read(cx).focus_handle()
                             } else {
-                                window.focus(&this.focus, cx);
-                            }
+                                this.focus.clone()
+                            };
+                            window.focus(&focus, cx);
                         }
                     }
                     cx.notify();
@@ -295,14 +285,24 @@ impl CreationWindow {
             window.remove_window();
         }
         let weak = owner.clone();
+        let close_name = name.clone();
         window.on_window_should_close(cx, move |_, app| {
-            weak.upgrade().is_none_or(|workspace| {
-                !workspace
-                    .read(app)
-                    .creation_window
-                    .as_ref()
-                    .is_some_and(|draft| draft.submitting)
+            weak.update(app, |workspace, cx| {
+                let submitting = workspace.creation_window.as_ref().is_some_and(|draft| {
+                    draft.dialog.input() == Some(&close_name) && draft.submitting
+                });
+                if !submitting {
+                    return true;
+                }
+                let cancelled = workspace.cancel_archive_download();
+                if cancelled {
+                    cx.notify();
+                } else {
+                    workspace.cancel_archive_extraction(cx);
+                }
+                cancelled
             })
+            .unwrap_or(true)
         });
         cx.on_release(|this, app| {
             let name = this.name.clone();
@@ -325,8 +325,10 @@ impl CreationWindow {
             owner
                 .upgrade()
                 .and_then(|workspace| match workspace.read(cx).creation_dialog() {
-                    Some(Dialog::Add { creation, .. }) if creation.source == "import" => {
-                        Some(creation.archive.url.read(cx).focus_handle())
+                    Some(Dialog::Add { creation, .. })
+                        if creation.source == archive_import::SOURCE =>
+                    {
+                        Some(creation.archive_import.input.read(cx).focus_handle())
                     }
                     _ => None,
                 });
@@ -373,7 +375,11 @@ impl Render for CreationWindow {
                 if let Some(draft) = &mut workspace.creation_window {
                     draft.viewport = [viewport.width.into(), viewport.height.into()];
                 }
-                workspace.creation_body(cx).into_any_element()
+                if let Some(prompt) = workspace.packwiz_warning(true, cx) {
+                    prompt.into_any_element()
+                } else {
+                    workspace.creation_body(cx).into_any_element()
+                }
             })
             .ok();
         shell::root(&self.focus)
@@ -383,7 +389,7 @@ impl Render for CreationWindow {
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let _ = this.owner.update(cx, |workspace, cx| {
-                    if !this.current(workspace) {
+                    if !this.current(workspace) || workspace.sheep.packwiz_prompt.is_some() {
                         return;
                     }
                     let key = event.keystroke.key.as_str();

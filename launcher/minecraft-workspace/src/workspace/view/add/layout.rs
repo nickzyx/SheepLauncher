@@ -1,5 +1,9 @@
 use super::*;
-use crate::workspace::{editor, preferences::translate};
+use crate::workspace::{
+    creation::{archive_import::SOURCE as ARCHIVE_IMPORT, ftb_app::SOURCE as FTB_APP},
+    editor,
+    preferences::translate,
+};
 
 impl Workspace {
     fn creation_summary(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -23,18 +27,17 @@ impl Workspace {
         } else if state.roots.as_ref().is_some_and(Vec::is_empty) {
             translate("No instance folder available")
         } else if state.roots.is_none()
-            || (state.source != "import" && matches!(state.template, Template::Loading))
+            || (!matches!(state.source, ARCHIVE_IMPORT | FTB_APP)
+                && matches!(state.template, Template::Loading))
         {
             translate("Checking instance folders…")
-        } else if state.source == "import" {
-            if state.archive.file.is_none() && state.archive.url.read(cx).value().trim().is_empty()
-            {
-                translate("Choose a file or enter a URL")
-            } else if state.archive.name.read(cx).value().trim().is_empty() {
-                translate("Enter an instance name")
-            } else {
+        } else if state.source == ARCHIVE_IMPORT {
+            return None;
+        } else if state.source == FTB_APP {
+            if state.ftb_app.selected(cx).is_some() {
                 return None;
             }
+            translate("Choose an FTB App instance")
         } else if state.fetching {
             translate("Loading…")
         } else if state.source == "custom" {
@@ -126,7 +129,13 @@ impl Workspace {
             );
         }
         let custom = state.source == "custom";
-        let importing = state.source == "import";
+        let ftb_app = state.source == FTB_APP;
+        let archive = state.source == ARCHIVE_IMPORT;
+        let title = match state.source {
+            ARCHIVE_IMPORT => translate("Import Instance"),
+            FTB_APP => translate("Import from FTB App"),
+            _ => title,
+        };
         let content = div()
             .id("dialog-body")
             .flex_1()
@@ -142,13 +151,15 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(20.))
-                    .when(importing, |body| body.child(self.import_section(state, cx)))
+                    .when(archive, |body| {
+                        body.child(self.creation_picker(state, false, cx))
+                    })
                     .child(section("Instance", self.creation_identity(cx)))
                     .child(section(
                         "Instance Folder",
                         card()
                             .child(self.creation_root_control(state, cx))
-                            .when(!importing, |card| {
+                            .when(!ftb_app && !archive, |card| {
                                 card.child(self.creation_template_control(state, cx))
                             }),
                     ))
@@ -156,7 +167,7 @@ impl Workspace {
                         body.child(self.creation_versions_panel(cx))
                             .child(self.creation_loaders_panel(state, cx))
                     })
-                    .when(!custom && !importing, |body| {
+                    .when(!custom && !archive, |body| {
                         body.child(self.creation_picker(state, false, cx))
                     }),
             );
@@ -185,10 +196,8 @@ impl Workspace {
                     .items_center()
                     .px_2()
                     .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
-                    .children(if draft.submitting {
-                        let label = translate(if draft.download.is_some() {
-                            "Downloading archive…"
-                        } else if importing {
+                    .children(if draft.submitting && !archive {
+                        let label = translate(if ftb_app {
                             "Importing instance…"
                         } else {
                             "Creating instance…"
@@ -208,16 +217,27 @@ impl Workspace {
             )
             .child(
                 control(
-                    "close-dialog",
+                    match state.source {
+                        ARCHIVE_IMPORT => "creation-import-cancel",
+                        FTB_APP => "ftb-app-cancel",
+                        _ => "close-dialog",
+                    },
                     "Cancel",
-                    !draft.submitting || draft.download.is_some(),
+                    !draft.submitting
+                        || (archive
+                            && (self.sheep.archive_download.is_some()
+                                || self.archive_can_cancel_extraction())),
                 )
                 .on_workspace_action(cx, |this, window, cx| this.cancel_creation(window, cx)),
             )
             .child(
                 button(
-                    "confirm-dialog",
-                    if importing {
+                    match state.source {
+                        ARCHIVE_IMPORT => "creation-import-submit",
+                        FTB_APP => "ftb-app-import",
+                        _ => "confirm-dialog",
+                    },
+                    if ftb_app || archive {
                         "Import Instance"
                     } else {
                         "Create Instance"
@@ -235,27 +255,10 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(header)
-                .child(if importing && draft.submitting {
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_3()
-                        .child(crate::icons::inherited_glyph("download").size(px(28.)))
-                        .child(state.archive.name.read(cx).value().trim().to_owned())
-                        .child(div().text_color(color("window.mutedText")).child(translate(
-                            if draft.download.is_some() {
-                                "You can cancel while the archive downloads."
-                            } else {
-                                "Preparing instance files…"
-                            },
-                        )))
-                } else {
+                .child(
                     with_scrollbar("creation-dialog-scrollbar", &state.body_scroll, content)
-                        .when(self.busy, |d| d.child(div().absolute().inset_0().occlude()))
-                })
+                        .when(self.busy, |d| d.child(div().absolute().inset_0().occlude())),
+                )
                 .when_some(draft.error.as_ref(), |body, error| {
                     body.child(
                         error_box(error)
@@ -269,65 +272,6 @@ impl Workspace {
                     )
                 }),
         )
-    }
-
-    fn import_section(&self, state: &Creation, cx: &Context<Self>) -> Div {
-        let archive = &state.archive;
-        let choose = control("import-instance", "Choose File…", !self.busy)
-            .on_workspace_action(cx, |this, _, cx| this.choose_import_archive(cx));
-        let row = div().flex().items_center().gap_3().child(choose);
-        let row = if let Some(path) = archive.file.as_ref() {
-            let file = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            row.child(
-                div()
-                    .id("import-file-name")
-                    .accessibility_id("import-file-name")
-                    .role(Role::Status)
-                    .aria_label(file.clone())
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(file),
-            )
-            .child(
-                control("import-use-url", "Use URL", !self.busy).on_workspace_action(
-                    cx,
-                    |this, _, cx| {
-                        if let Some(Dialog::Add { creation, .. }) = this.creation_dialog_mut() {
-                            let archive = &mut creation.archive;
-                            if let Some(file) = archive.file.take()
-                                && file.file_stem().and_then(|s| s.to_str())
-                                    == Some(archive.name.read(cx).value())
-                            {
-                                archive
-                                    .name
-                                    .update(cx, |field, cx| field.set_value(String::new(), cx));
-                            }
-                            this.clear_creation_error();
-                            cx.notify();
-                        }
-                    },
-                ),
-            )
-        } else {
-            row.child(
-                div()
-                    .text_color(color("window.mutedText"))
-                    .child(translate("or")),
-            )
-            .child(div().flex_1().min_w_0().child(archive.url.clone()))
-        };
-        section("Import Instance", card()
-            .child(translate("Choose a local ZIP or .mrpack file, or paste a direct HTTPS archive URL."))
-            .child(row)
-            .child(div().text_size(px(12.)).text_color(color("window.mutedText"))
-                .child(translate("Direct downloads support up to 2 GiB with no redirects. Import CurseForge ZIPs from disk only.")))
-            .child(div().text_size(px(12.)).text_color(color("window.mutedText"))
-                .child(translate("Only import archives you trust. Mods can run code when you launch Minecraft."))))
     }
 
     fn creation_history(&self, cx: &Context<Self>) -> Div {
@@ -394,7 +338,11 @@ impl Workspace {
                 nav = nav.child(caption("Modpacks").mt_2());
             }
             let active = state.source == id;
-            let artwork = if id == "custom" { "grass" } else { id };
+            let artwork = match id {
+                "custom" => "grass",
+                FTB_APP => "ftb",
+                _ => id,
+            };
             let row = div()
                 .id(id)
                 .flex()
@@ -419,11 +367,17 @@ impl Workspace {
                 .when(!active, |row| {
                     row.hover(|style| style.bg(color("window.hover")))
                 })
-                .child(
+                .child(if id == ARCHIVE_IMPORT {
+                    glyph("download", color("sidebar.mutedText").into())
+                        .size(px(18.))
+                        .flex_none()
+                        .into_any_element()
+                } else {
                     self.creation_artwork(artwork, true)
                         .size(px(18.))
-                        .flex_none(),
-                )
+                        .flex_none()
+                        .into_any_element()
+                })
                 .child(label);
             nav = nav.child(self.creation_source_button(row, id, label, active, cx));
         }
@@ -450,10 +404,16 @@ impl Workspace {
         if self.busy {
             return disabled_control(button);
         }
-        workspace_button_action(button, cx, move |this, _, cx| {
+        workspace_button_action(button, cx, move |this, window, cx| {
             if !active {
                 this.record_creation_navigation(cx);
                 this.set_source(id, cx);
+                if id == ARCHIVE_IMPORT
+                    && this.creation_window.is_none()
+                    && let Some(Dialog::Add { creation, .. }) = this.creation_dialog()
+                {
+                    window.focus(&creation.archive_import.input.read(cx).focus_handle(), cx);
+                }
             }
         })
     }

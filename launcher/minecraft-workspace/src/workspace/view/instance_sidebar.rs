@@ -310,6 +310,8 @@ impl Workspace {
                                 let label = translate(
                                     if !matches!(session.restart, crate::workspace::Restart::None) {
                                         "Restarting…"
+                                    } else if session.canceling_preparation {
+                                        "Canceling…"
                                     } else if session.game.is_some() {
                                         "Running"
                                     } else {
@@ -370,7 +372,13 @@ impl Workspace {
             (Shortcut, "sidebar-create-shortcut"),
             (Delete, "sidebar-delete"),
         ] {
-            if !self.instance_action_enabled(instance, action) {
+            if !self.instance_action_enabled(instance, action)
+                && !(matches!(action, Stop | Restart)
+                    && self.session_for(id).is_some_and(|session| {
+                        session.launch_stop_pending()
+                            && (action == Stop || !session.temporary_offline)
+                    }))
+            {
                 continue;
             }
             if matches!(action, Edit | MinecraftFolder | Rename) {

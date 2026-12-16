@@ -28,6 +28,36 @@ def check_running_layout(ui, base, expected_host):
     raise AssertionError("The selected game did not fill the space below the compact title bar.")
 
 
+def quit_after_layout_change(ui, base):
+    # After a split is restored, the first click can just focus the resized client.
+    from ..modpacks.import_launch import click, labels, menu, request_client_quit
+
+    deadline = time.monotonic() + 75
+    retry = 0
+    while time.monotonic() < deadline:
+        state = ui.shell(base + r"""
+            test -f "$log" && test ! -L "$log" || exit 84
+            if grep -q 'Stopping!' "$log"; then
+                if ! /usr/sbin/lsof -t "$log" >/dev/null 2>&1; then echo stopped; fi
+            elif /usr/sbin/lsof -a -c java -t "$log" 2>/dev/null | grep -q .; then
+                echo playing
+            fi
+        """)
+        if state == "stopped":
+            return
+        if state == "playing" and time.monotonic() >= retry:
+            point = menu(labels(ui))
+            if point:
+                if retry and time.monotonic() > deadline - 56:
+                    request_client_quit(ui, base)
+                    continue
+                click(ui, point)
+                retry = time.monotonic() + 6
+                print("Pressed Quit Game on the current title screen.", flush=True)
+        time.sleep(.5)
+    raise TimeoutError("Minecraft did not exit cleanly after the layout change.")
+
+
 def check_local(ui, app):
     with preserve_workspace(ui, app) as root:
         base = fixture_paths(root) + '\nowner="WoolSource/owner-$tag"\n'
@@ -115,7 +145,7 @@ def check_local(ui, app):
                 ui.wait("Quit Game")
 
             print("Hide QA quitting game", flush=True)
-            quit_game(ui, base)
+            quit_after_layout_change(ui, base)
             presentation.expect_absent(20)
             ax.get_by_id("new-tab").wait_until_visible(20)
             ax.get_by_id("instance/WoolSource").wait_until_visible(20)

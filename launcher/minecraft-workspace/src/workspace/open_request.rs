@@ -8,7 +8,7 @@ use gpui::{Context, Window};
 use url::Url;
 
 use super::{
-    Dialog, LaunchOptions, QuickPlay, Workspace,
+    LaunchOptions, QuickPlay, Workspace,
     creation::{UNSUPPORTED_MODRINTH_LINK, is_modrinth_link, modrinth_link_project},
     remote_pack,
 };
@@ -154,25 +154,10 @@ impl Workspace {
                     Ok(Import::Project(project)) => {
                         workspace.open_modrinth_project(&project, cx);
                     }
-                    Ok(Import::Archive { file, url, name }) => {
-                        let mut dialog = Self::creation_form(None, cx);
-                        let Dialog::Add { creation, .. } = &mut dialog else {
-                            unreachable!()
-                        };
-                        creation.source = "import";
-                        creation.archive.file = file;
-                        creation
-                            .archive
-                            .name
-                            .update(cx, |field, cx| field.set_value(name, cx));
-                        if let Some(url) = url {
-                            creation
-                                .archive
-                                .url
-                                .update(cx, |field, cx| field.set_value(url.into(), cx));
+                    Ok(Import::Archive(input)) => {
+                        if let Err(error) = workspace.open_archive_import(&input, cx) {
+                            workspace.report_error(error, cx);
                         }
-                        workspace.present_creation_window(dialog, cx);
-                        workspace.load_creation_options(cx);
                     }
                     Err(error) => workspace.report_error(error, cx),
                 }
@@ -185,11 +170,7 @@ impl Workspace {
 enum Import {
     Resource(PathBuf),
     Project(String),
-    Archive {
-        file: Option<PathBuf>,
-        url: Option<Url>,
-        name: String,
-    },
+    Archive(String),
 }
 
 fn pack_zip(path: &Path) -> bool {
@@ -243,16 +224,7 @@ fn import_target(raw: &str) -> Result<Import, String> {
         if ext.eq_ignore_ascii_case("mrpack")
             || (ext.eq_ignore_ascii_case("zip") && pack_zip(&path))
         {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .ok_or(INVALID)?
-                .to_owned();
-            return Ok(Import::Archive {
-                file: Some(path),
-                url: None,
-                name,
-            });
+            return Ok(Import::Archive(url.into()));
         }
         return Ok(Import::Resource(path));
     }
@@ -276,19 +248,7 @@ fn import_target(raw: &str) -> Result<Import, String> {
         raw.to_owned()
     };
     let url = remote_pack::direct_url(&target)?;
-    let filename = url.path().rsplit('/').next().unwrap_or_default();
-    let decoded = percent_encoding::percent_decode_str(filename).decode_utf8_lossy();
-    let name = Path::new(decoded.as_ref())
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Imported Modpack")
-        .to_owned();
-    Ok(Import::Archive {
-        file: None,
-        url: Some(url),
-        name,
-    })
+    Ok(Import::Archive(url.into()))
 }
 
 #[cfg(test)]
@@ -301,19 +261,26 @@ mod single_instance {
             "sheeplauncher://import?url=https%3A%2F%2Fexample.invalid%2FTest.zip",
             "prismlauncher://import/https%3A%2F%2Fexample.invalid%2FTest.zip",
         ] {
-            assert!(
-                matches!(import_target(link),Ok(Import::Archive{url:Some(url),name,..})
-                if name=="Test" && url.as_str()=="https://example.invalid/Test.zip")
-            );
+            let Ok(Import::Archive(input)) = import_target(link) else {
+                panic!("Expected a direct archive import");
+            };
+            let source = remote_pack::import_source(&input).unwrap();
+            assert_eq!(source.suggestion, "Test");
+            assert_eq!(source.location["url"], "https://example.invalid/Test.zip");
         }
         assert!(
             matches!(import_target("MoDrInTh://MODPACK/test%5Fpack/"), Ok(Import::Project(id)) if id == "test_pack")
         );
         let signed =
             "sheeplauncher://import/https%3A%2F%2Fexample.invalid%2FA%2520B.zip%3Fx=a+b&y=c";
-        assert!(
-            matches!(import_target(signed), Ok(Import::Archive {url:Some(url), name, ..})
-            if url.query()==Some("x=a+b&y=c") && name=="A B")
+        let Ok(Import::Archive(input)) = import_target(signed) else {
+            panic!("Expected a direct archive import");
+        };
+        let source = remote_pack::import_source(&input).unwrap();
+        assert_eq!(source.suggestion, "A B");
+        assert_eq!(
+            source.location["url"],
+            "https://example.invalid/A%20B.zip?x=a+b&y=c"
         );
         for link in [
             "sheeplauncher://import?url=file:///test.zip",

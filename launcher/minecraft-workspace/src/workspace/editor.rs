@@ -629,7 +629,7 @@ impl Editor {
         }
         match page {
             Page::Notes => self.refresh_details(cx),
-            Page::Version => self.load_versions(cx),
+            Page::Version => self.open_version_profile(cx),
             Page::Settings(_) => {
                 if changed {
                     self.reset_settings_scroll();

@@ -125,6 +125,8 @@ JSON
         game.mark_launch(ui, base)
         button(scope, "launch-offline-submit", "Launch Offline").click()
         field.expect_absent()
+        ax.get_by_id("cancel-launch", name="Cancel Launch").wait_until_actionable(30)
+        ax.get_by_id("restart-launch", name="Restart Launch").expect_disabled()
         game.wait_for(ui, base, r'''grep -q 'Setting user: ' "$log" &&
             /usr/sbin/lsof -a -c java -t "$log" 2>/dev/null | grep -q .''',
                       "No fresh offline Minecraft client startup", 360, starting=True)
