@@ -382,7 +382,7 @@ def exercise_app(ui, case):
             raise AssertionError("Unexpected persisted display name")
         return
     ui.launch(app)
-    if case.id == "launcher_settings.general":
+    if case.id in ("launcher_settings.general", "workspace.new_tab"):
         ui.ax(app).get_by_id("instance/Seed", name=rename.ORIGINAL_NAME).wait_until_visible(45)
     else:
         ui.wait(rename.ORIGINAL_NAME, timeout=45)

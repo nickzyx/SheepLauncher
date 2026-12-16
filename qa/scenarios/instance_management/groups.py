@@ -90,7 +90,18 @@ def edit_menu(ui, ax):
     button = group_icon.options(ax, 2, "WoolPeer")
     button.wait_until_actionable()
     ax.get_by_role("AXButton", "Edit WoolPeer").wait_until_actionable()
-    x, y = ui.wait("WoolPeer", leftmost=True)
+    # The accessibility tree updates before the folded grid finishes repainting.
+    ui.screen.mouseMove(3, 3)
+    deadline = time.monotonic() + 12
+    previous = None
+    while time.monotonic() < deadline:
+        x, y = ui.wait("WoolPeer", leftmost=True)
+        if previous == (x, y):
+            break
+        previous = x, y
+        time.sleep(.4)
+    else:
+        raise AssertionError("Group name did not settle after folding the grid")
 
     # A count sits beside Edit. Compare the small glyph region to its hidden
     # state rather than depending on OCR separating the label and count.
@@ -109,7 +120,10 @@ def edit_menu(ui, ax):
     ui.screen.mouseMove(x + 240, y)
     hidden = area()
     ui.screen.mouseMove(x - 8, y)
+    deadline = time.monotonic() + 5
     text = changes(area())
+    while not text.getbbox() and time.monotonic() < deadline:
+        text = changes(area())
     left, top, right, bottom = text.getbbox() or (0, 0, 0, 0)
     if not (13 <= right - left <= 36 and 6 <= bottom - top <= 18):
         raise AssertionError(f"Expected plain Edit on title hover, changed region {text.getbbox()}")

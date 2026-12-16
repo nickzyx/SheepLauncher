@@ -3,7 +3,7 @@
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | accounts.open_manager | Open the account manager from the launcher | `ui/MainWindow.cpp` | `gpui/workspace/account_window.rs` | Present | Not run |
-| accounts.saved_session | Load previously saved Microsoft sessions and restore the default account | `minecraft/auth/AccountList.cpp` | `sheep/Accounts.cpp` | Present | Not run |
+| accounts.saved_session | Load previously saved Microsoft sessions and restore the default account | `minecraft/auth/AccountList.cpp` | `sheep/Accounts.cpp` | Present | Passed 2026-12-15 |
 | accounts.microsoft_sign_in | Start Microsoft device-code sign-in and enroll the resulting Minecraft profile | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` | Present | Not run |
 | accounts.open_login_page | Open the Microsoft verification page from the sign-in UI | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` | Present | Not run |
 | accounts.copy_device_code | Copy the device code from the sign-in UI | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` | Present | Not run |

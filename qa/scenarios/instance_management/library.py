@@ -4,9 +4,10 @@ from contextlib import contextmanager
 from functools import partial
 import subprocess
 import time
+import uuid
 
 from ax import AXError
-from . import custom_icon, grid, group_icon, restore_selection, shortcut_game
+from . import custom_icon, grid, group_icon, restore_selection, shortcut_game, undo_trash
 from .copy import destination, fixture
 from ..accounts.instance_profile import select_instance
 from ..launching.stop import preserve_workspace
@@ -360,10 +361,25 @@ def change_icon(ui, app):
 def trash(ui, app):
     """Cancel deletion, move to Trash and prove recoverability of the tagged save."""
     with fixture(ui, app, "trash", unique=True) as root:
-        ax = select_instance(ui, app)
-        dialog = ax.get_by_id("delete-instance-dialog", name="Remove Instance: WoolSource")
+        ident = uuid.uuid4().hex
+        root += f'id={ident}\ncfg=WoolSource/instance.cfg\n'
+        ui.shell(root + r'''test -f "WoolSource/$tag" && test ! -L "$cfg" || exit 55
+            printf 'uuid=%s\n' "$id" >> "$cfg"
+        ''')
+        root, display = undo_trash.isolate(ui, root, ident)
+        ui.launch(app)
+        ax = ui.ax(app)
+        item = ax.get_by_id("instance/" + display)
+        item.click(45)
+        ax.get_by_id("instance-sidebar", name="Selected instance: " + display).wait_until_visible()
+        dialog = ax.get_by_id("delete-instance-dialog", name="Remove Instance: " + display)
+        check = root + r'''
+            test -f "$display/$tag" && test ! -L "$display" || exit 55
+            grep -Fxq "uuid=$id" "$cfg"
+            grep -qx original "$display/.minecraft/saves/Example/check"
+        '''
         for cancel in (True, False):
-            ui.shell(root + 'test -f "WoolSource/$tag" && test ! -L WoolSource && grep -qx original WoolSource/.minecraft/saves/Example/check')
+            ui.shell(check)
             ax.get_by_id("sidebar-delete").click()
             dialog.wait_until_visible()
             ax.within("delete-instance-dialog").get_by_id(
@@ -371,12 +387,12 @@ def trash(ui, app):
             dialog.expect_absent()
         undo = ax.get_by_id("undo-instance-trash")
         undo.wait_until_actionable(25)
-        ax.get_by_id("instance/WoolSource").expect_absent()
-        ui.shell(root + 'test ! -e WoolSource && test -f Seed/instance.cfg')
+        item.expect_absent()
+        ui.shell(root + 'test ! -e "$display" && test -f Seed/instance.cfg')
         undo.click()
-        ax.get_by_id("instance/WoolSource").wait_until_visible(25)
+        item.wait_until_visible(25)
         ui.stop(app, menu=False)
-        ui.shell(root + 'test -f "WoolSource/$tag" && grep -qx original WoolSource/.minecraft/saves/Example/check')
+        ui.shell(check)
 
 
 def protect_running(ui, app):
