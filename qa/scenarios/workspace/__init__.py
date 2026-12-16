@@ -61,18 +61,17 @@ def icon_match(ui, light, general=False):
     """Compare only the pixels left of a fixed label. Never save guest frames."""
     from io import BytesIO
     from pathlib import Path
-    from PIL import Image, ImageChops, ImageStat
+    from PIL import Image, ImageChops, ImageDraw, ImageStat
 
     root = Path(__file__).resolve().parents[3]
+    artwork = root / "launcher/minecraft-workspace/resources"
     if general:
         x, y = ui.wait("General", exact=True, leftmost=True)
-        artwork = root / "launcher/minecraft-workspace/resources/tab-icons/launcher"
-        paths = ("noir-light@3x.png", "dark@3x.png")
+        paths = ("settings/manage-light.png", "settings/manage-dark.png")
         offsets, sizes = range(26, 61), range(13, 22)
     else:
         x, y = library_tab_center(ui)
-        artwork = root / "launcher/minecraft-workspace/resources/tab-icons/launcher"
-        paths = ("noir-light@3x.png", "dark@3x.png")
+        paths = ("grass.png", "settings/manage-light.png" if light else "settings/manage-dark.png")
         offsets, sizes = range(42, 93), [18]
     frame = Image.open(BytesIO(ui.frame)).convert("L")
     if not general:
@@ -85,10 +84,16 @@ def icon_match(ui, light, general=False):
         other = Image.open(artwork / alternate).convert("RGBA")
         for size in sizes:
             target = source.resize((size, size), Image.Resampling.LANCZOS)
-            mask = target.getchannel("A").point(lambda a: 255 if a > 210 else 0)
-            clear = target.getchannel("A").point(lambda a: 255 if a < 16 else 0)
-            if ImageStat.Stat(clear).mean[0] < 55:
-                raise AssertionError("Expected open space around the launcher silhouette")
+            alpha = target.getchannel("A")
+            if not general:
+                if alpha.getextrema() != (255, 255):
+                    raise AssertionError("Expected grass artwork without transparent margins")
+                alpha = Image.new("L", (size, size))
+                ImageDraw.Draw(alpha).rounded_rectangle((0, 0, size - 1, size - 1), radius=3, fill=255)
+            mask = alpha.point(lambda a: 255 if a > 210 else 0)
+            clear = alpha.point(lambda a: 255 if a < 16 else 0)
+            if general and ImageStat.Stat(clear).mean[0] < 55:
+                raise AssertionError("Expected transparent margins around the General icon")
             target = target.convert("L")
             alternate_ink = other.resize((size, size), Image.Resampling.LANCZOS).convert("L")
             for offset in offsets:
@@ -105,7 +110,7 @@ def icon_match(ui, light, general=False):
                         error = score
                         opposite = ImageStat.Stat(ImageChops.difference(alternate_ink, region), mask).mean[0]
         return error, opposite
-    expected, opposite = best(*(paths if light else reversed(paths)))
+    expected, opposite = best(*(paths if light or not general else reversed(paths)))
     print("Icon comparison", "General" if general else "library", "light" if light else "dark",
           round(expected, 1), round(opposite, 1), flush=True)
     if expected > 45 or expected + 10 >= opposite:

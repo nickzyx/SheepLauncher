@@ -88,11 +88,17 @@ def preview(ax, label):
     return ax.get_by_id("creation-icon-open", name="Instance icon: " + label).wait_until_actionable()
 
 
-def choose(ax, key, *, custom=False):
+def open_choices(ax):
     ax.get_by_id("creation-icon-open").click()
     ax.get_by_id("creation-icon-choices").wait_until_visible()
-    choice = (ax.get_by_role("AXRadioButton", name=key) if custom
-              else ax.get_by_id("creation-icon-built-in/" + key))
+    ax.get_by_id("creation-icon-built-in/grass").expect_absent()
+    ax.get_by_id("creation-icon-built-in/stone").expect_absent()
+    return ax.get_by_id("creation-icon-default", name="Grass · Default")
+
+
+def choose_custom(ax, key):
+    open_choices(ax)
+    choice = ax.get_by_role("AXRadioButton", name=key)
     choice.click()
     choice.expect_checked()
 
@@ -104,7 +110,6 @@ def saved(ui, base, name, key):
             cfg="$item/instance.cfg"
             test -f "$cfg" && test ! -L "$cfg" && grep -Fxq "name=$item" "$cfg" || exit 71
             actual=$(sed -n 's/^iconKey=//p' "$cfg")
-            if [[ "$expected" = default ]] && ! grep -q '^iconKey=' "$cfg"; then actual=default; fi
             test "$actual" = "$expected" || exit 72
         ''')
     except subprocess.CalledProcessError as exc:
@@ -120,16 +125,16 @@ def exercise(ui, app):
         original = "Grass · Default"
         open_form(ui, ax, prefix+"-cancel")
         preview(ax, original)
-        control("creation-icon-open").click()
-        control("creation-icon-default").expect_checked()
+        open_choices(ax).expect_checked()
         control("confirm-dialog").expect_disabled()
-        control("creation-icon-built-in/stone").click()
-        control("creation-icon-built-in/stone").expect_checked()
+        custom = ax.get_by_role("AXRadioButton", name=key)
+        custom.click()
+        custom.expect_checked()
         control("creation-icon-cancel").click()
         preview(ax, original)
-        choose(ax, "stone")
+        choose_custom(ax, key)
         control("creation-icon-use").click()
-        preview(ax, "Stone")
+        preview(ax, key)
         control("close-dialog").click()
         control("creation-icon-open").expect_absent()
         ui.shell(base + 'test ! -e "$prefix-cancel"')
@@ -138,37 +143,28 @@ def exercise(ui, app):
         name = prefix+"-default"
         submit = open_form(ui, ax, name)
         preview(ax, original)
-        choose(ax, "stone")
+        choose_custom(ax, key)
         control("creation-icon-use").click()
-        preview(ax, "Stone").click()
-        control("creation-icon-built-in/stone").expect_checked()
-        control("creation-icon-default").click()
-        control("creation-icon-default").expect_checked()
+        preview(ax, key)
+        default = open_choices(ax)
+        custom.expect_checked()
+        default.click()
+        default.expect_checked()
         control("creation-icon-use").click()
         preview(ax, original)
         submit.click()
         control("instance/"+name).wait_until_visible(60)
-        saved(ui, base, name, "default")
-        print("Icon reset to source default persisted", flush=True)
-
-        name = prefix+"-stone"
-        submit = open_form(ui, ax, name)
-        choose(ax, "stone")
-        control("creation-icon-use").click()
-        preview(ax, "Stone")
-        choose(ax, "grass")
-        ui.key("esc")
-        control("creation-icon-choices").expect_absent()
-        preview(ax, "Stone")
-        submit.click()
-        control("instance/"+name).wait_until_visible(60)
-        saved(ui, base, name, "stone")
-        print("Icon explicit built-in survived Escape and submission", flush=True)
+        saved(ui, base, name, "grass")
+        print("Reset to the grass icon persisted", flush=True)
 
         name = prefix+"-missing"
         submit = open_form(ui, ax, name, palette=True)
-        choose(ax, key, custom=True)
+        choose_custom(ax, key)
         control("creation-icon-use").click()
+        preview(ax, key)
+        open_choices(ax).click()
+        ui.key("esc")
+        control("creation-icon-choices").expect_absent()
         preview(ax, key)
         ui.shell(base + 'cmp -s "$guard/image" "$icon" && mv "$icon" "$guard/held"')
         submit.click()
@@ -184,20 +180,17 @@ def exercise(ui, app):
         ui.stop(app, menu=False)
 
         ui.launch(app)
-        for suffix, expected in [("default", "default"), ("stone", "stone"), ("custom", key)]:
+        for suffix, expected in [("default", "grass"), ("custom", key)]:
             name = prefix+"-"+suffix
             control("instance/"+name, name=name).wait_until_visible(45)
             saved(ui, base, name, expected)
-            if suffix != "default":
+            if suffix == "custom":
                 control("instance/"+name).click()
                 control("instance-sidebar", name="Selected instance: "+name).wait_until_visible()
                 control("sidebar-change-icon").click()
                 control("instance-icon-dialog").wait_until_visible()
-                if suffix == "stone":
-                    control("instance-icon-built-in/stone", name="Stone, selected").wait_until_visible()
-                else:
-                    ax.get_by_role("AXRadioButton", name=key).expect_checked()
+                ax.get_by_role("AXRadioButton", name=key).expect_checked()
                 control("instance-icon-done").click()
         ui.shell(base + 'test ! -e "$prefix-missing" && test ! -e "$prefix-cancel" && cmp -s "$guard/image" "$icon"')
         ui.stop(app, menu=False)
-        print("Icon default, built-in and custom verified after restart", flush=True)
+        print("Grass default and custom icon verified after restart", flush=True)

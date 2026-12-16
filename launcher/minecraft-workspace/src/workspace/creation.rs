@@ -1,5 +1,7 @@
 pub(super) mod archive_import;
 pub(super) mod ftb_app;
+mod pack_icon;
+pub(super) use pack_icon::install_pack_icon;
 
 use super::{Dialog, TextInput, Workspace};
 use crate::backend::{Backend, Loader, Release};
@@ -194,30 +196,37 @@ impl PackLogos {
         }
     }
 
-    async fn fetch(backend: &Backend, key: &str, cx: &gpui::AsyncApp) -> Option<Arc<RenderImage>> {
+    async fn logo_path(backend: &Backend, key: &str) -> Option<PathBuf> {
         let response = backend
             .request("packs.logo", json!({"logoKey":key}))
             .await
             .ok()?;
         let path = PathBuf::from(response.get("path")?.as_str()?);
-        if !path.is_absolute() {
-            return None;
+        path.is_absolute().then_some(path)
+    }
+
+    fn decode_logo(path: PathBuf) -> Option<image::DynamicImage> {
+        let mut reader = image::ImageReader::open(path)
+            .ok()?
+            .with_guessed_format()
+            .ok()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(4096);
+        limits.max_image_height = Some(4096);
+        limits.max_alloc = Some(64 * 1024 * 1024);
+        reader.limits(limits);
+        let mut artwork = reader.decode().ok()?;
+        if artwork.width().max(artwork.height()) > 256 {
+            artwork = artwork.thumbnail(256, 256);
         }
+        Some(artwork)
+    }
+
+    async fn fetch(backend: &Backend, key: &str, cx: &gpui::AsyncApp) -> Option<Arc<RenderImage>> {
+        let path = Self::logo_path(backend, key).await?;
         cx.background_executor()
             .spawn(async move {
-                let mut reader = image::ImageReader::open(path)
-                    .ok()?
-                    .with_guessed_format()
-                    .ok()?;
-                let mut limits = image::Limits::default();
-                limits.max_image_width = Some(4096);
-                limits.max_image_height = Some(4096);
-                limits.max_alloc = Some(64 * 1024 * 1024);
-                reader.limits(limits);
-                let mut artwork = reader.decode().ok()?;
-                if artwork.width().max(artwork.height()) > 256 {
-                    artwork = artwork.thumbnail(256, 256);
-                }
+                let artwork = Self::decode_logo(path)?;
                 let mut pixels = artwork.into_rgba8();
                 for pixel in pixels.pixels_mut() {
                     pixel.0.swap(0, 2);
@@ -528,6 +537,13 @@ impl Creation {
             filter_offset: self.filter_scroll.offset(),
             body_offset: self.body_scroll.offset(),
         }
+    }
+
+    pub(super) fn modrinth_logo_key(&self) -> Option<&str> {
+        if self.source != "modrinth" {
+            return None;
+        }
+        self.project.as_ref()?.logo_key.as_deref()
     }
 
     pub fn pack_logo(&self, project: &Project, cx: &Context<Workspace>) -> PackLogo {
@@ -1297,8 +1313,14 @@ impl Workspace {
                 .position(|candidate| candidate.id == project.id);
         }
         creation.project = project;
+        let selected = creation
+            .last_project
+            .filter(|_| creation.modrinth_logo_key().is_some());
         creation.body_scroll.set_offset(Default::default());
         creation.description_scroll = ScrollHandle::new();
+        if let Some(index) = selected {
+            self.show_pack_artwork(index..index + 1, cx);
+        }
         self.clear_creation_error();
         self.update_creation_name(cx);
         if load {

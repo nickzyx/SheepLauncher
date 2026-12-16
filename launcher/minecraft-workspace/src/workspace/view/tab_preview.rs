@@ -12,6 +12,7 @@ use gpui::{
 
 use super::{
     TAB_PADDING, Tab, TabLabel, Workspace, color, number, pane_units,
+    reveal::Reveal,
     tab_motion::{PILL_HEIGHT, tab_pull},
     tab_pill, theme,
 };
@@ -23,42 +24,12 @@ use crate::{
 const PREVIEW_BORDER: Pixels = px(4.);
 const PREVIEW_SCALE: f32 = 0.25;
 const GAME_REFRESH: Duration = Duration::from_millis(200);
-const REVEAL_DURATION: Duration = Duration::from_millis(140);
 
 fn preview_size([width, height]: [f32; 2], sidebar: f32) -> Size<Pixels> {
     size(
         px((width + sidebar) * PREVIEW_SCALE),
         px(height * PREVIEW_SCALE),
     )
-}
-
-struct Reveal {
-    opening: bool,
-    progress: Duration,
-    last_frame: Instant,
-}
-
-impl Reveal {
-    fn step(&mut self, opening: bool, now: Instant, reduce_motion: bool) -> f32 {
-        let elapsed = now.duration_since(self.last_frame);
-        self.last_frame = now;
-        if reduce_motion {
-            self.progress = if opening {
-                REVEAL_DURATION
-            } else {
-                Duration::ZERO
-            };
-        } else if self.opening == opening {
-            self.progress = if opening {
-                (self.progress + elapsed).min(REVEAL_DURATION)
-            } else {
-                self.progress.saturating_sub(elapsed)
-            };
-        }
-        self.opening = opening;
-        let t = self.progress.as_secs_f32() / REVEAL_DURATION.as_secs_f32();
-        t * t * (3. - 2. * t)
-    }
 }
 
 struct ReturnToSlot {
@@ -112,11 +83,7 @@ impl DraggedTabPill {
             grab,
             strip,
             preview,
-            reveal: Reveal {
-                opening: false,
-                progress: Duration::ZERO,
-                last_frame: Instant::now(),
-            },
+            reveal: Reveal::new(Instant::now()),
             last_origin: Point::default(),
             returning: None,
             game_refresh: None,
@@ -261,7 +228,7 @@ impl Render for DraggedTabPill {
 
 impl DraggedTabPill {
     pub(super) fn retract(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) -> bool {
-        if cx.reduce_motion() || self.reveal.progress.is_zero() {
+        if cx.reduce_motion() || self.reveal.is_closed() {
             return false;
         }
         let expansion = self.reveal.step(false, Instant::now(), false);
@@ -341,7 +308,7 @@ impl TabPreview {
                     };
                     let body = match leaf {
                         Tab::Library(id) => workspace
-                            .library_preview(*id, PREVIEW_SCALE)
+                            .library_preview(*id, rect.width * source_width, PREVIEW_SCALE)
                             .into_any_element(),
                         Tab::Game(_) => {
                             let frame = workspace

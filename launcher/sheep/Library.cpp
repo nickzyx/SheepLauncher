@@ -10,9 +10,13 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QIcon>
+#include <QImage>
 #include <QJsonArray>
+#include <QPixmap>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtConcurrentRun>
@@ -37,7 +41,6 @@
 #include "MMCTime.h"
 #include "NullInstance.h"
 #include "PackCatalog.h"
-#include "icons/IconList.h"
 #include "meta/Index.h"
 #include "minecraft/ModLoaderType.h"
 #include "minecraft/PackProfile.h"
@@ -88,6 +91,16 @@ bool InstanceLock::matches(const QString& path) const
 }
 
 namespace {
+
+QString defaultInstanceIcon()
+{
+    return QStringLiteral("grass");
+}
+
+bool isBuiltInIcon(const QString& key)
+{
+    return key == defaultInstanceIcon();
+}
 
 QString ownedInstancePath(const MinecraftInstance& instance)
 {
@@ -282,8 +295,14 @@ std::shared_ptr<InstanceLock> Library::lockInstance(const QString& id, QString& 
     return lock;
 }
 
-QJsonArray Library::instances(bool withoutDays)
+QJsonArray Library::instances(bool withoutDays, const QJsonArray& customIcons)
 {
+    QSet<QString> customIconKeys;
+    customIconKeys.reserve(customIcons.size());
+    for (const auto& icon : customIcons) {
+        customIconKeys.insert(icon.toObject().value("key").toString());
+    }
+
     QJsonArray result;
     const auto* list = APPLICATION->instances();
     const auto destination = FS::statFS(FS::PathCombine(list->primaryDir(), ".tmp"));
@@ -338,7 +357,7 @@ QJsonArray Library::instances(bool withoutDays)
             { "group", list->getInstanceGroup(instance->id()) },
             { "lastLaunch", qMax<qint64>(0, instance->lastLaunch()) },
             { "version", version },
-            { "icon", instance->iconKey() },
+            { "icon", customIconKeys.contains(instance->iconKey()) ? instance->iconKey() : defaultInstanceIcon() },
             { "loaders", loaders },
             { "instanceAccountId", pinnedAccount ? QJsonValue(*pinnedAccount) : QJsonValue(QJsonValue::Null) },
             { "showGameTime", settings->get("ShowGameTime").toBool() },
@@ -525,16 +544,17 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
         return {};
     }
 
-    const auto iconKey = params.value("icon").toString(instance->iconKey());
-    const QDir bundled(":/sheep/instances");
-    const bool builtIn = !iconKey.contains('/') && !iconKey.contains('\\') && bundled.exists(iconKey + ".png");
-    if (params.contains("icon") && (!params.value("icon").isString() || !builtIn)) {
-        error = tr("Choose a built-in icon for the shortcut.");
+    const auto requestedIcon = params.value("icon");
+    if (!requestedIcon.isUndefined() && !requestedIcon.isString()) {
+        error = tr("Choose a built-in or installed custom icon for the shortcut.");
         return {};
     }
-    QIcon artwork = builtIn ? QIcon(bundled.filePath(iconKey + ".png")) : APPLICATION->icons()->getIcon(iconKey);
+    const auto icon = loadCustomInstanceIcon(requestedIcon.toString(instance->iconKey()));
+    const QIcon artwork(icon.isNull() ? QIcon(QStringLiteral(":/icons/multimc/32x32/instances/grass.png"))
+                                      : QIcon(QPixmap::fromImage(icon)));
     if (artwork.isNull()) {
-        artwork = QIcon(bundled.filePath("grass.png"));
+        error = tr("Could not load the shortcut icon.");
+        return {};
     }
 
     QStringList args;
@@ -581,9 +601,8 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
         return {};
     }
     const auto path = ShortcutUtils::createMacInstanceShortcut(
-        { .instance = instance, .name = name, .extraArgs = args, .iconKey = iconKey, .target = target },
-        FS::PathCombine(directory, fileName), executable, error,
-        "local.sheeplauncher.SheepLauncher.shortcut." + QUuid::createUuid().toString(QUuid::WithoutBraces), artwork);
+        { .instance = instance, .name = name, .extraArgs = args, .target = target }, FS::PathCombine(directory, fileName), executable,
+        error, "local.sheeplauncher.SheepLauncher.shortcut." + QUuid::createUuid().toString(QUuid::WithoutBraces), artwork);
     if (path.isEmpty()) {
         return {};
     }
@@ -602,13 +621,6 @@ bool validLabel(const QJsonValue& value, bool allowEmpty = false)
     const auto text = value.toString().trimmed();
     static const QRegularExpression s_controls(QStringLiteral("[\\x00-\\x1f]"));
     return value.isString() && (allowEmpty || !text.isEmpty()) && text.size() <= 128 && !text.contains(s_controls);
-}
-
-bool isBuiltInIcon(const QString& key)
-{
-    const auto* icon = APPLICATION->icons()->icon(key);
-    // The pane library also ships these legacy MultiMC icons.
-    return ((icon != nullptr) && icon->has(IconType::Builtin)) || key == "ftb_glow" || key == "infinity";
 }
 
 }  // namespace
@@ -1349,8 +1361,8 @@ void Library::copy(const QString& id, const QJsonObject& params, Reply reply)
         return;
     }
     const auto icon = params.value("icon");
-    if (!icon.isUndefined() && (!validLabel(icon) || !isBuiltInIcon(icon.toString()))) {
-        reply({}, tr("Choose a built-in instance icon."));
+    if (!icon.isUndefined() && (!icon.isString() || (!isBuiltInIcon(icon.toString()) && !isCustomInstanceIcon(icon.toString())))) {
+        reply({}, tr("Choose a built-in or installed custom instance icon."));
         return;
     }
 
@@ -1408,7 +1420,7 @@ void Library::copy(const QString& id, const QJsonObject& params, Reply reply)
     // Hold an independent snapshot for the worker if the original is removed while the copy is in flight.
     const auto source = std::make_shared<CopySource>(path, gameRoot);
     const auto group = params.contains("group") ? params.value("group").toString().trimmed() : list->getInstanceGroup(id);
-    const auto iconKey = icon.toString(original->iconKey());
+    const auto iconKey = icon.toString(isCustomInstanceIcon(original->iconKey()) ? original->iconKey() : defaultInstanceIcon());
     m_creating = true;
     stage(
         new InstanceCopyTask(source.get(), preferences), name, group,
@@ -2019,13 +2031,13 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
                             warning += '\n';
                         }
                         warning +=
-                            tr("The FTB App instance was imported with the default FTB icon because its artwork could not be saved.");
+                            tr("The FTB App instance was imported with the default grass icon because its artwork could not be saved.");
                         result.insert("warning", warning);
                     }
                 }
                 reply(std::move(result), std::move(error));
             },
-            icon == "default" ? QString("ftb_logo") : icon, root);
+            icon == "default" ? defaultInstanceIcon() : icon, root);
         return;
     }
 
@@ -2099,7 +2111,7 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
                     reply(result, error);
                 }
             },
-            icon, root, params.value("interactive").toBool());
+            icon == "default" ? defaultInstanceIcon() : icon, root, params.value("interactive").toBool());
         return;
     }
 
@@ -2136,7 +2148,7 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
         }
         task->setCopyTemplateDir(!templateId.isEmpty());
         task->setProperty("templateId", templateId);
-        stage(task, name, group, reply, icon, root);
+        stage(task, name, group, reply, icon == "default" ? defaultInstanceIcon() : icon, root);
     });
 }
 

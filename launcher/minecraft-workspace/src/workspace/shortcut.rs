@@ -1,4 +1,4 @@
-use gpui::{AppContext, Context, Entity, PathPromptOptions, ScrollHandle, Subscription};
+use gpui::{AppContext, Context, Entity, PathPromptOptions, Subscription};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -67,7 +67,6 @@ pub(super) struct ShortcutDialog {
     pub(super) choosing_directory: bool,
     pub(super) icon: Option<String>,
     pub(super) choosing_icon: bool,
-    pub(super) icon_scroll: ScrollHandle,
     pub(super) quick_play: QuickPlayChoice,
     pub(super) world: Option<String>,
     pub(super) profile_id: Option<String>,
@@ -197,7 +196,6 @@ impl Workspace {
                 choosing_directory: false,
                 icon: None,
                 choosing_icon: false,
-                icon_scroll: ScrollHandle::new(),
                 quick_play: QuickPlayChoice::None,
                 world: None,
                 profile_id: None,

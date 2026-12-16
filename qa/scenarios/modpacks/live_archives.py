@@ -46,6 +46,10 @@ def sample(ui, app, provider):
         for item in "$key" "$dst" "$archive" "$dir"; do [[ ! -e "$item" && ! -L "$item" ]]; done
         mkdir "$dir"
         touch "$dir/$key"
+        touch "$dir/prior-icons"
+        if [[ "$provider" == modrinth && -d ../icons ]]; then
+            find ../icons -name 'Modrinth-*.png' -type f > "$dir/prior-icons"
+        fi
     ''',"Guard new catalog paths")
     try:
         ui.launch(app)
@@ -70,6 +74,14 @@ def sample(ui, app, provider):
                 if [[ -e "$item" || -L "$item" ]]; then
                     [[ -d "$item" && ! -L "$item" && ! -L "$item/instance.cfg" ]]
                     grep -Fxq "name=$item" "$item/instance.cfg"
+                    if [[ "$provider" == modrinth && "$item" == "$key" ]]; then
+                        icon=$(sed -n 's/^iconKey=//p' "$item/instance.cfg")
+                        file="../icons/$icon.png"
+                        if echo "$icon" | grep -Eq '^Modrinth-[a-f0-9]{16}$' && [[ -f "$file" && ! -L "$file" && -r "$dir/prior-icons" ]] &&
+                            ! grep -Fxq "$file" "$dir/prior-icons"; then
+                            rm -- "$file"
+                        fi
+                    fi
                     rm -rf -- "$item"
                 fi
             done
@@ -133,6 +145,18 @@ def submit_install(ax, key, provider, query, title, *, version_name=None):
     result.click()
     panel.get_by_id("pack-project-name", name=title).wait_until_visible()
     confirm.wait_until_actionable(60)
+    if provider == "modrinth" and query == "#Jkb29YJU":
+        preview = panel.get_by_id("creation-icon-open", name="Instance icon: Modrinth artwork")
+        preview.click()
+        artwork = panel.get_by_id("creation-icon-modrinth", name="Modrinth artwork")
+        artwork.expect_checked()
+        grass = panel.get_by_id("creation-icon-default", name="Grass")
+        grass.click()
+        grass.expect_checked()
+        artwork.click()
+        artwork.expect_checked()
+        panel.get_by_id("creation-icon-use").click()
+        preview.wait_until_visible()
     version = panel.get_by_id("pack-version/0", name=version_name)
     if provider == "technic":
         build = {"#tekkit-2":"1.2.6", "#tekkitmain":"1.2.9i"}[query]
@@ -241,6 +265,10 @@ def cobbleverse(ui, app):
             grep -Fxq "name=$key" "$key/instance.cfg"
             grep -Fxq 'ManagedPackType=modrinth' "$key/instance.cfg"
             grep -Fxq 'ManagedPackID=Jkb29YJU' "$key/instance.cfg"
+            icon=$(sed -n 's/^iconKey=//p' "$key/instance.cfg")
+            echo "$icon" | grep -Eq '^Modrinth-[a-f0-9]{16}$'
+            [[ -s "../icons/$icon.png" && ! -L "../icons/$icon.png" ]]
+            sips -g format "../icons/$icon.png" | grep -q 'format: png'
         ''', "Verify persisted Modrinth project and disposable instance name")
         guest(ui, base, r'''
             grep -Fxq 'ManagedPackVersionID=3H4vNHWe' "$key/instance.cfg"

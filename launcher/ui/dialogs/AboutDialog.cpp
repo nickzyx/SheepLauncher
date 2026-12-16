@@ -60,7 +60,7 @@ QString getCreditsHtml()
 
 QString getLicenseHtml()
 {
-    QFile dataFile(":/documents/THIRD_PARTY_NOTICES");
+    QFile dataFile(":/documents/THIRD_PARTY_NOTICES.md");
     if (dataFile.open(QIODevice::ReadOnly)) {
         QString output = markdownToHTML(dataFile.readAll());
         dataFile.close();

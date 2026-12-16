@@ -1,4 +1,4 @@
-use gpui::{AppContext, Context, Entity, ScrollHandle, Subscription};
+use gpui::{AppContext, Context, Entity, Subscription};
 use serde_json::{Value, json};
 
 use super::{Dialog, GroupChoice, Workspace, input::TextInput};
@@ -47,7 +47,6 @@ pub(super) struct CopyDialog {
     pub(super) new_group: Entity<TextInput>,
     pub(super) choosing_group: bool,
     pub(super) icon: Option<String>,
-    pub(super) icon_scroll: ScrollHandle,
     pub(super) choosing_icon: bool,
     pub(super) content: [bool; CONTENT.len()],
     pub(super) mode: CopyMode,
@@ -140,7 +139,6 @@ impl Workspace {
                 new_group,
                 choosing_group: false,
                 icon: None,
-                icon_scroll: ScrollHandle::new(),
                 choosing_icon: false,
                 content: [true; CONTENT.len()],
                 mode: CopyMode::default(),

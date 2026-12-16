@@ -14,7 +14,6 @@ struct IconCatalog {
 
 pub(super) struct IconDialog {
     pub(super) instance: Instance,
-    pub(super) scroll: ScrollHandle,
     pub(super) tab_scroll: ScrollHandle,
     pub(super) custom_scroll: ScrollHandle,
     pub(super) focus: FocusHandle,
@@ -29,7 +28,6 @@ impl Workspace {
         self.show_dialog(
             Dialog::Icon(Box::new(IconDialog {
                 instance,
-                scroll: ScrollHandle::new(),
                 tab_scroll: ScrollHandle::new(),
                 custom_scroll: ScrollHandle::new(),
                 focus: cx.focus_handle(),

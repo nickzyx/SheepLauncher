@@ -335,25 +335,25 @@ def rename_folder(ui, app, *, physical=True):
 
 
 def change_icon(ui, app):
-    """Cancel a built-in choice, apply it, then reopen the picker after restart."""
-    with fixture(ui, app, "icon", unique=True) as root:
+    """Ignore a retired icon, preserve it on cancel and reset an upload to grass."""
+    from .creation_icon import creation_fixture
+    with fixture(ui, app, "icon", unique=True) as root, creation_fixture(ui) as (_, _, key):
+        cfg = "WoolSource/instance.cfg"
+        ui.shell(root + f"sed -i '' 's/^iconKey=grass$/iconKey=stone/' {cfg}")
         control = custom_icon.picker(ui, app)
-        grass = control("instance-icon-built-in/grass", name="Grass · Default, selected")
-        stone = control("instance-icon-built-in/stone", name="Stone")
-        grass.wait_until_visible()
-        stone.wait_until_actionable()
+        control("instance-icon-built-in/grass", name="Grass · Default, selected").wait_until_visible()
+        control("instance-icon-built-in/stone").expect_absent()
         control("instance-icon-done").click()
-        ui.shell(root + 'grep -qx iconKey=grass WoolSource/instance.cfg')
-        ui.ax(app).get_by_id("sidebar-change-icon").click()
-        grass.wait_until_visible()
-        # Built-in buttons apply immediately. Use Icon is for imported artwork.
-        stone.click()
+        ui.stop(app, menu=False)
+        ui.shell(root + f"grep -qx iconKey=stone {cfg} && sed -i '' 's/^iconKey=stone$/iconKey={key}/' {cfg}")
+        control = custom_icon.picker(ui, app)
+        ui.ax(app).get_by_role("AXRadioButton", name=key).expect_checked()
+        control("instance-icon-built-in/grass", name="Grass · Default").click()
         ui.ax(app).get_by_id("instance-icon-dialog").expect_absent()
         ui.stop(app, menu=False)
-        ui.shell(root + 'grep -qx iconKey=stone WoolSource/instance.cfg')
+        ui.shell(root + f'grep -qx iconKey=grass {cfg}')
         control = custom_icon.picker(ui, app)
-        control("instance-icon-built-in/stone", name="Stone, selected").wait_until_visible()
-        control("instance-icon-built-in/grass").wait_until_actionable()
+        control("instance-icon-built-in/grass", name="Grass · Default, selected").wait_until_visible()
         control("instance-icon-done").click()
         ui.stop(app, menu=False)
 

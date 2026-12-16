@@ -22,8 +22,8 @@ def modrinth(ui, app):
         raise AssertionError("Search modpacks should be a text field")
     for old in ("search-packs", "next-packs", "previous-packs"):
         ax.get_by_id(old).expect_absent()
-    ax.get_by_id("creation-icon-open", name="Instance icon: Source default").wait_until_visible()
-    print("Icon Modrinth preview uses source default", flush=True)
+    ax.get_by_id("creation-icon-open", name="Instance icon: Grass · Default").wait_until_visible()
+    print("Modrinth instance preview uses the grass default", flush=True)
     ui.key("esc")
     ax.get_by_id("creation-dialog").expect_absent()
     ui.stop(app, menu=False)

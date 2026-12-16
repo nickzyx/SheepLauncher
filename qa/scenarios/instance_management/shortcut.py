@@ -15,6 +15,11 @@ def create_sheep(ui, mode, row, name=None):
     dialog = ax.within("shortcut-dialog")
     control = dialog.get_by_id
     control("shortcut-desktop").expect_checked()
+    if mode == "desktop":
+        control("shortcut-icon").click()
+        control("shortcut-icon-built-in/grass", name="Grass · Default, selected").wait_until_visible()
+        control("shortcut-icon-built-in/stone").expect_absent()
+        control("shortcut-icon").click()
     if name:
         print("Sheep shortcut dialog ready for independent fixture name", flush=True)
         control("shortcut-name").fill(name)

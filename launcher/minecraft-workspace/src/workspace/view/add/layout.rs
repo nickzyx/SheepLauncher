@@ -373,7 +373,7 @@ impl Workspace {
                         .flex_none()
                         .into_any_element()
                 } else {
-                    self.creation_artwork(artwork, true)
+                    self.creation_source_artwork(artwork)
                         .size(px(18.))
                         .flex_none()
                         .into_any_element()

@@ -4,7 +4,9 @@ import re
 import subprocess
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+
+from .creation_icon import creation_fixture
 
 SOURCE = "WoolSource"
 
@@ -156,7 +158,10 @@ def open_copy(ui, app, name, *, palette=False):
 
 
 def exercise(ui, app, mode):
-    with copy_fixture(ui, app, mode) as root:
+    artwork = creation_fixture(ui) if mode == "group" else nullcontext((None, None, None))
+    with copy_fixture(ui, app, mode) as root, artwork as (_, _, icon):
+        if icon is not None:
+            ui.shell(root + f"""test -f "WoolSource/$tag" && sed -i '' 's/^iconKey=grass$/iconKey={icon}/' WoolSource/instance.cfg""")
         name = destination(root)
         ax = open_copy(ui, app, name, palette=mode == "group")
         if mode == "selective":
@@ -176,7 +181,8 @@ def exercise(ui, app, mode):
             ax.get_by_id("copy-clone").expect_checked()
         elif mode == "group":
             ax.get_by_id("copy-icon").click()
-            ui.click("Stone", exact=True)
+            ax.get_by_id("copy-icon-built-in/stone").expect_absent()
+            ax.get_by_id("copy-icon-built-in/grass", name="Grass · Default").click()
             ax.get_by_id("copy-icon").click()
             ax.get_by_id("copy-group").click()
             ax.get_by_id("copy-new-group").click()
@@ -198,8 +204,10 @@ def exercise(ui, app, mode):
         if mode == "group":
             if ui.shell(root + 'plutil -extract groups.$team.instances.0 raw ../instgroups.json 2>/dev/null || true') != name:
                 raise AssertionError("Copy was not added to the chosen group")
-            if ui.shell(root + f'grep -qx iconKey=stone {name}/instance.cfg && echo yes || echo no') != "yes":
-                raise AssertionError("The new icon did not persist")
+            ui.shell(root + f"""
+                grep -Fxq iconKey=grass {name}/instance.cfg
+                grep -Fxq iconKey={icon} WoolSource/instance.cfg
+            """)
         verify(ui, root, mode, name)
 
 
