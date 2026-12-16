@@ -73,7 +73,7 @@ def icon_match(ui, light, general=False):
         offsets, sizes = range(26, 61), range(13, 26)
     else:
         x, y = library_tab_center(ui)
-        offsets, sizes = range(42, 93), [18]
+        offsets, sizes = range(42, 93), [20]
     frame = Image.open(BytesIO(ui.frame)).convert("L")
     if not general:
         brightness = ImageStat.Stat(frame.crop((x-35, y+10, x+35, y+14))).median[0]
@@ -83,12 +83,15 @@ def icon_match(ui, light, general=False):
         source = Image.open(path).convert("RGBA")
         error, opposite = 255, 255
         other = Image.open(alternate).convert("RGBA")
+        if not general:
+            source = source.crop(source.getchannel("A").point(lambda a: 255 if a >= 64 else 0).getbbox())
+            other = other.crop(other.getchannel("A").point(lambda a: 255 if a >= 64 else 0).getbbox())
         for size in sizes:
             target = source.resize((size, size), Image.Resampling.LANCZOS)
             alpha = target.getchannel("A")
             mask = alpha.point(lambda a: 255 if a > 210 else 0)
             clear = alpha.point(lambda a: 255 if a < 16 else 0)
-            if ImageStat.Stat(clear).mean[0] < 55:
+            if general and ImageStat.Stat(clear).mean[0] < 55:
                 raise AssertionError("Expected transparent margins around the Dock icon")
             target = target.convert("L")
             alternate_ink = other.resize((size, size), Image.Resampling.LANCZOS).convert("L")
@@ -98,9 +101,10 @@ def icon_match(ui, light, general=False):
                     top = int(y + dy - size//2)
                     region = frame.crop((left, top, left+size, top+size))
                     diff = ImageChops.difference(target, region)
-                    surface = ImageStat.Stat(region, clear)
-                    if surface.stddev[0] > 25 or (surface.median[0] > 128) != light:
-                        continue
+                    if general:
+                        surface = ImageStat.Stat(region, clear)
+                        if surface.stddev[0] > 25 or (surface.median[0] > 128) != light:
+                            continue
                     score = ImageStat.Stat(diff, mask).mean[0]
                     if score < error:
                         error = score

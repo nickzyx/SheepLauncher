@@ -41,7 +41,16 @@ pub(super) fn dim_inactive_chrome<E: Styled + ParentElement>(
     background: Rgba,
     radius: f32,
 ) -> E {
-    if window.is_window_active() {
+    dim_chrome(section, !window.is_window_active(), background, radius)
+}
+
+pub(super) fn dim_chrome<E: Styled + ParentElement>(
+    section: E,
+    dim: bool,
+    background: Rgba,
+    radius: f32,
+) -> E {
+    if !dim {
         return section;
     }
     let tint = background.alpha(0.36);

@@ -200,7 +200,7 @@ impl RenderOnce for TabLabel {
         let stack = div()
             .relative()
             .w(px(SIDE as f32 + (STEP - SHRINK) * self.behind.len() as f32))
-            .h(px(22.))
+            .h(px(SIDE as f32 + 4.))
             .flex_none()
             .children(
                 self.behind

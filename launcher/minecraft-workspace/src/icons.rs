@@ -163,7 +163,7 @@ pub(crate) fn launcher_icon(size: Pixels) -> Div {
 }
 
 pub(crate) fn launcher_pane_icon(size: Pixels) -> Div {
-    launcher_artwork(size, crate::macos::dock_icon::pane_preview)
+    launcher_artwork(size, crate::macos::dock_icon::trimmed_preview)
 }
 
 fn launcher_artwork(size: Pixels, preview: fn(u32) -> std::sync::Arc<gpui::RenderImage>) -> Div {

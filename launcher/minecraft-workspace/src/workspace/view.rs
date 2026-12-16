@@ -170,6 +170,10 @@ impl Render for Workspace {
         self.presented_backdrops = backdrops;
         let openings = self.game_openings();
         let game_only = self.game_only.is_some();
+        let dim_pane_chrome = !window.is_window_active() && {
+            let frontmost = macos::frontmost_pid();
+            !self.visible_games().iter().any(|(pid, _)| *pid == frontmost)
+        };
         if background == WindowBackgroundAppearance::Blurred
             && (was_showing_games || show_game_backdrop)
         {
@@ -325,17 +329,17 @@ impl Render for Workspace {
                 this.drop_tab(drag.id, window, cx);
             }))
             .when(game_only, |root| {
-                root.child(theme::dim_inactive_chrome(
+                root.child(theme::dim_chrome(
                     self.game_only_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx),
-                    window,
+                    dim_pane_chrome,
                     theme::launcher_color(),
                     0.,
                 ))
             })
             .when(!game_only, |root| {
-                root.child(theme::dim_inactive_chrome(
+                root.child(theme::dim_chrome(
                     self.tab_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx),
-                    window,
+                    dim_pane_chrome,
                     theme::launcher_color(),
                     0.,
                 ))
@@ -357,7 +361,7 @@ impl Render for Workspace {
                         }
                     })
                     .when(!game_only, |row| {
-                        row.child(self.workspace_panes(window, cx))
+                        row.child(self.workspace_panes(dim_pane_chrome, cx))
                             .children(self.instance_sidebar(window, cx))
                     }),
             )
@@ -874,7 +878,7 @@ impl Workspace {
         if matches!(pane, Tab::Library(_)) {
             return ImageSource::Custom(Arc::new(|window, _| {
                 let side = (super::tab_icons::SIDE as f32 * window.scale_factor()).round() as u32;
-                Some(Ok(macos::dock_icon::active_preview(side)))
+                Some(Ok(macos::dock_icon::trimmed_preview(side)))
             }));
         }
         if let Tab::Game(path) = pane

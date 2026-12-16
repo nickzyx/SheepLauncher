@@ -132,7 +132,7 @@ thread_local! {
     static SELECTED: Cell<Option<&'static DockIcon>> = const { Cell::new(None) };
     static APPLIED: Cell<Option<(&'static str, bool)>> = const { Cell::new(None) };
     static SYSTEM_PREVIEWS: RefCell<BTreeMap<(bool, u32), Arc<RenderImage>>> = const { RefCell::new(BTreeMap::new()) };
-    static PANE_PREVIEWS: RefCell<BTreeMap<(ImageId, u32), Arc<RenderImage>>> = const { RefCell::new(BTreeMap::new()) };
+    static TRIMMED_PREVIEWS: RefCell<BTreeMap<(ImageId, u32), Arc<RenderImage>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 unsafe extern "C" {
@@ -159,21 +159,21 @@ pub(crate) fn active_preview(side: u32) -> Arc<RenderImage> {
 
 pub(crate) fn invalidate_system_preview() {
     SYSTEM_PREVIEWS.with_borrow_mut(BTreeMap::clear);
-    PANE_PREVIEWS.with_borrow_mut(BTreeMap::clear);
+    TRIMMED_PREVIEWS.with_borrow_mut(BTreeMap::clear);
 }
 
-pub(crate) fn pane_preview(side: u32) -> Arc<RenderImage> {
+pub(crate) fn trimmed_preview(side: u32) -> Arc<RenderImage> {
     let source = active_preview(PREVIEW_SIZE * 2);
     let side = side.max(1);
-    PANE_PREVIEWS.with_borrow_mut(|previews| {
+    TRIMMED_PREVIEWS.with_borrow_mut(|previews| {
         previews
             .entry((source.id, side))
-            .or_insert_with(|| crop_pane_preview(&source, side))
+            .or_insert_with(|| crop_preview(&source, side))
             .clone()
     })
 }
 
-fn crop_pane_preview(source: &RenderImage, side: u32) -> Arc<RenderImage> {
+fn crop_preview(source: &RenderImage, side: u32) -> Arc<RenderImage> {
     let source_side = PREVIEW_SIZE * 2;
     let pixels = image::RgbaImage::from_raw(
         source_side,
