@@ -18,7 +18,6 @@ impl Workspace {
             return;
         }
         self.pack_drop_errors.clear();
-        self.launcher_error = None;
         self.pending_pack_drops
             .extend(paths.paths().iter().cloned());
         self.advance_pack_drop(cx);

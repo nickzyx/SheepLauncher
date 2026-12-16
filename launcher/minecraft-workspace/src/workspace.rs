@@ -76,7 +76,6 @@ use tabs::{Tab, Tabs};
 
 const TAB_BAR_HEIGHT: f32 = 44.0;
 const LAUNCHER_TITLE: &str = "Sheep Launcher";
-const LAUNCH_ABORTED: &str = "Aborted";
 
 #[derive(Clone, Copy)]
 enum Restart {
@@ -197,6 +196,11 @@ struct DownloadFailureDialog {
 }
 
 enum Dialog {
+    LauncherError {
+        message: String,
+        retry: bool,
+        focus: FocusHandle,
+    },
     DownloadFailure(DownloadFailureDialog),
     RenameTab {
         tab: u64,
@@ -296,7 +300,7 @@ impl Dialog {
         if let Self::DownloadFailure(dialog) = self {
             return Some(dialog.focus.clone());
         }
-        if let Self::LaunchRecovery { focus, .. } = self {
+        if let Self::LaunchRecovery { focus, .. } | Self::LauncherError { focus, .. } = self {
             return Some(focus.clone());
         }
         if let Self::LaunchAccount(dialog) = self {
@@ -371,7 +375,6 @@ pub struct Workspace {
     library_scrolls: RefCell<HashMap<u64, ScrollHandle>>,
     library_keyboard: RefCell<HashMap<u64, view::LibraryKeyboard>>,
     library_menu: Option<view::LibraryMenu>,
-    notice: Option<String>,
     launcher: Option<WorkspaceStore>,
     sheep: sheep::Connection,
     instances: Vec<Instance>,
@@ -379,7 +382,7 @@ pub struct Workspace {
     ungrouped_collapsed: bool,
     global_play_time: Option<String>,
     edit_instance_on_double_click: bool,
-    launcher_error: Option<String>,
+    pending_errors: VecDeque<String>,
     settings: LauncherSettings,
     busy: bool,
     dialog: Option<Dialog>,
@@ -551,7 +554,6 @@ impl Workspace {
             library_scrolls: RefCell::default(),
             library_keyboard: RefCell::default(),
             library_menu: None,
-            notice: shortcut_error,
             launcher: None,
             tab_icons: tab_icons::Catalogue::bundled(),
             sheep: sheep::Connection::default(),
@@ -560,7 +562,7 @@ impl Workspace {
             ungrouped_collapsed: false,
             global_play_time: None,
             edit_instance_on_double_click: false,
-            launcher_error: None,
+            pending_errors: shortcut_error.into_iter().collect(),
             settings: LauncherSettings::default(),
             busy: false,
             dialog: None,
@@ -655,9 +657,7 @@ impl Workspace {
             {
                 return true;
             }
-            let result = game.result.take();
-            let show_notice = !matches!(&result, Some(Err(error)) if error == LAUNCH_ABORTED);
-            let (message, failed) = match result {
+            let (message, failed) = match game.result.take() {
                 None => return true,
                 Some(Ok(0)) => (format!("{} closed.", session.name), false),
                 Some(Ok(code)) if code < 0 => (
@@ -675,9 +675,6 @@ impl Workspace {
                 Some(Err(error)) => (format!("{} stopped. {error}", session.name), true),
             };
             launch::console::report(&session.key, &message);
-            if show_notice {
-                self.notice = Some(message);
-            }
             if let Ok(selection) = &self.selection {
                 selection.forget_game(game.id());
             }
@@ -938,7 +935,10 @@ impl Workspace {
                     .map_err(|error| error.to_string())
             });
         if let Err(error) = result {
-            self.notice = Some(format!("Couldn’t switch the game tab: {error}"));
+            if !overlay && activate_game && pid.is_some() {
+                self.pending_errors
+                    .push_back(format!("Couldn’t switch the game tab: {error}"));
+            }
         } else if let Some(pid) = pid
             && !overlay
             && activate_game
@@ -969,10 +969,8 @@ impl Workspace {
     fn tab_selected(&mut self, cx: &mut Context<Self>) {
         self.cancel_pane_resize();
         self.hovered_tab = None;
-        match self.tabs.selected() {
-            Tab::Library(_) if !self.busy => self.load_library(cx),
-            Tab::Game(_) => self.notice = None,
-            _ => {}
+        if matches!(self.tabs.selected(), Tab::Library(_)) && !self.busy {
+            self.load_library(cx);
         }
         if self.tab_drag.is_some() {
             self.publish_game_layout(false);
@@ -1240,12 +1238,14 @@ impl Workspace {
         }
         let window_id = macos::overview_window_id();
         let Ok(selection) = &self.selection else {
-            self.launcher_error = Some("Couldn’t initialize the game tab controls.".into());
+            self.pending_errors
+                .push_back("Couldn’t initialize the game tab controls.".into());
             cx.notify();
             return;
         };
         if window_id == 0 || !macos::track_overview_geometry(selection.path(), TAB_BAR_HEIGHT) {
-            self.launcher_error = Some("Couldn’t track the launcher’s native window.".into());
+            self.pending_errors
+                .push_back("Couldn’t track the launcher’s native window.".into());
             cx.notify();
             return;
         }
@@ -1300,7 +1300,6 @@ impl Workspace {
         }
         .and_then(|account| account.face());
         let backend_id = self.sheep.next_launch();
-        self.launcher_error = None;
         let replaced_tab = self
             .tabs
             .open_game(game_tab, source_pane)
@@ -1401,13 +1400,6 @@ impl Workspace {
                     self.cancel_pane_resize();
                 }
                 self.tabs.launch_failed(&game_tab, session.replaced_tab);
-                if error != LAUNCH_ABORTED {
-                    if selected && matches!(self.tabs.selected(), Tab::Library(_)) {
-                        self.launcher_error = Some(error);
-                    } else {
-                        self.notice = Some(error);
-                    }
-                }
                 if session.console.show_on_error {
                     self.open_instance_console(&session.id, cx);
                 }
@@ -1425,12 +1417,13 @@ impl Workspace {
     fn apply_shortcuts(&mut self, cx: &mut Context<Self>) {
         let bindings = &self.settings.keybindings;
         if let Err(error) = crate::configure_shortcuts(bindings, cx) {
-            self.notice = Some(error);
+            self.pending_errors.push_back(error);
         }
         if let Ok(selection) = &self.selection
             && let Err(error) = selection.publish_keybindings(&bindings.native_config())
         {
-            self.notice = Some(format!("Couldn’t update game shortcuts: {error}"));
+            self.pending_errors
+                .push_back(format!("Couldn’t update game shortcuts: {error}"));
         }
     }
 
@@ -1870,9 +1863,43 @@ impl Workspace {
                 }
                 self.mutate_sheep("instances.remove", params, false, cx);
             }
+            Some(Dialog::LauncherError { retry, .. }) => {
+                let retry = *retry;
+                self.close_dialog(cx);
+                if retry {
+                    self.open_library(cx);
+                }
+            }
             Some(Dialog::Icon(_) | Dialog::DownloadFailure(_)) => self.close_dialog(cx),
             Some(Dialog::Profiler(_)) => self.submit_profiler(cx),
             None => {}
+        }
+    }
+
+    fn show_pending_error(&mut self, cx: &mut Context<Self>) {
+        if self.busy
+            || self.game_overlay_open()
+            || self.creation_window.is_some()
+            || self.library_menu.is_some()
+        {
+            return;
+        }
+        let message = self.pending_errors.pop_front().or_else(|| {
+            if self.pending_pack_drops.is_empty() && !self.pack_drop_errors.is_empty() {
+                Some(std::mem::take(&mut self.pack_drop_errors).join("\n"))
+            } else {
+                None
+            }
+        });
+        if let Some(message) = message {
+            self.show_dialog(
+                Dialog::LauncherError {
+                    message,
+                    retry: self.sheep_backend().is_none(),
+                    focus: cx.focus_handle(),
+                },
+                cx,
+            );
         }
     }
 
@@ -1880,7 +1907,7 @@ impl Workspace {
         if self.dialog.is_some() {
             self.dialog_error = Some(error);
         } else {
-            self.launcher_error = Some(error);
+            self.pending_errors.push_back(error);
         }
         cx.notify();
     }

@@ -86,20 +86,19 @@ impl Workspace {
         if self.sheep.connecting || self.sheep.backend.is_some() {
             return;
         }
-        self.launcher_error = None;
         cx.notify();
         let root = match WorkspaceStore::root_path() {
             Ok(root) => root,
             Err(error) => {
-                self.launcher_error = Some(error.to_string());
+                self.pending_errors.push_back(error.to_string());
                 return;
             }
         };
         let preferences = match WorkspaceStore::open_at(root.join("Sheep").join("workspace")) {
             Ok(preferences) => preferences,
             Err(error) => {
-                self.launcher_error =
-                    Some(format!("Couldn’t open Sheep workspace settings: {error}"));
+                self.pending_errors
+                    .push_back(format!("Couldn’t open Sheep workspace settings: {error}"));
                 return;
             }
         };
@@ -111,7 +110,7 @@ impl Workspace {
             match backend::Configuration::detect(&root, self.sheep.data_override.as_deref()) {
                 Ok(config) => config,
                 Err(error) => {
-                    self.launcher_error = Some(error);
+                    self.pending_errors.push_back(error);
                     return;
                 }
             };
@@ -231,7 +230,6 @@ impl Workspace {
         };
         cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         self.busy = false;
-        self.notice = None;
         true
     }
 
@@ -293,14 +291,12 @@ impl Workspace {
         self.busy = true;
         if method == archive::IMPORT {
             self.sheep.archive_cancelled = false;
-            self.notice = Some(super::preferences::translate("Importing instance…").to_string());
         }
         if creating_in_window && let Some(draft) = &mut self.creation_window {
             draft.error = None;
             draft.submitting = true;
         } else {
             self.dialog_error = None;
-            self.launcher_error = None;
         }
         cx.notify();
         let prompt_window: gpui::AnyWindowHandle = self
@@ -338,16 +334,12 @@ impl Workspace {
             }
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.busy = false;
-                workspace.notice = None;
                 match result {
                     Ok(result) if method == archive::IMPORT && result["cancelled"] == true => {
                         if creating_in_window && let Some(draft) = &mut workspace.creation_window {
                             draft.submitting = false;
                         }
                         workspace.sheep.archive_cancelled = true;
-                        if !creating_in_window && workspace.dialog.is_none() {
-                            workspace.notice = Some(super::preferences::translate("Import cancelled.").to_string());
-                        }
                     }
                     Ok(result) => {
                         if method == "instances.remove"
@@ -363,8 +355,8 @@ impl Workspace {
                         } else {
                             workspace.close_dialog(cx);
                         }
-                        if method == "instances.remove" {
-                            workspace.notice = result["warning"].as_str().map(str::to_owned);
+                        if let Some(warning) = result["warning"].as_str().filter(|s| !s.is_empty()) {
+                            workspace.report_error(warning.to_owned(), cx);
                         }
                         if let (Some(original_id), Some(new_id)) = (renamed, result["id"].as_str())
                             && original_id != new_id
@@ -380,25 +372,13 @@ impl Workspace {
                         }
                         if method == "instances.undoTrash" {
                             workspace.sheep.can_undo_trash = false;
-                            workspace.notice = Some(if result["restored"] == true {
-                                "Instance restored from Trash.".into()
-                            } else {
-                                "Some items couldn’t be restored. Check the Trash for the instance or its shortcuts.".into()
-                            });
+                            if result["restored"] != true {
+                                workspace.report_error("Some items couldn’t be restored. Check the Trash for the instance or its shortcuts.".into(), cx);
+                            }
                         }
                         if created {
                             workspace.sheep.select_instance =
                                 result["id"].as_str().map(str::to_owned);
-                            workspace.notice = Some(
-                                if let Some(warning) = result["warning"].as_str() {
-                                    warning
-                                } else if method == "instances.import" {
-                                    "Instance imported."
-                                } else {
-                                    "Instance created."
-                                }
-                                .into(),
-                            );
                         }
                         workspace.discover_sheep(cx);
                     }
@@ -527,7 +507,6 @@ impl Workspace {
             .collect();
         self.global_play_time = global_playtime;
         self.selected_instances.retain(|_, id| ids.contains(id));
-        self.launcher_error = None;
         for session in &mut self.sessions {
             if let Some(instance) = self
                 .instances

@@ -300,8 +300,6 @@ impl Workspace {
         }
         self.busy = true;
         self.dialog_error = None;
-        self.launcher_error = None;
-        self.notice = None;
         cx.notify();
 
         cx.spawn(async move |workspace, cx| {
@@ -356,8 +354,6 @@ impl Workspace {
                 match result {
                     Ok(true) => {
                         workspace.close_dialog(cx);
-                        workspace.notice =
-                            Some(super::preferences::translate("Instance exported.").to_string());
                     }
                     Ok(false) => {}
                     Err(error) => workspace.report_error(error, cx),

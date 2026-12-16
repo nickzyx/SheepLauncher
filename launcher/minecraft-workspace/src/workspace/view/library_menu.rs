@@ -9,13 +9,13 @@ use super::{Tab, Workspace, color, glyph, theme, workspace_action};
 use crate::workspace::preferences::translate;
 
 const MENU_WIDTH: f32 = 216.;
-const MENU_HEIGHT: f32 = 100.;
+const MENU_ITEM_HEIGHT: f32 = 30.;
 
 pub(crate) struct LibraryMenu {
     pane: u64,
     position: Point<Pixels>,
     previous_focus: FocusHandle,
-    options: [FocusHandle; 3],
+    options: Vec<FocusHandle>,
 }
 
 impl Workspace {
@@ -24,24 +24,26 @@ impl Workspace {
             return;
         };
         self.busy = true;
-        self.launcher_error = None;
-        self.notice = Some(translate("Clearing metadata…").to_string());
         cx.spawn(async move |workspace, cx| {
             let result = backend
                 .request("metadata.clear", serde_json::json!({}))
                 .await;
             let _ = workspace.update(cx, |this, cx| {
                 this.busy = false;
-                this.notice = None;
-                match result {
-                    Ok(_) => this.notice = Some(translate("Metadata cache cleared.").to_string()),
-                    Err(error) => this.launcher_error = Some(error),
+                if let Err(error) = result {
+                    this.report_error(error, cx);
                 }
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
+    }
+
+    fn undo_trash(&mut self, cx: &mut Context<Self>) {
+        if self.sheep.can_undo_trash {
+            self.mutate_sheep("instances.undoTrash", serde_json::json!({}), false, cx);
+        }
     }
 
     pub(super) fn can_open_library_menu(&self) -> bool {
@@ -147,15 +149,17 @@ impl Workspace {
         }
         self.select_tab(Tab::Library(pane), cx);
         let at = pointer.unwrap_or_else(|| bounds.origin + gpui::point(px(8.), px(32.)));
+        let count = 3 + usize::from(self.sheep.can_undo_trash);
+        let height = MENU_ITEM_HEIGHT * count as f32 + 10.;
         let position = gpui::point(
             at.x.min((bounds.right() - px(MENU_WIDTH)).max(bounds.origin.x)),
-            at.y.min((bounds.bottom() - px(MENU_HEIGHT)).max(bounds.origin.y)),
+            at.y.min((bounds.bottom() - px(height)).max(bounds.origin.y)),
         );
         let menu = LibraryMenu {
             pane,
             position,
             previous_focus: window.focused(cx).unwrap_or_else(|| self.focus.clone()),
-            options: std::array::from_fn(|_| cx.focus_handle()),
+            options: (0..count).map(|_| cx.focus_handle()).collect(),
         };
         window.focus(&menu.options[0], cx);
         self.library_menu = Some(menu);
@@ -168,7 +172,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.library_menu.as_ref().is_some_and(|menu| {
-            !self.can_open_library_menu() || self.tabs.selected() != &Tab::Library(menu.pane)
+            !self.can_open_library_menu()
+                || (menu.options.len() == 4) != self.sheep.can_undo_trash
+                || self.tabs.selected() != &Tab::Library(menu.pane)
         }) {
             self.dismiss_library_menu(window, cx);
         }
@@ -244,6 +250,11 @@ impl Workspace {
                         "Clear Metadata Cache",
                         Workspace::clear_metadata,
                     ),
+                    (
+                        "undo-instance-trash",
+                        "Undo Move to Trash",
+                        Workspace::undo_trash,
+                    ),
                 ]
                 .into_iter()
                 .zip(&menu.options)
@@ -259,7 +270,7 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .h(px(30.))
+                            .h(px(MENU_ITEM_HEIGHT))
                             .px_2()
                             .rounded_md()
                             .cursor_pointer()
@@ -267,10 +278,10 @@ impl Workspace {
                             .focus_visible(|row| row.bg(color("window.selection")))
                             .child(
                                 glyph(
-                                    if key == "clear-metadata" {
-                                        "refresh"
-                                    } else {
-                                        "new-tab"
+                                    match key {
+                                        "clear-metadata" => "refresh",
+                                        "undo-instance-trash" => "chevron-left",
+                                        _ => "new-tab",
                                     },
                                     color("window.text").into(),
                                 )
