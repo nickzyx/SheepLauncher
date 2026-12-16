@@ -94,11 +94,15 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
                     Field::Text("AccentColor", "Custom accent color", DEFAULT_ACCENT_COLOR),
                 ],
             },
-            Group {
-                label: "Icon Themes",
-                fields: &[Field::IconThemes],
-            },
         ],
+    },
+    PageSpec {
+        label: ICON_THEMES_PAGE,
+        icon: "icon-themes",
+        sections: &[Group {
+            label: "",
+            fields: &[Field::IconThemes],
+        }],
     },
 ];
 
@@ -118,6 +122,7 @@ const ICON_PACKS: &[(&str, &str)] = &[
 ];
 
 pub(super) const APPEARANCE_PAGE: &str = "Appearance";
+pub(super) const ICON_THEMES_PAGE: &str = "Icon Themes";
 pub(super) const DEFAULT_THEME: &str = "dark";
 use crate::workspace::theme::DEFAULT_ACCENT_COLOR;
 

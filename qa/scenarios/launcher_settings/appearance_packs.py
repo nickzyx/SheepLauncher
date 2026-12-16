@@ -70,16 +70,30 @@ def field(ax, identifier, label):
     return control
 
 
+def select_icon_themes(ax):
+    entry = ax.get_by_id("preferences-navigation/Icon Themes", name="Icon Themes")
+    if not {"AXButton", "id", "AXPress"}.issubset(entry.wait_until_actionable().inspect()):
+        raise AssertionError("Icon Themes must be an accessible Settings navigation button")
+    entry.click()
+    ax.get_by_id("launcher-settings-page", name="Icon Themes").wait_until_visible()
+    ax.get_by_id("preferences-navigation/Icon Themes", name="Current page").wait_until_visible()
+
+
 def gallery(ui, app, icons):
     ui.launch(app)
     ax = ui.ax(app)
     ax.get_by_id("instance/Seed").wait_until_visible(45)
     open_page(ui, app, "Appearance")
-    ax.get_by_id("launcher-settings-page", name="Appearance").wait_until_visible()
-    field(ax, "launcher-settings-search", "Search launcher settings").fill("Icon Themes" if icons else "Dark Mode")
-    ui.click("Appearance", leftmost=True, exact=True)
+    settings_search = field(ax, "launcher-settings-search", "Search launcher settings")
     if icons:
+        ax.get_by_id("icon-theme-options").expect_absent()
+        settings_search.fill("Icon Themes")
+        ax.get_by_id("preferences-navigation/Appearance").expect_absent()
+        select_icon_themes(ax)
         field(ax, "icon-theme-search", "Search icon themes").fill("Wool")
+    else:
+        settings_search.fill("Dark Mode")
+        ui.click("Appearance", leftmost=True, exact=True)
     prefix = "icon-theme/" if icons else "theme-card/"
     scope = "icon-theme-options" if icons else "dark-theme-options"
     if ax.get_by_id(scope, name="Icon Themes" if icons else "Dark Mode").wait_until_visible().inspect()[:2] != ["AXList", "id"]:

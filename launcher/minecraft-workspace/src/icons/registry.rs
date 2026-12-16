@@ -85,6 +85,7 @@ registry! {
     "screenshots" => "camera";
     "settings" => "settings";
     "appearance" => "palette", ["settings"];
+    "icon-themes" => "images", ["appearance"];
     "notes" => "notebook";
     "log" => "file-text", ["logs"];
     "logs" => "file-text", ["log"];

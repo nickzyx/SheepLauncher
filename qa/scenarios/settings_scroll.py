@@ -90,11 +90,11 @@ def launcher(ui, app):
             ui.screen.mouseUp(1)
         for title in ("Dark Mode", "Icon Themes"):
             if title == "Icon Themes":
-                ax.get_by_id("launcher-settings-search").fill(title)
-                ui.click("Appearance", leftmost=True, exact=True)
+                ax.get_by_id("launcher-settings-search").fill("")
+                packs.select_icon_themes(ax)
             time.sleep(.5)
             ui.wait(title)
-            # Ignore the matching search query in the left navigation.
+            # Use the content heading, including when the sidebar has the same title.
             x, y = max(((x, y) for label, x, y in ui.labels + ui.enlarged_words()
                         if title.casefold() in label.casefold()), key=lambda item: item[0])
             print("Testing", title, "at", x, y, flush=True)
@@ -115,7 +115,7 @@ def launcher(ui, app):
                 selected.expect_selected()
                 ax.get_by_id("apply-icon-theme").expect_disabled()
                 ax.get_by_id("icon-theme-search").fill("Wool")
-                outer(ui, (x, y), (x+45, y+110))
+                ax.get_by_id("icon-theme/workspace").expect_absent()
         ui.stop(app, menu=False)
         packs.guest(ui, base + 'grep -qx DarkTheme=dark "$localcfg" && grep -qx IconTheme=workspace "$localcfg" || exit 75')
 

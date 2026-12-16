@@ -612,7 +612,10 @@ impl Preferences {
             let index = count;
             count += 1;
             let row = shell::action(
-                shell::preferences_row(page.label, label, page.icon, active),
+                shell::preferences_row(page.label, label, page.icon, active)
+                    .when(active && page.label == launcher::ICON_THEMES_PAGE, |row| {
+                        row.aria_description(translate("Current page"))
+                    }),
                 format!("preferences-navigation/{}", page.label),
                 true,
                 cx,

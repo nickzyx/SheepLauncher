@@ -81,7 +81,7 @@ Modrinth and CurseForge exports bundle selected files directly as overrides, inc
 
 ### Share a theme
 
-Use **More → Export Theme** and import the ZIP from Appearance. Put one theme folder in each ZIP.
+Use **More → Export Theme** and import the ZIP from the corresponding Settings page. Use **Appearance** for color themes and **Icon Themes** for icon packs. Put one theme folder in each ZIP.
 
 - New color themes use `sheep-theme-v2`. The [Midnight example](launcher/minecraft-workspace/examples/themes/Midnight/theme.json) is a complete four-color theme. Existing `sheep-theme-v1` themes retain their original editor and format. Earlier Sheep files with `"launcher": {"version": 1}` also load.
 - For an icon pack, put `sheep-icons.json` beside your artwork folders. For example, `{"name":"Meadow","directories":["scalable","instances"],"inherits":["workspace"]}` searches the listed folders in order for SVG or PNG files, then falls back to the built-in workspace icons. Use `scalable/settings.svg` for the settings icon and `instances/grass.png` for the grass instance icon.
