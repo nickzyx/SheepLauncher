@@ -30,11 +30,10 @@ Sheep does not establish parity for that difference.
 ## Prepare once
 
 Run from the repository root on macOS with Tart, uv and the Sheep build
-dependencies installed. Before running `qa/prepare.sh`, set
-`LAUNCHER_MSA_CLIENT_ID` to your registered public application ID or
-configure it in the development build at `build/sheep`. Preparation builds
-Sheep immediately using Cargo offline. Populate its cache once and skip
-the clone if the stopped base exists.
+dependencies installed. Signed-in QA builds use Sheep's public Microsoft
+application ID by default. Set `LAUNCHER_MSA_CLIENT_ID` to override it for a
+specific registered app. Preparation builds Sheep immediately using Cargo
+offline. Populate its cache once and skip the clone if the stopped base exists.
 
 ```sh
 cargo fetch --locked --manifest-path launcher/minecraft-workspace/Cargo.toml

@@ -246,13 +246,13 @@ elseif(WIN32)
 endif()
 
 # API keys
-# TODO(SheepLauncher) Register our own Microsoft Azure, CurseForge and Imgur
-# applications. Supply LAUNCHER_MSA_CLIENT_ID, SHEEP_CURSEFORGE_API_KEY and
-# SHEEP_IMGUR_CLIENT_ID through the build environment. Keep these defaults empty.
+# Sheep's public Microsoft client ID is the build default. Derivative builds
+# can supply their own registration through LAUNCHER_MSA_CLIENT_ID.
+# Supply SHEEP_CURSEFORGE_API_KEY and SHEEP_IMGUR_CLIENT_ID through the build environment.
 
 # By using this key in your builds you accept the terms of use laid down in
 # https://docs.microsoft.com/en-us/legal/microsoft-identity-platform/terms-of-use
-set(Launcher_MSA_CLIENT_ID "" CACHE STRING "Client ID you can get from Microsoft Identity Platform when you register an application")
+set(Launcher_MSA_CLIENT_ID "ddc6544e-775b-4b0c-b0f2-b634307751bf" CACHE STRING "Client ID you can get from Microsoft Identity Platform when you register an application")
 
 # By using this key in your builds you accept the terms and conditions laid down in
 # https://support.curseforge.com/en/support/solutions/articles/9000207405-curse-forge-3rd-party-api-terms-and-conditions
@@ -367,8 +367,7 @@ add_subdirectory(program_info)
 
 option(SHEEP_BACKEND "Build the private GPUI backend with SheepLauncher settings" OFF)
 if(SHEEP_BACKEND)
-    # CMake can regenerate the build from a shell without the original environment.
-    # Keep the public registration in this build tree until explicitly changed.
+    # Keep an explicit override across subsequent rebuilds of the same tree.
     if(DEFINED ENV{LAUNCHER_MSA_CLIENT_ID})
         set(Launcher_MSA_CLIENT_ID "$ENV{LAUNCHER_MSA_CLIENT_ID}" CACHE STRING "Microsoft application client ID" FORCE)
     endif()

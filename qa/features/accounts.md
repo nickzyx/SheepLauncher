@@ -50,5 +50,5 @@
 | accounts.cape_remove | Select No Cape and remove the active cape from the profile | `ui/dialogs/skins/SkinManageDialog.cpp` | `sheep/Accounts.cpp` | Present | Not run |
 | accounts.cape_preview | Preview a selected owned cape on the player model | `ui/dialogs/skins/SkinManageDialog.cpp` | `gpui/workspace/account_window/wardrobe.rs` | Present | Not run |
 | accounts.copy_login_link | Copy the Microsoft verification link through a dedicated button | — | `gpui/workspace/account_window/login.rs` | Different | Not run |
-| accounts.browser_sign_in | Enroll a Microsoft profile through the browser authorization flow | `ui/dialogs/MSALoginDialog.cpp` | — | Missing | Not run |
+| accounts.browser_sign_in | Enroll a Microsoft profile through the browser authorization flow | `ui/dialogs/MSALoginDialog.cpp`, `minecraft/auth/steps/MSAStep.cpp` | `gpui/workspace/account_window/login.rs`, `sheep/Accounts.cpp`, `minecraft/auth/steps/MSAStep.cpp` Sheep opens the browser with a loopback callback and PKCE. | Present | Not run |
 | accounts.reauthenticate | Start a fresh sign-in for an expired saved profile | `LaunchController.cpp` | `gpui/workspace/account_window/view.rs` | Present | Not run |

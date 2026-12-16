@@ -488,6 +488,7 @@ pub struct Login {
     pub state: String,
     pub status: String,
     pub url: Option<String>,
+    pub browser_url: Option<String>,
     pub user_code: Option<String>,
     pub expires_in: Option<i64>,
 }

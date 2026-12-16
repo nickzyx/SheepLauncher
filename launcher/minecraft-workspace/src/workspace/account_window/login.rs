@@ -1,4 +1,4 @@
-use super::{AccountsWindow, view::control};
+use super::{AccountsWindow, session::SignInMethod, view::control};
 use crate::workspace::{editor::button, preferences::translate, theme::color};
 use gpui::{ClipboardItem, Context, Div, FontWeight, RenderImage, div, img, prelude::*, px};
 use std::sync::Arc;
@@ -15,7 +15,11 @@ fn verification_link(url: &str, code: &str) -> Option<String> {
     {
         return None;
     }
-    Some(format!("{url}?otc={code}"))
+    Some(if url == "https://www.microsoft.com/link" {
+        format!("{url}?otc={code}")
+    } else {
+        url.to_owned()
+    })
 }
 
 fn qr_image(link: &str) -> Option<Arc<RenderImage>> {
@@ -75,12 +79,16 @@ impl AccountsWindow {
                 _ => "Use the Microsoft account you play Minecraft with.",
             };
             return page.child(translate(help)).child(
-                button("sign-in", "Sign In", enabled)
-                    .bg(color("window.selection"))
-                    .when(enabled, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx)))
-                    }),
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(sign_in_method(SignInMethod::Browser, enabled, cx))
+                    .child(sign_in_method(SignInMethod::Device, enabled, cx)),
             );
+        };
+        let other_method = match sign_in.method {
+            SignInMethod::Browser => SignInMethod::Device,
+            SignInMethod::Device => SignInMethod::Browser,
         };
         if let Some(error) = &sign_in.error {
             page = page
@@ -96,8 +104,24 @@ impl AccountsWindow {
                     "retry-sign-in",
                     enabled,
                     cx,
-                    |this, _, cx| this.start_sign_in(cx),
+                    |this, _, cx| this.start_fresh_sign_in(cx),
                 ));
+        } else if sign_in.method == SignInMethod::Browser {
+            let login = sign_in.login.as_ref();
+            page = page.child(translate(
+                login.map_or("Preparing Microsoft browser sign-in…", |login| {
+                    login.status.as_str()
+                }),
+            ));
+            if let Some(link) = login.and_then(|login| login.browser_url.clone()) {
+                page = page.child(control(
+                    button("open-sign-in-browser", "Open Browser", true),
+                    "open-sign-in-browser",
+                    true,
+                    cx,
+                    move |_, _, cx| cx.open_url(&link),
+                ));
+            }
         } else if let Some(login) = &sign_in.login
             && let (Some(code), Some(url)) = (&login.user_code, &login.url)
         {
@@ -185,14 +209,33 @@ impl AccountsWindow {
                     }),
             ));
         }
-        page.child(control(
-            button("cancel-login", "Cancel", true),
-            "cancel-login",
-            true,
-            cx,
-            |this, _, cx| this.cancel_sign_in(cx),
-        ))
+        page.child(sign_in_method(other_method, true, cx))
+            .child(control(
+                button("cancel-login", "Cancel", true),
+                "cancel-login",
+                true,
+                cx,
+                |this, _, cx| this.cancel_sign_in(cx),
+            ))
     }
+}
+
+fn sign_in_method(
+    method: SignInMethod,
+    enabled: bool,
+    cx: &Context<AccountsWindow>,
+) -> gpui::Stateful<Div> {
+    let (id, label) = match method {
+        SignInMethod::Browser => ("sign-in-browser", "Sign In with Browser"),
+        SignInMethod::Device => ("sign-in", "Sign In with Code"),
+    };
+    control(
+        button(id, label, enabled),
+        id,
+        enabled,
+        cx,
+        move |this, _, cx| this.switch_sign_in(method, cx),
+    )
 }
 
 fn detail(text: String) -> Div {

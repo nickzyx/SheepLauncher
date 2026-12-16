@@ -331,8 +331,13 @@ class Server final : public QObject {
                     error(id, -32602, "Specify the saved Microsoft account ID");
                     return;
                 }
-                const auto failure =
-                    method == "accounts.login" ? m_accounts.login(key, account.toString().toLower()) : m_accounts.cancel(key);
+                const auto flow = params.value("flow").toString();
+                if (method == "accounts.login" && params.contains("flow") && flow != "device" && flow != "browser") {
+                    error(id, -32602, "Specify either device or browser sign-in");
+                    return;
+                }
+                const auto failure = method == "accounts.login" ? m_accounts.login(key, account.toString().toLower(), flow != "browser")
+                                                                : m_accounts.cancel(key);
                 if (!failure.isEmpty()) {
                     error(id, -32005, failure);
                     return;

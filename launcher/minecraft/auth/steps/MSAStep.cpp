@@ -36,8 +36,9 @@
 #include "MSAStep.h"
 
 #include <QAbstractOAuth2>
-#include <QNetworkRequest>
+#include <QHostAddress>
 #include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QOAuthHttpServerReplyHandler>
 #include <QOAuthOobReplyHandler>
 
@@ -111,12 +112,23 @@ class LoggingOAuthHttpServerReplyHandler final : public QOAuthHttpServerReplyHan
     }
 };
 
+class SheepOAuthLoopbackReplyHandler final : public QOAuthHttpServerReplyHandler {
+   public:
+    explicit SheepOAuthLoopbackReplyHandler(QObject* parent) : QOAuthHttpServerReplyHandler(QHostAddress::LocalHost, 0, parent) {}
+
+    QString callback() const override { return QStringLiteral("http://localhost:%1/").arg(port()); }
+};
+
 MSAStep::MSAStep(AccountData* data, bool silent) : AuthStep(data), m_silent(silent)
 {
     m_clientId = APPLICATION->getMSAClientID();
-    if (QCoreApplication::applicationFilePath().startsWith("/tmp/.mount_") || APPLICATION->isPortable() || !isSchemeHandlerRegistered())
-
-    {
+    if (APPLICATION->isHeadless() && !silent) {
+        m_loopback = new SheepOAuthLoopbackReplyHandler(this);
+        m_loopback->setCallbackText(tr("You can close this window and return to Sheep Launcher."));
+        m_oauth2.setReplyHandler(m_loopback);
+        m_oauth2.setPkceMethod(QOAuth2AuthorizationCodeFlow::PkceMethod::S256);
+    } else if (QCoreApplication::applicationFilePath().startsWith("/tmp/.mount_") || APPLICATION->isPortable() ||
+               !isSchemeHandlerRegistered()) {
         auto replyHandler = new LoggingOAuthHttpServerReplyHandler(this);
         if (BuildConfig.LOGIN_CALLBACK_URL.isEmpty()) {
             replyHandler->setCallbackText(tr("You can close this window and return to %1.").arg(BuildConfig.LAUNCHER_DISPLAYNAME));
@@ -143,6 +155,9 @@ MSAStep::MSAStep(AccountData* data, bool silent) : AuthStep(data), m_silent(sile
     m_oauth2.setNetworkAccessManager(APPLICATION->network());
 
     connect(&m_oauth2, &QOAuth2AuthorizationCodeFlow::granted, this, [this] {
+        if (m_loopback) {
+            m_loopback->close();
+        }
         m_data->msaClientID = m_oauth2.clientIdentifier();
         m_data->msaToken.issueInstant = QDateTime::currentDateTimeUtc();
         m_data->msaToken.notAfter = m_oauth2.expirationAt();
@@ -202,12 +217,23 @@ void MSAStep::perform()
         m_oauth2.setRefreshToken(m_data->msaToken.refresh_token);
         m_oauth2.refreshAccessToken();
     } else {
+        if (m_loopback && !m_loopback->isListening()) {
+            emit finished(AccountTaskState::STATE_FAILED_HARD, tr("Could not start the local Microsoft sign-in callback."));
+            return;
+        }
         m_oauth2.setModifyParametersFunction(
             [](QAbstractOAuth::Stage stage, QMultiMap<QString, QVariant>* map) { map->insert("prompt", "select_account"); });
 
         *m_data = AccountData();
         m_data->msaClientID = m_clientId;
         m_oauth2.grant();
+    }
+}
+
+void MSAStep::abort()
+{
+    if (m_loopback) {
+        m_loopback->close();
     }
 }
 

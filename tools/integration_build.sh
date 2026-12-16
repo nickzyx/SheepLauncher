@@ -6,16 +6,15 @@ cache=$2
 build="$cache/objects"
 prefix=$(brew --prefix)
 export JAVA_HOME="${SHEEP_BUILD_JDK:-$prefix/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home}"
-if [[ -z "${LAUNCHER_MSA_CLIENT_ID:-}" && -f build/sheep/CMakeCache.txt ]]; then
-    LAUNCHER_MSA_CLIENT_ID=$(sed -n 's/^Launcher_MSA_CLIENT_ID:STRING=//p' build/sheep/CMakeCache.txt)
-    export LAUNCHER_MSA_CLIENT_ID
-fi
-: "${LAUNCHER_MSA_CLIENT_ID:?Configure the local public Microsoft application ID first}"
 unset SHEEP_CURSEFORGE_API_KEY SHEEP_IMGUR_CLIENT_ID
 cd "$src"
-cmake -S . -B "$build" -G Ninja -DSHEEP_BACKEND=ON -DBUILD_TESTING=OFF \
+cmake -S . -B "$build" -G Ninja -U Launcher_MSA_CLIENT_ID -DSHEEP_BACKEND=ON -DBUILD_TESTING=OFF \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$prefix/opt/libarchive" \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+if ! grep -q '^Launcher_MSA_CLIENT_ID:STRING=.' "$build/CMakeCache.txt"; then
+    echo 'Configure the local public Microsoft application ID first.' >&2
+    exit 1
+fi
 cmake --build "$build" --target sheep-backend --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-6}"
 cargo build --locked --offline --manifest-path launcher/minecraft-workspace/Cargo.toml \
     --target-dir "$build/cargo" --bin minecraft-workspace
