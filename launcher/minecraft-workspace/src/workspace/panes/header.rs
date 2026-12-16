@@ -35,7 +35,6 @@ impl Render for LibraryTime {
 impl Workspace {
     pub(in crate::workspace) fn pane_heading(&self, leaf: &Tab, scale: f32) -> Div {
         let unit = |value: f32| px(value * scale);
-        let icon_size = if matches!(leaf, Tab::Library(_)) { 18. } else { 14. };
         let title: SharedString = self.tab_title(leaf).to_owned().into();
         div()
             .h(unit(HEADER_HEIGHT))
@@ -59,7 +58,7 @@ impl Workspace {
                     .pr(unit(4.))
                     .text_size(unit(13.))
                     .text_color(color("sidebar.text"))
-                    .child(self.pane_icon(leaf, unit(icon_size)))
+                    .child(self.pane_icon(leaf, unit(18.)))
                     .child(
                         div()
                             .min_w_0()

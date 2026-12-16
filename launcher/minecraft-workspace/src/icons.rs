@@ -159,13 +159,21 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
 }
 
 pub(crate) fn launcher_icon(size: Pixels) -> Div {
+    launcher_artwork(size, crate::macos::dock_icon::active_preview)
+}
+
+pub(crate) fn launcher_pane_icon(size: Pixels) -> Div {
+    launcher_artwork(size, crate::macos::dock_icon::pane_preview)
+}
+
+fn launcher_artwork(size: Pixels, preview: fn(u32) -> std::sync::Arc<gpui::RenderImage>) -> Div {
     div()
         .flex_none()
         .size(size)
         .child(
-            canvas(|_, _, _| (), |bounds, _, window, _| {
+            canvas(|_, _, _| (), move |bounds, _, window, _| {
                 let side = (f32::from(bounds.size.width) * window.scale_factor()).round() as u32;
-                let image = crate::macos::dock_icon::active_preview(side);
+                let image = preview(side);
                 let _ = window.paint_image(bounds, bounds, Default::default(), image, 0, false);
             })
             .size_full(),

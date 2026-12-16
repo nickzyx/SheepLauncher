@@ -28,7 +28,7 @@ pub(super) use tab_preview::DraggedTabPill;
 pub(super) use tooltip::Tooltip;
 use tooltip::{control_tooltip, instance_tooltip};
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use crate::workspace::theme::{self, color, number};
 use gpui::{
@@ -848,11 +848,11 @@ impl Workspace {
 
     pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
         if matches!(pane, Tab::Library(_)) {
-            return crate::icons::launcher_icon(size);
+            return crate::icons::launcher_pane_icon(size);
         }
         div()
-            .size(size)
             .flex_none()
+            .size(size)
             .child(rounded_icon(self.tab_artwork(pane), px(3.)).size_full())
     }
 
@@ -871,6 +871,12 @@ impl Workspace {
     }
 
     fn tab_artwork(&self, pane: &Tab) -> ImageSource {
+        if matches!(pane, Tab::Library(_)) {
+            return ImageSource::Custom(Arc::new(|window, _| {
+                let side = (super::tab_icons::SIDE as f32 * window.scale_factor()).round() as u32;
+                Some(Ok(macos::dock_icon::active_preview(side)))
+            }));
+        }
         if let Tab::Game(path) = pane
             && let Some(instance) = self
                 .instances

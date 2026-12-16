@@ -61,18 +61,18 @@ def icon_match(ui, light, general=False):
     """Compare only the pixels left of a fixed label. Never save guest frames."""
     from io import BytesIO
     from pathlib import Path
-    from PIL import Image, ImageChops, ImageDraw, ImageStat
+    from PIL import Image, ImageChops, ImageStat
 
     root = Path(__file__).resolve().parents[3]
     dock = root / "branding/macos/dock"
-    dock_path = dock / ("sky.png" if light else "midnight.png")
+    paths = (dock / "sky.png", dock / "midnight.png")
+    if not light:
+        paths = paths[::-1]
     if general:
         x, y = ui.wait("General", exact=True, leftmost=True)
-        paths = (dock_path, dock / ("midnight.png" if light else "sky.png"))
         offsets, sizes = range(26, 61), range(13, 26)
     else:
         x, y = library_tab_center(ui)
-        paths = (root / "launcher/minecraft-workspace/resources/grass.png", dock_path)
         offsets, sizes = range(42, 93), [18]
     frame = Image.open(BytesIO(ui.frame)).convert("L")
     if not general:
@@ -86,15 +86,10 @@ def icon_match(ui, light, general=False):
         for size in sizes:
             target = source.resize((size, size), Image.Resampling.LANCZOS)
             alpha = target.getchannel("A")
-            if not general:
-                if alpha.getextrema() != (255, 255):
-                    raise AssertionError("Expected grass artwork without transparent margins")
-                alpha = Image.new("L", (size, size))
-                ImageDraw.Draw(alpha).rounded_rectangle((0, 0, size - 1, size - 1), radius=3, fill=255)
             mask = alpha.point(lambda a: 255 if a > 210 else 0)
             clear = alpha.point(lambda a: 255 if a < 16 else 0)
-            if general and ImageStat.Stat(clear).mean[0] < 55:
-                raise AssertionError("Expected transparent margins around the General icon")
+            if ImageStat.Stat(clear).mean[0] < 55:
+                raise AssertionError("Expected transparent margins around the Dock icon")
             target = target.convert("L")
             alternate_ink = other.resize((size, size), Image.Resampling.LANCZOS).convert("L")
             for offset in offsets:

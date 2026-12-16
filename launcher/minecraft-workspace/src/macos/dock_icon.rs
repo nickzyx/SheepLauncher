@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use gpui::RenderImage;
+use gpui::{ImageId, RenderImage};
 
 pub(crate) const SYSTEM: &str = "system";
 pub(crate) const PREVIEW_SIZE: u32 = 64;
@@ -19,7 +19,7 @@ pub(crate) struct DockIcon {
 }
 
 pub(crate) struct DockPreview {
-    sizes: [SizedPreview; 6],
+    sizes: [SizedPreview; 8],
 }
 
 struct SizedPreview {
@@ -75,8 +75,10 @@ macro_rules! dock_preview {
         DockPreview {
             sizes: [
                 sized_preview!($name, 18),
+                sized_preview!($name, 20),
                 sized_preview!($name, 24),
                 sized_preview!($name, 36),
+                sized_preview!($name, 40),
                 sized_preview!($name, 48),
                 sized_preview!($name, 64),
                 sized_preview!($name, 128),
@@ -130,6 +132,7 @@ thread_local! {
     static SELECTED: Cell<Option<&'static DockIcon>> = const { Cell::new(None) };
     static APPLIED: Cell<Option<(&'static str, bool)>> = const { Cell::new(None) };
     static SYSTEM_PREVIEWS: RefCell<BTreeMap<(bool, u32), Arc<RenderImage>>> = const { RefCell::new(BTreeMap::new()) };
+    static PANE_PREVIEWS: RefCell<BTreeMap<(ImageId, u32), Arc<RenderImage>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 unsafe extern "C" {
@@ -156,6 +159,50 @@ pub(crate) fn active_preview(side: u32) -> Arc<RenderImage> {
 
 pub(crate) fn invalidate_system_preview() {
     SYSTEM_PREVIEWS.with_borrow_mut(BTreeMap::clear);
+    PANE_PREVIEWS.with_borrow_mut(BTreeMap::clear);
+}
+
+pub(crate) fn pane_preview(side: u32) -> Arc<RenderImage> {
+    let source = active_preview(PREVIEW_SIZE * 2);
+    let side = side.max(1);
+    PANE_PREVIEWS.with_borrow_mut(|previews| {
+        previews
+            .entry((source.id, side))
+            .or_insert_with(|| crop_pane_preview(&source, side))
+            .clone()
+    })
+}
+
+fn crop_pane_preview(source: &RenderImage, side: u32) -> Arc<RenderImage> {
+    let source_side = PREVIEW_SIZE * 2;
+    let pixels = image::RgbaImage::from_raw(
+        source_side,
+        source_side,
+        source.as_bytes(0).expect("Dock icon frame").to_vec(),
+    )
+    .expect("Dock icon dimensions");
+    let mut left = source_side;
+    let mut top = source_side;
+    let mut right = 0;
+    let mut bottom = 0;
+    for (x, y, _) in pixels
+        .enumerate_pixels()
+        .filter(|(_, _, pixel)| pixel[3] >= 64)
+    {
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x + 1);
+        bottom = bottom.max(y + 1);
+    }
+    if left >= right || top >= bottom {
+        return active_preview(side);
+    }
+    let span = (right - left).max(bottom - top);
+    let x = ((left + right).saturating_sub(span) / 2).min(source_side - span);
+    let y = ((top + bottom).saturating_sub(span) / 2).min(source_side - span);
+    let crop = image::imageops::crop_imm(&pixels, x, y, span, span).to_image();
+    let image = image::imageops::resize(&crop, side, side, image::imageops::FilterType::Lanczos3);
+    Arc::new(RenderImage::new([image::Frame::new(image)]))
 }
 
 fn read_application_icon(side: u32) -> Option<Arc<RenderImage>> {
