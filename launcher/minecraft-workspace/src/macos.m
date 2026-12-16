@@ -271,6 +271,22 @@ void mw_set_dock_icon(const uint8_t *bytes, size_t length, const uint8_t *idByte
     }
 }
 
+bool mw_copy_application_icon(uint8_t *pixels, size_t side) {
+    NSRect bounds = NSMakeRect(0, 0, side, side);
+    CGImageRef image = [NSApp.applicationIconImage CGImageForProposedRect:&bounds context:nil hints:nil];
+    if (!image) return false;
+
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(pixels, side, side, 8, side * 4, colorSpace,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) return false;
+    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+    CGContextDrawImage(context, CGRectMake(0, 0, side, side), image);
+    CGContextRelease(context);
+    return true;
+}
+
 void mw_bind_overview_window(void *nativeView) {
     NSView *view = (__bridge NSView *)nativeView;
     boundOverview = view.window;

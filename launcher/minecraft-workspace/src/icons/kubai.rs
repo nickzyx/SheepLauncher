@@ -40,7 +40,7 @@ line_icons! {
     "change-group" => "folder-input",
     "shortcut" => "square-arrow-up-right",
     "delete" => "trash",
-    "instances" | "manage" => "blocks",
+    "instances" => "blocks",
     "version" | "minecraft" => "cube",
     "memory" | "servers" => "server",
     "nil-mods" | "mods" | "loader-mods" | "loadermods" => "package",

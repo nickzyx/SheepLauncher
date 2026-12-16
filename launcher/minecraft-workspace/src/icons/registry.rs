@@ -34,7 +34,6 @@ macro_rules! registry {
 
 registry! {
     "Launcher" {
-        "manage" => "Launcher", "boxes", ["launcher", "instances", "instance-settings"];
         "java" => "Java", "java" in "workspace";
         "appearance" => "Appearance", "palette", ["settings"];
         "language" => "Language", "languages";

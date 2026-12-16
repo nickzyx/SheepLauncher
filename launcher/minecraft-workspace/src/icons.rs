@@ -9,8 +9,6 @@ mod registry;
 
 pub struct LauncherIcons;
 
-const LIGHT_MANAGE_ICON: &str = "workspace/manage-light.png";
-const DARK_MANAGE_ICON: &str = "workspace/manage-dark.png";
 pub(crate) const KUBAI_LINE: &str = "kubai-line";
 
 pub(crate) const THEMES: &[&str] = &["workspace", KUBAI_LINE];
@@ -144,14 +142,6 @@ fn icon_or(
 }
 
 fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyElement {
-    if key == "manage" {
-        let path = if light {
-            LIGHT_MANAGE_ICON
-        } else {
-            DARK_MANAGE_ICON
-        };
-        return img(path).size_full().into_any_element();
-    }
     if matches!(key, "providers/ftb" | "providers/atlauncher" | INSTANCE_GRASS) {
         return img(key).size_full().into_any_element();
     }
@@ -169,6 +159,12 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
 }
 
 pub(crate) fn settings_icon(key: &'static str) -> Div {
+    if key == "manage" {
+        return div()
+            .flex_none()
+            .size(px(20.))
+            .child(img(crate::macos::dock_icon::active_preview()).size_full());
+    }
     inherited_glyph(key).size(px(20.))
 }
 
@@ -207,16 +203,6 @@ const INSTANCE_GRASS: &str = "instances/grass";
 
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        if path == LIGHT_MANAGE_ICON {
-            return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../resources/settings/manage-light.png"
-            ))));
-        }
-        if path == DARK_MANAGE_ICON {
-            return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../resources/settings/manage-dark.png"
-            ))));
-        }
         if path.starts_with("providers/") {
             return Ok(Some(Cow::Borrowed(registry::lookup(path).svg)));
         }

@@ -129,6 +129,7 @@ def exercise(ui, app, *, icons):
         card.expect_selected()
         if icons:
             preview = ax.within("icon-theme-preview-grid")
+            preview.get_by_id("icon-preview/manage").expect_absent()
             for icon_id, label in (("java", "Java"), ("add-account", "Add account")):
                 icon = preview.get_by_id(f"icon-preview/{icon_id}", name=label)
                 if icon.wait_until_visible().inspect()[:2] != ["AXImage", "id"]:

@@ -302,12 +302,13 @@ impl Workspace {
                         .detach();
                     }
                     cx.observe_window_activation(window, |prefs, window, cx| {
-                        if window.is_window_active()
-                            && prefs.page.label == launcher::APPEARANCE_PAGE
-                        {
-                            prefs.invalidate_theme_gallery();
+                        if window.is_window_active() {
+                            macos::dock_icon::invalidate_system_preview();
+                            if prefs.page.label == launcher::APPEARANCE_PAGE {
+                                prefs.invalidate_theme_gallery();
+                            }
                             cx.notify();
-                        } else if !window.is_window_active() && prefs.pending_save.is_some() {
+                        } else if prefs.pending_save.is_some() {
                             prefs.autosave(cx);
                         }
                     })

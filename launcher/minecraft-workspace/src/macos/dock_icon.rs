@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     sync::{Arc, OnceLock},
 };
 
@@ -102,10 +102,55 @@ pub(crate) fn dynamic_previews(color_scheme: &str) -> [&'static DockPreview; 4] 
 thread_local! {
     static SELECTED: Cell<Option<&'static DockIcon>> = const { Cell::new(None) };
     static APPLIED: Cell<Option<(&'static str, bool)>> = const { Cell::new(None) };
+    static SYSTEM_PREVIEW: RefCell<Option<(bool, Arc<RenderImage>)>> = const { RefCell::new(None) };
 }
 
 unsafe extern "C" {
     fn mw_set_dock_icon(bytes: *const u8, length: usize, id: *const u8, id_length: usize);
+    fn mw_copy_application_icon(pixels: *mut u8, side: usize) -> bool;
+}
+
+pub(crate) fn active_preview() -> Arc<RenderImage> {
+    if let Some(icon) = SELECTED.get() {
+        return icon.artwork.preview(1);
+    }
+
+    let light = super::system_light();
+    SYSTEM_PREVIEW.with_borrow_mut(|cached| {
+        if let Some((cached_light, image)) = cached
+            && *cached_light == light
+        {
+            return image.clone();
+        }
+        let image =
+            read_application_icon().unwrap_or_else(|| DYNAMIC[usize::from(!light)].preview(1));
+        *cached = Some((light, image.clone()));
+        image
+    })
+}
+
+pub(crate) fn invalidate_system_preview() {
+    SYSTEM_PREVIEW.take();
+}
+
+fn read_application_icon() -> Option<Arc<RenderImage>> {
+    let size = PREVIEW_SIZE as usize;
+    let mut bytes = vec![0; size * size * 4];
+    if !unsafe { mw_copy_application_icon(bytes.as_mut_ptr(), size) } {
+        return None;
+    }
+    // Quartz provides premultiplied RGBA, while GPUI expects straight BGRA.
+    for pixel in bytes.chunks_exact_mut(4) {
+        let alpha = u16::from(pixel[3]);
+        if alpha != 0 {
+            for channel in &mut pixel[..3] {
+                *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+        pixel.swap(0, 2);
+    }
+    let pixels = image::RgbaImage::from_raw(PREVIEW_SIZE, PREVIEW_SIZE, bytes)?;
+    Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
 }
 
 pub(crate) fn resolve(id: &str) -> Option<&'static DockIcon> {
@@ -133,6 +178,7 @@ pub(crate) fn sync(light: bool) {
     if APPLIED.replace(Some(key)) == Some(key) {
         return;
     }
+    invalidate_system_preview();
     let bytes: &[u8] = if let Some(icon) = icon {
         icon.png
     } else if light {
