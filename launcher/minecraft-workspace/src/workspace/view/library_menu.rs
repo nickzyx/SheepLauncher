@@ -44,7 +44,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn can_open_library_menu(&self) -> bool {
+    pub(super) fn can_open_library_menu(&self) -> bool {
         self.sheep_backend().is_some()
             && !self.busy
             && self.game_only.is_none()

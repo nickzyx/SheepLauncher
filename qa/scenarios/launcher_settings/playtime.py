@@ -21,7 +21,7 @@ def guest(ui, command):
 
 @contextmanager
 def timed_instances(ui, app):
-    with fixture(ui, app, "playtime") as root:
+    with fixture(ui, app, "playtime", unique=True) as root:
         base = root + r"""
             test -f "WoolSource/$tag"
             cfg=../sheeplauncher.cfg
@@ -106,11 +106,18 @@ def library(ui, app, duration):
     print("Playtime waiting for three tagged instances", flush=True)
     for x in ("WoolSource", "WoolHidden", "WoolExcluded"):
         ax.get_by_id("instance/" + x).wait_until_visible(45)
+    from ..workspace import window_controls
+    ui.screen.mouseMove(3, 3)
+    ax.get_by_id("library-total-playtime").expect_absent()
+    x, y = window_controls(ui)
+    ui.screen.mouseMove(x + 20, y + 42)
+    time.sleep(1.1)
     if duration is None:
         ax.get_by_id("library-total-playtime").expect_absent()
     else:
         status(ax, "library-total-playtime", "Total play time · " + duration)
-    print("Playtime library total checked", flush=True)
+    ui.screen.mouseMove(3, 3)
+    print("Playtime title tooltip checked", flush=True)
     return ax
 
 

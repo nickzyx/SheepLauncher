@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise the library background menu and verify an empty group after restart."""
-from . import library_menu, open_creation
+import time
+
+from . import library_menu, open_creation, window_controls
 from ..instance_management.group_icon import groups, verify
 
 
@@ -12,7 +14,12 @@ def exercise(ui, app):
         for old_id in ("new-group", "add-instance", "import-url", "import-instance", "settings"):
             ax.get_by_id(old_id).expect_absent()
         menu = ax.get_by_id("pane/0/library-menu", name="Library actions")
-        ui.click("Installed instances", button=3, exact=True)
+        ax.get_by_id("pane/0/library", name="Installed instances").wait_until_visible()
+        # Use the empty pane padding just left of the group headers.
+        x, y = window_controls(ui)
+        ui.screen.mouseMove(x - 41, y + 130)
+        time.sleep(.2)
+        ui.screen.mousePress(3)
         menu.wait_until_visible()
         ax.get_by_id("pane/0/library-menu/new-instance", name="New Instance").wait_until_actionable()
         ax.get_by_id("pane/0/library-menu/new-group", name="New Group").wait_until_actionable()

@@ -6,7 +6,6 @@ mod copy;
 mod creation_icon;
 mod download_failure;
 mod export;
-mod group_icon;
 mod groups;
 mod instance_icons;
 mod instance_sidebar;
@@ -237,7 +236,27 @@ impl Render for Workspace {
                     this.command_palette_key(event, window, cx);
                     return;
                 }
-                if event.keystroke.key == "escape"
+                let key = &event.keystroke;
+                if key.key == "tab"
+                    && !key.modifiers.control
+                    && !key.modifiers.alt
+                    && !key.modifiers.platform
+                    && !key.modifiers.function
+                    && matches!(this.tabs.selected(), Tab::Library(_))
+                    && this.dialog.is_none()
+                    && this.can_open_library_menu()
+                    && this.library_menu.is_none()
+                {
+                    if key.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                if key.key == "escape"
                     && this.dialog.is_none()
                     && this.archive_can_cancel_extraction()
                 {
@@ -967,73 +986,29 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .flex_none()
-                    .gap_2()
-                    .py_1()
-                    .child(section_title("Installed instances"))
-                    .when_some(
-                        cx.filter(|_| {
-                            self.sheep.can_undo_trash && self.tabs.selected() == &Tab::Library(pane)
+            .when_some(
+                cx.filter(|_| {
+                    self.sheep.can_undo_trash && self.tabs.selected() == &Tab::Library(pane)
+                }),
+                |list, cx| {
+                    let undo = control("undo-instance-trash", "Undo Move to Trash", ready);
+                    list.child(div().flex().justify_end().flex_none().child(
+                        undo.on_workspace_action(cx, |this, _, cx| {
+                            if this.sheep.can_undo_trash
+                                && this.dialog.is_none()
+                                && this.palette.is_none()
+                            {
+                                this.mutate_sheep(
+                                    "instances.undoTrash",
+                                    serde_json::json!({}),
+                                    false,
+                                    cx,
+                                );
+                            }
                         }),
-                        |row, cx| {
-                            let undo = control("undo-instance-trash", "Undo Move to Trash", ready);
-                            row.child(undo.on_workspace_action(cx, |this, _, cx| {
-                                if this.sheep.can_undo_trash
-                                    && this.dialog.is_none()
-                                    && this.palette.is_none()
-                                {
-                                    this.mutate_sheep(
-                                        "instances.undoTrash",
-                                        serde_json::json!({}),
-                                        false,
-                                        cx,
-                                    );
-                                }
-                            }))
-                        },
-                    ),
+                    ))
+                },
             )
-            .child(
-                div()
-                    .id("library-backend-status")
-                    .when(
-                        cx.is_some() && self.tabs.selected() == &Tab::Library(pane),
-                        |status| {
-                            status
-                                .accessibility_id("library-backend-status")
-                                .role(Role::Status)
-                                .aria_label(self.backend_status())
-                        },
-                    )
-                    .text_sm()
-                    .text_color(color("window.mutedText"))
-                    .child(self.account_label()),
-            )
-            .when_some(self.global_play_time.as_ref(), |library, duration| {
-                let label = format!("Total play time · {duration}");
-                library.child(
-                    div()
-                        .id("library-total-playtime")
-                        .when(
-                            cx.is_some() && self.tabs.selected() == &Tab::Library(pane),
-                            |status| {
-                                status
-                                    .accessibility_id("library-total-playtime")
-                                    .role(Role::Status)
-                                    .aria_label(label.clone())
-                            },
-                        )
-                        .text_xs()
-                        .text_color(color("window.mutedText"))
-                        .child(label),
-                )
-            })
             .when_some(error, |list, error| {
                 list.child(
                     error_box(error)
@@ -1133,29 +1108,46 @@ impl Workspace {
             })
             .id(tile_id.clone())
             .w(pane_units(116.))
-            .h(pane_units(124.))
+            .max_w_full()
+            .min_w_0()
             .flex_none()
             .flex()
             .flex_col()
-            .items_center()
+            .items_start()
             .gap_1()
-            .px_2()
-            .py_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(color("window.border"))
-            .bg(theme::preset_color("workspace.tile", "window.surface"))
-            .when(selected, |tile| {
-                tile.bg(color("window.selection"))
-                    .border_color(color("window.accent"))
-            })
-            .text_center()
+            .p_1()
+            .group("instance-item")
             .child(
-                self.instance_artwork(instance)
-                    .size(pane_units(48.))
-                    .flex_none(),
+                div()
+                    .size(pane_units(80.))
+                    .max_w_full()
+                    .flex_none()
+                    .child(self.instance_artwork(instance).size_full())
+                    .when(selected, |icon| {
+                        icon.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded_md()
+                                .border_2()
+                                .border_color(color("window.accent")),
+                        )
+                    }),
             )
-            .child(div().w_full().text_sm().line_clamp(2).child(name.clone()))
+            .child(
+                div()
+                    .w_full()
+                    .overflow_hidden()
+                    .text_sm()
+                    .line_clamp(2)
+                    .when(selected, |label| {
+                        label
+                            .text_color(color("window.accentText"))
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .group_hover("instance-item", |label| label.underline())
+                    .child(name.clone()),
+            )
             .when_some(status, |tile, status| {
                 tile.child(
                     div()
@@ -1197,14 +1189,10 @@ impl Workspace {
         let keyboard_rows = keyboard_rows.clone();
         groups::draggable_tile(tile, instance)
             .track_focus(&focus)
-            .tab_stop(true)
             .aria_keyshortcuts("ArrowLeft ArrowRight ArrowUp ArrowDown Home End Shift+F10")
             .cursor_pointer()
-            .when(!selected, |tile| {
-                tile.hover(|tile| tile.bg(color("window.hover")))
-            })
-            .active(|tile| tile.bg(color("window.selection")))
-            .focus_visible(|tile| tile.border_color(color("window.accent")))
+            .active(|tile| tile.opacity(0.75))
+            .focus_visible(|tile| tile.underline().text_color(color("window.accentText")))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if matches!(
                     event,
@@ -1631,7 +1619,6 @@ impl Workspace {
             Dialog::LaunchAccount(_) | Dialog::OfflineLaunch { .. } | Dialog::LaunchRecovery { .. }
         );
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
-        let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
         let export_dialog = matches!(dialog, Dialog::Export(_));
         let use_accessible_actions = matches!(dialog, Dialog::CreateGroup { .. })
             || shortcut_dialog
@@ -1639,7 +1626,6 @@ impl Workspace {
             || account_dialog
             || profiler_dialog
             || icon_dialog
-            || group_icon_dialog
             || resource_target_dialog
             || export_dialog
             || download_failure;
@@ -1651,11 +1637,6 @@ impl Workspace {
             ),
             Dialog::RenameTab { .. } => unreachable!("tab names are edited inside the palette"),
             Dialog::Add { .. } => unreachable!("creation uses its own window or the palette"),
-            Dialog::GroupIcon(picker) => (
-                "Change Group Icon",
-                self.group_icon_body(picker, cx).into_any_element(),
-                Some(("Use Icon", ready && picker.selected.is_some(), false)),
-            ),
             Dialog::Icon(picker) => (
                 "Change Icon",
                 form()
@@ -1853,7 +1834,6 @@ impl Workspace {
             || account_dialog
             || profiler_dialog
             || icon_dialog
-            || group_icon_dialog
             || fallback_dialog
             || resource_target_dialog
             || export_dialog
@@ -1875,7 +1855,6 @@ impl Workspace {
             Dialog::Export(_) => ("export-instance-cancel", "export-instance-confirm"),
             Dialog::DownloadFailure(_) => ("launch-download-failure-close", "confirm-dialog"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
-            Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
             Dialog::OfflineLaunch { .. } => ("launch-offline-cancel", "launch-offline-submit"),
             Dialog::LaunchRecovery { .. } => ("launch-recovery-cancel", "launch-recovery-submit"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
@@ -1904,9 +1883,6 @@ impl Workspace {
                 format!("{title}: {}", export.name),
             )),
             Dialog::Icon(_) => Some(("instance-icon-dialog", title.to_owned())),
-            Dialog::GroupIcon(picker) => {
-                Some(("group-icon-dialog", format!("{title}: {}", picker.name)))
-            }
             Dialog::Profiler(_) => Some(("instance-profiler-dialog", title.to_owned())),
             Dialog::OfflineLaunch { .. } => Some(("launch-offline-dialog", title.to_owned())),
             Dialog::LaunchRecovery { reason, .. } => {
@@ -1975,7 +1951,6 @@ impl Workspace {
                             Dialog::Profiler(profiler) => Some(&profiler.focus),
                             Dialog::LaunchRecovery { focus, .. } => Some(focus),
                             Dialog::Icon(picker) => Some(&picker.focus),
-                            Dialog::GroupIcon(picker) => Some(&picker.focus),
                             Dialog::Export(export) => Some(&export.focus),
                             Dialog::DownloadFailure(failure) => Some(&failure.focus),
                             _ => None,
@@ -2008,8 +1983,6 @@ impl Workspace {
                             "new-group-error"
                         } else if fallback_dialog {
                             "delete-fallback-error"
-                        } else if group_icon_dialog {
-                            "group-icon-error"
                         } else if icon_dialog {
                             "instance-icon-error"
                         } else if account_dialog {
@@ -2054,14 +2027,6 @@ impl Workspace {
                                         .mr_auto()
                                         .text_color(color("window.mutedText"))
                                         .id("dialog-working-status")
-                                        .when(group_icon_dialog, |status| {
-                                            status
-                                                .accessibility_id("group-icon-status")
-                                                .role(Role::Status)
-                                                .aria_label(super::preferences::translate(
-                                                    "Working…",
-                                                ))
-                                        })
                                         .when(fallback_dialog, |status| {
                                             status
                                                 .accessibility_id("delete-fallback-working")

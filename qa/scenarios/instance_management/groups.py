@@ -10,6 +10,7 @@ from ..workspace import library_menu
 from ..instance_content.resource_drag_drop import drag
 
 ACTIONS = {
+    "edit": "Reveal Edit only on group-name hover or keyboard focus and dismiss its menu",
     "display": "Check headings and isolate members by folding each section",
     "create": "Create a group from the selected instance and verify its member",
     "assign": "Move the tagged card into an existing group with the picker",
@@ -83,8 +84,87 @@ def check_members(ui, base, action):
         raise AssertionError(f"Group {action} did not preserve the expected membership ({error.returncode})") from None
 
 
+def edit_menu(ui, ax):
+    # Fold unrelated cards so the lower heading is in the visible viewport.
+    ax.get_by_id("pane/0/group/").click()
+    button = group_icon.options(ax, 2, "WoolPeer")
+    button.wait_until_actionable()
+    ax.get_by_role("AXButton", "Edit WoolPeer").wait_until_actionable()
+    # The accessibility tree updates before the folded grid finishes repainting.
+    ui.screen.mouseMove(3, 3)
+    deadline = time.monotonic() + 12
+    previous = None
+    while time.monotonic() < deadline:
+        x, y = ui.wait("WoolPeer", leftmost=True)
+        if previous == (x, y):
+            break
+        previous = x, y
+        time.sleep(.4)
+    else:
+        raise AssertionError("Group name did not settle after folding the grid")
+
+    # A count sits beside Edit. Compare the small glyph region to its hidden
+    # state rather than depending on OCR separating the label and count.
+    from io import BytesIO
+    from PIL import Image, ImageChops
+
+    def area():
+        time.sleep(.4)
+        ui.words()
+        return Image.open(BytesIO(ui.frame)).convert("RGB").crop((x + 5, y - 14, x + 98, y + 14))
+
+    def changes(frame):
+        diff = ImageChops.difference(hidden, frame).convert("L")
+        return diff.point(lambda level: 255 if level > 20 else 0)
+
+    ui.screen.mouseMove(x + 240, y)
+    hidden = area()
+    ui.screen.mouseMove(x - 8, y)
+    deadline = time.monotonic() + 5
+    text = changes(area())
+    while not text.getbbox() and time.monotonic() < deadline:
+        text = changes(area())
+    left, top, right, bottom = text.getbbox() or (0, 0, 0, 0)
+    if not (13 <= right - left <= 36 and 6 <= bottom - top <= 18):
+        raise AssertionError(f"Expected plain Edit on title hover, changed region {text.getbbox()}")
+    print("Group hover revealed Edit glyphs beside title", flush=True)
+    ui.screen.mouseMove(x + 240, y)
+    if changes(area()).getbbox():
+        raise AssertionError("Edit remained visible beside the group name on mouse-out")
+    # Start from a real pointer press. AX focus does not enter keyboard mode.
+    ui.screen.mouseMove(x - 8, y)
+    ui.screen.mousePress(1)
+    ax.get_by_id("instance/Seed").expect_absent()
+    ui.screen.mousePress(1)
+    ax.get_by_id("instance/Seed").wait_until_visible()
+    ui.screen.mouseMove(x + 240, y)
+
+    def keyboard_edit():
+        overlap = ImageChops.multiply(text, changes(area())).histogram()[255]
+        return overlap >= text.histogram()[255] * .85
+
+    ui.key("tab")
+    if not keyboard_edit():
+        raise AssertionError("Tab did not reveal the same Edit label as hover")
+    ui.screen.keyDown("shift")
+    try:
+        ui.key("tab")
+    finally:
+        ui.screen.keyUp("shift")
+    if keyboard_edit():
+        raise AssertionError("Shift-Tab did not leave Edit")
+    ui.key("tab")
+    if not keyboard_edit():
+        raise AssertionError("Tab did not restore Edit focus")
+    print("Keyboard focus revealed the same Edit glyphs", flush=True)
+    ui.key("enter")
+    group_icon.menu_without_icons(ax)
+    ui.key("esc")
+
+
 def exercise(ui, app, action):
-    with group_icon.groups(ui, app) as (base, _):
+    icon = "stone" if action == "rename" else ""
+    with group_icon.groups(ui, app, icon=icon) as (base, _):
         if action == "drag":
             ui.shell(base + """test -f "WoolSource/$tag" && sed -i '' 's/^name=WoolSource$/name=Meadow/' WoolSource/instance.cfg""")
         ui.launch(app)
@@ -105,15 +185,21 @@ def exercise(ui, app, action):
             ui.launch(app)
             other.wait_until_actionable(45)
 
-        if action in ("display", "collapse"):
-            header.click()
+        if action == "edit":
+            edit_menu(ui, ax)
+        elif action in ("display", "collapse"):
+            caret = by_id("pane/0/group-caret/1", name="Toggle WoolGroup")
+            caret.wait_until_actionable()
+            ax.get_by_role("AXButton", "Toggle WoolGroup").wait_until_actionable()
+            toggle = caret if action == "collapse" else header
+            toggle.click()
             source.expect_absent()
             peer.wait_until_visible()
             if action == "collapse":
                 restart()
                 source.expect_absent()
                 peer.wait_until_visible()
-            header.click()
+            toggle.click()
             source.wait_until_visible()
             if action == "display":
                 other.click()
@@ -186,6 +272,7 @@ def exercise(ui, app, action):
             ui.key("esc")
             confirm.expect_absent()
             check_members(ui, base, "cancel")
+            group_icon.verify(ui, base, icon)
             menu(ui, ax, label)
             if action == "rename":
                 enter_name(ui, ax, "Group name")
@@ -210,3 +297,8 @@ def exercise(ui, app, action):
             header.expect_absent()
         ui.stop(app, menu=False)
         check_members(ui, base, action)
+        if action == "rename":
+            ui.shell(base + r'''
+                test "$(plutil -extract groups.meadow.icon raw "$groups")" = stone
+                test "$(plutil -extract groups.WoolPeer.icon raw "$groups")" = grass
+            ''')

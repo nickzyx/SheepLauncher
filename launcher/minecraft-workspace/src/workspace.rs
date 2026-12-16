@@ -4,7 +4,6 @@ mod creation;
 mod creation_window;
 mod editor;
 mod export;
-mod group_icon;
 mod input;
 mod instance_actions;
 mod instance_icons;
@@ -212,7 +211,6 @@ enum Dialog {
         loading: bool,
     },
     Icon(Box<instance_icons::IconDialog>),
-    GroupIcon(group_icon::GroupIconDialog),
     Edit {
         instance: Box<Instance>,
         minimum: Entity<TextInput>,
@@ -309,9 +307,6 @@ impl Dialog {
         if let Self::Icon(dialog) = self {
             return Some(dialog.focus.clone());
         }
-        if let Self::GroupIcon(dialog) = self {
-            return Some(dialog.focus.clone());
-        }
         if let Self::Export(dialog) = self {
             return Some(dialog.focus.clone());
         }
@@ -380,7 +375,6 @@ pub struct Workspace {
     sheep: sheep::Connection,
     instances: Vec<Instance>,
     groups: std::collections::BTreeMap<String, bool>,
-    group_icons: std::collections::BTreeMap<String, String>,
     ungrouped_collapsed: bool,
     global_play_time: Option<String>,
     edit_instance_on_double_click: bool,
@@ -562,7 +556,6 @@ impl Workspace {
             sheep: sheep::Connection::default(),
             instances: Vec::new(),
             groups: Default::default(),
-            group_icons: Default::default(),
             ungrouped_collapsed: false,
             global_play_time: None,
             edit_instance_on_double_click: false,
@@ -1871,7 +1864,6 @@ impl Workspace {
                 self.mutate_sheep("instances.remove", params, false, cx);
             }
             Some(Dialog::Icon(_) | Dialog::DownloadFailure(_)) => self.close_dialog(cx),
-            Some(Dialog::GroupIcon(_)) => self.submit_group_icon(cx),
             Some(Dialog::Profiler(_)) => self.submit_profiler(cx),
             None => {}
         }

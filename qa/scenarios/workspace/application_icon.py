@@ -13,9 +13,8 @@ from ..launcher_settings import open_page
 
 
 def check_workspace(ui, app, ax):
-    status = ax.get_by_id("library-backend-status", name="Sheep backend").wait_until_visible()
-    if status.inspect() != ["AXGroup", "id"]:
-        raise AssertionError("Expected an identified, noninteractive Sheep backend status")
+    ax.get_by_id("pane/0/library", name="Installed instances").wait_until_visible()
+    ax.get_by_id("library-backend-status").expect_absent()
     for label in ("Main Toolbar", "Instance Toolbar", "News Toolbar", "Lock Toolbars", "Meow", "Cat Packs"):
         ax.get_by_name(label).expect_absent()
 

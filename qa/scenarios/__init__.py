@@ -311,13 +311,13 @@ CASES = (
     Scenario("modpacks.curseforge_notice", "Sheep only, check the unavailable notice", modpacks.curseforge_notice),
     Scenario("workspace.bundled_tab_icons", "Ignore local additions and replacements, restore a built-in choice and fall back from stale IDs", bundled_tabs.exercise, manages_app=True),
     Scenario("instance_management.details", "Check four folder glyph colors, six management icons, cancellation and restart", workspace.sidebar_details, manages_app=True),
-    Scenario("workspace.application_icon", "Check Sheep icons, guest bundle, AppKit rendering, backend status and absent Prism controls", application_icon.exercise, manages_app=True),
+    Scenario("workspace.application_icon", "Check Sheep icons, guest bundle, AppKit rendering and absence of backend status and retired controls", application_icon.exercise, manages_app=True),
     Scenario("workspace.library_icon", "Check library and General artwork in light and dark appearances", workspace.library_icon, manages_app=True),
     Scenario("workspace.clear_metadata", "Clear metadata, preserve other caches and reject a linked root", clear_metadata.exercise, manages_app=True),
     Scenario("workspace.library_background_menu", "Open the pane menu, cancel instance creation and persist only a confirmed empty group", library_actions.exercise, manages_app=True),
     Scenario("workspace.new_tab", "Sheep only, open and close a second library tab", workspace.new_tab),
-    Scenario("instance_management.group_remove_icon", "Dismiss and remove built-in and installed group artwork, preserving catalog and members", group_icon.remove, manages_app=True),
-    Scenario("instance_management.group_change_icon", "Change a named group icon, preserve peers and verify cancellation and restart", group_icon.exercise, manages_app=True),
+    Scenario("instance_management.group_remove_icon", "Hide group icon removal and retain saved built-in artwork across restart", group_icon.remove, manages_app=True),
+    Scenario("instance_management.group_change_icon", "Hide group icon customization and retain saved custom artwork across restart", group_icon.exercise, manages_app=True),
     Scenario("instance_management.creation_root", "Choose a configured instance folder and verify fallback and persistence", creation_root.exercise, manages_app=True),
     Scenario("instance_management.create_template", "Check creation with and without an instance template", create_template.exercise, manages_app=True),
     Scenario("instance_management.creation_icon", "Choose and cancel creation icons, reject stale custom artwork and verify persisted choices", creation_icon.exercise, manages_app=True),
@@ -382,7 +382,10 @@ def exercise_app(ui, case):
             raise AssertionError("Unexpected persisted display name")
         return
     ui.launch(app)
-    ui.wait(rename.ORIGINAL_NAME, timeout=45)
+    if case.id in ("launcher_settings.general", "workspace.new_tab"):
+        ui.ax(app).get_by_id("instance/Seed", name=rename.ORIGINAL_NAME).wait_until_visible(45)
+    else:
+        ui.wait(rename.ORIGINAL_NAME, timeout=45)
     case.action(ui, app)
     ui.capture(f"{case.id}-{app}")
     ui.stop(app, menu=False)

@@ -6,15 +6,13 @@ use gpui::{
 };
 
 use super::{
-    IconLocation,
-    creation_icon::picker_builtin_icons,
-    disabled_control, icon_button,
+    disabled_control,
     library_keyboard::{CardGeometry, CardRows},
     pane_units, workspace_action,
 };
 use crate::{
     client::Instance,
-    icons::{glyph, library_icon},
+    icons::glyph,
     macos,
     workspace::{
         Workspace,
@@ -161,113 +159,121 @@ impl Workspace {
         } else {
             self.groups.get(name).copied().unwrap_or(false)
         };
-        let group_icon = self.group_icons.get(name);
-        let icon_label = group_icon.map(|key| {
-            let label = picker_builtin_icons()
-                .into_iter()
-                .find_map(|(id, label)| (id == *key).then_some(label))
-                .unwrap_or_else(|| key.clone());
-            format!("Group icon: {label}")
-        });
-        let header = div()
+        let chevron = glyph(
+            if collapsed {
+                "chevron-right"
+            } else {
+                "chevron-down"
+            },
+            color("window.mutedText").into(),
+        )
+        .size(pane_units(10.));
+        let disclosure = div()
             .id("disclosure")
-            .flex_1()
             .min_w_0()
+            .truncate()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(title.clone());
+        let menu_anchor = Rc::new(Cell::new(Point::default()));
+        let anchor = menu_anchor.clone();
+        let edit = div()
+            .id("group-menu")
+            .flex_none()
+            .px_2()
+            .text_xs()
+            .text_color(color("window.accentText"))
+            .opacity(0.)
+            .child("Edit");
+        let (disclosure, edit) = if let Some(cx) = cx {
+            let toggle_name = name.to_owned();
+            let disclosure = disclosure
+                .role(Role::Button)
+                .accessibility_id(format!("pane/{pane}/group/{name}"))
+                .aria_label(title.clone())
+                .aria_expanded(!collapsed);
+            let edit = edit
+                .role(Role::Button)
+                .aria_label(format!("Edit {title}"))
+                .accessibility_id(format!("pane/{pane}/group-options/{index}"));
+            if ready {
+                let menu_name = name.to_owned();
+                (
+                    workspace_action(
+                        disclosure
+                            .cursor_pointer()
+                            .focus_visible(|row| row.underline()),
+                        move |this, _, cx| this.toggle_group(&toggle_name, cx),
+                        cx,
+                    ),
+                    workspace_action(
+                        edit.cursor_pointer()
+                            .group_hover("group-name", |style| style.opacity(1.))
+                            .focus_visible(|style| style.opacity(1.).underline()),
+                        move |this, window, cx| {
+                            this.group_menu(&menu_name, menu_anchor.get(), window, cx)
+                        },
+                        cx,
+                    ),
+                )
+            } else {
+                (disabled_control(disclosure), disabled_control(edit))
+            }
+        } else {
+            (disclosure, edit)
+        };
+        let toggle_name = name.to_owned();
+        let header = div()
             .flex()
             .items_center()
-            .gap_2()
-            .px_2()
             .h(pane_units(32.))
-            .rounded_md()
+            .min_w_0()
             .child(
-                glyph(
-                    if collapsed {
-                        "chevron-right"
-                    } else {
-                        "chevron-down"
-                    },
-                    color("window.mutedText").into(),
-                )
-                .size(pane_units(10.)),
-            )
-            .when_some(group_icon.zip(icon_label.as_ref()), |row, (key, label)| {
-                let artwork = div()
-                    .id("group-icon")
-                    .when(cx.is_some(), |image| {
-                        image
-                            .accessibility_id(format!("pane/{pane}/group-icon/{index}"))
-                            .role(Role::Image)
-                            .aria_label(label.clone())
-                    })
-                    .size(pane_units(17.))
+                div()
+                    .id("group-caret")
                     .flex_none()
-                    .child(library_icon(self.launcher.as_ref(), key).size_full());
-                row.child(artwork)
-            })
-            .when(!name.is_empty() && group_icon.is_none(), |row| {
-                row.child(
-                    glyph("viewfolder", color("window.mutedText").into()).size(pane_units(17.)),
-                )
-            })
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title.clone()),
+                    .px_2()
+                    .child(chevron)
+                    .when_some(cx, |button, cx| {
+                        let button = button
+                            .accessibility_id(format!("pane/{pane}/group-caret/{index}"))
+                            .role(Role::Button)
+                            .aria_label(format!("Toggle {title}"))
+                            .aria_expanded(!collapsed);
+                        if ready {
+                            workspace_action(
+                                button.cursor_pointer(),
+                                move |this, _, cx| this.toggle_group(&toggle_name, cx),
+                                cx,
+                            )
+                            .tab_stop(false)
+                        } else {
+                            disabled_control(button)
+                        }
+                    }),
             )
             .child(
                 div()
+                    .group("group-name")
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .child(disclosure)
+                    .child(
+                        div()
+                            .flex_none()
+                            .on_children_prepainted(move |bounds, _, _| {
+                                anchor.set(bounds[0].bottom_left());
+                            })
+                            .child(edit),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
                     .text_xs()
                     .text_color(color("window.mutedText"))
                     .child(instances.len().to_string()),
             );
-        let menu_anchor = Rc::new(Cell::new(Point::default()));
-        let anchor = menu_anchor.clone();
-        let more = glyph("more", color("window.mutedText").into()).size(pane_units(14.));
-        let (header, menu) = if let Some(cx) = cx {
-            let toggle_name = name.to_owned();
-            let header = workspace_action(
-                header
-                    .role(Role::Button)
-                    .accessibility_id(format!("pane/{pane}/group/{name}"))
-                    .aria_label(title.clone())
-                    .when_some(icon_label, |row, label| row.aria_description(label))
-                    .aria_expanded(!collapsed)
-                    .focus_visible(|row| row.bg(color("window.selection")))
-                    .when(ready, |row| {
-                        row.cursor_pointer().hover(|s| s.bg(color("window.hover")))
-                    }),
-                move |this, _, cx| this.toggle_group(&toggle_name, cx),
-                cx,
-            );
-            let menu_name = name.to_owned();
-            let menu = workspace_action(
-                icon_button(
-                    "group-menu",
-                    format!("Options for {title}"),
-                    more,
-                    IconLocation::Pane,
-                    cx,
-                )
-                .accessibility_id(format!("pane/{pane}/group-options/{index}"))
-                .when(!ready, |button| disabled_control(button.cursor_default())),
-                move |this, window, cx| this.group_menu(&menu_name, menu_anchor.get(), window, cx),
-                cx,
-            );
-            (header, menu)
-        } else {
-            (
-                header,
-                div()
-                    .id("group-menu")
-                    .size(pane_units(24.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(more),
-            )
-        };
         let drop_name = name.to_owned();
         let menu_name = name.to_owned();
         div()
@@ -306,15 +312,7 @@ impl Workspace {
                             },
                         ))
                     })
-                    .child(header)
-                    .child(
-                        div()
-                            .mr(pane_units(2.))
-                            .on_children_prepainted(move |bounds, _, _| {
-                                anchor.set(bounds[0].bottom_left());
-                            })
-                            .child(menu),
-                    ),
+                    .child(header),
             )
             .when(!collapsed && !instances.is_empty(), |section| {
                 section.child(self.instance_grid(&instances, pane, ready, cx, keyboard_rows))
@@ -388,20 +386,10 @@ impl Workspace {
         let add = translate("Add Instance…");
         let rename = translate("Rename Group…");
         let remove = translate("Remove Group…");
-        let change_icon = translate("Change Group Icon…");
-        let remove_icon = translate("Remove Group Icon");
         let mut items = vec![(add.as_ref(), true)];
         if !name.is_empty() {
             items.push((rename.as_ref(), true));
             items.push((remove.as_ref(), true));
-            items.push((change_icon.as_ref(), true));
-            if self
-                .group_icons
-                .get(name)
-                .is_some_and(|key| !key.is_empty())
-            {
-                items.push((remove_icon.as_ref(), true));
-            }
         }
         let Some(reply) = macos::show_context_menu(window, at, &items) else {
             return;
@@ -421,15 +409,6 @@ impl Workspace {
                         0 => this.open_add_in_group(&name, cx),
                         1 if !name.is_empty() => this.open_rename_group(&name, cx),
                         2 if !name.is_empty() => this.open_remove_group(&name, cx),
-                        3 if !name.is_empty() => this.open_group_icon(&name, cx),
-                        4 if !name.is_empty() && this.group_icons.contains_key(&name) => {
-                            this.mutate_sheep(
-                                "groups.icon",
-                                serde_json::json!({"name": name, "icon": ""}),
-                                false,
-                                cx,
-                            );
-                        }
                         _ => {}
                     }
                 });

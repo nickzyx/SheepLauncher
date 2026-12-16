@@ -4,9 +4,10 @@ from contextlib import contextmanager
 from functools import partial
 import subprocess
 import time
+import uuid
 
 from ax import AXError
-from . import custom_icon, group_icon, restore_selection, shortcut_game
+from . import custom_icon, grid, group_icon, restore_selection, shortcut_game, undo_trash
 from .copy import destination, fixture
 from ..accounts.instance_profile import select_instance
 from ..launching.stop import preserve_workspace
@@ -22,6 +23,9 @@ FOLDERS = {
 
 
 def cases(scenario):
+    for action in (grid.edit_on_activate, grid.activate_card):
+        yield scenario("launching." + action.__name__, action.__doc__, action,
+                       manages_app=True, game=action is grid.activate_card)
     for key, (button, directory) in FOLDERS.items():
         yield scenario("instance_management.reveal_" + key, "Verify Finder shows the tagged " + key + " folder",
                        partial(reveal, button=button, directory=directory), manages_app=True)
@@ -60,7 +64,7 @@ def reveal(ui, app, button, directory):
 
 def select(ui, app):
     """Switch between two cards and verify selected sidebar and actions."""
-    with fixture(ui, app, "select", unique=True):
+    with fixture(ui, app, "select", unique=True) as root:
         ax = select_instance(ui, app)
         for key, label in (("Seed", "WoolTest"), ("WoolSource", "WoolSource")):
             ax.get_by_id("instance/" + key, name=label).click()
@@ -68,19 +72,20 @@ def select(ui, app):
             for action in ("launch", "overview", "copy", "rename"):
                 ax.get_by_id("sidebar-" + action).wait_until_actionable()
         ui.stop(app, menu=False)
+        grid.verify_selection(ui, app, root)
 
 
 def context_menu(ui, app):
     """Control-click a different card, open its rename dialog and cancel."""
     with fixture(ui, app, "context", unique=True) as root:
-        ui.shell(root + """test -f "WoolSource/$tag" && sed -i '' 's/^name=WoolSource$/name=Alpine/' WoolSource/instance.cfg""")
+        ui.shell(root + """test -f "WoolSource/$tag" && sed -i '' 's/^name=WoolSource$/name=Amber Vale/' WoolSource/instance.cfg""")
         ui.launch(app)
         ax = ui.ax(app)
         seed = ax.get_by_id("instance/Seed")
         seed.click(45)
-        selected = ax.get_by_id("instance-sidebar", name="Selected instance: Alpine")
+        selected = ax.get_by_id("instance-sidebar", name="Selected instance: Amber Vale")
         # Confirm the synthetic card's hit point before invoking its native menu.
-        point = ui.wait("Alpine", exact=True, leftmost=True)
+        point = ui.wait("Amber Vale", exact=True, leftmost=True)
         ui.screen.mouseMove(*point)
         ui.screen.mousePress(1)
         selected.wait_until_visible()
@@ -98,12 +103,11 @@ def context_menu(ui, app):
         ui.wait("Create Shortcut", exact=True)
         ui.type("rename")
         ui.key("enter")
-        ui.wait("Rename Instance")
         ax.get_by_id("confirm-dialog", name="Rename").wait_until_visible()
         ui.key("esc")
         selected.wait_until_visible()
         ui.stop(app, menu=False)
-        ui.shell(root + 'test -f "WoolSource/$tag" && grep -qx name=Alpine WoolSource/instance.cfg')
+        ui.shell(root + 'test -f "WoolSource/$tag" && grep -qx "name=Amber Vale" WoolSource/instance.cfg')
 
 
 def edit(ui, app):
@@ -357,10 +361,25 @@ def change_icon(ui, app):
 def trash(ui, app):
     """Cancel deletion, move to Trash and prove recoverability of the tagged save."""
     with fixture(ui, app, "trash", unique=True) as root:
-        ax = select_instance(ui, app)
-        dialog = ax.get_by_id("delete-instance-dialog", name="Remove Instance: WoolSource")
+        ident = uuid.uuid4().hex
+        root += f'id={ident}\ncfg=WoolSource/instance.cfg\n'
+        ui.shell(root + r'''test -f "WoolSource/$tag" && test ! -L "$cfg" || exit 55
+            printf 'uuid=%s\n' "$id" >> "$cfg"
+        ''')
+        root, display = undo_trash.isolate(ui, root, ident)
+        ui.launch(app)
+        ax = ui.ax(app)
+        item = ax.get_by_id("instance/" + display)
+        item.click(45)
+        ax.get_by_id("instance-sidebar", name="Selected instance: " + display).wait_until_visible()
+        dialog = ax.get_by_id("delete-instance-dialog", name="Remove Instance: " + display)
+        check = root + r'''
+            test -f "$display/$tag" && test ! -L "$display" || exit 55
+            grep -Fxq "uuid=$id" "$cfg"
+            grep -qx original "$display/.minecraft/saves/Example/check"
+        '''
         for cancel in (True, False):
-            ui.shell(root + 'test -f "WoolSource/$tag" && test ! -L WoolSource && grep -qx original WoolSource/.minecraft/saves/Example/check')
+            ui.shell(check)
             ax.get_by_id("sidebar-delete").click()
             dialog.wait_until_visible()
             ax.within("delete-instance-dialog").get_by_id(
@@ -368,12 +387,12 @@ def trash(ui, app):
             dialog.expect_absent()
         undo = ax.get_by_id("undo-instance-trash")
         undo.wait_until_actionable(25)
-        ax.get_by_id("instance/WoolSource").expect_absent()
-        ui.shell(root + 'test ! -e WoolSource && test -f Seed/instance.cfg')
+        item.expect_absent()
+        ui.shell(root + 'test ! -e "$display" && test -f Seed/instance.cfg')
         undo.click()
-        ax.get_by_id("instance/WoolSource").wait_until_visible(25)
+        item.wait_until_visible(25)
         ui.stop(app, menu=False)
-        ui.shell(root + 'test -f "WoolSource/$tag" && grep -qx original WoolSource/.minecraft/saves/Example/check')
+        ui.shell(check)
 
 
 def protect_running(ui, app):

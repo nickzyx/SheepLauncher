@@ -2,7 +2,7 @@
 
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
-| launcher_settings.general | Open General launcher settings | `ui/pages/global/LauncherPage.h` | `gpui/workspace/preferences/general.rs` | Present | Not run |
+| launcher_settings.general | Open General launcher settings | `ui/pages/global/LauncherPage.h` | `gpui/workspace/preferences/general.rs` | Present | Passed 2026-12-15 |
 | launcher_settings.apply | Apply and persist changes to launcher settings | `ui/pagedialog/PageDialog.cpp` | `gpui/workspace/preferences.rs` Auto-saves valid edits. | Different | Not run |
 | launcher_settings.cancel | Close settings and discard unapplied edits | `ui/pagedialog/PageDialog.cpp` | `gpui/workspace/preferences.rs` Prompts to discard when saving fails. | Different | Not run |
 | launcher_settings.help | Open context-sensitive settings help | `ui/pagedialog/PageDialog.cpp` | — | Missing | Not run |
@@ -133,8 +133,8 @@
 | launcher_settings.minecraft_close_console | Close the console when Minecraft stops normally | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
 | launcher_settings.minecraft_show_playtime | Display instance playtime | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
 | launcher_settings.minecraft_record_playtime | Record time spent playing instances | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
-| launcher_settings.minecraft_show_total_playtime | Display total playtime across instances | `ui/widgets/MinecraftSettingsWidget.cpp`, `InstanceList.cpp`, `ui/MainWindow.cpp` | `gpui/workspace/preferences/runtime.rs`, `sheep/main.cpp`, `gpui/workspace/sheep.rs`, `gpui/workspace/view.rs` | Present | Not run |
-| launcher_settings.minecraft_playtime_hours | Show playtime in hours without splitting out days | `ui/widgets/MinecraftSettingsWidget.cpp`, `MMCTime.cpp`, `ui/MainWindow.cpp` | `gpui/workspace/preferences/runtime.rs`, `sheep/Library.cpp`, `sheep/main.cpp`, `gpui/workspace/sheep.rs` | Present | Not run |
+| launcher_settings.minecraft_show_total_playtime | Show total playtime when hovering the library pane title | `ui/widgets/MinecraftSettingsWidget.cpp`, `InstanceList.cpp`, `ui/MainWindow.cpp` | `gpui/workspace/preferences/runtime.rs`, `sheep/main.cpp`, `gpui/workspace/sheep.rs`, `gpui/workspace/panes/header.rs` | Different | Passed 2026-12-15 |
+| launcher_settings.minecraft_playtime_hours | Show playtime in hours without splitting out days | `ui/widgets/MinecraftSettingsWidget.cpp`, `MMCTime.cpp`, `ui/MainWindow.cpp` | `gpui/workspace/preferences/runtime.rs`, `sheep/Library.cpp`, `sheep/main.cpp`, `gpui/workspace/sheep.rs` | Present | Passed 2026-12-15 |
 | launcher_settings.minecraft_legacy_online_fixes | Enable experimental online fixes for legacy Minecraft | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
 | launcher_settings.minecraft_use_system_glfw | Use system GLFW | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
 | launcher_settings.minecraft_glfw_path | Set a custom GLFW library path | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |

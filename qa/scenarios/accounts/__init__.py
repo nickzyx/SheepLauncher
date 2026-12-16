@@ -103,19 +103,20 @@ def account_check(ui, signed_in):
         print("PASS Sheep account manager with saved sign-in", flush=True)
         return
     ui.launch("sheep")
+    from ..workspace import window_controls
     # Move the title bar below the stock guest's notification banner.
     # Measure the actual move because macOS can constrain the window.
-    _, top = ui.wait("Installed instances")
-    ui.screen.mouseMove(860, top - 84)
+    _, top = window_controls(ui)
+    ui.screen.mouseMove(860, top)
     ui.screen.mouseDown(1)
     for delta in range(0, 125, 8):
-        ui.screen.mouseMove(860, top - 84 + delta)
+        ui.screen.mouseMove(860, top + delta)
         time.sleep(.04)
     ui.screen.mouseUp(1)
     time.sleep(.4)
-    _, top = ui.wait("Installed instances")
+    _, top = window_controls(ui)
     # The account avatar is the middle of the three top-right toolbar controls.
-    ui.screen.mouseMove(1140, top - 84)
+    ui.screen.mouseMove(1140, top)
     time.sleep(.4)
     ui.screen.mousePress(1)
     ui.click("Manage Accounts")

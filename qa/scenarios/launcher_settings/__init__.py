@@ -17,10 +17,23 @@ def open_page(ui, app, page):
     ax.get_by_id("launcher-settings-page", name=page).wait_until_visible()
 
 
+def sort_label(ui, ax):
+    ax.get_by_id("preferences-instance-sort").wait_until_actionable()
+    x, y = ui.wait("General", exact=True, leftmost=True)
+    # Limit enlarged OCR to General's first settings card, beside the sidebar.
+    for title, col, row in ui.enlarged_words((x + 145, y - 40, x + 740, y + 145)):
+        if title.casefold().startswith("sort"):
+            return col, row
+    raise AssertionError("Sort label missing from the General settings card")
+
+
 def general(ui, app):
     open_page(ui, app, "General")
-    ui.wait("Sort instances by")
-    ui.wait("When renaming an instance")
+    x, y = sort_label(ui, ui.ax(app))
+    # The rename preference has no AX ID. Read the row below the sort control.
+    rows = ui.enlarged_words((x - 100, y + 15, x + 400, y + 170))
+    if not any("when renaming an instance" in title.casefold() for title, _, _ in rows):
+        ui.wait("When renaming an instance")
 
 
 def minecraft(ui, app):
