@@ -155,14 +155,12 @@ impl Preferences {
                 .child(shell::picker_caption("Sheep Launcher", dynamic_selected)),
             cx,
         );
-        let surface = crate::workspace::theme::preset_color("settings.card", "controls.card");
         shell::preferences_card()
             .px_0()
             .min_w_0()
             .overflow_hidden()
             .child(scrollbar::horizontal_viewport(
                 scroll,
-                surface,
                 scrollbar::Axis::Horizontal
                     .region("dock-icon-options", scroll)
                     .accessibility_id("preferences-dock-icons")

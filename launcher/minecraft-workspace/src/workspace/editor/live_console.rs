@@ -660,7 +660,6 @@ impl Editor {
                                 body.child(
                                     super::super::scrollbar::horizontal_viewport(
                                         scroll,
-                                        color("controls.logBackground"),
                                         rows,
                                     )
                                     .flex_1()

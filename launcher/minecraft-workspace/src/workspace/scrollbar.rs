@@ -3,9 +3,8 @@ use std::{cell::Cell, panic::Location, rc::Rc};
 use gpui::{
     AccessibleAction, App, Bounds, CursorStyle, DispatchPhase, Div, Element, ElementId,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, ScrollEvent,
-    ScrollHandle, Stateful, Style, Window, canvas, div, fill, linear_color_stop, linear_gradient,
-    point, prelude::*, px, relative, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
+    ScrollHandle, Stateful, Style, Window, canvas, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::theme::color;
@@ -44,13 +43,8 @@ pub(super) fn horizontal_track(id: &'static str, handle: &ScrollHandle) -> Div {
         })
 }
 
-pub(super) fn horizontal_viewport(
-    handle: &ScrollHandle,
-    surface: Rgba,
-    content: impl IntoElement,
-) -> Div {
+pub(super) fn horizontal_viewport(handle: &ScrollHandle, content: impl IntoElement) -> Div {
     let wheel_scroll = handle.clone();
-    let edge_scroll = handle.clone();
     div()
         .relative()
         .min_w_0()
@@ -85,42 +79,6 @@ pub(super) fn horizontal_viewport(
             .inset_0(),
         )
         .child(content)
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |_, _, window, _| {
-                    let bounds = edge_scroll.bounds();
-                    let width = px(16.).min(bounds.size.width / 2.);
-                    let offset = -edge_scroll.offset().x;
-                    let visible = [
-                        (bounds.left(), 90., offset),
-                        (
-                            bounds.right() - width,
-                            270.,
-                            edge_scroll.max_offset().x - offset,
-                        ),
-                    ];
-                    for (left, direction, remaining) in visible {
-                        if remaining > px(0.5) && width > px(0.) {
-                            let edge = Bounds::new(
-                                point(left, bounds.top()),
-                                size(width, bounds.size.height),
-                            );
-                            window.paint_quad(fill(
-                                edge,
-                                linear_gradient(
-                                    direction,
-                                    linear_color_stop(surface, 0.),
-                                    linear_color_stop(surface.opacity(0.), 1.),
-                                ),
-                            ));
-                        }
-                    }
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
 }
 
 fn with_track(

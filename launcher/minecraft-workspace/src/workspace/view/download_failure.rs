@@ -70,7 +70,6 @@ impl Workspace {
                         let scroll = &failure.url_scroll[index];
                         row.child(scrollbar::horizontal_viewport(
                             scroll,
-                            color("window.surface"),
                             scrollbar::Axis::Horizontal
                                 .region(url_id.clone(), scroll)
                                 .accessibility_id(url_id)

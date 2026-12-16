@@ -162,7 +162,7 @@ fn palette_preview(colors: &theme::Resolved) -> Div {
         .justify_between()
         .rounded(px(14.))
         .border_1()
-        .border_color(ink.opacity(0.13))
+        .border_color(paper.alpha(1.).blend(ink.opacity(0.34)))
         .bg(paper.alpha(1.))
         .text_color(ink)
         .pt_2()
@@ -330,11 +330,15 @@ impl Preferences {
             .items_start()
             .pt_2()
             .pb(px(6.))
-            .children(
-                state
-                    .items
-                    .iter()
-                    .map(|item| self.theme_card(item, light, item.id == state.selected, cx)),
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .px(px(10.))
+                    .children(state.items.iter().map(|item| {
+                        self.theme_card(item, light, item.id == state.selected, cx)
+                    })),
             );
         let track = scrollbar::horizontal_track(
             if light { "light-themes" } else { "dark-themes" },
@@ -351,11 +355,7 @@ impl Preferences {
                     .rounded(px(10.))
                     .bg(theme::preset_color("settings.card", "controls.card"))
                     .overflow_hidden()
-                    .child(scrollbar::horizontal_viewport(
-                        &state.scroll,
-                        theme::preset_color("settings.card", "controls.card"),
-                        cards,
-                    ))
+                    .child(scrollbar::horizontal_viewport(&state.scroll, cards))
                     .child(div().px_1().pb_2().child(track)),
             )
             .into_any_element()
@@ -393,8 +393,7 @@ impl Preferences {
             .flex_col()
             .min_w_0()
             .rounded_md()
-            .when(group == "Default", |d| d.pl(px(10.)).pr_2())
-            .when(divider, |d| d.pl_2())
+            .when(divider, |d| d.ml_2())
             .focus_visible(|card| card.bg(theme::color("window.selection")))
             .child(
                 div()
@@ -421,11 +420,11 @@ impl Preferences {
                         d.child(
                             div()
                                 .absolute()
-                                .left(px(-11.))
+                                .left(px(-10.))
                                 .top(px(14.))
                                 .h(px(48.))
                                 .w(px(1.))
-                                .bg(theme::color("controls.divider")),
+                                .bg(theme::color("window.text").opacity(0.26)),
                         )
                     })
                     .child(palette_preview(colors)),

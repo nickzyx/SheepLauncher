@@ -577,7 +577,6 @@ impl Workspace {
                     .child(
                         super::scrollbar::horizontal_viewport(
                             &self.tab_scroll_handle,
-                            theme::launcher_color(),
                             super::scrollbar::Axis::Horizontal
                                 .region("workspace-tabs", &self.tab_scroll_handle)
                                 .accessibility_id("workspace-tabs")
@@ -1397,7 +1396,6 @@ impl Workspace {
         general_group()
             .child(super::scrollbar::horizontal_viewport(
                 scroll,
-                color("controls.card"),
                 super::scrollbar::Axis::Horizontal
                     .region("tab-icon-strip", scroll)
                     .accessibility_id("tab-icon-strip")

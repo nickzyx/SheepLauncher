@@ -2334,7 +2334,6 @@ impl Editor {
             panel.child(
                 super::super::scrollbar::horizontal_viewport(
                     scroll,
-                    color("controls.card"),
                     super::super::scrollbar::Axis::Horizontal
                         .region("installed-resource-list", scroll)
                         .accessibility_id("installed-resource-list")
