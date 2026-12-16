@@ -10,28 +10,61 @@ from . import shortcut_game
 
 
 def grid_icon(ui):
-    from PIL import Image
-    # The grass block occupies 56 × 61 of its 64-unit transparent canvas. Find turf and
-    # brown soil independently of the current workspace color scheme.
+    from pathlib import Path
+    from PIL import Image, ImageChops, ImageStat
+
     center, baseline = ui.wait("Azalea", leftmost=True)
     image = Image.open(BytesIO(ui.frame)).convert("RGB")
-    points = []
-    for y in range(baseline - 104, baseline - 9):
-        for x in range(center - 65, center + 70):
-            r, g, b = image.getpixel((x, y))
-            if (g > r + 18 and g > b + 36) or (r > g + 16 and g > b + 9):
-                points.append((x, y))
-    if len(points) < 4000:
-        raise AssertionError("No full-size grass block above the grid title")
-    xs, ys = zip(*points)
-    x, y = min(xs), min(ys)
-    width, height = max(xs) - x + 1, max(ys) - y + 1
-    if not (69 <= width <= 71 and 75 <= height <= 78):
-        raise AssertionError(f"Expected an 80-point grid icon, got {width} by {height}")
-    return image, x - 5, y - 2
+    asset = Path(__file__).resolve().parents[3] / "launcher/minecraft-workspace/resources/grass.png"
+    size = 80
+    with Image.open(asset) as source:
+        template = source.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+    artwork = template.convert("RGB")
+    alpha = template.getchannel("A")
+
+    # Rank positions cheaply using pixels on both sides of the four edges and the turf line.
+    probes = ((4, 40), (7, 40), (72, 40), (75, 40), (40, 4), (40, 7),
+              (40, 72), (40, 75), (18, 24), (18, 32), (60, 24), (60, 32))
+    sample_pixels = template.convert("LA").load()
+    samples = [(x, y, *sample_pixels[x, y]) for x, y in probes]
+    gray = image.convert("L").load()
+
+    def sample_error(x, y):
+        background = gray[x, y]
+        return sum(abs(gray[x + dx, y + dy] - (tone * alpha + background * (255 - alpha)) / 255)
+                   for dx, dy, tone, alpha in samples)
+
+    candidates = [(sample_error(x, y), x, y)
+                  for y in range(max(0, baseline - 109), min(image.height - size, baseline - 83) + 1)
+                  for x in range(max(0, center - 70), min(image.width - size, center - 4) + 1)]
+    matches = []
+    for _, x, y in sorted(candidates)[:12]:
+        region = image.crop((x, y, x + size, y + size))
+        surface = Image.new("RGB", region.size, region.getpixel((0, 0)))
+        target = Image.composite(artwork, surface, alpha)
+        score = max(ImageStat.Stat(ImageChops.difference(target, region)).mean)
+        matches.append((score, x, y, ImageChops.difference(region, surface)))
+    if not matches:
+        raise AssertionError("No room for an 80-point grass block above the grid title")
+    score, x, y, ink = min(matches, key=lambda match: match[0])
+    if score > 9:
+        raise AssertionError(f"The 80-point grid icon did not match the grass artwork (pixel error {score:.1f})")
+
+    # The 80-point canvas includes five clear pixels on each side of the artwork.
+    ink = ink.convert("L").point(lambda value: 255 if value > 24 else 0)
+    horizontal = ink.crop((0, 39, size, 42)).getbbox()
+    vertical = ink.crop((39, 0, 42, size)).getbbox()
+    if not horizontal or not vertical:
+        raise AssertionError("The grid icon has no visible grass block")
+    width, height = horizontal[2] - horizontal[0], vertical[3] - vertical[1]
+    if not (69 <= width <= 71 and 69 <= height <= 71):
+        raise AssertionError(f"Expected 70 by 70 artwork in the 80-point grid icon, got {width} by {height}")
+    return image, x, y
 
 
 def verify_selection(ui, app, root):
+    from PIL import Image, ImageChops
+
     label = "Azalea Valley Orchard With Snowy Mountain Peaks"
     ui.shell(root + f"""test -f "WoolSource/$tag" && sed -i '' 's/^name=WoolSource$/name={label}/' WoolSource/instance.cfg""")
     ui.launch(app)
@@ -61,12 +94,25 @@ def verify_selection(ui, app, root):
         raise AssertionError("Instance title is not left aligned with its icon")
     item.click()
     ax.get_by_id("instance-sidebar", name="Selected instance: " + label).wait_until_visible()
+    ui.wait("Azalea", leftmost=True)
+    selected = Image.open(BytesIO(ui.frame)).convert("RGB")
+    # Compare the straight parts of the two-pixel perimeter where an outline would appear.
+    edges = (
+        (x + 16, y, x + 64, y + 2),
+        (x + 16, y + 78, x + 64, y + 80),
+        (x, y + 16, x + 2, y + 64),
+        (x + 78, y + 16, x + 80, y + 64),
+    )
+    for edge in edges:
+        diff = ImageChops.difference(image.crop(edge), selected.crop(edge))
+        if any(high > 8 for _, high in diff.getextrema()):
+            raise AssertionError("Selecting the instance changed its icon outline")
     ax.get_by_id("split_pane_right", name="Split Right").click()
     ax.get_by_id("pane/0/instance/WoolSource", name=label).wait_until_visible()
     ax.get_by_id("pane/1/instance/WoolSource", name=label).click()
     ax.get_by_id("instance-sidebar", name="Selected instance: " + label).wait_until_visible()
     ui.wait("Azalea", leftmost=True)
-    print("Verified 80-point grid art, two-line left alignment, no summary and split selection.", flush=True)
+    print("Verified 80-point grid art, two-line left alignment, no summary or outline, and split selection.", flush=True)
     ui.stop(app, menu=False)
 
 

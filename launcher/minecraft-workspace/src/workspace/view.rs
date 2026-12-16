@@ -1093,17 +1093,7 @@ impl Workspace {
                     .size(pane_units(80.))
                     .max_w_full()
                     .flex_none()
-                    .child(self.instance_artwork(instance).size_full())
-                    .when(selected, |icon| {
-                        icon.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded_md()
-                                .border_2()
-                                .border_color(color("window.accent")),
-                        )
-                    }),
+                    .child(self.instance_artwork(instance).size_full()),
             )
             .child(
                 div()

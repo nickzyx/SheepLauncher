@@ -86,7 +86,10 @@ def icon_match(ui, light, general=False):
             target = source.resize((size, size), Image.Resampling.LANCZOS)
             mask = target.getchannel("A").point(lambda a: 255 if a > 210 else 0)
             clear = target.getchannel("A").point(lambda a: 255 if a < 16 else 0)
-            if ImageStat.Stat(clear).mean[0] < 55:
+            if not general:
+                if clear.getbbox() != (0, 0, size, size) or clear.getpixel((size // 2, size // 2)):
+                    raise AssertionError("Expected a solid grass block with transparent margins")
+            elif ImageStat.Stat(clear).mean[0] < 55:
                 raise AssertionError("Expected open space around the launcher silhouette")
             target = target.convert("L")
             alternate_ink = other.resize((size, size), Image.Resampling.LANCZOS).convert("L")
