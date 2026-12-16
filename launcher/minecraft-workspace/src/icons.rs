@@ -162,7 +162,14 @@ pub(crate) fn launcher_icon(size: Pixels) -> Div {
     div()
         .flex_none()
         .size(size)
-        .child(img(crate::macos::dock_icon::active_preview()).size_full())
+        .child(
+            canvas(|_, _, _| (), |bounds, _, window, _| {
+                let side = (f32::from(bounds.size.width) * window.scale_factor()).round() as u32;
+                let image = crate::macos::dock_icon::active_preview(side);
+                let _ = window.paint_image(bounds, bounds, Default::default(), image, 0, false);
+            })
+            .size_full(),
+        )
 }
 
 pub(crate) fn settings_icon(key: &'static str) -> Div {

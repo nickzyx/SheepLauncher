@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     sync::{Arc, OnceLock},
 };
 
@@ -18,42 +19,68 @@ pub(crate) struct DockIcon {
 }
 
 pub(crate) struct DockPreview {
-    pixels: [&'static [u8]; 2],
-    previews: [OnceLock<Arc<RenderImage>>; 2],
+    sizes: [SizedPreview; 6],
+}
+
+struct SizedPreview {
+    side: u32,
+    pixels: &'static [u8],
+    image: OnceLock<Arc<RenderImage>>,
 }
 
 impl DockPreview {
     pub(crate) fn preview(&self, scale: usize) -> Arc<RenderImage> {
-        self.previews[scale - 1]
+        self.closest(PREVIEW_SIZE * scale as u32).image()
+    }
+
+    fn closest(&self, side: u32) -> &SizedPreview {
+        self.sizes
+            .iter()
+            .min_by_key(|preview| (preview.side.abs_diff(side), preview.side < side))
+            .expect("every Dock icon has preview sizes")
+    }
+}
+
+impl SizedPreview {
+    fn image(&self) -> Arc<RenderImage> {
+        self.image
             .get_or_init(|| {
-                let side = PREVIEW_SIZE * scale as u32;
-                let pixels =
-                    image::RgbaImage::from_raw(side, side, self.pixels[scale - 1].to_vec())
-                        .expect("build-generated Dock preview dimensions");
+                let pixels = image::RgbaImage::from_raw(self.side, self.side, self.pixels.to_vec())
+                    .expect("build-generated Dock preview dimensions");
                 Arc::new(RenderImage::new([image::Frame::new(pixels)]))
             })
             .clone()
     }
 }
 
+macro_rules! sized_preview {
+    ($name:literal, $side:literal) => {
+        SizedPreview {
+            side: $side,
+            pixels: include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/dock-previews/",
+                $name,
+                "-",
+                stringify!($side),
+                ".bgra"
+            )),
+            image: OnceLock::new(),
+        }
+    };
+}
+
 macro_rules! dock_preview {
     ($name:literal) => {
         DockPreview {
-            pixels: [
-                include_bytes!(concat!(
-                    env!("OUT_DIR"),
-                    "/dock-previews/",
-                    $name,
-                    "-64.bgra"
-                )),
-                include_bytes!(concat!(
-                    env!("OUT_DIR"),
-                    "/dock-previews/",
-                    $name,
-                    "-128.bgra"
-                )),
+            sizes: [
+                sized_preview!($name, 18),
+                sized_preview!($name, 24),
+                sized_preview!($name, 36),
+                sized_preview!($name, 48),
+                sized_preview!($name, 64),
+                sized_preview!($name, 128),
             ],
-            previews: [OnceLock::new(), OnceLock::new()],
         }
     };
 }
@@ -102,7 +129,7 @@ pub(crate) fn dynamic_previews(color_scheme: &str) -> [&'static DockPreview; 4] 
 thread_local! {
     static SELECTED: Cell<Option<&'static DockIcon>> = const { Cell::new(None) };
     static APPLIED: Cell<Option<(&'static str, bool)>> = const { Cell::new(None) };
-    static SYSTEM_PREVIEW: RefCell<Option<(bool, Arc<RenderImage>)>> = const { RefCell::new(None) };
+    static SYSTEM_PREVIEWS: RefCell<BTreeMap<(bool, u32), Arc<RenderImage>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 unsafe extern "C" {
@@ -110,31 +137,29 @@ unsafe extern "C" {
     fn mw_copy_application_icon(pixels: *mut u8, side: usize) -> bool;
 }
 
-pub(crate) fn active_preview() -> Arc<RenderImage> {
+pub(crate) fn active_preview(side: u32) -> Arc<RenderImage> {
     if let Some(icon) = SELECTED.get() {
-        return icon.artwork.preview(1);
+        return icon.artwork.closest(side).image();
     }
 
     let light = super::system_light();
-    SYSTEM_PREVIEW.with_borrow_mut(|cached| {
-        if let Some((cached_light, image)) = cached
-            && *cached_light == light
-        {
-            return image.clone();
-        }
-        let image =
-            read_application_icon().unwrap_or_else(|| DYNAMIC[usize::from(!light)].preview(1));
-        *cached = Some((light, image.clone()));
-        image
+    let fallback = DYNAMIC[usize::from(!light)].closest(side);
+    SYSTEM_PREVIEWS.with_borrow_mut(|cached| {
+        cached
+            .entry((light, fallback.side))
+            .or_insert_with(|| {
+                read_application_icon(fallback.side).unwrap_or_else(|| fallback.image())
+            })
+            .clone()
     })
 }
 
 pub(crate) fn invalidate_system_preview() {
-    SYSTEM_PREVIEW.take();
+    SYSTEM_PREVIEWS.with_borrow_mut(BTreeMap::clear);
 }
 
-fn read_application_icon() -> Option<Arc<RenderImage>> {
-    let size = PREVIEW_SIZE as usize;
+fn read_application_icon(side: u32) -> Option<Arc<RenderImage>> {
+    let size = side as usize;
     let mut bytes = vec![0; size * size * 4];
     if !unsafe { mw_copy_application_icon(bytes.as_mut_ptr(), size) } {
         return None;
@@ -149,7 +174,7 @@ fn read_application_icon() -> Option<Arc<RenderImage>> {
         }
         pixel.swap(0, 2);
     }
-    let pixels = image::RgbaImage::from_raw(PREVIEW_SIZE, PREVIEW_SIZE, bytes)?;
+    let pixels = image::RgbaImage::from_raw(side, side, bytes)?;
     Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
 }
 

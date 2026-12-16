@@ -94,7 +94,7 @@ fn build_dock_previews(out: &Path) {
             .file_stem()
             .and_then(|name| name.to_str())
             .expect("Dock artwork name");
-        for side in [64, 128] {
+        for side in [18, 24, 36, 48, 64, 128] {
             let mut pixels =
                 image::imageops::resize(&source, side, side, image::imageops::FilterType::Lanczos3);
             // GPUI uploads RenderImage frames as BGRA.
