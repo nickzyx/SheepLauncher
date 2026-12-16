@@ -48,14 +48,6 @@ fn rear_layer(source: ImageSource, depth: usize) -> Div {
         .top(px(2. + SHRINK * d / 2.))
         .size(px(side))
         .child(card(source, scale))
-        .child(
-            div()
-                .absolute()
-                .inset(px(scale))
-                .rounded(px((CORNER_RADIUS - 1.) * scale))
-                .bg(crate::workspace::theme::color("window.modalBackdrop")
-                    .opacity(if depth == 1 { 0.28 } else { 0.56 })),
-        )
 }
 
 fn tilted(source: &RenderImage, scale: u32) -> Arc<RenderImage> {
