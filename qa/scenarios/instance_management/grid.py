@@ -16,50 +16,52 @@ def grid_icon(ui):
     center, baseline = ui.wait("Azalea", leftmost=True)
     image = Image.open(BytesIO(ui.frame)).convert("RGB")
     asset = Path(__file__).resolve().parents[3] / "launcher/minecraft-workspace/resources/grass.png"
-    size = 80
     with Image.open(asset) as source:
-        template = source.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
-    artwork = template.convert("RGB")
-    alpha = template.getchannel("A")
-
-    # Rank positions cheaply using pixels on both sides of the four edges and the turf line.
-    probes = ((4, 40), (7, 40), (72, 40), (75, 40), (40, 4), (40, 7),
-              (40, 72), (40, 75), (18, 24), (18, 32), (60, 24), (60, 32))
-    sample_pixels = template.convert("LA").load()
-    samples = [(x, y, *sample_pixels[x, y]) for x, y in probes]
+        original = source.convert("RGBA")
     gray = image.convert("L").load()
 
-    def sample_error(x, y):
-        background = gray[x, y]
-        return sum(abs(gray[x + dx, y + dy] - (tone * alpha + background * (255 - alpha)) / 255)
-                   for dx, dy, tone, alpha in samples)
-
-    candidates = [(sample_error(x, y), x, y)
-                  for y in range(max(0, baseline - 109), min(image.height - size, baseline - 83) + 1)
-                  for x in range(max(0, center - 70), min(image.width - size, center - 4) + 1)]
+    # Locate the artwork independently of the column count. Probe both sides of
+    # the clear margins and the turf line before the more expensive image match.
+    probes = ((4, 40), (7, 40), (72, 40), (75, 40), (40, 4), (40, 7),
+              (40, 72), (40, 75), (18, 24), (18, 32), (60, 24), (60, 32))
+    candidates = []
+    for size in range(79, 114):
+        template = original.resize((size, size), Image.Resampling.LANCZOS)
+        pixels = template.convert("LA").load()
+        samples = [(a, b, *pixels[a, b]) for a, b in
+                   ((int(u * size / 80), int(v * size / 80)) for u, v in probes)]
+        for y in range(max(0, baseline - size - 29), min(image.height - size, baseline - size - 3) + 1):
+            for x in range(max(0, center - 80), min(image.width - size, center - 4) + 1):
+                background = gray[x, y]
+                error = sum(abs(gray[x + dx, y + dy] - (tone * alpha + background * (255 - alpha)) / 255)
+                            for dx, dy, tone, alpha in samples)
+                candidates.append((error, x, y, size))
     matches = []
-    for _, x, y in sorted(candidates)[:12]:
+    for _, x, y, size in sorted(candidates)[:32]:
+        template = original.resize((size, size), Image.Resampling.LANCZOS)
+        artwork, alpha = template.convert("RGB"), template.getchannel("A")
         region = image.crop((x, y, x + size, y + size))
         surface = Image.new("RGB", region.size, region.getpixel((0, 0)))
         target = Image.composite(artwork, surface, alpha)
         score = max(ImageStat.Stat(ImageChops.difference(target, region)).mean)
-        matches.append((score, x, y, ImageChops.difference(region, surface)))
+        matches.append((score, x, y, size, ImageChops.difference(region, surface)))
     if not matches:
-        raise AssertionError("No room for an 80-point grass block above the grid title")
-    score, x, y, ink = min(matches, key=lambda match: match[0])
+        raise AssertionError("No room for a grass block above the grid title")
+    score, x, y, size, ink = min(matches, key=lambda match: match[0])
     if score > 9:
-        raise AssertionError(f"The 80-point grid icon did not match the grass artwork (pixel error {score:.1f})")
+        raise AssertionError(f"The grid icon did not match the grass artwork (pixel error {score:.1f})")
 
-    # The 80-point canvas includes five clear pixels on each side of the artwork.
+    # The grass fills 14 of the 16 units on each axis.
+    mid = size // 2
     ink = ink.convert("L").point(lambda value: 255 if value > 24 else 0)
-    horizontal = ink.crop((0, 39, size, 42)).getbbox()
-    vertical = ink.crop((39, 0, 42, size)).getbbox()
+    horizontal = ink.crop((0, mid - 1, size, mid + 2)).getbbox()
+    vertical = ink.crop((mid - 1, 0, mid + 2, size)).getbbox()
     if not horizontal or not vertical:
         raise AssertionError("The grid icon has no visible grass block")
     width, height = horizontal[2] - horizontal[0], vertical[3] - vertical[1]
-    if not (69 <= width <= 71 and 69 <= height <= 71):
-        raise AssertionError(f"Expected 70 by 70 artwork in the 80-point grid icon, got {width} by {height}")
-    return image, x, y
+    if any(abs(edge - size * 14 / 16) > 1.5 for edge in (width, height)):
+        raise AssertionError(f"Unexpected grass dimensions {width} by {height} in a {size}-point icon")
+    return image, x, y, size
 
 
 def verify_selection(ui, app, root):
@@ -73,23 +75,24 @@ def verify_selection(ui, app, root):
     item = ax.get_by_id("instance/WoolSource", name=label).wait_until_actionable()
     if not {"id", "AXButton", "AXPress"}.issubset(item.inspect()):
         raise AssertionError("Missing accessible grid item")
-    image, x, y = grid_icon(ui)
+    image, x, y, size = grid_icon(ui)
     ax.get_by_id("library-total-playtime").expect_absent()
     for title, _, _ in ui.labels + ui.enlarged_words():
         if any(s in title.casefold() for s in ("installed instances", "prism backend", "sheep backend", "total play time")):
             raise AssertionError("Library still shows the removed summary")
-    bg = image.getpixel((x + 114, y + 40))
+    title_width = round(size / 0.75)
+    bg = image.getpixel((x + title_width + 5, y + size // 2))
 
     def contrast(a, b):
         return max(abs(c - d) for c, d in zip(image.getpixel((a, b)), bg))
 
-    if any(contrast(a, y + 40) > 8 for a in range(x + 82, x + 114)):
+    if any(contrast(a, y + size // 2) > 8 for a in range(x + size + 2, x + title_width + 5)):
         raise AssertionError("Grid has a card border or background beside the icon")
-    rows = [b for b in range(y + 84, y + 126)
-            if any(contrast(a, b) > 45 for a in range(x, x + 105))]
+    rows = [b for b in range(y + size + 4, y + size + 46)
+            if any(contrast(a, b) > 45 for a in range(x, x + title_width))]
     if not rows or max(rows) - min(rows) < 18:
         raise AssertionError("Long instance title did not wrap below its icon")
-    left = min(a for b in rows[:8] for a in range(x, x + 105) if contrast(a, b) > 45)
+    left = min(a for b in rows[:8] for a in range(x, x + title_width) if contrast(a, b) > 45)
     if left > x + 4:
         raise AssertionError("Instance title is not left aligned with its icon")
     item.click()
@@ -98,10 +101,10 @@ def verify_selection(ui, app, root):
     selected = Image.open(BytesIO(ui.frame)).convert("RGB")
     # Compare the straight parts of the two-pixel perimeter where an outline would appear.
     edges = (
-        (x + 16, y, x + 64, y + 2),
-        (x + 16, y + 78, x + 64, y + 80),
-        (x, y + 16, x + 2, y + 64),
-        (x + 78, y + 16, x + 80, y + 64),
+        (x + 16, y, x + size - 16, y + 2),
+        (x + 16, y + size - 2, x + size - 16, y + size),
+        (x, y + 16, x + 2, y + size - 16),
+        (x + size - 2, y + 16, x + size, y + size - 16),
     )
     for edge in edges:
         diff = ImageChops.difference(image.crop(edge), selected.crop(edge))
@@ -112,7 +115,7 @@ def verify_selection(ui, app, root):
     ax.get_by_id("pane/1/instance/WoolSource", name=label).click()
     ax.get_by_id("instance-sidebar", name="Selected instance: " + label).wait_until_visible()
     ui.wait("Azalea", leftmost=True)
-    print("Verified 80-point grid art, two-line left alignment, no summary or outline, and split selection.", flush=True)
+    print("Verified scaled grid art, two-line left alignment, no summary or outline, and split selection.", flush=True)
     ui.stop(app, menu=False)
 
 

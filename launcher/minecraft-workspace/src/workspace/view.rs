@@ -910,7 +910,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    pub(super) fn library(&self, pane: u64, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn library(&self, pane: u64, width: f32, cx: &Context<Self>) -> Stateful<Div> {
         let scroll = self
             .library_scrolls
             .borrow_mut()
@@ -922,7 +922,7 @@ impl Workspace {
             super::scrollbar::with_scrollbar(
                 "library-scrollbar",
                 &scroll,
-                self.library_contents(pane, Some(cx))
+                self.library_contents(pane, width, Some(cx))
                     .overflow_y_scroll()
                     .track_scroll(&scroll),
             )
@@ -931,7 +931,7 @@ impl Workspace {
         )
     }
 
-    pub(super) fn library_preview(&self, pane: u64, scale: f32) -> Div {
+    pub(super) fn library_preview(&self, pane: u64, width: f32, scale: f32) -> Div {
         let scroll = ScrollHandle::new();
         if let Some(source) = self.library_scrolls.borrow().get(&pane) {
             scroll.set_offset(source.offset() * scale);
@@ -939,14 +939,14 @@ impl Workspace {
         super::scrollbar::with_preview_scrollbar(
             &scroll,
             scale,
-            self.library_contents(pane, None)
+            self.library_contents(pane, width, None)
                 .overflow_hidden()
                 .track_scroll(&scroll),
         )
         .size_full()
     }
 
-    fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {
+    fn library_contents(&self, pane: u64, width: f32, cx: Option<&Context<Self>>) -> Stateful<Div> {
         let ready = self.sheep_backend().is_some() && !self.busy;
         let rejected = (!self.pack_drop_errors.is_empty() && self.pending_pack_drops.is_empty())
             .then(|| self.pack_drop_errors.join("\n"));
@@ -1043,7 +1043,7 @@ impl Workspace {
                     ))
                 },
             )
-            .children(self.library_groups(pane, ready, cx))
+            .children(self.library_groups(pane, width, ready, cx))
     }
 
     fn instance_tile(
@@ -1078,8 +1078,7 @@ impl Workspace {
                 })
             })
             .id(tile_id.clone())
-            .w(pane_units(116.))
-            .max_w_full()
+            .w_full()
             .min_w_0()
             .flex_none()
             .flex()
@@ -1090,17 +1089,25 @@ impl Workspace {
             .group("instance-item")
             .child(
                 div()
-                    .size(pane_units(80.))
-                    .max_w_full()
+                    .w(gpui::relative(0.75))
+                    .max_w(pane_units(112.))
+                    .aspect_square()
                     .flex_none()
                     .child(self.instance_artwork(instance).size_full()),
             )
             .child(
                 div()
                     .w_full()
-                    .overflow_hidden()
+                    .min_w_0()
+                    .flex_none()
                     .text_sm()
+                    .whitespace_normal()
                     .line_clamp(2)
+                    .map(|mut title| {
+                        title.text_style().text_overflow =
+                            Some(gpui::TextOverflow::Truncate("...".into()));
+                        title
+                    })
                     .when(selected, |label| {
                         label
                             .text_color(color("window.accentText"))

@@ -51,14 +51,32 @@ pub(super) fn draggable_tile(tile: Stateful<Div>, instance: &Instance) -> Statef
     )
 }
 
+struct LibraryGrid {
+    columns: u16,
+    keyboard_rows: CardRows,
+}
+
+impl LibraryGrid {
+    fn new(pane_width: f32) -> Self {
+        // Allow for the pane border and list padding. Count the gap only between tiles.
+        let available = pane_width - 2. - 20.;
+        let columns = ((available + 8.) / (116. + 8.)).floor().max(1.) as u16;
+        Self {
+            columns,
+            keyboard_rows: CardRows::default(),
+        }
+    }
+}
+
 impl Workspace {
     pub(super) fn library_groups(
         &self,
         pane: u64,
+        width: f32,
         ready: bool,
         cx: Option<&Context<Self>>,
     ) -> Vec<AnyElement> {
-        let keyboard_rows = CardRows::default();
+        let layout = LibraryGrid::new(width);
         if cx.is_some()
             && let Some(navigation) = self.library_keyboard.borrow_mut().get_mut(&pane)
         {
@@ -79,7 +97,7 @@ impl Workspace {
             return sections
                 .remove("")
                 .map(|instances| {
-                    self.instance_grid(&instances, pane, ready, cx, &keyboard_rows)
+                    self.instance_grid(&instances, pane, ready, cx, &layout)
                         .into_any_element()
                 })
                 .into_iter()
@@ -93,7 +111,7 @@ impl Workspace {
             .into_iter()
             .enumerate()
             .map(|(index, section)| {
-                self.library_group(index, section, pane, ready, cx, &keyboard_rows)
+                self.library_group(index, section, pane, ready, cx, &layout)
                     .into_any_element()
             })
             .collect()
@@ -105,19 +123,20 @@ impl Workspace {
         pane: u64,
         ready: bool,
         cx: Option<&Context<Self>>,
-        keyboard_rows: &CardRows,
+        layout: &LibraryGrid,
     ) -> Div {
         div()
-            .flex()
+            .grid()
+            .grid_cols(layout.columns)
+            .w_full()
             .flex_none()
-            .flex_wrap()
             .gap_2()
             .when(cx.is_some() && ready, |grid| {
                 let ids: Vec<_> = instances
                     .iter()
                     .map(|instance| instance.id.clone())
                     .collect();
-                let rows = keyboard_rows.clone();
+                let rows = layout.keyboard_rows.clone();
                 grid.on_children_prepainted(move |bounds, _, _| {
                     let mut rows = rows.borrow_mut();
                     let cards: Vec<_> = ids
@@ -133,11 +152,9 @@ impl Workspace {
                     );
                 })
             })
-            .children(
-                instances
-                    .iter()
-                    .map(|instance| self.instance_tile(instance, pane, ready, cx, keyboard_rows)),
-            )
+            .children(instances.iter().map(|instance| {
+                self.instance_tile(instance, pane, ready, cx, &layout.keyboard_rows)
+            }))
     }
 
     fn library_group(
@@ -147,7 +164,7 @@ impl Workspace {
         pane: u64,
         ready: bool,
         cx: Option<&Context<Self>>,
-        keyboard_rows: &CardRows,
+        layout: &LibraryGrid,
     ) -> Stateful<Div> {
         let title = if name.is_empty() {
             translate("Ungrouped")
@@ -315,7 +332,7 @@ impl Workspace {
                     .child(header),
             )
             .when(!collapsed && !instances.is_empty(), |section| {
-                section.child(self.instance_grid(&instances, pane, ready, cx, keyboard_rows))
+                section.child(self.instance_grid(&instances, pane, ready, cx, layout))
             })
     }
 
@@ -415,5 +432,20 @@ impl Workspace {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LibraryGrid;
+
+    #[test]
+    fn library_columns_fit_the_pane_and_only_count_interior_gaps() {
+        assert_eq!(LibraryGrid::new(80.).columns, 1);
+        for count in 2..=16 {
+            let width = 22. + 116. * count as f32 + 8. * (count - 1) as f32;
+            assert_eq!(LibraryGrid::new(width - 0.5).columns, count - 1);
+            assert_eq!(LibraryGrid::new(width).columns, count);
+        }
     }
 }

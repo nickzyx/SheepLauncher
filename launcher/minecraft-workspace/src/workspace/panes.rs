@@ -373,7 +373,7 @@ impl Workspace {
                     }
                 }));
             let body = match leaf {
-                Tab::Library(id) => body.child(self.library(*id, cx)),
+                Tab::Library(id) => body.child(self.library(*id, rect.width * w, cx)),
                 Tab::Game(_) if transparent => body,
                 Tab::Game(_) => body
                     .when(pid.is_some(), |body| body.rounded(px(GAME_RADIUS)))

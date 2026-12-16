@@ -341,7 +341,7 @@ impl TabPreview {
                     };
                     let body = match leaf {
                         Tab::Library(id) => workspace
-                            .library_preview(*id, PREVIEW_SCALE)
+                            .library_preview(*id, rect.width * source_width, PREVIEW_SCALE)
                             .into_any_element(),
                         Tab::Game(_) => {
                             let frame = workspace
