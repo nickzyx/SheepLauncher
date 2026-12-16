@@ -43,6 +43,14 @@ QString LaunchSession::start()
         return tr("The requested Minecraft instance is unavailable or already running.");
     }
 
+    const auto offlineName = m_options.value("offlineName");
+    if (!offlineName.isUndefined() && (!offlineName.isString() || !Accounts::validOfflineName(offlineName.toString()))) {
+        return tr("Use 3–16 letters, numbers or underscores for the offline name.");
+    }
+    if (!offlineName.isUndefined() && m_options.contains("username")) {
+        return tr("Use offlineName for an offline launch.");
+    }
+
     const auto* accounts = APPLICATION->accounts();
     auto account = accounts ? accounts->defaultAccount() : nullptr;
     const auto activeId = account ? account->profileId().toLower() : QString();
@@ -83,7 +91,8 @@ QString LaunchSession::start()
         return tr("The active Minecraft account has changed. Choose the account again and retry.");
     }
 
-    QString demoUsername;
+    auto mode = offlineName.isUndefined() ? LaunchMode::Normal : LaunchMode::Offline;
+    auto launchName = offlineName.toString();
     if (account) {
         static const QRegularExpression s_profileIdPattern(QStringLiteral("\\A[0-9a-f]{32}\\z"));
         if (!s_profileIdPattern.match(account->profileId().toLower()).hasMatch() || account->profileId() == QString(32, '0')) {
@@ -92,14 +101,12 @@ QString LaunchSession::start()
         if (m_options.contains("username")) {
             return tr("The active account supplies the Minecraft username.");
         }
-    } else {
-        if (!m_accounts.demoSelected()) {
-            return tr("Choose a signed-in Minecraft account before launching, or select Demo Mode in Accounts.");
-        }
-        demoUsername = m_options.value("username").toString("SheepDemo");
+    } else if (mode == LaunchMode::Normal && m_accounts.demoSelected()) {
+        mode = LaunchMode::Demo;
+        launchName = m_options.value("username").toString("SheepDemo");
         static const QRegularExpression s_usernamePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
         if ((m_options.contains("username") && !m_options.value("username").isString()) ||
-            !s_usernamePattern.match(demoUsername).hasMatch()) {
+            !s_usernamePattern.match(launchName).hasMatch()) {
             return tr("The demo username must contain one to sixteen letters, digits, or underscores.");
         }
     }
@@ -188,10 +195,7 @@ QString LaunchSession::start()
 
     auto owner = account;
     if (account && account->accountType() == AccountType::Offline) {
-        owner = m_accounts.offlineOwner();
-        if (!owner) {
-            return tr("Offline profiles require a signed-in Microsoft account that owns Minecraft: Java Edition.");
-        }
+        owner = m_accounts.offlineOwner(true);
     }
 
     if (remember.toBool() && pinnedAccount) {
@@ -204,12 +208,20 @@ QString LaunchSession::start()
     m_controller->setParent(this);
     m_controller->setInstance(m_instance);
     m_controller->setHeadlessAccount(account, owner, pinnedAccount.has_value());
-    m_controller->setOfflineName(demoUsername);
+    m_controller->setLaunchMode(mode);
+    m_controller->setOfflineName(launchName);
     m_controller->setLaunchOptions(std::move(options));
     m_controller->setTargetToJoin(std::move(quickPlay));
     connect(m_controller, &LaunchController::launchTaskCreated, this, &LaunchSession::observeLaunch);
     connect(m_controller, &Task::status, this, [this](const QString& status) {
         emit launchEvent({ { "type", "progress" }, { "message", status }, { "current", 0 }, { "total", -1 } });
+    });
+    connect(m_controller, &LaunchController::headlessAccountRecovery, this, [this](const QString& accountId) {
+        if (accountId.isEmpty()) {
+            m_accountRecovery = { { "action", "signIn" } };
+        } else {
+            m_accountRecovery = { { "action", "reauthenticate" }, { "accountId", accountId } };
+        }
     });
     connect(m_controller, &Task::finished, this, [this] { finish(m_controller->failReason()); });
 
@@ -425,6 +437,9 @@ void LaunchSession::finish(const QString& error)
         payload.insert("error", tr("Minecraft could not download all required files."));
     } else if (!error.isEmpty()) {
         payload.insert("error", error);
+    }
+    if (!m_accountRecovery.isEmpty()) {
+        payload.insert("accountRecovery", m_accountRecovery);
     }
     emit launchEvent(payload);
     emit finished();

@@ -1,4 +1,4 @@
-use super::AccountsWindow;
+use super::{AccountsWindow, view::control};
 use crate::workspace::{editor::button, preferences::translate, theme::color};
 use gpui::{ClipboardItem, Context, Div, FontWeight, RenderImage, div, img, prelude::*, px};
 use std::sync::Arc;
@@ -91,11 +91,13 @@ impl AccountsWindow {
                         .text_color(color("window.warning"))
                         .child(error.clone()),
                 )
-                .child(
-                    button("retry-sign-in", "Try Again", enabled).when(enabled, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx)))
-                    }),
-                );
+                .child(control(
+                    button("retry-sign-in", "Try Again", enabled),
+                    "retry-sign-in",
+                    enabled,
+                    cx,
+                    |this, _, cx| this.start_sign_in(cx),
+                ));
         } else if let Some(login) = &sign_in.login
             && let (Some(code), Some(url)) = (&login.user_code, &login.url)
         {
@@ -166,10 +168,13 @@ impl AccountsWindow {
                     "This sign-in code is unavailable. Request a fresh code.",
                 ));
             }
-            page = page.child(
-                button("new-code", "Get Fresh Code", true)
-                    .on_click(cx.listener(|this, _, _, cx| this.start_fresh_sign_in(cx))),
-            );
+            page = page.child(control(
+                button("new-code", "Get Fresh Code", true),
+                "new-code",
+                true,
+                cx,
+                |this, _, cx| this.start_fresh_sign_in(cx),
+            ));
         } else {
             page = page.child(translate(
                 sign_in
@@ -180,10 +185,13 @@ impl AccountsWindow {
                     }),
             ));
         }
-        page.child(
-            button("cancel-login", "Cancel", true)
-                .on_click(cx.listener(|this, _, _, cx| this.cancel_sign_in(cx))),
-        )
+        page.child(control(
+            button("cancel-login", "Cancel", true),
+            "cancel-login",
+            true,
+            cx,
+            |this, _, cx| this.cancel_sign_in(cx),
+        ))
     }
 }
 

@@ -20,6 +20,7 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Connection {
     pub(super) data_override: Option<PathBuf>,
+    pub(super) pending_recoveries: VecDeque<(backend::AccountRecovery, String)>,
     pub(super) pending_shortcuts: VecDeque<backend::ShortcutLaunch>,
     pub(super) mods_directory: Option<PathBuf>,
     pub(super) skins_directory: Option<PathBuf>,
@@ -634,6 +635,7 @@ impl Workspace {
                             shortcut: Some(&request),
                             restart_uuid: None,
                             account_choice: None,
+                            offline_name: None,
                         },
                         cx,
                     );
@@ -708,6 +710,9 @@ impl Workspace {
         launch::console::set_limits(key, &console_defaults);
         let mut parameters = backend::launch_parameters(launch_id, instance, tab, &agent);
         parameters["accountId"] = json!(self.active_account().map_or("", |a| a.id.as_str()));
+        if let Some(name) = options.offline_name {
+            parameters["offlineName"] = json!(name);
+        }
         if let Some(uuid) = options.restart_uuid {
             parameters["instanceUuid"] = json!(uuid);
         }
@@ -783,6 +788,7 @@ impl Workspace {
                 crate::macos::set_backend_pid(None);
                 let state = &mut self.sheep;
                 state.backend = None;
+                state.pending_recoveries.clear();
                 state.profiles.clear();
                 state.active_id.clear();
                 state.account_error = None;
@@ -870,6 +876,7 @@ impl Workspace {
                 exit_code,
                 error,
                 mut download_failures,
+                account_recovery,
             } => {
                 if let Some(game) = &mut session.game {
                     game.backend_exited(exit_code, error);
@@ -896,7 +903,10 @@ impl Workspace {
                                 focus: cx.focus_handle(),
                             });
                     }
-                    self.finish_start(&key, Err(error), cx);
+                    self.finish_start(&key, Err(error.clone()), cx);
+                    if let Some(recovery) = account_recovery {
+                        self.prompt_launch_recovery(recovery, error, cx);
+                    }
                 }
             }
             LaunchState::Started { .. } => {}

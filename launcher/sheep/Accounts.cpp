@@ -45,20 +45,14 @@ QString accountId(const MinecraftAccountPtr& account)
     return account ? account->profileId().toLower() : QString();
 }
 
-bool validOfflineName(const QString& name)
-{
-    static const QRegularExpression s_pattern(QStringLiteral("\\A[A-Za-z0-9_]{3,16}\\z"));
-    return s_pattern.match(name).hasMatch();
-}
-
 bool validProfile(const MinecraftAccountPtr& account)
 {
     static const QRegularExpression s_id("\\A[0-9a-fA-F]{32}\\z");
     static const QRegularExpression s_name("\\A[A-Za-z0-9_]{1,16}\\z");
     if (account->accountType() == AccountType::Offline) {
         const auto username = account->accountData()->minecraftProfile.name;
-        return validOfflineName(username) && account->profileId() == MinecraftAccount::uuidFromUsername(username).toString(QUuid::Id128) &&
-               account->accessToken() == "0";
+        return Sheep::Accounts::validOfflineName(username) &&
+               account->profileId() == MinecraftAccount::uuidFromUsername(username).toString(QUuid::Id128) && account->accessToken() == "0";
     }
     return s_id.match(account->profileId()).hasMatch() && account->profileId() != QString(32, '0') &&
            s_name.match(account->accountData()->minecraftProfile.name).hasMatch();
@@ -327,20 +321,34 @@ bool Accounts::canChooseForLaunch(const MinecraftAccountPtr& account) const
     return state != AccountState::Disabled && state != AccountState::Expired && state != AccountState::Gone;
 }
 
-MinecraftAccountPtr Accounts::offlineOwner() const
+MinecraftAccountPtr Accounts::offlineOwner(bool allowReauthentication) const
 {
-    const auto eligible = [this](const MinecraftAccountPtr& account) {
-        return account && account->accountType() == AccountType::MSA && canChooseForLaunch(account);
-    };
-    if (const auto preferred = m_list->defaultAccount(); eligible(preferred)) {
-        return preferred;
-    }
-    for (int row = 0; row < m_list->count(); ++row) {
-        if (const auto account = m_list->at(row); eligible(account)) {
-            return account;
+    const auto findOwner = [this](const auto& eligible) -> MinecraftAccountPtr {
+        if (const auto preferred = m_list->defaultAccount(); eligible(preferred)) {
+            return preferred;
         }
+        for (int row = 0; row < m_list->count(); ++row) {
+            if (const auto account = m_list->at(row); eligible(account)) {
+                return account;
+            }
+        }
+        return nullptr;
+    };
+    auto owner = findOwner([this](const MinecraftAccountPtr& account) {
+        return account && account->accountType() == AccountType::MSA && canChooseForLaunch(account);
+    });
+    if (owner || !allowReauthentication) {
+        return owner;
     }
-    return nullptr;
+    return findOwner([](const MinecraftAccountPtr& account) {
+        return account && account->accountType() == AccountType::MSA && validProfile(account) && account->ownsMinecraft();
+    });
+}
+
+bool Accounts::validOfflineName(const QString& name)
+{
+    static const QRegularExpression s_pattern(QStringLiteral("\\A[A-Za-z0-9_]{3,16}\\z"));
+    return s_pattern.match(name).hasMatch();
 }
 
 QString Accounts::addOffline(const QString& name)
@@ -436,7 +444,7 @@ QJsonObject Accounts::snapshot() const
     return result;
 }
 
-QString Accounts::login(const QString& id)
+QString Accounts::login(const QString& id, const QString& accountId)
 {
     if (!m_configured) {
         return "Microsoft sign-in is unavailable. Configure SheepLauncher with a Microsoft application client ID.";
@@ -446,6 +454,13 @@ QString Accounts::login(const QString& id)
     }
     if (m_usedLoginIds.contains(id)) {
         return "Use a new login ID for each sign-in attempt.";
+    }
+    if (!accountId.isEmpty()) {
+        const auto index = find(accountId);
+        if (index < 0 || m_list->at(index)->accountType() != AccountType::MSA) {
+            return "Choose the saved Microsoft account to sign in again.";
+        }
+        m_reauthAccount = m_list->at(index);
     }
 
     m_usedLoginIds.insert(id);
@@ -540,6 +555,7 @@ void Accounts::finishLogin(bool succeeded, const QString& status)
     m_loginState = { { "id", m_loginState.value("id") }, { "state", succeeded ? "success" : "failed" }, { "status", status } };
     m_task.reset();
     m_candidate.reset();
+    m_reauthAccount.reset();
 }
 
 void Accounts::saveLogin()
@@ -555,6 +571,10 @@ void Accounts::saveLogin()
 
     const auto index = find(accountId(m_candidate));
     const auto previous = index < 0 ? MinecraftAccountPtr() : m_list->at(index);
+    if (m_reauthAccount && previous != m_reauthAccount) {
+        finishLogin(false, "Sign in with the Microsoft account for the selected Minecraft profile.");
+        return;
+    }
     if (previous && (previous->isActive() || previous->isInUse() || m_skinChanges.contains(accountId(previous)))) {
         finishLogin(false, "Wait for the account refresh or game to finish, then sign in again.");
         return;
@@ -567,8 +587,10 @@ void Accounts::saveLogin()
         m_candidate->accountData()->minecraftProfile.id = previous->profileId();
     }
     m_list->addAccount(m_candidate);
-    m_list->setDefaultAccount(m_candidate);
-    m_demo = false;
+    if (!m_reauthAccount) {
+        m_list->setDefaultAccount(m_candidate);
+        m_demo = false;
+    }
     if (!save()) {
         if (previous) {
             m_list->addAccount(previous);

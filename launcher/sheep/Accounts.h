@@ -28,10 +28,11 @@ class Accounts final : public QObject {
     QJsonObject snapshot() const;
     bool demoSelected() const;
     bool canChooseForLaunch(const MinecraftAccountPtr& account) const;
+    static bool validOfflineName(const QString& name);
     QString loadError() const { return m_storageError; }
-    MinecraftAccountPtr offlineOwner() const;
+    MinecraftAccountPtr offlineOwner(bool allowReauthentication = false) const;
     QString addOffline(const QString& name);
-    QString login(const QString& id);
+    QString login(const QString& id, const QString& accountId = {});
     QString cancel(const QString& id);
     QString select(const QString& id, bool demo = false);
     QString move(const QString& id, const QString& targetId);
@@ -66,6 +67,7 @@ class Accounts final : public QObject {
     QElapsedTimer m_codeTimer;
     QTimer m_loginTimer;
     int m_codeLifetime = 0;
+    MinecraftAccountPtr m_reauthAccount;
     MinecraftAccountPtr m_candidate;
     shared_qobject_ptr<AuthFlow> m_task;
 };
