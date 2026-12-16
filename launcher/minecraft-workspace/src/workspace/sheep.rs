@@ -343,7 +343,6 @@ impl Workspace {
                 if let (Some(key), Ok(created)) = (logo, &result)
                     && let Some(id) = created["id"].as_str()
                 {
-                    // Artwork is optional. Its absence must never fail a completed install.
                     super::creation::install_pack_icon(&backend, id, &key, cx).await;
                 }
                 result

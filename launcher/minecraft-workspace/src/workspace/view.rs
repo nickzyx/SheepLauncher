@@ -1201,7 +1201,6 @@ impl Workspace {
             .aria_keyshortcuts("ArrowLeft ArrowRight ArrowUp ArrowDown Home End Shift+F10")
             .cursor_pointer()
             .on_hover(cx.listener(|_, _: &bool, _, cx| cx.notify()))
-            .active(|tile| tile.opacity(0.75))
             .focus_visible(|tile| tile.underline().text_color(color("window.accentText")))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if matches!(

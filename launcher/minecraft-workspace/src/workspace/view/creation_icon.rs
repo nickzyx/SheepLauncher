@@ -22,17 +22,18 @@ impl Workspace {
             .project
             .as_ref()
             .filter(|_| creation.modrinth_logo_key().is_some());
-        let artwork = pack.and_then(|project| match creation.pack_logo(project, cx) {
-            PackLogo::Ready(image) => Some(ImageSource::from(image)),
-            _ => None,
-        });
+        let (artwork, artwork_label) = match pack.map(|project| creation.pack_logo(project, cx)) {
+            Some(PackLogo::Ready(image)) => (Some(ImageSource::from(image)), "Modrinth artwork"),
+            Some(PackLogo::Loading) => (None, "Loading Modrinth artwork"),
+            _ => (None, "Modrinth artwork unavailable, using grass"),
+        };
         let grass = if pack.is_some() {
             "Grass"
         } else {
             "Grass · Default"
         };
         let label = match creation.icon.as_deref() {
-            None if pack.is_some() => "Modrinth artwork",
+            None if pack.is_some() => artwork_label,
             None | Some("grass") => grass,
             Some(key) => key,
         };
@@ -138,7 +139,7 @@ impl Workspace {
                     choices.child(self.creation_icon_choice(
                         "creation-icon-modrinth".into(),
                         None,
-                        "Modrinth artwork",
+                        artwork_label,
                         artwork,
                         picker,
                         cx,

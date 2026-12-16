@@ -139,6 +139,32 @@ def verify_selection(ui, app, root):
         diff = ImageChops.difference(image.crop(edge), selected.crop(edge))
         if any(high > 8 for _, high in diff.getextrema()):
             raise AssertionError("Selecting the instance changed its icon outline")
+    # Pressing and releasing must leave the hovered background and icon unchanged.
+    ui.screen.mouseMove(x + size // 2, y + size // 2)
+    time.sleep(0.25)
+    ui.words()
+    region = (x + 12, y + 12, x + size - 12, y + size - 12)
+    hovered = Image.open(BytesIO(ui.frame)).convert("RGB")
+    ui.screen.mouseDown(1)
+    try:
+        time.sleep(0.1)
+        ui.words()
+        pressed = Image.open(BytesIO(ui.frame)).convert("RGB")
+        for point in points:
+            if max(abs(c - d) for c, d in zip(hovered.getpixel(point), pressed.getpixel(point))) > 2:
+                raise AssertionError("Pressing the instance changed its hover background")
+        diff = ImageChops.difference(hovered.crop(region), pressed.crop(region))
+        if any(high > 8 for _, high in diff.getextrema()):
+            raise AssertionError("Pressing the instance changed its icon appearance")
+    finally:
+        ui.screen.mouseUp(1)
+    time.sleep(0.1)
+    ui.words()
+    released = Image.open(BytesIO(ui.frame)).convert("RGB")
+    ui.screen.mouseMove(78, 14)
+    for point in points:
+        if max(abs(c - d) for c, d in zip(hovered.getpixel(point), released.getpixel(point))) > 2:
+            raise AssertionError("Releasing the instance did not restore the hover background")
     ax.get_by_id("split_pane_right", name="Split Right").click()
     ax.get_by_id("pane/0/instance/WoolSource", name=label).wait_until_visible()
     ax.get_by_id("pane/1/instance/WoolSource", name=label).click()

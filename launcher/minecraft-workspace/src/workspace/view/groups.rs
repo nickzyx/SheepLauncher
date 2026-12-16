@@ -58,7 +58,6 @@ struct LibraryGrid {
 
 impl LibraryGrid {
     fn new(pane_width: f32) -> Self {
-        // Allow for the pane border and list padding. Count the gap only between tiles.
         let available = pane_width - 2. - 20.;
         let columns = ((available + 8.) / (116. + 8.)).floor().max(1.) as u16;
         Self {
