@@ -325,10 +325,20 @@ impl Render for Workspace {
                 this.drop_tab(drag.id, window, cx);
             }))
             .when(game_only, |root| {
-                root.child(self.game_only_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx))
+                root.child(theme::dim_inactive_chrome(
+                    self.game_only_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx),
+                    window,
+                    theme::launcher_color(),
+                    0.,
+                ))
             })
             .when(!game_only, |root| {
-                root.child(self.tab_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx))
+                root.child(theme::dim_inactive_chrome(
+                    self.tab_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx),
+                    window,
+                    theme::launcher_color(),
+                    0.,
+                ))
             })
             .child(
                 div()
@@ -347,8 +357,8 @@ impl Render for Workspace {
                         }
                     })
                     .when(!game_only, |row| {
-                        row.child(self.workspace_panes(cx))
-                            .children(self.instance_sidebar(cx))
+                        row.child(self.workspace_panes(window, cx))
+                            .children(self.instance_sidebar(window, cx))
                     }),
             )
             .when(self.tab_drag.is_none(), |root| {
@@ -479,7 +489,7 @@ fn fullscreen_window_controls() -> impl IntoElement {
 }
 
 impl Workspace {
-    fn game_only_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn game_only_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> Stateful<Div> {
         div()
             .id("game-only-presentation")
             .accessibility_id("game-only-presentation")
@@ -503,7 +513,7 @@ impl Workspace {
             )
     }
 
-    fn tab_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn tab_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> Div {
         let can_cycle = self.tabs.iter().nth(1).is_some();
         let action = |id, label: &'static str, icon, shortcut| {
             let button = icon_button(

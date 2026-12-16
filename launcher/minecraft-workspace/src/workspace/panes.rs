@@ -9,7 +9,7 @@ use gpui::{
 use super::{
     Session, TAB_BAR_HEIGHT, Tab, Workspace,
     tabs::{Axis, Direction, Divider, PaneLayout, PaneRect, Tabs},
-    theme::{color, preset_color},
+    theme::{color, dim_inactive_chrome, preset_color},
     view::{INSTANCE_PANEL_INSET, INSTANCE_PANEL_TOP_INSET, instance_panel},
 };
 use crate::{
@@ -332,7 +332,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn workspace_panes(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn workspace_panes(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         self.library_keyboard
             .borrow_mut()
             .retain(|pane, _| self.tabs.tab_id(&Tab::Library(*pane)).is_some());
@@ -394,7 +394,12 @@ impl Workspace {
                     })
                     .id(id)
                     .group("workspace-pane")
-                    .child(self.pane_header(leaf, show_controls, cx))
+                    .child(dim_inactive_chrome(
+                        self.pane_header(leaf, show_controls, cx),
+                        window,
+                        pane_background(leaf),
+                        0.,
+                    ))
                     .child(body),
             );
         }

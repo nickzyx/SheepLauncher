@@ -685,9 +685,14 @@ impl Render for Editor {
                 window.remove_window();
             }
         }))
-        .child(self.sidebar(cx))
+        .child(theme::dim_inactive_chrome(
+            self.sidebar(cx),
+            window,
+            color("sidebar.background"),
+            theme::number("sidebar.borderRadius"),
+        ))
         .child(shell::page(
-            self.page_bar(cx),
+            theme::dim_inactive_chrome(self.page_bar(cx), window, color("window.settingsBackground"), 0.),
             match self.page {
                 Page::Overview => self.overview(cx),
                 Page::Notes => self.notes_panel(cx),

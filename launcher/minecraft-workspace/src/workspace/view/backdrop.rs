@@ -62,14 +62,14 @@ pub(super) fn chrome(openings: Vec<Rect>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            for [x, y, r, b] in strips(
+            for [left, top, right, bottom] in strips(
                 bounds.size.width.into(),
                 bounds.size.height.into(),
                 &openings,
             ) {
                 let rect = Bounds::from_corners(
-                    bounds.origin + point(px(x), px(y)),
-                    bounds.origin + point(px(r), px(b)),
+                    bounds.origin + point(px(left), px(top)),
+                    bounds.origin + point(px(right), px(bottom)),
                 );
                 window.paint_quad(fill(rect, color));
             }

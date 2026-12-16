@@ -400,7 +400,7 @@ impl ThemeEditor {
         self.preview_scroll.set_offset(Default::default());
     }
 
-    pub(super) fn simple_body(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn simple_body(&self, window: &gpui::Window, cx: &Context<Self>) -> Div {
         let simple = self.simple.as_ref().expect("editing a v2 theme");
         let draft = simple.draft(&self.doc().original, cx);
         let resolved = theme_v2::resolve(&draft).unwrap_or_else(|_| self.resolved(cx));
@@ -484,7 +484,12 @@ impl ThemeEditor {
             .min_h_0()
             .flex()
             .gap_3()
-            .child(self.simple_navigation(cx))
+            .child(theme::dim_inactive_chrome(
+                self.simple_navigation(cx),
+                window,
+                theme::color("window.background"),
+                0.,
+            ))
             .child(
                 div()
                     .flex_1()

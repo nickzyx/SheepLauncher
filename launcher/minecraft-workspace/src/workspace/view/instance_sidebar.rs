@@ -151,7 +151,7 @@ impl Workspace {
         )
     }
 
-    pub(super) fn instance_sidebar(&self, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn instance_sidebar(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
         let width = self.sidebar_width();
         if width == 0. {
             return None;
@@ -181,7 +181,12 @@ impl Workspace {
                         .size_full()
                         .flex()
                         .flex_col()
-                        .child(panel),
+                        .child(theme::dim_inactive_chrome(
+                            panel,
+                            window,
+                            theme::preset_color("workspace.sidebar", "sidebar.background"),
+                            theme::number("sidebar.borderRadius"),
+                        )),
                 ),
         )
     }

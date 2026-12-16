@@ -823,22 +823,32 @@ impl Render for Preferences {
                 this.drop_theme(paths.paths(), cx)
             }))
         })
-        .child(self.sidebar(cx))
+        .child(theme::dim_inactive_chrome(
+            self.sidebar(cx),
+            window,
+            theme::preset_color("settings.sidebar", "sidebar.background"),
+            theme::number("sidebar.borderRadius"),
+        ))
         .child(
             shell::page(
-                shell::header(
-                    translate(self.page.label),
-                    editor::history_buttons(
-                        !self.back.is_empty(),
-                        !self.forward.is_empty(),
-                        cx,
-                        Self::navigate_history,
-                    ),
-                )
-                .id("launcher-settings-page")
-                .accessibility_id("launcher-settings-page")
-                .role(gpui::Role::Group)
-                .aria_label(translate(self.page.label)),
+                theme::dim_inactive_chrome(
+                    shell::header(
+                        translate(self.page.label),
+                        editor::history_buttons(
+                            !self.back.is_empty(),
+                            !self.forward.is_empty(),
+                            cx,
+                            Self::navigate_history,
+                        ),
+                    )
+                    .id("launcher-settings-page")
+                    .accessibility_id("launcher-settings-page")
+                    .role(gpui::Role::Group)
+                    .aria_label(translate(self.page.label)),
+                    window,
+                    background,
+                    0.,
+                ),
                 body,
                 background,
             )
