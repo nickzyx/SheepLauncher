@@ -809,11 +809,9 @@ impl Render for Preferences {
             &self.scroll.handle,
             body,
         );
+        let background = super::theme::preset_color("settings.background", "window.settingsBackground");
         shell::shortcuts(
-            shell::root(&self.focus).bg(super::theme::preset_color(
-                "settings.background",
-                "window.settingsBackground",
-            )),
+            shell::root(&self.focus).bg(background),
             cx,
             self.search.clone(),
             Self::navigate_history,
@@ -827,28 +825,23 @@ impl Render for Preferences {
         })
         .child(self.sidebar(cx))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(
-                    shell::header(
-                        translate(self.page.label),
-                        editor::history_buttons(
-                            !self.back.is_empty(),
-                            !self.forward.is_empty(),
-                            cx,
-                            Self::navigate_history,
-                        ),
-                    )
-                    .id("launcher-settings-page")
-                    .accessibility_id("launcher-settings-page")
-                    .role(gpui::Role::Group)
-                    .aria_label(translate(self.page.label)),
+            shell::page(
+                shell::header(
+                    translate(self.page.label),
+                    editor::history_buttons(
+                        !self.back.is_empty(),
+                        !self.forward.is_empty(),
+                        cx,
+                        Self::navigate_history,
+                    ),
                 )
-                .child(body)
+                .id("launcher-settings-page")
+                .accessibility_id("launcher-settings-page")
+                .role(gpui::Role::Group)
+                .aria_label(translate(self.page.label)),
+                body,
+                background,
+            )
                 .when_some(
                     self.save_error.clone().or_else(|| self.notice.clone()),
                     |view, text| {

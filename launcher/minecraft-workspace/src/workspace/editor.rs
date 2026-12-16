@@ -686,28 +686,22 @@ impl Render for Editor {
             }
         }))
         .child(self.sidebar(cx))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .overflow_hidden()
-                .child(self.page_bar(cx))
-                .child(match self.page {
-                    Page::Overview => self.overview(cx),
-                    Page::Notes => self.notes_panel(cx),
-                    Page::Version => self.version_panel(cx),
-                    Page::Settings(tab) => self.settings_panel(tab, cx),
-                    Page::Downloads => self.download_panel(cx),
-                    Page::Files(section) => self.content_panel(
-                        section,
-                        f32::from(window.viewport_size().width) - 276.,
-                        cx,
-                    ),
-                    Page::Logs => self.log_panel(window, cx),
-                }),
-        )
+        .child(shell::page(
+            self.page_bar(cx),
+            match self.page {
+                Page::Overview => self.overview(cx),
+                Page::Notes => self.notes_panel(cx),
+                Page::Version => self.version_panel(cx),
+                Page::Settings(tab) => self.settings_panel(tab, cx),
+                Page::Downloads => self.download_panel(cx),
+                Page::Files(section) => self.content_panel(
+                    section,
+                    f32::from(window.viewport_size().width) - 276.,
+                    cx,
+                ),
+                Page::Logs => self.log_panel(window, cx),
+            },
+            color("window.settingsBackground"),
+        ))
     }
 }

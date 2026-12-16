@@ -1,7 +1,8 @@
 use gpui::{
-    Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    Pixels, Rgba, Role, ScrollHandle, SharedString, Size, Stateful, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, point, prelude::*, px,
+    Bounds, BoxShadow, ContentMask, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
+    KeyDownEvent, MouseButton, Pixels, Rgba, Role, ScrollHandle, SharedString, Size, Stateful,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, fill, linear_color_stop,
+    linear_gradient, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -261,6 +262,60 @@ pub(in crate::workspace) fn header(
                 .flex_1()
                 .h_full()
                 .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
+        )
+}
+
+pub(in crate::workspace) fn page(
+    header: impl IntoElement,
+    body: impl IntoElement,
+    background: Rgba,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .child(header)
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(body)
+                .child(
+                    canvas(|_, _, _| (), move |bounds, _, window, _| {
+                        let blur = px(8.);
+                        let margin = blur * 3.;
+                        let edge = Bounds::new(
+                            bounds.origin - point(margin, margin),
+                            size(bounds.size.width + margin * 2., margin),
+                        );
+                        let seam = Bounds::new(bounds.origin, size(bounds.size.width, px(14.)));
+                        let shadow = BoxShadow::new(px(0.), px(0.), background.into())
+                            .blur_radius(blur);
+                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            window.paint_drop_shadows(edge, Default::default(), &[shadow]);
+                            // Carry the header fill across the seam before giving way to the blur.
+                            window.paint_quad(fill(
+                                seam,
+                                linear_gradient(
+                                    180.,
+                                    linear_color_stop(background, 0.),
+                                    linear_color_stop(background.opacity(0.), 1.),
+                                ),
+                            ));
+                        });
+                    })
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(28.)),
+                ),
         )
 }
 
