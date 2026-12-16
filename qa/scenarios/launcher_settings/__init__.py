@@ -30,6 +30,14 @@ def minecraft(ui, app):
 
 
 def theme_editor(ui, app):
+    from .appearance_packs import packs
+
+    # Start on an installed theme even if the guest last used a removed custom pack.
+    with packs(ui, app):
+        check_theme_editor(ui, app)
+
+
+def check_theme_editor(ui, app):
     ui.launch(app)
     ax = ui.ax(app)
     ax.get_by_id("instance/Seed").wait_until_visible(45)
@@ -38,7 +46,7 @@ def theme_editor(ui, app):
     page.wait_until_visible()
     ax.get_by_id("launcher-settings-search").fill("Import Theme")
     ui.click("Appearance", leftmost=True, exact=True)
-    ax.get_by_id("edit-theme").click()
+    ax.get_by_id("edit-theme").wait_until_actionable().click()
     ui.wait("Theme name")
     print("Drop QA theme editor opened", flush=True)
     ax.get_by_id("theme-name").wait_until_visible()

@@ -693,6 +693,14 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
     let listed = complete(backend.accounts("accounts.list", json!({}))).unwrap();
     for (method, params) in [
         ("accounts.login", json!({"loginId": ""})),
+        (
+            "accounts.login",
+            json!({"loginId": "invalid-target", "accountId": 1}),
+        ),
+        (
+            "accounts.login",
+            json!({"loginId": "unknown-target", "accountId": "3333333333334333833333333333333c"}),
+        ),
         ("accounts.cancel", json!({"loginId": "unknown"})),
         ("accounts.select", json!({"accountId": "unknown"})),
         ("accounts.remove", json!({"accountId": ""})),
@@ -759,26 +767,62 @@ fn rust_rpc_client_manages_accounts_and_fails_closed_on_launch() {
         matches!(overridden, Err(ref error) if error.contains("supplies the Minecraft username"))
     );
 
-    let started = request(
-        &backend,
-        "launch.start",
+    for name in [
+        Value::Null,
+        json!(42),
+        json!("ab"),
+        json!("Name\n"),
+        json!("Toolong1234567890"),
+    ] {
+        let rejected = complete(backend.request(
+            "launch.start",
+            json!({"instanceId": "Seed", "launchId": "invalid-name", "accountId": OWNER, "offlineName": name}),
+        ));
+        assert!(matches!(rejected, Err(ref error) if error.contains("for the offline name")));
+    }
+    for params in [
         json!({"instanceId": "Seed", "launchId": "invalid-session", "accountId": OWNER}),
+        json!({"instanceId": "Seed", "launchId": "invalid-offline-session", "accountId": OWNER, "offlineName": "FixtureOffline"}),
+    ] {
+        let launch_id = params["launchId"].as_str().unwrap().to_owned();
+        assert_eq!(
+            request(&backend, "launch.start", params),
+            json!({"launchId": launch_id})
+        );
+        let Ok(Event::Launch(event)) = complete(events.recv()) else {
+            panic!("Expected account recovery before launching");
+        };
+        assert_eq!(event.id, launch_id);
+        assert!(matches!(
+            event.state,
+            LaunchState::Exited {
+                exit_code: Some(-1),
+                error: Some(error),
+                account_recovery: Some(AccountRecovery::Reauthenticate { account_id }),
+                download_failures,
+            } if error.contains("signed in again") && account_id == OWNER && download_failures.is_empty()
+        ));
+    }
+    complete(backend.accounts("accounts.select", json!({"accountId": ""}))).unwrap();
+    assert_eq!(
+        request(
+            &backend,
+            "launch.start",
+            json!({"instanceId": "Seed", "launchId": "missing-session", "accountId": ""}),
+        ),
+        json!({"launchId": "missing-session"})
     );
-    assert_eq!(started, json!({"launchId": "invalid-session"}));
     let Ok(Event::Launch(event)) = complete(events.recv()) else {
-        panic!("Expected progress for the account refresh");
+        panic!("Expected sign-in recovery before launching");
     };
-    assert_eq!(event.id, "invalid-session");
-    assert!(matches!(
-        event.state, LaunchState::Progress { message, .. } if message == "Refreshing the Microsoft account"
-    ));
-    let Ok(Event::Launch(event)) = complete(events.recv()) else {
-        panic!("Expected the authenticated launch to fail");
-    };
-    assert_eq!(event.id, "invalid-session");
+    assert_eq!(event.id, "missing-session");
     assert!(matches!(
         event.state,
-        LaunchState::Exited { exit_code: Some(-1), error: Some(error), .. } if error.contains("signed in again")
+        LaunchState::Exited {
+            exit_code: Some(-1),
+            account_recovery: Some(AccountRecovery::SignIn),
+            ..
+        }
     ));
     assert!(events.try_recv().is_err());
 

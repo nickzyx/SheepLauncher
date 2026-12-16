@@ -187,7 +187,7 @@ fn main() {
         .with_quit_mode(QuitMode::LastWindowClosed);
     application.on_open_urls(move |urls| {
         for url in urls {
-            if url.starts_with("file:") {
+            if url.starts_with("file:") || workspace::is_modrinth_link(&url) {
                 let _ = resource_sender.try_send(url);
             }
         }

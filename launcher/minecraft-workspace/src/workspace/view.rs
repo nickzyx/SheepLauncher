@@ -10,6 +10,7 @@ mod groups;
 mod instance_icons;
 mod instance_sidebar;
 mod launch_account;
+mod launch_progress;
 mod library_keyboard;
 mod library_menu;
 mod profiler;
@@ -848,7 +849,7 @@ impl Workspace {
                 format!("Waiting for {}’s game window…", session.name)
             })
             .when_some(session.progress.as_ref(), |pane, progress| {
-                pane.child(progress.clone())
+                pane.child(launch_progress::panel(&session.backend_id, progress))
             })
             .when_some(
                 session
@@ -864,9 +865,9 @@ impl Workspace {
                         .then(|| members.iter().position(|member| *member == tab))
                         .flatten();
                     let button = control("cancel-launch", "Cancel Launch", true)
-                        .on_click(cx.listener(move |workspace, _, _, _| {
+                        .on_workspace_action(cx, move |workspace, _, _| {
                             workspace.cancel_sheep_launch(&id);
-                        }))
+                        })
                         .id(element_id)
                         .when_some(pane_index, |button, index| {
                             button.accessibility_id(format!("cancel-launch/pane/{index}"))
@@ -920,6 +921,9 @@ impl Workspace {
 
     fn library_contents(&self, pane: u64, cx: Option<&Context<Self>>) -> Stateful<Div> {
         let ready = self.sheep_backend().is_some() && !self.busy;
+        let rejected = (!self.pack_drop_errors.is_empty() && self.pending_pack_drops.is_empty())
+            .then(|| self.pack_drop_errors.join("\n"));
+        let error = self.launcher_error.as_ref().or(rejected.as_ref());
         instance_panel_content()
             .id("instance-picker")
             .size_full()
@@ -983,7 +987,7 @@ impl Workspace {
                         .child(label),
                 )
             })
-            .when_some(self.launcher_error.as_ref(), |list, error| {
+            .when_some(error, |list, error| {
                 list.child(
                     error_box(error)
                         .id("launcher-error")
@@ -1035,9 +1039,7 @@ impl Workspace {
                 },
             )
             .when(
-                self.launcher_error.is_none()
-                    && self.instances.is_empty()
-                    && self.groups.is_empty(),
+                error.is_none() && self.instances.is_empty() && self.groups.is_empty(),
                 |list| {
                     list.child(div().text_sm().text_color(color("window.mutedText")).child(
                         if self.sheep_backend().is_some() {
@@ -1299,6 +1301,7 @@ impl Workspace {
             cx,
             &[
                 Launch,
+                LaunchOffline,
                 Stop,
                 Restart,
                 Edit,
@@ -1575,8 +1578,11 @@ impl Workspace {
             }
         );
         let download_failure = matches!(dialog, Dialog::DownloadFailure(_));
-        let account_dialog = matches!(dialog, Dialog::LaunchAccount(_));
         let profiler_dialog = matches!(dialog, Dialog::Profiler(_));
+        let account_dialog = matches!(
+            dialog,
+            Dialog::LaunchAccount(_) | Dialog::OfflineLaunch { .. } | Dialog::LaunchRecovery { .. }
+        );
         let icon_dialog = matches!(dialog, Dialog::Icon(_));
         let group_icon_dialog = matches!(dialog, Dialog::GroupIcon(_));
         let export_dialog = matches!(dialog, Dialog::Export(_));
@@ -1660,6 +1666,21 @@ impl Workspace {
                     .into_any_element(),
                 shortcut.created.is_none().then(|| ("Create Shortcut", ready && shortcut.ready(cx), false)),
             ),
+            Dialog::OfflineLaunch { name, .. } => (
+                "Launch Offline",
+                form().child(field("Player name", name.clone()))
+                    .child(super::preferences::translate("Use 3–16 letters, numbers or underscores. This name applies only to this launch."))
+                    .into_any_element(),
+                Some(("Launch Offline", ready && super::account_window::offline::valid_name(name.read(cx).value()), false)),
+            ),
+            Dialog::LaunchRecovery { recovery, reason, .. } => {
+                let reauth = matches!(recovery, crate::backend::AccountRecovery::Reauthenticate { .. });
+                (if reauth { "Sign in again" } else { "Microsoft sign-in required" },
+                 form().child(reason.clone()).child(super::preferences::translate(if reauth {
+                     "Sign in with the same Microsoft account, then launch again."
+                 } else { "Sign in with an account that owns Minecraft: Java Edition, then launch again." })).into_any_element(),
+                 Some((if reauth { "Reauthenticate" } else { "Sign In" }, ready, false)))
+            }
             Dialog::LaunchAccount(account) => (
                 "Choose Minecraft Account",
                 self.launch_account_body(account, cx).into_any_element(),
@@ -1808,6 +1829,8 @@ impl Workspace {
             Dialog::DownloadFailure(_) => ("launch-download-failure-close", "confirm-dialog"),
             Dialog::Icon(_) => ("instance-icon-done", "confirm-dialog"),
             Dialog::GroupIcon(_) => ("group-icon-cancel", "group-icon-use"),
+            Dialog::OfflineLaunch { .. } => ("launch-offline-cancel", "launch-offline-submit"),
+            Dialog::LaunchRecovery { .. } => ("launch-recovery-cancel", "launch-recovery-submit"),
             Dialog::LaunchAccount(_) => ("launch-account-cancel", "launch-account-submit"),
             Dialog::Profiler(_) => ("instance-profiler-cancel", "instance-profiler-apply"),
             Dialog::StopGame {
@@ -1838,6 +1861,10 @@ impl Workspace {
                 Some(("group-icon-dialog", format!("{title}: {}", picker.name)))
             }
             Dialog::Profiler(_) => Some(("instance-profiler-dialog", title.to_owned())),
+            Dialog::OfflineLaunch { .. } => Some(("launch-offline-dialog", title.to_owned())),
+            Dialog::LaunchRecovery { reason, .. } => {
+                Some(("launch-recovery-dialog", format!("{title}: {reason}")))
+            }
             Dialog::LaunchAccount(account) => Some((
                 "launch-account-dialog",
                 format!("{title}: {}", account.instance_name),
@@ -1899,6 +1926,7 @@ impl Workspace {
                         match dialog {
                             Dialog::LaunchAccount(account) => Some(&account.focus),
                             Dialog::Profiler(profiler) => Some(&profiler.focus),
+                            Dialog::LaunchRecovery { focus, .. } => Some(focus),
                             Dialog::Icon(picker) => Some(&picker.focus),
                             Dialog::GroupIcon(picker) => Some(&picker.focus),
                             Dialog::Export(export) => Some(&export.focus),

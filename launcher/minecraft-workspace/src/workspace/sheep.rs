@@ -20,6 +20,7 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Connection {
     pub(super) data_override: Option<PathBuf>,
+    pub(super) pending_recoveries: VecDeque<(backend::AccountRecovery, String)>,
     pub(super) pending_shortcuts: VecDeque<backend::ShortcutLaunch>,
     pub(super) mods_directory: Option<PathBuf>,
     pub(super) skins_directory: Option<PathBuf>,
@@ -274,26 +275,9 @@ impl Workspace {
                             .creation_error("Couldn’t open the file picker.".into(), cx);
                     }
                 };
-                if !path.extension().is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("mrpack") || ext.eq_ignore_ascii_case("zip")
-                }) {
-                    return workspace.creation_error(
-                        "Choose a Modrinth .mrpack or a Prism, MultiMC or CurseForge ZIP.".into(),
-                        cx,
-                    );
+                if let Err(error) = archive.select_file(path, cx) {
+                    workspace.creation_error(error, cx);
                 }
-                let (Some(_), Some(stem)) =
-                    (path.to_str(), path.file_stem().and_then(|s| s.to_str()))
-                else {
-                    return workspace
-                        .creation_error("The archive filename must be valid UTF-8.".into(), cx);
-                };
-                let current = name.read(cx).value();
-                let previous = archive.file.as_ref().and_then(|p| p.file_stem()?.to_str());
-                if current.trim().is_empty() || Some(current) == previous {
-                    name.update(cx, |field, cx| field.set_value(stem.to_owned(), cx));
-                }
-                archive.file = Some(path);
             });
         })
         .detach();
@@ -651,6 +635,7 @@ impl Workspace {
                             shortcut: Some(&request),
                             restart_uuid: None,
                             account_choice: None,
+                            offline_name: None,
                         },
                         cx,
                     );
@@ -725,6 +710,9 @@ impl Workspace {
         launch::console::set_limits(key, &console_defaults);
         let mut parameters = backend::launch_parameters(launch_id, instance, tab, &agent);
         parameters["accountId"] = json!(self.active_account().map_or("", |a| a.id.as_str()));
+        if let Some(name) = options.offline_name {
+            parameters["offlineName"] = json!(name);
+        }
         if let Some(uuid) = options.restart_uuid {
             parameters["instanceUuid"] = json!(uuid);
         }
@@ -800,6 +788,7 @@ impl Workspace {
                 crate::macos::set_backend_pid(None);
                 let state = &mut self.sheep;
                 state.backend = None;
+                state.pending_recoveries.clear();
                 state.profiles.clear();
                 state.active_id.clear();
                 state.account_error = None;
@@ -841,20 +830,22 @@ impl Workspace {
             LaunchState::Log { message, level } => {
                 launch::console::backend_line(&session.key, &message, level)
             }
-            LaunchState::Progress {
-                message,
-                current,
-                total,
-            } => {
-                launch::console::report(&session.key, &message);
-                session.progress = Some(match (current, total) {
-                    (Some(current), Some(total)) if current >= 0 && total > 0 => {
-                        format!("{message} ({current}/{total})")
+            LaunchState::Progress(progress) if session.game.is_none() => {
+                if session.progress.as_ref() != Some(&progress) {
+                    let status = &progress.status;
+                    if session
+                        .progress
+                        .as_ref()
+                        .map(|previous| &previous.status.message)
+                        != Some(&status.message)
+                    {
+                        launch::console::report(&session.key, &status.message);
                     }
-                    _ => message,
-                });
-                cx.notify();
+                    session.progress = Some(progress);
+                    cx.notify();
+                }
             }
+            LaunchState::Progress(_) => {}
             LaunchState::Started {
                 pid,
                 hide_launcher,
@@ -900,6 +891,7 @@ impl Workspace {
                 exit_code,
                 error,
                 mut download_failures,
+                account_recovery,
             } => {
                 if let Some(game) = &mut session.game {
                     game.backend_exited(exit_code, error);
@@ -926,7 +918,10 @@ impl Workspace {
                                 focus: cx.focus_handle(),
                             });
                     }
-                    self.finish_start(&key, Err(error), cx);
+                    self.finish_start(&key, Err(error.clone()), cx);
+                    if let Some(recovery) = account_recovery {
+                        self.prompt_launch_recovery(recovery, error, cx);
+                    }
                 }
             }
             LaunchState::Started { .. } => {}

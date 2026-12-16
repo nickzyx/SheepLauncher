@@ -8,18 +8,21 @@ from typing import Callable
 from . import accounts, instance_settings, java, launcher_settings, launching, mod_loaders, modpacks, workspace
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
+from .launching import console_upload
+from . import settings_scroll
 from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
 from .launching import profiler
-from .modpacks import archives, atl_options, live_archives, managed_review, platform_archives
+from .modpacks import archives, atl_options, external_packs, live_archives, managed_review, platform_archives
 from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
 from .launching import download_failures
 from .instance_content import open_resource_target, resource_updates, resource_optional_dependencies, resource_dependencies, resource_bulk_queue, resource_install_loader_prompt, resource_project_details, resource_filters, resource_search_sort, download_world_data_packs, download_texture_packs, change_version_texture_packs, mod_verify_dependencies, mod_metadata_export, resource_homepage, resource_columns, sort_installed, resource_details, resource_drag_drop, archived_log_upload, screenshot_upload, server_refresh, notes_long, archived_log_refresh, reset_metadata_resource_types, world_refresh, resource_count, reset_metadata_resource_packs
 from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
+from .launching import progress
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl
 from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
-from .launching import stop
+from .launching import account as launch_identity, stop
 from .workspace import bundled_tabs, application_icon, library_actions, clear_metadata
 
 
@@ -111,9 +114,27 @@ CASES = (
     Scenario("launching.download_failures", "Inspect and copy failed launch downloads, then cancel a delayed launch",
              download_failures.exercise, manages_app=True, game=True),
     Scenario("launching.stop_confirmation", "Cancel then confirm Force Stop against a single live client", stop.exercise, manages_app=True, game=True),
+    Scenario("launcher_settings.nested_scroll", "Scroll the theme carousel, icon list and preview independently", settings_scroll.launcher, manages_app=True),
+    Scenario("instance_settings.nested_scroll", "Scroll saved Quick Play destinations independently", settings_scroll.instance, manages_app=True),
     Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
     Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),
     Scenario("launcher_settings.theme_controls", "Render custom packs, cancel native dialogs and guard concurrent edits", theme_controls.exercise, manages_app=True),
+    Scenario("launching.progress", "Observe aggregate download progress through signed-in client startup",
+             progress.completion, manages_app=True, game=True),
+    Scenario("launching.subtask_progress", "Observe determinate and indeterminate tasks and verify the completed library files",
+             progress.completion, manages_app=True, game=True),
+    Scenario("launching.cancel", "Cancel ongoing launch downloads and check for partial library files",
+             partial(progress.exercise, mode="cancel"), manages_app=True, game=True),
+    Scenario("launching.progress_failure", "Dismiss preparation progress after a failed download and verify the cache",
+             partial(progress.exercise, mode="failure"), manages_app=True, game=True),
+    Scenario("launching.offline_name", "Validate temporary names and cancel without creating a profile or launching",
+             launch_identity.validation, manages_app=True, game=True),
+    Scenario("launching.no_account_prompt", "Cancel and accept a synthetic sign-in offer, then cancel Microsoft login",
+             partial(launch_identity.recovery, action="signIn"), manages_app=True, game=True),
+    Scenario("launching.account_reauth", "Cancel and accept synthetic account reauthentication, then cancel Microsoft login",
+             partial(launch_identity.recovery, action="reauthenticate"), manages_app=True, game=True),
+    Scenario("launching.offline", "Verify a temporary name in a real non-demo game and no saved profile",
+             launch_identity.offline, manages_app=True, game=True),
     Scenario("launching.launch_control", "Selected instance shows launch and edit controls", launching.launch_control, manages_app=True),
     Scenario("launching.profiler", "Hold VisualVM launch, verify helper arguments and continue a real client", partial(profiler.exercise, tool="jvisualvm"), manages_app=True, game=True),
     Scenario("launching.profiler_cancel", "Hold JProfiler launch and cancel while preserving the saved profiler", partial(profiler.exercise, tool="jprofiler"), manages_app=True, game=True),
@@ -147,6 +168,7 @@ CASES = (
     Scenario("instance_content.reset_metadata_resource_packs", "Reset update metadata for selected resource packs", reset_metadata_resource_packs.exercise, manages_app=True),
     Scenario("instance_content.notes_view", "Read and copy long notes, and refuse excessively large notes", partial(notes_long.exercise, view=True), manages_app=True),
     Scenario("instance_content.notes_edit", "Save multiline Unicode notes and reject external changes", notes_long.exercise, manages_app=True),
+    Scenario("launching.console_upload", "Confirm a live snapshot against a loopback paste service", console_upload.exercise, manages_app=True, game=True),
     Scenario("instance_content.archived_log_upload", "Confirm an anonymized synthetic log to a loopback-only paste fixture", archived_log_upload.exercise, manages_app=True),
     Scenario("instance_content.screenshot_upload", "Confirm synthetic images and a local album against a loopback-only fixture", screenshot_upload.exercise, manages_app=True),
     Scenario("instance_content.archived_log_refresh", "Reload plain and compressed archived logs and recover after a missing file", archived_log_refresh.exercise, manages_app=True),
@@ -245,6 +267,10 @@ CASES = (
           ("pack_metadata","metadata","Set author and version, verify metadata and no external IDs by default"),
           ("pack_overrides","overrides","Select a single override and inspect the resulting .mrpack"),
           ("instance_files","instance","Expand and reset individual selection, reject stale files and inspect the ZIP"))),
+    Scenario("modpacks.archive_drag_drop", "Drop native files and HTTPS URLs, cancel drafts and verify both local formats after restart", external_packs.archives, manages_app=True),
+    Scenario("modpacks.archive_drop_batch", "Ignore plain text and review a broken archive, ZIP and mrpack in order, verifying both imports after restart", external_packs.batch, manages_app=True),
+    Scenario("modpacks.remote_modrinth_project", "Drop a Modrinth project link, check exact selection and cancel without installing", external_packs.project, manages_app=True),
+    Scenario("workspace.link_modrinth", "Open a cold and running Sheep via LaunchServices and check invalid links", external_packs.links, manages_app=True),
     Scenario("modpacks.remote_import", "Cancel idle and downloading URLs, reject invalid and missing archives, import and verify a public pack", platform_archives.direct, manages_app=True),
     *(Scenario(f"modpacks.{provider}_archive_roundtrip", f"Install a real {provider} pack, export ZIP and compare every game file by SHA-256 after restart",
                partial(live_archives.exercise, provider=provider), manages_app=True)

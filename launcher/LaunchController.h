@@ -86,11 +86,13 @@ class LaunchController : public Task {
    signals:
     void launchTaskCreated(LaunchTask* task);
     void waitingForProfiler(const QString& name, const QString& message);
+    void headlessAccountRecovery(const QString& accountId);
 
    private:
     void login();
     void loginHeadless();
     void completeHeadlessLogin(bool authenticated);
+    void failHeadlessAccount(const QString& reason, const MinecraftAccountPtr& account = nullptr);
     bool headlessAccountMatches() const;
     void launchInstance();
     void decideAccount();
