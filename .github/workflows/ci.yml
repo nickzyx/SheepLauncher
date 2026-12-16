@@ -18,6 +18,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  CARGO_TARGET_DIR: build/sheep/cargo
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
   BASE_SHA: ${{ github.event_name == 'push' && github.event.before || 'HEAD^' }}
 
 jobs:
@@ -27,6 +30,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -52,6 +56,11 @@ jobs:
 
       - name: Test CI decisions
         run: python3 -B -m unittest discover -s .github/scripts
+      - name: Check QA scenario syntax and checklist mappings
+        run: |
+          python3 -m compileall -q qa/scenarios
+          python3 -B qa/checklist.py
+
       - name: Select checks
         id: plan
         env:
@@ -140,18 +149,61 @@ jobs:
       - name: Run backend tests
         run: ctest --test-dir build/sheep -L '^backend$' --no-tests=error --output-on-failure
 
-      - name: Prepare Rust and Metal
+      - &rust-toolchain
+        name: Prepare Rust and identify native toolchain
+        id: rust
+        shell: bash
         run: |
-          if ! xcrun -sdk macosx metal -v; then
-            xcodebuild -downloadComponent MetalToolchain
-          fi
-          xcrun -sdk macosx metal -v
           rustup default stable
+          if [[ "$GITHUB_JOB" == clippy ]]; then
+            rustup component add clippy
+          fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            if ! xcrun -sdk macosx metal -v; then
+              xcodebuild -downloadComponent MetalToolchain
+            fi
+            xcrun -sdk macosx metal -v
+          fi
+          {
+            rustc -Vv
+            cargo -V
+            clang --version
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              xcodebuild -version
+              xcrun --sdk macosx --show-sdk-build-version
+              xcrun -sdk macosx metal -v 2>&1
+            fi
+          } > "$RUNNER_TEMP/rust-toolchain.txt"
+          echo "key=$(shasum -a 256 "$RUNNER_TEMP/rust-toolchain.txt" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - &rust-dependencies
+        name: Cache compiled Cargo dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          # Never restore artifacts during the weekly cold build.
+          lookup-only: ${{ github.event_name == 'schedule' }}
+          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ steps.rust.outputs.key }}-${{ hashFiles('launcher/minecraft-workspace/Cargo.*', '**/.cargo/config*', '.github/workflows/ci.yml') }}
+          path: |
+            build/sheep/cargo/debug/deps
+            build/sheep/cargo/debug/build
+            build/sheep/cargo/debug/.fingerprint
+            !build/sheep/cargo/debug/deps/minecraft_workspace-*
+            !build/sheep/cargo/debug/deps/libminecraft_workspace-*
+            !build/sheep/cargo/debug/build/minecraft-workspace
+            !build/sheep/cargo/debug/build/minecraft-workspace-*
+            !build/sheep/cargo/debug/.fingerprint/minecraft-workspace-*
+
+      - &fresh-client
+        name: Force a fresh check of the local crate and native bridge
+        run: |
+          if [[ -d "$CARGO_TARGET_DIR/debug" ]]; then
+            cargo clean --locked --manifest-path launcher/minecraft-workspace/Cargo.toml -p minecraft-workspace
+          fi
 
       - name: Build the GPUI client
         run: |
-          cargo build --locked --manifest-path launcher/minecraft-workspace/Cargo.toml \
-            --target-dir build/sheep/cargo --bin minecraft-workspace
+          cargo build --locked --manifest-path launcher/minecraft-workspace/Cargo.toml --bin minecraft-workspace
           install -m 755 build/sheep/cargo/debug/minecraft-workspace build/sheep/SheepLauncher
 
       - name: Assemble and verify the macOS bundle
@@ -182,30 +234,22 @@ jobs:
           persist-credentials: false
 
       - *cargo-cache
+      - *rust-toolchain
+      - *rust-dependencies
+      - *fresh-client
       - name: Lint the GPUI client on Linux
         if: runner.os == 'Linux'
         env:
           CC: clang
-          CARGO_TARGET_DIR: build/linux-clippy
         run: |
-          rustup default stable
-          rustup component add clippy
           cargo clippy --locked --manifest-path launcher/minecraft-workspace/Cargo.toml --features linux-lint -- -D warnings
           # A normal Linux build only compiles the unsupported-platform message.
-          shopt -s globstar
+          shopt -s globstar nullglob
+          depfiles=("$CARGO_TARGET_DIR"/**/minecraft_workspace.d "$CARGO_TARGET_DIR"/**/minecraft_workspace-*.d)
+          test "${#depfiles[@]}" -gt 0
           for module in backend client icons keybindings launch macos workspace; do
-            grep -Fq "src/$module.rs" "$CARGO_TARGET_DIR"/**/minecraft_workspace-*.d
+            grep -Fq "src/$module.rs" "${depfiles[@]}"
           done
-
-      - name: Prepare Clippy and Metal
-        if: runner.os == 'macOS'
-        run: |
-          if ! xcrun -sdk macosx metal -v; then
-            xcodebuild -downloadComponent MetalToolchain
-          fi
-          xcrun -sdk macosx metal -v
-          rustup default stable
-          rustup component add clippy
 
       - name: Lint the GPUI client
         if: runner.os == 'macOS'

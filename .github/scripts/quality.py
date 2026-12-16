@@ -1,5 +1,6 @@
 """Run the Sheep quality checks against a GitHub event or local PR diff."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -105,19 +106,30 @@ def tidy_checks(base, *, local=False):
     if local and not (build / "compile_commands.json").is_file():
         raise SystemExit("Prepare a CMake compilation database in build/sheep or set SHEEP_BUILD_DIR.")
     tool = llvm_tool("clang-tidy", local=local)
-    for path, scope in candidates:
+
+    def check(candidate):
+        path, scope = candidate
         command = [tool, "-p", str(build), "--quiet", "--warnings-as-errors=*", scope, str(path)]
         if Path("libraries/LocalPeer") in path.parents:
             command.insert(1, "--config-file=.clang-tidy")
         if not local:
             subprocess.run(command, check=True)
-            continue
+            return
         result = subprocess.run(command, stderr=subprocess.PIPE)
         if (b"Compile command not found." in result.stderr
                 or b"Error while trying to load a compilation database" in result.stderr):
             raise SystemExit(f"clang-tidy could not load a compile command for {path}. Refresh the compilation database.")
         sys.stderr.buffer.write(result.stderr)
         result.check_returncode()
+
+    if local or len(candidates) == 1:
+        for candidate in candidates:
+            check(candidate)
+    else:
+        # Match the workflow's parallelism for full Sheep translation units.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            # Consume every result so a nonzero exit fails the job.
+            list(pool.map(check, candidates))
 
 
 def local_lint(target):
