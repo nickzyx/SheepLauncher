@@ -111,6 +111,7 @@ mod icon_themes;
 pub(super) use icon_themes::IconGallery;
 const ICON_PACKS: &[(&str, &str)] = &[
     ("workspace", "Sheep Launcher"),
+    (crate::icons::KUBAI_LINE, "Kubai Line"),
     ("multimc", "MultiMC · Legacy"),
     ("pe_colored", "MultiMC · Simple (Colored)"),
     ("pe_blue", "MultiMC · Simple (Blue)"),

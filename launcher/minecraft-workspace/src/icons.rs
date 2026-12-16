@@ -4,15 +4,18 @@ use gpui::{
 };
 use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, path::PathBuf};
 
+mod kubai;
 mod registry;
 
 pub struct LauncherIcons;
 
 const LIGHT_MANAGE_ICON: &str = "workspace/manage-light.png";
 const DARK_MANAGE_ICON: &str = "workspace/manage-dark.png";
+pub(crate) const KUBAI_LINE: &str = "kubai-line";
 
 pub(crate) const THEMES: &[&str] = &[
     "workspace",
+    KUBAI_LINE,
     "multimc",
     "pe_colored",
     "pe_blue",
@@ -92,13 +95,15 @@ fn theme_assets(theme: &str) -> &[(&'static str, &'static [u8])] {
 enum Artwork {
     File(PathBuf),
     Embedded(String),
+    TintedSvg(&'static str, &'static [u8]),
 }
 
 impl Artwork {
-    fn source(self) -> ImageSource {
+    fn source(self) -> Option<ImageSource> {
         match self {
-            Self::File(path) => path.into(),
-            Self::Embedded(path) => path.into(),
+            Self::File(path) => Some(path.into()),
+            Self::Embedded(path) => Some(path.into()),
+            Self::TintedSvg(..) => None,
         }
     }
 }
@@ -110,6 +115,9 @@ fn resolve(layers: &[IconLayer], key: &str) -> Option<Artwork> {
             .chain(spec.aliases.iter().copied())
             .find_map(|name| match layer {
                 IconLayer::Custom(files) => files.get(name).cloned().map(Artwork::File),
+                IconLayer::Builtin(KUBAI_LINE) => {
+                    kubai::lookup(name).map(|(path, svg)| Artwork::TintedSvg(path, svg))
+                }
                 IconLayer::Builtin(theme) => theme_assets(theme)
                     .iter()
                     .any(|(key, _)| *key == name)
@@ -118,42 +126,50 @@ fn resolve(layers: &[IconLayer], key: &str) -> Option<Artwork> {
     })
 }
 
-fn themed_source(key: &str) -> Option<ImageSource> {
-    ACTIVE.with_borrow(|layers| resolve(layers, key).map(Artwork::source))
+fn themed_artwork(key: &str) -> Option<Artwork> {
+    ACTIVE.with_borrow(|layers| resolve(layers, key))
 }
 
 fn monochrome(key: &str, color: Option<Hsla>) -> impl IntoElement + use<> {
     let spec = registry::lookup(key);
+    tinted_svg(spec.path, spec.svg, color)
+}
+
+fn tinted_svg(path: &'static str, svg: &'static [u8], color: Option<Hsla>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
             let ink = color.unwrap_or_else(|| window.text_style().color);
-            let _ = window.paint_svg(
-                bounds,
-                spec.path.into(),
-                Some(spec.svg),
-                Default::default(),
-                ink,
-                cx,
-            );
+            let _ = window.paint_svg(bounds, path.into(), Some(svg), Default::default(), ink, cx);
         },
     )
     .size_full()
 }
 
 pub(crate) fn preview_icon(layers: &[IconLayer], key: &'static str, light: bool) -> Div {
-    icon_or(resolve(layers, key).map(Artwork::source), move || {
+    icon_or(resolve(layers, key), None, move || {
         workspace_glyph(key, None, light)
     })
 }
 
-fn themed_or(key: &'static str, fallback: impl Fn() -> AnyElement + 'static) -> Div {
-    icon_or(themed_source(key), fallback)
+fn themed_or(
+    key: &'static str,
+    color: Option<Hsla>,
+    fallback: impl Fn() -> AnyElement + 'static,
+) -> Div {
+    icon_or(themed_artwork(key), color, fallback)
 }
 
-fn icon_or(source: Option<ImageSource>, fallback: impl Fn() -> AnyElement + 'static) -> Div {
+fn icon_or(
+    artwork: Option<Artwork>,
+    color: Option<Hsla>,
+    fallback: impl Fn() -> AnyElement + 'static,
+) -> Div {
     let container = div().flex_none().size(px(16.));
-    match source {
+    if let Some(Artwork::TintedSvg(path, svg)) = artwork {
+        return container.child(tinted_svg(path, svg, color));
+    }
+    match artwork.and_then(Artwork::source) {
         Some(source) => container.child(img(source).size_full().with_fallback(fallback)),
         None => container.child(fallback()),
     }
@@ -189,7 +205,7 @@ pub(crate) fn settings_icon(key: &'static str) -> Div {
 }
 
 pub(crate) fn glyph(key: &'static str, color: Hsla) -> Div {
-    themed_or(key, move || {
+    themed_or(key, Some(color), move || {
         workspace_glyph(key, Some(color), crate::workspace::light_mode())
     })
 }
@@ -206,13 +222,17 @@ pub(crate) fn loader_icon(loader: &str) -> Option<Div> {
 }
 
 pub(crate) fn inherited_glyph(key: &'static str) -> Div {
-    themed_or(key, move || {
+    themed_or(key, None, move || {
         workspace_glyph(key, None, crate::workspace::light_mode())
     })
 }
 
 pub(crate) fn monochrome_glyph(key: &'static str) -> Div {
-    div().flex_none().size(px(16.)).child(monochrome(key, None))
+    let container = div().flex_none().size(px(16.));
+    if let Some(Artwork::TintedSvg(path, svg)) = themed_artwork(key) {
+        return container.child(tinted_svg(path, svg, None));
+    }
+    container.child(monochrome(key, None))
 }
 
 macro_rules! icons {
@@ -288,7 +308,7 @@ impl AssetSource for LauncherIcons {
 }
 
 pub fn icon(name: &'static str) -> Div {
-    themed_or(name, move || {
+    themed_or(name, None, move || {
         if name.starts_with("instances/") {
             img(name).size_full().into_any_element()
         } else {
@@ -323,5 +343,7 @@ pub(crate) fn library_icon_source(
     {
         return path.as_path().into();
     }
-    themed_source("instances/grass").unwrap_or_else(|| "instances/grass".into())
+    themed_artwork("instances/grass")
+        .and_then(Artwork::source)
+        .unwrap_or_else(|| "instances/grass".into())
 }

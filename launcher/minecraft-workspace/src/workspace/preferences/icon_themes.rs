@@ -288,6 +288,8 @@ impl Preferences {
             (p.name.as_str(), "Custom theme")
         } else if id == "workspace" {
             (p.name.as_str(), "Default")
+        } else if id == icons::KUBAI_LINE {
+            (p.name.as_str(), "Kubai Icons")
         } else {
             (
                 p.name.strip_prefix("MultiMC · ").unwrap_or(&p.name),

@@ -191,6 +191,32 @@
 
     The Fabric, Forge, NeoForge and Quilt loader icons and their light and dark colors come from [Modrinth Discover](https://modrinth.com/discover/modpacks). The [Modrinth loader SVGs](https://github.com/modrinth/code/tree/79803eef022c420211b00ae4963432a72df56b91/packages/assets/icons/tags/loaders) are distributed under the [GNU General Public License v3](https://github.com/modrinth/code/blob/79803eef022c420211b00ae4963432a72df56b91/packages/assets/LICENSE). See [LICENSE](LICENSE) for the full text.
 
+## Kubai Icons
+
+The bundled Kubai Line pack uses SVGs from [`kubai-icons-static` 0.24.2](https://registry.npmjs.org/kubai-icons-static/-/kubai-icons-static-0.24.2.tgz). The [Kubai Icons gallery](https://icons.kubai.design/icons/?style=line) shows the original line set.
+
+    MIT License
+
+    Copyright (c) 2026 Kubai087 and the Kubai Icons contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
 ## MultiMC assets
 
     The Java card uses the Java logo paths from [MultiMC Simple (Colored)](launcher/minecraft-workspace/resources/pe_colored/scalable/java.svg) by pexner.
