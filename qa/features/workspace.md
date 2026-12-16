@@ -45,22 +45,22 @@
 | workspace.first_run_account | Offer Microsoft sign-in during initial setup | `ui/setupwizard/LoginWizardPage.cpp` | `gpui/workspace/account_window.rs` · Sign-in is available through the account manager | Partial | Not run |
 | workspace.cli_help | Print command-line help and exit | `Application.cpp` | — | Missing | Not run |
 | workspace.cli_version | Print the launcher version and exit | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_data_dir | Set the launcher data directory with a command-line option | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_launch | Launch a specified instance ID from the command line | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_server | Join a given server alongside a command-line launch | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_world | Join a given local world alongside a command-line launch | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_profile | Choose the account profile for a command-line launch | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_offline | Use an offline player name for a command-line launch | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_data_dir | Set the launcher data directory with a command-line option | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` Refuses foreign launcher data. | Different | Not run |
+| workspace.cli_launch | Launch a specified instance ID from the command line | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` | Present | Not run |
+| workspace.cli_server | Join a given server alongside a command-line launch | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` | Present | Not run |
+| workspace.cli_world | Join a given local world alongside a command-line launch | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` | Present | Not run |
+| workspace.cli_profile | Choose the account profile for a command-line launch | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` Requires a unique exact name. | Different | Not run |
+| workspace.cli_offline | Use an offline player name for a command-line launch | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/sheep.rs` | Present | Not run |
 | workspace.cli_show_window | Show the main window alongside a command-line launch | `Application.cpp` | — | Missing | Not run |
 | workspace.cli_show_instance | Open a specified instance window from the command line | `Application.cpp` | — | Missing | Not run |
-| workspace.cli_import | Accept a local path or URL through the import flag or a positional argument | `Application.cpp` | — | Missing | Not run |
+| workspace.cli_import | Accept a local path or URL through the import flag or a positional argument | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/main.rs`, `gpui/workspace/resource_target.rs` Local paths and supported links only. | Different | Not run |
 | workspace.cli_alive | Write a marker after startup when requested on the command line | `Application.cpp` | — | Missing | Not run |
 | workspace.cli_path | Install the launcher as a PATH command on macOS | `ui/MainWindow.cpp` | — | Missing | Not run |
-| workspace.open_file_event | Import a supported resource opened through the operating system | `Application.cpp` | `gpui/main.rs`, `gpui/workspace/resource_target.rs`, `gpui/workspace/view/resource_target.rs`, `sheep/InstanceContent.cpp` Local file events only. The source and chosen destination are revalidated before import. | Different | Passed 2026-12-15 |
+| workspace.open_file_event | Import a supported resource opened through the operating system | `Application.cpp` | `gpui/main.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/resource_target.rs`, `gpui/workspace/view/resource_target.rs`, `sheep/InstanceContent.cpp` Queues local resources and packs. The source and chosen resource destination are revalidated before import. | Different | Passed 2026-12-15 |
 | workspace.drop_resource | Accept an externally dropped resource in the library for import | `ui/instanceview/InstanceView.cpp` | — | Missing | Not run |
-| workspace.link_modrinth | Handle a modrinth://modpack/ link from the operating system | `Application.cpp`, `ui/MainWindow.cpp` | `gpui/main.rs`, `gpui/workspace/resource_target.rs` | Present | Passed 2026-12-15 |
+| workspace.link_modrinth | Handle a modrinth://modpack/ link from the operating system | `Application.cpp`, `ui/MainWindow.cpp` | `gpui/main.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/creation.rs` Selects the exact linked project before confirmation. | Present | Passed 2026-12-15 |
 | workspace.link_curseforge | Handle a CurseForge install link from the operating system | `ui/MainWindow.cpp` | — Only local ZIP import is supported. | Unavailable | Not run |
-| workspace.link_launcher_import | Handle a launcher protocol import URL | `ui/MainWindow.cpp` | — | Missing | Not run |
+| workspace.link_launcher_import | Handle a launcher protocol import URL | `ui/MainWindow.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/main.rs`, `gpui/workspace/resource_target.rs` Sheep registers its own scheme and accepts HTTPS archive targets. | Different | Not run |
 | workspace.bundled_tab_icons | Ignore local tab card additions and replacements, preserve built-in selection and fall back from stale keys | — | `gpui/workspace/tab_icons.rs`, `gpui/workspace/sheep.rs`, `gpui/workspace/view.rs` | Different | Passed 2026-12-14 |
 | workspace.application_icon | Verify the app icon variants, backend branding and absence of retired Prism controls | `Application.cpp`, `ui/MainWindow.cpp`, `ui/widgets/AppearanceWidget.cpp`, `ui/pages/modplatform/legacy_ftb/Page.cpp` | `gpui/macos.rs`, `gpui/macos.m`, `gpui/workspace/view.rs`, `gpui/workspace/sheep.rs` · Switching the Dock to dark icons remains unverified. | Different | Passed 2026-12-15 |
 | workspace.library_icon | Transparent library and General artwork and plain Java glyph in light and dark modes | `ui/MainWindow.cpp`, `Application.cpp` · Static application logo | `gpui/workspace/view.rs`, `gpui/workspace/tab_icons.rs`, `gpui/icons.rs` | Different | Not run |
@@ -112,6 +112,6 @@
 | workspace.network_retry | Retry or abort a failed network job interactively | `net/NetJob.cpp` | `sheep/ModrinthRequest.h` Interactive Qt retries are disabled. | Unavailable | Not run |
 | workspace.env_data_root | Select the launcher data root with an environment variable | `Application.cpp` | `gpui/backend.rs` Sheep accepts an absolute SHEEP_DATA_DIR for the backend. | Different | Not run |
 | workspace.portable_data | Use the portable installation marker and data folder on supported non-macOS platforms | `Application.cpp` | — | Unavailable | Not run |
-| workspace.activate_existing | Activate an existing launcher on a second invocation for the same data root | `Application.cpp` | — | Missing | Not run |
-| workspace.forward_import | Forward an import request to the running application | `Application.cpp` | — | Missing | Not run |
-| workspace.forward_launch | Forward an instance launch with server, world or profile to an existing process | `Application.cpp` | — | Missing | Not run |
+| workspace.activate_existing | Activate an existing launcher on a second invocation for the same data root | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/main.rs`, `sheep/main.cpp` One owner per canonical data directory across versions. | Different | Passed 2026-12-15 |
+| workspace.forward_import | Forward an import request to the running application | `Application.cpp`, `ui/MainWindow.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/main.rs`, `gpui/workspace/creation.rs`, `sheep/main.cpp` One owner per canonical data directory. Modrinth links select the exact linked project. | Different | Passed 2026-12-15 |
+| workspace.forward_launch | Forward an instance launch with server, world or profile to an existing process | `Application.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/main.rs`, `sheep/main.cpp` One owner per canonical data directory across versions. | Different | Passed 2026-12-15 |

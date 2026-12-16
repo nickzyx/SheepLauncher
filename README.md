@@ -21,6 +21,17 @@ Right-click an empty area of the instance pane and choose **New Instance** to cr
 
 You can group and copy instances, set memory limits, edit notes, open saved worlds, and watch the live console. Use the instance editor to manage installed mods and screenshots. Browse Modrinth, ATLauncher, FTB and Technic packs from Create Instance.
 
+## Opening Sheep from the command line
+
+Opening Sheep again brings the existing window forward. Each data directory has its own launcher, and you can still play multiple games in one window. Use `--dir PATH` to select a different Sheep data directory.
+
+Run the executable inside the app bundle, for example `/Applications/SheepLauncher.app/Contents/MacOS/SheepLauncher`, with any of these arguments.
+
+- `--launch MyInstance` launches by instance folder ID. Add `--profile Alex` for an exact saved profile name or `--offline Guest_1` for a temporary name. Add `--world MyWorld` or `--server localhost`. The server takes priority if both are given.
+- `--import "My Pack.zip"` opens the import dialog. You can also pass files or direct HTTPS archive links as positional arguments. Sheep offers imports one at a time for review. A Modrinth modpack link opens a catalog search.
+
+Use separate commands for launching and importing. Sheep forwards requests to the running launcher. A successful handoff means Sheep received the request. Check the launcher for the result.
+
 ## Launching offline and managing accounts
 
 For one session, select an instance and choose **Launch Offline**. Enter a player name with 3–16 letters (A–Z or a–z), digits or underscores. Sheep uses the selected profile’s UUID and discards the temporary name when the session ends. You need a saved account that owns Minecraft Java Edition and the game files already installed. To play again, quit the game and choose **Launch Offline** again.

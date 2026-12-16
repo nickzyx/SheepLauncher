@@ -3,6 +3,7 @@
 #include <LocalPeer.h>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -10,14 +11,19 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
+#include <QRegularExpression>
 #include <QResource>
 #include <QTimer>
+#include <QUrl>
 
 #include <pthread.h>  // IWYU pragma: keep
 #include <sys/stat.h>
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <csignal>  // IWYU pragma: keep
+#include <cstdio>
+#include <initializer_list>
 #include <span>
 
 #include "Accounts.h"
@@ -44,10 +50,101 @@ constexpr int g_maxRequest = 1024 * 1024;
 constexpr int g_maxConsoleRequest = 12 * 1024 * 1024;
 
 constexpr int g_maxShortcut = 8192;
+constexpr int g_maxOpen = 256 * 1024;
+constexpr int g_openTimeout = 10000;
 
 ApplicationId shortcutPeerId(const QDir& data)
 {
     return ApplicationId::fromPathAndVersion(data.canonicalPath(), QStringLiteral("sheep-shortcut-v1"));
+}
+
+bool onlyFields(const QJsonObject& params, std::initializer_list<QStringView> fields)
+{
+    for (auto it = params.constBegin(); it != params.constEnd(); ++it) {
+        if (std::ranges::find(fields, QStringView(it.key())) == fields.end()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool validOpenText(const QJsonValue& value, qsizetype maxBytes)
+{
+    const auto text = value.toString();
+    return !text.trimmed().isEmpty() && text.toUtf8().size() <= maxBytes &&
+           std::ranges::none_of(text, [](QChar character) { return character.category() == QChar::Other_Control; });
+}
+
+bool validOpenUrl(const QJsonValue& value)
+{
+    if (!validOpenText(value, 8192)) {
+        return false;
+    }
+    const QUrl url(value.toString());
+    const auto scheme = url.scheme();
+    return url.isValid() &&
+           (scheme == "file" || scheme == "https" || scheme == "sheeplauncher" || scheme == "prismlauncher" || scheme == "modrinth");
+}
+
+bool validOpenRequest(const QJsonObject& params, bool legacyShortcut = false)
+{
+    const auto command = params.value("command").toString();
+    if (command == "activate") {
+        return params.size() == 1;
+    }
+    if (command == "import") {
+        const auto urls = params.value("urls").toArray();
+        return onlyFields(params, { u"command", u"urls" }) && !urls.isEmpty() && urls.size() <= 32 &&
+               std::ranges::all_of(urls, validOpenUrl);
+    }
+    const bool shortcut = command == "shortcut" || legacyShortcut;
+    if (!shortcut && command != "launch") {
+        return false;
+    }
+    if (legacyShortcut && !onlyFields(params, { u"uuid", u"profile", u"world", u"server" })) {
+        return false;
+    }
+    if (!legacyShortcut && shortcut && !onlyFields(params, { u"command", u"uuid", u"profile", u"world", u"server" })) {
+        return false;
+    }
+    if (!shortcut && !onlyFields(params, { u"command", u"id", u"profile", u"world", u"server", u"offline" })) {
+        return false;
+    }
+
+    static const QRegularExpression s_uuidPattern(QStringLiteral("\\A[0-9a-fA-F]{32}\\z"));
+    static const QRegularExpression s_profilePattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
+    static const QRegularExpression s_offlinePattern(QStringLiteral("\\A[A-Za-z0-9_]{3,16}\\z"));
+    const auto field = [&params, legacyShortcut](QStringView key) {
+        const auto value = params.value(key);
+        return legacyShortcut && value.isNull() ? QJsonValue(QJsonValue::Undefined) : value;
+    };
+    const auto server = field(u"server");
+    const auto world = field(u"world");
+    const auto worldName = world.toString();
+    if ((!server.isUndefined() && !validOpenText(server, 2048)) ||
+        (!world.isUndefined() && (!server.isUndefined() || !validOpenText(world, 2048) || worldName == "." || worldName == ".." ||
+                                  worldName.contains('/') || worldName.contains('\\')))) {
+        return false;
+    }
+    const auto profile = field(u"profile");
+    if (!profile.isUndefined() && !(shortcut ? s_uuidPattern : s_profilePattern).match(profile.toString()).hasMatch()) {
+        return false;
+    }
+    if (shortcut) {
+        return s_uuidPattern.match(params.value("uuid").toString()).hasMatch();
+    }
+    const auto offline = field(u"offline");
+    return validOpenText(params.value("id"), 2048) && (offline.isUndefined() || s_offlinePattern.match(offline.toString()).hasMatch());
+}
+
+int forwardOpen(const QDir& data, const QByteArray& request, bool legacyShortcut)
+{
+    const auto maxSize = legacyShortcut ? g_maxShortcut : g_maxOpen;
+    if (!data.isAbsolute() || data.canonicalPath().isEmpty() || request.size() > maxSize ||
+        !validOpenRequest(QJsonDocument::fromJson(request).object(), legacyShortcut)) {
+        return 2;
+    }
+    return LocalPeer::sendToServer(shortcutPeerId(data), request, legacyShortcut ? 3000 : g_openTimeout) ? 0 : 1;
 }
 
 // One frontend owns the process and all its launch sessions. The socket lives
@@ -57,17 +154,17 @@ class Server final : public QObject {
     Server(const QDir& data, QObject* parent) : QObject(parent), m_accounts(data.filePath("accounts.json"))
     {
         // Keep external launches separate from the private RPC command channel.
-        auto* shortcuts = new LocalPeer(this, shortcutPeerId(data));
-        connect(shortcuts, &LocalPeer::messageReceived, this, [this](const QByteArray& message) {
-            if (!m_ready || m_closing || message.size() > g_maxShortcut) {
-                return;
+        m_shortcutPeer = new LocalPeer(this, shortcutPeerId(data));
+        m_shortcutPeer->setMessageHandler([this](const QByteArray& message) {
+            if (!m_ready || m_closing || message.size() > g_maxOpen) {
+                return false;
             }
             const auto params = QJsonDocument::fromJson(message).object();
-            if (!params.isEmpty()) {
-                send({ { "method", "shortcut.open" }, { "params", params } });
+            if (!params.contains("command")) {
+                return message.size() <= g_maxShortcut && validOpenRequest(params, true) && sendOpen("shortcut.open", params);
             }
+            return validOpenRequest(params) && sendOpen("launcher.open", params);
         });
-        m_shortcutPeer = shortcuts;
 
         m_libraryChanged.setSingleShot(true);
         connect(&m_libraryChanged, &QTimer::timeout, this, [this] { send({ { "method", "instances.changed" } }); });
@@ -121,13 +218,23 @@ class Server final : public QObject {
         }
     }
 
-    void send(QJsonObject message)
+    bool send(QJsonObject message)
     {
-        if (m_closing) {
-            return;
+        if (m_closing || !m_peer || m_peer->state() != QLocalSocket::ConnectedState) {
+            return false;
         }
         message.insert("jsonrpc", "2.0");
-        m_peer->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+        const auto bytes = QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
+        return m_peer->write(bytes) == bytes.size();
+    }
+
+    bool sendOpen(const QString& method, const QJsonObject& params)
+    {
+        if (!send({ { "method", method }, { "params", params } })) {
+            return false;
+        }
+        m_peer->flush();
+        return !m_closing && m_peer->state() == QLocalSocket::ConnectedState;
     }
 
     void error(QJsonValue id, int code, const QString& message)
@@ -702,16 +809,31 @@ int main(int argc, char** argv)
     pthread_sigmask(SIG_UNBLOCK, &signalsToUnblock, nullptr);
 
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
+    if (argc == 3 && QByteArray(args[1]) == "--forward-open") {
+        const QCoreApplication core(argc, argv);
+        QFile input;
+        if (!input.open(stdin, QIODevice::ReadOnly)) {
+            return 2;
+        }
+        QByteArray request;
+        std::array<char, 4096> buffer{};
+        while (request.size() <= g_maxOpen) {
+            const auto count = input.read(buffer.data(), std::min<qint64>(buffer.size(), g_maxOpen + 1 - request.size()));
+            if (count < 0) {
+                return 2;
+            }
+            if (count == 0) {
+                break;
+            }
+            request.append(buffer.data(), count);
+        }
+        return forwardOpen(QDir(QFile::decodeName(args[2])), request, false);
+    }
     if (argc == 5 && QByteArray(args[1]) == "--forward-shortcut" && QByteArray(args[3]) == "--request") {
         const QDir data(QFile::decodeName(args[2]));
         const QByteArray request(args[4]);
-        if (!data.isAbsolute() || !data.exists(".sheep.lock") || request.size() > g_maxShortcut) {
-            return 2;
-        }
-        ::umask(0077);
-        QCoreApplication core(argc, argv);
-        LocalPeer peer(&core, shortcutPeerId(data));
-        return peer.sendMessage(request, 3000) ? 0 : 1;
+        const QCoreApplication core(argc, argv);
+        return forwardOpen(data, request, true);
     }
 
     if (argc != 5 || QByteArray(args[1]) != "--socket" || QByteArray(args[3]) != "--data") {
