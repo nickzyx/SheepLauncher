@@ -2,6 +2,7 @@
 #pragma once
 
 #include <sys/stat.h>
+#include <cstdint>
 #include <memory>
 
 #include <QCache>
@@ -64,6 +65,11 @@ class Library : public QObject {
     QString editGroup(const QJsonObject& params, const QString& method) const;
 
    private:
+#ifdef Q_OS_MACOS
+    enum class PackAction : std::uint8_t { Preview, Update, Versions, Apply };
+    void managedPack(PackAction action, const QJsonObject& params, Reply reply);
+    bool offerModrinthDuplicate(const QJsonObject& params, bool importPack, const Reply& reply);
+#endif
     struct PackLogo {
         QString base;
         QUrl url;

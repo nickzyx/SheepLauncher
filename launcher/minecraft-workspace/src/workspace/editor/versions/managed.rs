@@ -14,7 +14,6 @@ struct PackRelease {
 struct PackCatalog {
     versions: Vec<PackRelease>,
     installed: Value,
-    skip_confirmation: bool,
 }
 
 pub(super) struct PackPicker {
@@ -136,7 +135,7 @@ impl Editor {
         if release.current {
             return;
         }
-        if !catalog.skip_confirmation && !picker.confirming {
+        if !picker.confirming {
             picker.confirming = true;
             cx.notify();
             return;

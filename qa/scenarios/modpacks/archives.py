@@ -311,7 +311,7 @@ def prepare_archive(ui, base, *, mrpack):
             cd "$dir"
             mkdir -p overrides/config
             mv "$key" overrides/config/
-            printf '%s' '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"Wool Local","files":[],"dependencies":{"minecraft":"1.21.1"}}' > modrinth.index.json
+            printf '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"%s","files":[],"dependencies":{"minecraft":"1.21.1"}}' "$key" > modrinth.index.json
             # JSON permits whitespace after the object. Exercise indexes over 1 MiB.
             dd if=/dev/zero bs=1m count=1 2>/dev/null | tr '\000' ' ' >> modrinth.index.json
             zip -qr "$key.mrpack" modrinth.index.json overrides
@@ -343,11 +343,10 @@ def local_import(ui, app, *, mrpack):
             dialog.get_by_id("creation-source/import", name="Import, selected").wait_until_visible()
             browse = action(dialog, "creation-import-browse", "Browse…")
             browse.click()
-            chooser = ax.get_by_role("AXButton", name="Choose Archive")
+            chooser = ax.get_by_role("AXButton", name="Open")
             chooser.wait_until_visible(20)
             native(ui)
-            chooser.expect_absent(20)
-            browse.wait_until_actionable()
+            browse.wait_until_actionable(20)
             expect_submit_disabled(dialog)
             unchanged(ui, base)
             choose_import_file(ui, dialog, f"/tmp/{key}/{key}.zip")

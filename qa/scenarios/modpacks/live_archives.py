@@ -100,11 +100,11 @@ def present(locator):
         raise
 
 
-def wait_done(ui, ax, key, error, stage, timeout, *, optional_provider=None, reject_prompt=False):
+def wait_done(ui, ax, key, error, stage, timeout, *, optional_provider=None, reject_prompt=False, name=None):
     deadline = time.monotonic() + timeout
     update = time.monotonic() + 45
     while time.monotonic() < deadline:
-        if present(ax.get_by_id(key)):
+        if present(ax.get_by_id(key, name=name)):
             return
         if (optional_provider or reject_prompt) and present(ax.get_by_id("pack-prompt")):
             if reject_prompt:
@@ -146,16 +146,22 @@ def submit_install(ax, key, provider, query, title, *, version_name=None):
     panel.get_by_id("pack-project-name", name=title).wait_until_visible()
     confirm.wait_until_actionable(60)
     if provider == "modrinth" and query == "#Jkb29YJU":
+        print("Checking catalog artwork selection", flush=True)
         preview = panel.get_by_id("creation-icon-open", name="Instance icon: Modrinth artwork")
         preview.click()
-        artwork = panel.get_by_id("creation-icon-modrinth", name="Modrinth artwork")
+        focused = panel.within(None)
+        focused.get_by_id("creation-icon-choices").wait_until_visible()
+        print("Catalog icon menu opened", flush=True)
+        artwork = focused.get_by_id("creation-icon-modrinth")
         artwork.expect_checked()
-        grass = panel.get_by_id("creation-icon-default", name="Grass")
+        print("Modrinth artwork selected by default", flush=True)
+        grass = focused.get_by_id("creation-icon-default")
         grass.click()
         grass.expect_checked()
+        print("Grass artwork selection verified", flush=True)
         artwork.click()
         artwork.expect_checked()
-        panel.get_by_id("creation-icon-use").click()
+        focused.get_by_id("creation-icon-use").click()
         preview.wait_until_visible()
     version = panel.get_by_id("pack-version/0", name=version_name)
     if provider == "technic":
@@ -164,6 +170,7 @@ def submit_install(ax, key, provider, query, title, *, version_name=None):
         version.wait_until_actionable()
         print(f"Technic Solder {query} version {build} verified via AX", flush=True)
     version.wait_until_actionable()
+    print("Checking first catalog version selection", flush=True)
     version.click()
     version.expect_checked()
     if not {"AXRadioButton","AXPress","id"}.issubset(version.inspect()):

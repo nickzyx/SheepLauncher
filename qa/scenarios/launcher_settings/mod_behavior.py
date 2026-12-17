@@ -5,13 +5,12 @@ from contextlib import contextmanager
 import shlex
 import uuid
 
-from ax import AXError
 from .playtime import guest
 from ..instance_content import online_resource_common as online
 from ..instance_content import resource_dependencies as dependencies
 from ..instance_content.world_refresh import set_filter
 from ..instance_management import creation_flow
-from ..modpacks import archives, managed_review
+from ..modpacks import archives, live_archives, managed_review, pack_prompts
 
 
 @contextmanager
@@ -127,7 +126,7 @@ TOML
 
 def update_prompt(ui, app, *, skip):
     with preferences(ui, app, SkipModpackUpdatePrompt=skip):
-        managed_review.exercise(ui, app, skip_confirmation=skip)
+        managed_review.exercise(ui, app)
 
 
 def duplicate_pack_prompt(ui, app, *, skip):
@@ -138,7 +137,7 @@ def duplicate_pack_prompt(ui, app, *, skip):
                 mkdir -p "$dir/overrides/config" "$dir/update"
                 cp "$src/config/$key" "$dir/overrides/config/$key"
                 cd "$dir"
-                printf '%s' '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"Wool Duplicate","files":[],"dependencies":{"minecraft":"1.21.1"}}' > modrinth.index.json
+                printf '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"%s","files":[],"dependencies":{"minecraft":"1.21.1"}}' "$key" > modrinth.index.json
                 zip -qr "$key.mrpack" modrinth.index.json overrides
                 sed -i '' 's/wool1/wool2/' modrinth.index.json
                 zip -qr "update/$key.mrpack" modrinth.index.json overrides
@@ -146,22 +145,43 @@ def duplicate_pack_prompt(ui, app, *, skip):
             archives.import_file(ui, ax, f"/tmp/{key}/{key}.mrpack", wait_for_picker=True)
             archives.persisted(ui, app, ax, base, key, mrpack=True)
             try:
-                form = archives.open_import(ax)
-                archives.choose_import_file(ui, form, f"/tmp/{key}/update/{key}.mrpack", wait_for_picker=True)
-                archives.name_field(form).fill(second)
-                archives.submit(form).click()
-                update = ax.get_by_role("AXButton", name="Update existing instance")
+                path = f"/tmp/{key}/update/{key}.mrpack"
+                original = base + r"""
+                    game="$key/minecraft"
+                    if test -d "$key/.minecraft"; then game="$key/.minecraft"; fi
+                """
+                remove_copy = base + r"""
+                    for copy in "$key-second" "$key-third"; do
+                        if test -e "$copy"; then
+                            test -d "$copy" && test ! -L "$copy"
+                            test "$(cat "$copy"/{.,}minecraft/config/"$key" 2>/dev/null || :)" = "$tag"
+                            rm -rf -- "$copy"
+                        fi
+                    done
+                """
+
+                def submit_duplicate(name=second):
+                    form = archives.open_import(ax)
+                    archives.choose_import_file(ui, form, path, wait_for_picker=True)
+                    archives.name_field(form).fill(name)
+                    archives.submit(form).click()
+                    return form
+
+                form = submit_duplicate()
+                title = "Similar Modpack Found"
                 if not skip:
-                    try:
-                        update.wait_until_visible(10)
-                    except AXError as error:
-                        if error.reason != "missing":
-                            raise
-                    else:
-                        ax.get_by_role("AXButton", name="Cancel").click()
-                        archives.check(ui, base + 'test ! -e "$key-second"', "Canceling the duplicate prompt created an instance")
-                        print("Duplicate pack update prompt offered a choice and accepted cancellation", flush=True)
-                        return
+                    chooser = pack_prompts.prompt(ax, title)
+                    pack_prompts.action(chooser, "pack-prompt-cancel", "Cancel").click()
+                    archives.submit(form).wait_until_actionable()
+                    archives.check(ui, original + r"""
+                        test ! -e "$key-second"
+                        grep -q '"versionId":"wool1"' "$key/mrpack/modrinth.index.json"
+                        mkdir -p "$game/saves/Fixture"
+                        printf %s "$tag" > "$game/saves/Fixture/marker"
+                    """, "Cancel changed the original pack or created a copy")
+                    archives.submit(form).click()
+                    chooser = pack_prompts.prompt(ax, title)
+                    pack_prompts.action(chooser, "pack-prompt-create-separate", "Create Separate Instance").click()
                 ax.get_by_id(f"instance/{second}", name=second).wait_until_visible(45)
                 ax.get_by_id("creation-dialog").expect_absent()
                 ui.stop(app, menu=False)
@@ -169,19 +189,105 @@ def duplicate_pack_prompt(ui, app, *, skip):
                     grep -q '"versionId":"wool1"' "$key/mrpack/modrinth.index.json"
                     grep -q '"versionId":"wool2"' "$key-second/mrpack/modrinth.index.json"
                 """, "Expected the original and new pack to remain distinct")
-                print(f"Duplicate local pack created separately without a prompt, SkipModpackUpdatePrompt={skip}", flush=True)
-                if not skip:
-                    raise AssertionError("Prism offers an update with Skip disabled, but Sheep created a separate instance.")
+                if skip:
+                    print("Skip enabled created a separate copy without a prompt", flush=True)
+                    return
+
+                ui.launch(app)
+                ax.get_by_id("instance/" + key).wait_until_visible(45)
+                form = submit_duplicate(key + "-third")
+                chooser = pack_prompts.prompt(ax, title)
+                update = chooser.get_by_role("AXButton", name=f"Update Existing Instance: {key}")
+                chooser.get_by_role("AXButton", name=f"Update Existing Instance: {second}").wait_until_actionable()
+                update.wait_until_actionable()
+                if not {"AXButton", "AXPress", "id"}.issubset(update.inspect()):
+                    raise AssertionError("Missing an accessible, actionable update target")
+                archives.check(ui, base + r"""
+                    cp "$dir/update/$key.mrpack" "$dir/approved.mrpack"
+                    cp "$dir/$key.mrpack" "$dir/update/$key.mrpack"
+                """, "Could not replace the pending synthetic archive")
+                update.click()
+                form.get_by_id("creation-error", name="The selected pack changed. Choose it again.").wait_until_visible(30)
+                archives.check(ui, original + r"""
+                    test ! -e "$key-third"
+                    grep -q '"versionId":"wool1"' "$key/mrpack/modrinth.index.json"
+                    test "$(cat "$game/saves/Fixture/marker")" = "$tag"
+                    mv "$dir/approved.mrpack" "$dir/update/$key.mrpack"
+                """, "A changed archive modified the original instance")
+                archives.choose_import_file(ui, form, path, wait_for_picker=True)
+                archives.name_field(form).fill(key + "-third")
+                archives.submit(form).click()
+                chooser = pack_prompts.prompt(ax, title)
+                chooser.get_by_role("AXButton", name=f"Update Existing Instance: {key}").click()
+                ax.get_by_id("creation-dialog").expect_absent(60)
+                ui.stop(app, menu=False)
+                ui.launch(app)
+                ax.get_by_id("instance/" + key, name=key).wait_until_visible(45)
+                archives.check(ui, original + r"""
+                    test ! -e "$key-third"
+                    grep -q '"versionId":"wool2"' "$key-second/mrpack/modrinth.index.json"
+                    grep -qx "name=$key" "$key/instance.cfg"
+                    grep -q '"versionId":"wool2"' "$key/mrpack/modrinth.index.json"
+                    test "$(cat "$game/saves/Fixture/marker")" = "$tag"
+                    test "$(cat "$game/config/$key")" = "$tag"
+                """, "The updated original, its world or the pack override did not survive restart")
+                print("Skip disabled supported cancel, separate creation and in-place update with save preservation", flush=True)
+
             finally:
                 if ui.process and ui.process.poll() is None:
                     ui.stop(app, menu=False)
-                archives.check(ui, base + r"""
-                    if test -e "$key-second"; then
-                        test -d "$key-second" && test ! -L "$key-second"
-                        test "$(cat "$key-second"/{.,}minecraft/config/"$key" 2>/dev/null || :)" = "$tag"
-                        rm -rf -- "$key-second"
-                    fi
-                """, "Could not safely clean up the duplicate fixture")
+                archives.check(ui, remove_copy, "Could not safely clean up the duplicate fixtures")
+
+
+def duplicate_catalog_update(ui, app):
+    project = "1KVo5zza"
+    title = "Fabulously Optimized"
+    with preferences(ui, app, SkipModpackUpdatePrompt=False):
+        with live_archives.sample(ui, app, "modrinth") as (ax, base, key):
+            ui.stop(app, menu=False)
+            live_archives.guest(ui, base, f"project={project}\nuuid={uuid.uuid4().hex}\n" + r"""
+                [[ ! -e "$key" && ! -L "$key" ]]
+                mkdir -p "$key/.minecraft/saves/Fixture" "$key/mrpack"
+                printf '%s\n' 'InstanceType=OneSix' "name=$key" "uuid=$uuid" 'ManagedPack=true' \
+                    'ManagedPackType=modrinth' "ManagedPackID=$project" 'ManagedPackVersionID=QAPack01' \
+                    'ManagedPackVersionName=Wool fixture' > "$key/instance.cfg"
+                printf '%s' '{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.1","important":true}]}' > "$key/mmc-pack.json"
+                printf '%s' '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"Wool fixture","files":[],"dependencies":{"minecraft":"1.21.1"}}' > "$key/mrpack/modrinth.index.json"
+                printf '%s' "$key" > "$key/.minecraft/saves/Fixture/marker"
+            """, "Could not prepare a disposable older catalog instance")
+            ui.launch(app)
+            ax.get_by_id(f"instance/{key}").wait_until_visible(45)
+            live_archives.submit_install(ax, key + "copy", "modrinth", "#" + project, title)
+            chooser = pack_prompts.prompt(ax, "Similar Modpack Found")
+            target = f"Update Existing Instance: {key}"
+            pack_prompts.action(chooser, "pack-prompt-update-0", target).click()
+            ax.get_by_id("pack-prompt", name="Similar Modpack Found").expect_absent(30)
+            live_archives.wait_done(ui, ax, "instance-sidebar", "creation-error", "catalog duplicate update",
+                                    240, optional_provider="modrinth", name=f"Selected instance: {key}")
+            ui.stop(app, menu=False)
+            live_archives.guest(ui, base, r"""
+                test ! -e "$dst"
+                grep -Fxq "name=$key" "$key/instance.cfg"
+                grep -Fxq 'ManagedPackID=1KVo5zza' "$key/instance.cfg"
+                grep -Eq '^ManagedPackVersionID=[A-Za-z0-9]{8}$' "$key/instance.cfg"
+                ! grep -Fxq 'ManagedPackVersionID=QAPack01' "$key/instance.cfg"
+                manifest_version=$(plutil -extract versionId raw "$key/mrpack/modrinth.index.json")
+                test -n "$manifest_version" && test "$manifest_version" != wool1
+                test -n "$(find "$key/.minecraft/mods" -maxdepth 1 -type f -name '*.jar' -print)"
+                test "$(cat "$key/.minecraft/saves/Fixture/marker")" = "$key"
+                cp "$key/instance.cfg" "$dir/catalog-installed.cfg"
+            """, "The catalog update did not preserve the original instance and save")
+            ui.launch(app)
+            ax.get_by_id(f"instance/{key}").wait_until_visible(45)
+            _, confirm = live_archives.submit_install(ax, key + "copy", "modrinth", "#" + project, title)
+            chooser = pack_prompts.prompt(ax, "Similar Modpack Found")
+            chooser.get_by_id("pack-prompt-update-0", name=target).expect_disabled()
+            pack_prompts.action(chooser, "pack-prompt-cancel", "Cancel").click()
+            confirm.wait_until_actionable(30)
+            ui.stop(app, menu=False)
+            live_archives.guest(ui, base, 'test ! -e "$dst" && cmp -s "$key/instance.cfg" "$dir/catalog-installed.cfg"',
+                                "Cancel changed the updated catalog instance")
+            print("Catalog duplicate selection updated the installed project and preserved its save. Cancel left it unchanged.", flush=True)
 
 
 def creation_downloads(ui, app):

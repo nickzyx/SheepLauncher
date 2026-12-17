@@ -4,13 +4,13 @@ from .archives import action, check, import_file, native, persisted, sample
 from .pack_prompts import TRUST_TITLE, approve, prompt, review_rows
 
 
-def exercise(ui, app, *, skip_confirmation=False):
+def exercise(ui, app):
     with sample(ui, app) as (ax, base, key):
         check(ui, base + r"""
             mkdir -p "$dir/overrides/config"
             cp "$src/config/$key" "$dir/overrides/config/$key"
             cd "$dir"
-            printf '%s' '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"Wool Local","files":[],"dependencies":{"minecraft":"1.21.1"}}' > modrinth.index.json
+            printf '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"%s","files":[],"dependencies":{"minecraft":"1.21.1"}}' "$key" > modrinth.index.json
             zip -qr "$key.mrpack" modrinth.index.json overrides
             sed -i '' 's/wool1/wool2/' modrinth.index.json
             mkdir -p overrides/mods
@@ -36,8 +36,7 @@ def exercise(ui, app, *, skip_confirmation=False):
             choose.wait_until_actionable(30).click()
             native(ui, f"/tmp/{key}/update.mrpack", chooser=native_choose)
             ax.get_by_role("AXButton", name="Update This Instance").click()
-            if not skip_confirmation:
-                ax.get_by_role("AXButton", name="Update Modpack").click()
+            ax.get_by_role("AXButton", name="Update Modpack").click()
             dialog = prompt(ax, TRUST_TITLE)
             review_rows(dialog, "mods/updated.jar")
             if accept:
@@ -50,7 +49,7 @@ def exercise(ui, app, *, skip_confirmation=False):
                     test ! -e "$game/mods/updated.jar"
                     test "$(cat "$game/saves/Fixture/marker")" = "$tag"
                 """, "Declined managed update modified the original")
-        ax.get_by_id("managed-pack-name", name="Wool Local · Modrinth · wool2").wait_until_visible(60)
+        ax.get_by_id("managed-pack-name", name=f"{key} · Modrinth · wool2").wait_until_visible(60)
         ui.stop(app, menu=False)
         ui.launch(app)
         ax.get_by_id("instance/" + key).wait_until_visible(45)

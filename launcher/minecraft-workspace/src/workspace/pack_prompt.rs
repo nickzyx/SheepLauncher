@@ -32,6 +32,7 @@ enum Kind {
     Modrinth,
     Atlauncher,
     Trust,
+    Duplicate,
 }
 
 impl Kind {
@@ -40,6 +41,7 @@ impl Kind {
             Self::Modrinth => "Select Optional Mods",
             Self::Atlauncher => "Select Mods To Install",
             Self::Trust => "Easy There!",
+            Self::Duplicate => "Similar Modpack Found",
         }
     }
 }
@@ -49,6 +51,8 @@ struct Item {
     name: String,
     description: Option<String>,
     selected: bool,
+    #[serde(default, rename = "updateDisabled")]
+    update_disabled: bool,
     warning: Option<String>,
 }
 
@@ -297,7 +301,9 @@ impl PromptWindow {
     }
 
     fn can_accept(&self) -> bool {
-        self.can_respond() && (self.prompt.kind != Kind::Trust || self.prompt.ready && self.trusted)
+        self.can_respond()
+            && self.prompt.kind != Kind::Duplicate
+            && (self.prompt.kind != Kind::Trust || self.prompt.ready && self.trusted)
     }
 
     fn send(&mut self, action: &'static str, mut body: Value, cx: &mut Context<Self>) {
@@ -405,7 +411,106 @@ impl PromptWindow {
         })
     }
 
+    fn duplicate_body(&self, cx: &Context<Self>) -> Div {
+        let enabled = self.can_respond();
+        let items = div()
+            .id("pack-prompt-items")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .p_2()
+            .children(self.prompt.items.iter().enumerate().map(|(index, item)| {
+                let id: SharedString = format!("pack-prompt-update-{index}").into();
+                let enabled = enabled && !item.update_disabled;
+                let update = action(
+                    button(id.clone(), "Update Existing Instance", enabled)
+                        .aria_label(format!(
+                            "{}: {}",
+                            translate("Update Existing Instance"),
+                            item.name
+                        ))
+                        .when_some(item.description.clone(), |button, description| {
+                            button.aria_description(description)
+                        }),
+                    id,
+                    enabled,
+                    cx,
+                    move |view, _, cx| view.send("update", json!({"index": index}), cx),
+                );
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .child(
+                        div().flex_1().min_w_0().child(item.name.clone()).when_some(
+                            item.description
+                                .clone()
+                                .filter(|version| !version.is_empty()),
+                            |row, version| {
+                                row.child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(color("window.mutedText"))
+                                        .child(version),
+                                )
+                            },
+                        ),
+                    )
+                    .child(update)
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_3()
+            .child(translate(
+                "Back up your worlds and settings before updating. Modpack updates can replace configuration files.",
+            ))
+            .child(
+                with_scrollbar("pack-prompt-list-scroll", &self.scroll, items)
+                    .rounded_md()
+                    .border_1()
+                    .border_color(color("controls.divider")),
+            )
+            .when_some(
+                self.error.as_ref().or(self.prompt.error.as_ref()),
+                |body, error| {
+                    body.child(
+                        message("pack-prompt-error", Role::Alert, error.clone())
+                            .text_color(color("window.danger")),
+                    )
+                },
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(control(
+                        "pack-prompt-cancel",
+                        "Cancel",
+                        enabled,
+                        false,
+                        cx,
+                        Self::back_or_cancel,
+                    ))
+                    .child(control(
+                        "pack-prompt-create-separate",
+                        "Create Separate Instance",
+                        enabled,
+                        true,
+                        cx,
+                        |view, _, cx| view.send("separate", json!({}), cx),
+                    )),
+            )
+    }
+
     fn review_body(&self, cx: &Context<Self>) -> Div {
+        if self.prompt.kind == Kind::Duplicate {
+            return self.duplicate_body(cx);
+        }
         let enabled = self.can_respond();
         let items = div()
             .id("pack-prompt-items")
@@ -472,7 +577,7 @@ impl PromptWindow {
                         |view, _, cx| view.send("none", json!({}), cx),
                     ));
             }
-            Kind::Trust => {}
+            Kind::Trust | Kind::Duplicate => {}
         }
         let label = if self.prompt.kind == Kind::Atlauncher {
             "Install"

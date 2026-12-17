@@ -914,6 +914,7 @@ impl Workspace {
                 for (key, value) in source.location.as_object().expect("archive import source") {
                     params[key.as_str()] = value.clone();
                 }
+                params["offerDuplicateUpdate"] = json!(true);
                 self.import_from_creation(params, cx);
             }
             return;
@@ -937,6 +938,7 @@ impl Workspace {
             params["provider"] = json!(creation.source);
             params["projectId"] = json!(project.id);
             params["versionId"] = json!(choice.id);
+            params["offerDuplicateUpdate"] = json!(creation.source == "modrinth");
         } else {
             return;
         }

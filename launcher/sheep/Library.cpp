@@ -1494,7 +1494,228 @@ void Library::exportArchive(const QString& id, const QJsonObject& params, Reply 
 }
 
 #ifdef Q_OS_MACOS
+namespace {
+constexpr qsizetype g_maxModrinthIndex = 16LL * 1024 * 1024;
+
+struct LocalModrinthPack {
+    QString name;
+    QString version;
+    QString manifestHash;
+};
+
+Result<LocalModrinthPack> readLocalModrinthPack(const QFileInfo& archive)
+{
+    if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() || archive.isSymLink() ||
+        archive.suffix().compare("mrpack", Qt::CaseInsensitive) != 0) {
+        return std::unexpected(QObject::tr("Choose a readable local .mrpack file."));
+    }
+    const int fd = openFile(QFile::encodeName(archive.absoluteFilePath()).constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    QFile file;
+    if (fd < 0) {
+        return std::unexpected(QObject::tr("Could not open the selected modpack."));
+    }
+    if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        return std::unexpected(QObject::tr("Could not open the selected modpack."));
+    }
+    struct stat info{};
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+        return std::unexpected(QObject::tr("Choose a readable local .mrpack file."));
+    }
+    const auto bytes = MMCZip::ArchiveReader(file.handle(), g_maxModrinthIndex).readFile("modrinth.index.json");
+    if (!bytes) {
+        return std::unexpected(QObject::tr("The selected archive does not contain a readable Modrinth pack index."));
+    }
+    const auto manifest = Json::requireObject(*bytes).and_then(ModrinthCreationTask::manifestHeader);
+    if (!manifest || manifest->name.trimmed().isEmpty() || manifest->versionId.trimmed().isEmpty()) {
+        return std::unexpected(QObject::tr("The selected archive has an invalid Modrinth pack index."));
+    }
+    return LocalModrinthPack{
+        .name = manifest->name.trimmed(),
+        .version = manifest->versionId,
+        .manifestHash = QString::fromLatin1(QCryptographicHash::hash(*bytes, QCryptographicHash::Sha256).toHex()),
+    };
+}
+
+QString installedModrinthName(const QString& path)
+{
+    if (path.isEmpty()) {
+        return {};
+    }
+    const QFileInfo folder(FS::PathCombine(path, "mrpack"));
+    if (!folder.isDir() || folder.isSymLink()) {
+        return {};
+    }
+    const auto index = FS::PathCombine(folder.absoluteFilePath(), "modrinth.index.json");
+    const int fd = openFile(QFile::encodeName(index).constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        return {};
+    }
+    QFile file;
+    if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        return {};
+    }
+    struct stat info{};
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+        return {};
+    }
+    const auto bytes = file.read(g_maxModrinthIndex + 1);
+    if (bytes.size() > g_maxModrinthIndex || file.error() != QFileDevice::NoError) {
+        return {};
+    }
+    const auto manifest = Json::requireObject(bytes).and_then(ModrinthCreationTask::manifestHeader);
+    return manifest ? manifest->name.trimmed() : QString{};
+}
+}  // namespace
+
+bool Library::offerModrinthDuplicate(const QJsonObject& params, bool importPack, const Reply& reply)
+{
+    if (!params.value("offerDuplicateUpdate").toBool() || !params.value("interactive").toBool() ||
+        APPLICATION->settings()->get("SkipModpackUpdatePrompt").toBool()) {
+        return false;
+    }
+    const auto path = params.value("path").toString();
+    const auto project = params.value("projectId").toString();
+    const auto version = params.value("versionId").toString();
+    std::optional<LocalModrinthPack> local;
+    if (importPack) {
+        if (params.value("remote").toBool() || QFileInfo(path).suffix().compare("mrpack", Qt::CaseInsensitive) != 0) {
+            return false;
+        }
+        const auto pack = readLocalModrinthPack(QFileInfo(path));
+        if (!pack) {
+            // Normal import reports archive validation errors.
+            return false;
+        }
+        local = *pack;
+    } else if (params.value("provider") != "modrinth" || !validLabel(params.value("projectId")) || !validLabel(params.value("versionId"))) {
+        return false;
+    }
+    QStringList targets;
+    QJsonArray items;
+    const auto* list = APPLICATION->instances();
+    for (int index = 0; index < list->count(); ++index) {
+        const auto* instance = list->at(index);
+        if (!instance->isManagedPack() || instance->getManagedPackType() != "modrinth" || instance->uuid().isEmpty()) {
+            continue;
+        }
+        const auto matching =
+            local ? instance->getManagedPackID().isEmpty() && installedModrinthName(ownedInstancePath(*instance)) == local->name
+                  : instance->getManagedPackID() == project;
+        if (!matching) {
+            continue;
+        }
+        const bool current = !local && instance->getManagedPackVersionID() == version;
+        const auto folder = QFileInfo(instance->instanceRoot()).fileName();
+        const auto installed = instance->getManagedPackVersionName();
+        auto description = installed.isEmpty() ? folder : tr("%1 · %2").arg(installed, folder);
+        if (current) {
+            description += tr(" · Already installed");
+        }
+        targets.append(instance->uuid());
+        items.append(QJsonObject{
+            { "name", instance->name() },
+            { "description", description },
+            { "updateDisabled", current },
+            { "selected", false },
+        });
+    }
+    if (targets.isEmpty()) {
+        return false;
+    }
+    m_creating = true;
+    prompts.show(
+        { { "kind", "duplicate" }, { "items", items } },
+        [this, params, importPack, path, project, version, local, targets, reply](const QJsonObject& response) -> QString {
+            const auto action = response.value("action").toString();
+            const auto index = response.value("index").toInt(-1);
+            if (action != "cancel" && action != "separate" && (action != "update" || index < 0 || index >= targets.size())) {
+                return tr("Choose an existing instance or create a separate one.");
+            }
+            prompts.close(response.value("id").toString());
+            m_creating = false;
+            if (action == "cancel") {
+                reply({ { "cancelled", true } }, {});
+            } else if (action == "separate") {
+                auto separate = params;
+                separate.remove("offerDuplicateUpdate");
+                create(separate, importPack, reply);
+            } else {
+                const auto& uuid = targets.at(index);
+                const auto* instance = APPLICATION->instances()->getInstanceById(uuid);
+                if (!instance || instance->uuid() != uuid || !instance->isManagedPack() || instance->getManagedPackType() != "modrinth" ||
+                    instance->getManagedPackID() != project) {
+                    reply({}, tr("The original Modrinth instance is no longer available."));
+                    return {};
+                }
+                if (!local && instance->getManagedPackVersionID() == version) {
+                    reply({}, tr("This version is already installed."));
+                    return {};
+                }
+                const auto target = instance->id();
+                const auto updated = [reply](QJsonObject result, const QString& error) {
+                    if (error == "Aborted") {
+                        reply({ { "cancelled", true } }, {});
+                    } else {
+                        result.insert("updated", error.isEmpty());
+                        reply(result, error);
+                    }
+                };
+                if (local) {
+                    managedPack(
+                        PackAction::Update,
+                        { { "instanceId", target }, { "path", path }, { "manifestHash", local->manifestHash }, { "interactive", true } },
+                        updated);
+                } else {
+                    modrinthUpdates(*instance, {}, false, this,
+                                    [this, uuid, version, updated](const QJsonObject& catalog, InstanceTask*, const QString& error) {
+                                        if (!error.isEmpty()) {
+                                            updated({}, error);
+                                            return;
+                                        }
+                                        const auto* current = APPLICATION->instances()->getInstanceById(uuid);
+                                        if (!current || current->uuid() != uuid) {
+                                            updated({}, tr("The original Modrinth instance is no longer available."));
+                                            return;
+                                        }
+                                        for (const auto& entry : catalog.value("versions").toArray()) {
+                                            const auto release = entry.toObject();
+                                            if (release.value("id") == version) {
+                                                const QJsonObject selection{
+                                                    { "instanceId", current->id() }, { "installed", catalog.value("installed") },
+                                                    { "versionId", version },        { "hash", release.value("hash") },
+                                                    { "interactive", true },
+                                                };
+                                                managedPack(PackAction::Apply, selection, updated);
+                                                return;
+                                            }
+                                        }
+                                        updated({}, tr("That Modrinth modpack version is unavailable."));
+                                    });
+                }
+            }
+            return {};
+        });
+    return true;
+}
+
 void Library::managedPack(const QString& method, const QJsonObject& params, Reply reply)
+{
+    if (method == "instances.modpack.preview") {
+        managedPack(PackAction::Preview, params, std::move(reply));
+    } else if (method == "instances.modpack.update") {
+        managedPack(PackAction::Update, params, std::move(reply));
+    } else if (method == "instances.modpack.versions") {
+        managedPack(PackAction::Versions, params, std::move(reply));
+    } else if (method == "instances.modpack.apply") {
+        managedPack(PackAction::Apply, params, std::move(reply));
+    } else {
+        reply({}, tr("Unknown managed modpack operation."));
+    }
+}
+
+void Library::managedPack(PackAction action, const QJsonObject& params, Reply reply)
 {
     if (m_creating) {
         reply({}, tr("Another instance operation is in progress."));
@@ -1519,80 +1740,57 @@ void Library::managedPack(const QString& method, const QJsonObject& params, Repl
         return;
     }
 
-    if (method == "instances.modpack.versions" || method == "instances.modpack.apply") {
-        const bool apply = method == "instances.modpack.apply";
+    if (action == PackAction::Versions || action == PackAction::Apply) {
+        const bool apply = action == PackAction::Apply;
         if (apply) {
             m_creating = true;
         }
-        modrinthUpdates(*instance, params, apply, this,
-                        [this, lock, id, apply, interactive = params.value("interactive").toBool(), reply = std::move(reply)](
-                            QJsonObject result, InstanceTask* task, QString error) {
-                            if (!task) {
-                                if (apply) {
-                                    m_creating = false;
-                                } else if (error.isEmpty()) {
-                                    result.insert("skipConfirmation", APPLICATION->settings()->get("SkipModpackUpdatePrompt").toBool());
-                                }
-                                reply(std::move(result), std::move(error));
-                                return;
-                            }
-                            const auto* target = APPLICATION->instances()->getInstanceById(id);
-                            const auto path = target ? ownedInstancePath(*target) : QString{};
-                            if (!target || target->isRunning() || !lock->matches(path) || containsSymlink(path)) {
-                                m_creating = false;
-                                task->deleteLater();
-                                reply({}, tr("The instance is unavailable, running or contains symbolic links."));
-                                return;
-                            }
-                            task->setTargetDir(QFileInfo(path).absolutePath());
-                            task->setConfirmUpdate(false);
-                            stage(
-                                task, target->name(), {},
-                                [lock, reply](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); },
-                                target->iconKey(), {}, interactive);
-                        });
+        const PackReply completed = [this, lock, id, apply, interactive = params.value("interactive").toBool(), reply = std::move(reply)](
+                                        QJsonObject result, InstanceTask* task, QString error) {
+            if (!task) {
+                if (apply) {
+                    m_creating = false;
+                }
+                reply(std::move(result), std::move(error));
+                return;
+            }
+            const auto* target = APPLICATION->instances()->getInstanceById(id);
+            const auto path = target ? ownedInstancePath(*target) : QString{};
+            if (!target || target->isRunning() || !lock->matches(path) || containsSymlink(path)) {
+                m_creating = false;
+                task->deleteLater();
+                reply({}, tr("The instance is unavailable, running or contains symbolic links."));
+                return;
+            }
+            task->setTargetDir(QFileInfo(path).absolutePath());
+            task->setConfirmUpdate(false);
+            stage(
+                task, target->name(), {}, [lock, reply](QJsonObject result, QString error) { reply(std::move(result), std::move(error)); },
+                target->iconKey(), {}, interactive);
+        };
+        modrinthUpdates(*instance, params, apply, this, completed);
         return;
     }
 
     const QFileInfo archive(params.value("path").toString());
-    if (!archive.isAbsolute() || !archive.isFile() || !archive.isReadable() ||
-        archive.suffix().compare("mrpack", Qt::CaseInsensitive) != 0) {
-        reply({}, tr("Choose a readable local .mrpack file."));
+    const auto manifest = readLocalModrinthPack(archive);
+    if (!manifest) {
+        reply({}, manifest.error());
         return;
     }
-
-    const auto bytes = MMCZip::ArchiveReader(archive.absoluteFilePath()).readFile("modrinth.index.json");
-    if (!bytes) {
-        reply({}, tr("The selected archive does not contain a Modrinth pack index."));
-        return;
-    }
-    const auto manifest = Json::requireObject(*bytes).and_then(ModrinthCreationTask::manifestHeader);
-    if (!manifest || manifest->name.trimmed().isEmpty() || manifest->versionId.trimmed().isEmpty()) {
-        reply({}, tr("The selected archive has an invalid Modrinth pack index."));
-        return;
-    }
-    const auto packName = manifest->name.trimmed();
-    const auto version = manifest->versionId;
-
     const auto path = ownedInstancePath(*instance);
-    const QFileInfo oldIndexFolder(FS::PathCombine(path, "mrpack"));
-    QString installedName;
-    if (oldIndexFolder.isDir() && !oldIndexFolder.isSymLink() && !containsSymlink(oldIndexFolder.absoluteFilePath())) {
-        const auto oldIndex = FS::PathCombine(oldIndexFolder.absoluteFilePath(), "modrinth.index.json");
-        if (auto installed = Json::requireObject(oldIndex).and_then(ModrinthCreationTask::manifestHeader)) {
-            installedName = installed->name.trimmed();
-        }
-    }
-    const auto hash = QString::fromLatin1(QCryptographicHash::hash(*bytes, QCryptographicHash::Sha256).toHex());
+    const auto installedName = installedModrinthName(path);
+    const auto& packName = manifest->name;
+    const auto& version = manifest->version;
+    const auto& hash = manifest->manifestHash;
 
     // Local Modrinth archives do not include a project ID. Compare the names in the two manifests.
-    if (method == "instances.modpack.preview") {
+    if (action == PackAction::Preview) {
         reply(
             {
                 { "matches", !installedName.isEmpty() && packName == installedName },
                 { "version", version },
                 { "manifestHash", hash },
-                { "skipConfirmation", APPLICATION->settings()->get("SkipModpackUpdatePrompt").toBool() },
             },
             {});
         return;
@@ -2021,7 +2219,7 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
                 if (error.isEmpty() && icon == "default" && !task->iconPng().isEmpty()) {
                     auto* instance = APPLICATION->instances()->getInstanceById(result.value("id").toString());
                     const auto imported = instance ? installFtbAppIcon(task->iconPng()) : QString{};
-                    if (!imported.isEmpty()) {
+                    if (instance && !imported.isEmpty()) {
                         instance->setIconKey(imported);
                         instance->saveNow();
                     } else {
@@ -2045,6 +2243,11 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
             reply({}, tr("Choose either a modpack or a custom instance."));
             return;
         }
+#ifdef Q_OS_MACOS
+        if (offerModrinthDuplicate(params, false, reply)) {
+            return;
+        }
+#endif
         createPack(params, name, group, icon, templateId, root, reply);
         return;
     }
@@ -2085,6 +2288,11 @@ void Library::create(const QJsonObject& params, bool importPack, const Reply& re
             reply({}, tr("The selected instance folder is no longer available."));
             return;
         }
+#ifdef Q_OS_MACOS
+        if (offerModrinthDuplicate(params, true, reply)) {
+            return;
+        }
+#endif
         m_creating = true;
         auto* task = new LocalInstanceImport(
             archivePath.absoluteFilePath(),
