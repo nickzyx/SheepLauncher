@@ -7,6 +7,8 @@ on:
     paths:
       - 'launcher/minecraft-workspace/Cargo.toml'
       - 'launcher/minecraft-workspace/Cargo.lock'
+      - 'launcher/minecraft-workspace/native/qr/**'
+      - 'launcher/minecraft-workspace/build.rs'
       - '**/rust-toolchain*'
       - '**/.cargo/config*'
       - '.github/workflows/ci.yml'
@@ -65,6 +67,12 @@ jobs:
   rust:
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [clippy, console]
+    env:
+      RUST_TASK: ${{ matrix.task }}
     timeout-minutes: 35
     defaults:
       run:
@@ -84,15 +92,41 @@ jobs:
           rustup component add clippy
           sdk=$(xcrun --sdk macosx --show-sdk-build-version)
           echo "SHEEP_SDK=$sdk" >> "$GITHUB_ENV"
+      - &qr-toolchain
+        name: Identify QR toolchain
+        if: env.RUST_TASK != 'clippy'
+        id: qr
+        shell: bash
+        run: |
+          deployment=${MACOSX_DEPLOYMENT_TARGET:-12.3}
+          {
+            xcrun clang++ --version
+            xcodebuild -version
+            echo "$SHEEP_SDK"
+            echo "$deployment"
+          } > "$RUNNER_TEMP/qr-toolchain"
+          echo "key=$(shasum -a 256 "$RUNNER_TEMP/qr-toolchain" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          echo "SHEEP_QR_LIB_DIR=$RUNNER_TEMP/sheep-qr" >> "$GITHUB_ENV"
+      - &qr-cache
+        name: Cache QR and OpenCV static libraries
+        if: env.RUST_TASK != 'clippy'
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/sheep-qr
+          key: qr-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.qr.outputs.key }}-${{ hashFiles('launcher/minecraft-workspace/native/qr/**', 'launcher/minecraft-workspace/build.rs') }}
       - &rust-cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: launcher/minecraft-workspace
-          shared-key: sheep-macos-${{ env.SHEEP_SDK }}
+          shared-key: sheep-macos-${{ env.SHEEP_SDK }}-${{ env.RUST_TASK || 'console' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo check --locked --tests --bins
-      - run: cargo clippy --locked --no-deps -- -D warnings
+      - name: Check and lint all Rust targets
+        if: matrix.task == 'clippy'
+        env:
+          SHEEP_QR_CHECK_ONLY: '1'
+        run: cargo clippy --locked --all-targets --no-deps -- -D warnings
       - name: Run console unit tests
+        if: matrix.task == 'console'
         run: |
           cargo test --locked --bin minecraft-workspace -- launch::console::tests::
 
@@ -112,6 +146,8 @@ jobs:
     steps:
       - *checkout
       - *toolchain
+      - *qr-toolchain
+      - *qr-cache
       - *rust-cache
       - name: Prepare ccache
         id: ccache
