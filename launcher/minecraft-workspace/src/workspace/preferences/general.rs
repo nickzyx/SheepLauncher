@@ -146,23 +146,20 @@ pub(in crate::workspace::preferences) fn normalize_preferences(
 }
 
 pub(super) fn validate(values: &BTreeMap<&'static str, String>) -> Result<(), String> {
-    for (key, minimum, label) in [
-        ("NumberOfConcurrentTasks", 1, "Concurrent task limit"),
-        (
-            "NumberOfConcurrentDownloads",
-            1,
-            "Concurrent download limit",
-        ),
-        ("NetworkRetryLimit", 0, "Network retry limit"),
-        ("RequestTimeout", 0, "HTTP timeout"),
+    for (key, label) in [
+        ("NumberOfConcurrentTasks", "Concurrent task limit"),
+        ("NumberOfConcurrentDownloads", "Concurrent download limit"),
+        ("NetworkRetryLimit", "Network retry limit"),
+        ("RequestTimeout", "HTTP timeout"),
     ] {
+        let (minimum, maximum) = super::super::numeric_bounds(key).expect("Network numeric bounds");
         if let Some(value) = values.get(key)
             && !value
                 .trim()
                 .parse::<u32>()
-                .is_ok_and(|number| (minimum..=99).contains(&number))
+                .is_ok_and(|number| (minimum..=maximum).contains(&number))
         {
-            return Err(format!("{label} must be between {minimum} and 99."));
+            return Err(format!("{label} must be between {minimum} and {maximum}."));
         }
     }
     for field in LAUNCHER_PAGE.sections.iter().flat_map(|group| group.fields) {

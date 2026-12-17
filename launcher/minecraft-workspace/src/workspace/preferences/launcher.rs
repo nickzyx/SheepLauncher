@@ -27,6 +27,7 @@ pub(super) use themes::ColorThemeCache;
 
 use super::{Field, Group, PageSpec, Preferences};
 use crate::{
+    backend::LogLevel,
     client::{WorkspaceStore, setting},
     macos,
 };
@@ -40,7 +41,7 @@ const CONSOLE_SETTINGS: Group = Group {
             "Stop capturing when the console is full",
             true,
         ),
-        Field::Text("ConsoleFont", "Font family", "Menlo"),
+        Field::Choice("ConsoleFont", "Font style", "Menlo", &[]),
         Field::Number("ConsoleFontSize", "Font size", "12"),
         Field::Custom("console-preview"),
     ],
@@ -125,10 +126,11 @@ use crate::workspace::theme::DEFAULT_ACCENT_COLOR;
 
 pub(super) fn validate(values: &BTreeMap<&'static str, String>) -> Result<(), String> {
     general::validate(values)?;
-    for (key, minimum, maximum, label) in [
-        ("ConsoleMaxLines", 10_000, 1_000_000, "Console line limit"),
-        ("ConsoleFontSize", 5, 16, "Console font size"),
+    for (key, label) in [
+        ("ConsoleMaxLines", "Console line limit"),
+        ("ConsoleFontSize", "Console font size"),
     ] {
+        let (minimum, maximum) = super::numeric_bounds(key).expect("Console numeric bounds");
         if let Some(value) = values.get(key)
             && !value
                 .trim()
@@ -157,47 +159,62 @@ impl Preferences {
             .find(|name| name.as_str() == family.trim())
             .cloned()
             .unwrap_or_else(|| "Menlo".into());
+        let lines = [
+            (
+                "launcher",
+                LogLevel::Launcher,
+                "[Launcher] Starting Minecraft 1.21.1",
+            ),
+            (
+                "info",
+                LogLevel::Info,
+                "[12:41:02] [Render thread/INFO]: Loading mods",
+            ),
+            (
+                "debug",
+                LogLevel::Debug,
+                "[12:41:03] [Render thread/DEBUG]: Atlas 512 × 512",
+            ),
+            (
+                "warning",
+                LogLevel::Warning,
+                "[12:41:03] [Render thread/WARN]: Audio unavailable",
+            ),
+            (
+                "ready",
+                LogLevel::Info,
+                "[12:41:04] [Render thread/INFO]: ✓ World ready!",
+            ),
+        ];
         div()
+            .id("console-preview")
+            .accessibility_id("console-preview")
+            .role(gpui::Role::Group)
+            .aria_label("Console preview")
+            .w_full()
+            .min_w_0()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
+            .flex_col()
+            .rounded(px(6.))
+            .overflow_hidden()
+            .py_1()
+            .bg(super::theme::color("controls.logBackground"))
+            .font_family(font)
+            .text_size(px(size))
+            .line_height(px(size + 8.))
+            .children(lines.map(|(id, level, text)| {
+                let (foreground, background) = super::theme::live_log_colors(text, level);
+                let id = format!("console-preview/{id}");
                 div()
-                    .font_family(font)
-                    .text_size(px(size))
-                    .child("[INFO] Minecraft started."),
-            )
-            .child(
-                super::editor::button(
-                    "console-font",
-                    translate("Choose Font…"),
-                    !installed.is_empty(),
-                )
-                .on_click(cx.listener(
-                    move |_, event: &gpui::ClickEvent, window, cx| {
-                        let items = installed
-                            .iter()
-                            .map(|name| (name.as_str(), true))
-                            .collect::<Vec<_>>();
-                        if let Some(reply) =
-                            macos::show_context_menu(window, event.position(), &items)
-                        {
-                            let names = installed.clone();
-                            cx.spawn(async move |weak, cx| {
-                                if let Ok(index) = reply.recv().await
-                                    && let Some(name) = names.get(index)
-                                {
-                                    let _ = weak
-                                        .update(cx, |this, cx| this.set("ConsoleFont", name, cx));
-                                }
-                            })
-                            .detach();
-                        }
-                    },
-                )),
-            )
+                    .id(id.clone())
+                    .accessibility_id(id)
+                    .role(gpui::Role::Label)
+                    .aria_label(text)
+                    .px_2()
+                    .when_some(foreground, |row, color| row.text_color(color))
+                    .when_some(background, |row, color| row.bg(color))
+                    .child(text)
+            }))
             .into_any_element()
     }
 
