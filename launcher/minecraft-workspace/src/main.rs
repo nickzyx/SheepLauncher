@@ -212,6 +212,11 @@ fn main() {
         };
         cx.set_reduce_motion(macos::reduce_motion());
         cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_app_quit(|_| {
+            macos::prepare_settings_windows_for_shutdown();
+            std::future::ready(())
+        })
+        .detach();
         let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
         cx.open_window(
             WindowOptions {

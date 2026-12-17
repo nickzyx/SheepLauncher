@@ -2,7 +2,7 @@
 
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
-| launcher_settings.general | Open General launcher settings | `ui/pages/global/LauncherPage.h` | `gpui/workspace/preferences/general.rs` | Present | Passed 2026-12-16 |
+| launcher_settings.general | Open General launcher settings | `ui/pages/global/LauncherPage.h` | `gpui/workspace/preferences/general.rs` | Present | Passed 2026-12-17 |
 | launcher_settings.shortcuts | Edit a shortcut in place or record an additional binding in a new row | — | `gpui/workspace/preferences/shortcuts.rs`, `gpui/keybindings.rs` | Different | Not run |
 | launcher_settings.apply | Apply and persist changes to launcher settings | `ui/pagedialog/PageDialog.cpp` | `gpui/workspace/preferences.rs` Auto-saves valid edits. | Different | Not run |
 | launcher_settings.cancel | Close settings and discard unapplied edits | `ui/pagedialog/PageDialog.cpp` | `gpui/workspace/preferences.rs` Prompts to discard when saving fails. | Different | Not run |
@@ -163,7 +163,7 @@
 | launcher_settings.environment_value | Edit an environment variable value | `ui/widgets/EnvironmentVariables.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
 | launcher_settings.environment_remove | Remove a selected environment variable | `ui/widgets/EnvironmentVariables.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
 | launcher_settings.environment_clear | Clear all custom environment variables with one action | `ui/widgets/EnvironmentVariables.cpp` | `gpui/workspace/preferences/runtime.rs` Sheep provides per-variable removal. | Partial | Not run |
-| launcher_settings.theme_editor_window | Open and cancel the built-in theme editor | — Sheep-specific window | `gpui/workspace/preferences/theme_editor.rs`, `gpui/macos.m` | Different | Passed 2026-12-15 |
+| launcher_settings.theme_editor_window | Open and cancel the built-in theme editor | — Sheep-specific window | `gpui/workspace/preferences/theme_editor.rs`, `gpui/macos.m` | Different | Passed 2026-12-17 |
 | launcher_settings.rex_presets | Verify Merino Dark launcher and Settings surfaces and outlines, toggle tint, check that both galleries apply full palettes automatically, select Rex presets and all Catppuccin, Tokyo Night, Rosé Pine, Gruvbox, Solarized and Nord variants and check active tabs and matching light and dark library pane headers | — Sheep-specific presets and tabs | `gpui/workspace/panes.rs`, `gpui/workspace/panes/header.rs`, `gpui/workspace/preferences/appearance.rs`, `gpui/workspace/preferences.rs`, `gpui/workspace/preferences/shell.rs`, `gpui/workspace/preferences/schemes/presets.rs`, `gpui/workspace/theme/rex.rs`, `gpui/workspace/preferences/schemes.rs`, `gpui/workspace/preferences/themes.rs`, `gpui/workspace/view.rs` | Different | Passed 2026-12-15 |
 | launcher_settings.compact_editor | Edit Basic colors, switch modes, validate fields, reset semantic and component overrides, save and reopen a sparse theme | — Sheep-specific editor | `gpui/workspace/preferences/theme_v2.rs`, `gpui/workspace/preferences/theme_editor/simple.rs`, `gpui/workspace/preferences/custom_theme.rs` | Different | Passed 2026-12-15 |
 | launcher_settings.theme_controls | Render Sheep colors and icons, cancel dialogs and protect concurrent edits | — Sheep-specific packs | `gpui/workspace/preferences/launcher.rs`, `gpui/workspace/preferences/theme_editor.rs`, `gpui/workspace/preferences/themes.rs`, `gpui/workspace/preferences/icon_themes.rs` | Different | Not run |

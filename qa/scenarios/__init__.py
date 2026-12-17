@@ -87,6 +87,8 @@ REAL_ARCHIVES = Scenario("modpacks.real_archive_import", "Import public archives
 ARCHIVE_CLIENTS = tuple(archive_clients.cases(Scenario))
 CASES = (
     SESSION,
+    Scenario("workspace.quit", "Quit with Launcher Settings open, relaunch, and repeat after closing and reopening Settings",
+             workspace.quit_with_settings, manages_app=True),
     Scenario("workspace.caret_blink", "Check shared caret blinking, editing resets and focus transitions", caret_blink.exercise, manages_app=True),
     Scenario("workspace.activate_existing", "Check startup forwarding, activation, concurrent senders and the primary PID",
              single_instance.activate, manages_app=True),

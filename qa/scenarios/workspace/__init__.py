@@ -1,5 +1,35 @@
 # SPDX-License-Identifier: GPL-3.0-only
+from subprocess import CalledProcessError
 import time
+
+
+def quit_with_settings(ui, app):
+    from ..java.instance_download import editor_close_position
+    from ..launcher_settings import open_page
+
+    try:
+        ui.shell('"$HOME/SheepQA/runtime/window-kvo"')
+    except CalledProcessError as error:
+        raise AssertionError(f"AppKit window observation check exited with status {error.returncode}") from None
+    ax = ui.ax(app)
+    try:
+        for page in ("General", "Shortcuts"):
+            ui.launch(app)
+            ax.get_by_id("pane/0/library").wait_until_visible(45)
+            open_page(ui, app, page)
+            ui.stop(app)
+        ui.launch(app)
+        ax.get_by_id("pane/0/library").wait_until_visible(45)
+        open_page(ui, app, "General")
+        ui.screen.mouseMove(*editor_close_position(ui, preferences=True))
+        ui.screen.mousePress(1)
+        ax.get_by_id("launcher-settings-search").expect_absent(20)
+        ax.get_by_id("pane/0/library").wait_until_visible(20)
+        open_page(ui, app, "General")
+        ui.stop(app)
+    finally:
+        if ui.process and ui.process.poll() is None:
+            ui.stop(app, menu=False)
 
 
 def library_menu(ax, item, name, *, pane=0):

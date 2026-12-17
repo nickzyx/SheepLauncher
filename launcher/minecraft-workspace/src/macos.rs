@@ -45,6 +45,7 @@ unsafe extern "C" {
         border: u32,
     ) -> bool;
     fn mw_configure_settings_window(view: *mut c_void);
+    fn mw_prepare_settings_windows_for_shutdown();
     fn mw_reduce_motion() -> bool;
     fn mw_system_accent() -> u32;
     fn mw_system_light() -> bool;
@@ -216,6 +217,10 @@ pub(crate) fn configure_settings_window(window: &Window) {
     if let Some(view) = native_view(window) {
         unsafe { mw_configure_settings_window(view) };
     }
+}
+
+pub(crate) fn prepare_settings_windows_for_shutdown() {
+    unsafe { mw_prepare_settings_windows_for_shutdown() };
 }
 
 pub(crate) fn system_accent() -> Option<u32> {
