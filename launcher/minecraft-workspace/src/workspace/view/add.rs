@@ -167,11 +167,7 @@ pub(in crate::workspace) fn dropdown_trigger(
         .px_2()
         .rounded(px(6.))
         .border_1()
-        .border_color(color(if open {
-            "controls.focus"
-        } else {
-            "window.border"
-        }))
+        .border_color(color("window.border"))
         .bg(color("window.control"))
         .hover(|style| style.bg(color("controls.controlHover")))
         .child(div().min_w_0().truncate().child(value))
