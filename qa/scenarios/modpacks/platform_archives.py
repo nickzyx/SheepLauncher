@@ -227,10 +227,10 @@ def platform(ui, app, *, mode):
             "Exported archive metadata, references or selection mismatch")
 
 
-def synthetic_mrpack(ui, base, files, *, bundled=False):
+def synthetic_mrpack(ui, base, key, files, *, bundled=False):
     manifest = {
         "formatVersion": 1, "game": "minecraft", "versionId": "wool1",
-        "name": "Wool Local", "files": files, "dependencies": {"minecraft": "1.21.1"},
+        "name": key, "files": files, "dependencies": {"minecraft": "1.21.1"},
     }
     index = shlex.quote(json.dumps(manifest, separators=(",", ":")))
     check(ui, base + f"index={index}\n" + r"""
@@ -247,7 +247,7 @@ def synthetic_mrpack(ui, base, files, *, bundled=False):
 
 def bundled(ui, app):
     with sample(ui, app) as (ax, base, key):
-        synthetic_mrpack(ui, base, [{
+        synthetic_mrpack(ui, base, key, [{
             "path": "mods/fallback.jar", "fileSize": 290, "hashes": {"sha512": FALLBACK_HASH},
             "downloads": [
                 "https://cdn.modrinth.com/data/BYfVnHa7/versions/12lXTVh0/missing-qa-file.jar",
@@ -345,7 +345,7 @@ def optional(ui, app):
         ("unsupported", "unsupported", FERRITECORE),
     )]
     with sample(ui, app) as (ax, base, key):
-        synthetic_mrpack(ui, base, files, bundled=True)
+        synthetic_mrpack(ui, base, key, files, bundled=True)
 
         for decision in ("cancel-selection", "cancel-review", "approve"):
             print(f"QA Modrinth optional fixture decision {decision}", flush=True)

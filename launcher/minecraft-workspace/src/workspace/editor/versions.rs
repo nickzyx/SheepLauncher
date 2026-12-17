@@ -1640,21 +1640,19 @@ impl Editor {
                         ).await?)
                     }
                     Ok(2) if matches => {
-                        if preview["skipConfirmation"].as_bool() != Some(true) {
-                            let version = preview["version"].as_str().unwrap_or_default();
-                            let message = format!(
-                                "Install version {version}? This can replace pack files and settings. Existing worlds will be preserved."
-                            );
-                            let confirmation = cx.update(|window, app| window.prompt(
-                                PromptLevel::Warning,
-                                "Confirm Modpack Update",
-                                Some(&message),
-                                &["Cancel", "Update Modpack"],
-                                app,
-                            )).map_err(|error| error.to_string())?.await;
-                            if confirmation != Ok(1) {
-                                return Ok(None);
-                            }
+                        let version = preview["version"].as_str().unwrap_or_default();
+                        let message = format!(
+                            "Install version {version}? This can replace pack files and settings. Existing worlds will be preserved."
+                        );
+                        let confirmation = cx.update(|window, app| window.prompt(
+                            PromptLevel::Warning,
+                            "Confirm Modpack Update",
+                            Some(&message),
+                            &["Cancel", "Update Modpack"],
+                            app,
+                        )).map_err(|error| error.to_string())?.await;
+                        if confirmation != Ok(1) {
+                            return Ok(None);
                         }
                         cx.update(|_, app| editor.update(app, |editor, cx| {
                             editor.versions.notice = Some("Updating the modpack…".into());

@@ -337,6 +337,7 @@ impl Workspace {
             } else if interactive {
                 let result = super::pack_prompt::run(&backend, method, params, workspace.clone(), Some(prompt_window), cx).await;
                 if let (Some(key), Ok(created)) = (logo, &result)
+                    && created["updated"] != true
                     && let Some(id) = created["id"].as_str()
                 {
                     super::creation::install_pack_icon(&backend, id, &key, cx).await;
@@ -351,11 +352,13 @@ impl Workspace {
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.busy = false;
                 match result {
-                    Ok(result) if method == archive::IMPORT && result["cancelled"] == true => {
+                    Ok(result) if (interactive || method == archive::IMPORT) && result["cancelled"] == true => {
                         if creating_in_window && let Some(draft) = &mut workspace.creation_window {
                             draft.submitting = false;
                         }
-                        workspace.sheep.archive_cancelled = true;
+                        if method == archive::IMPORT {
+                            workspace.sheep.archive_cancelled = true;
+                        }
                     }
                     Ok(result) => {
                         if method == "instances.remove"

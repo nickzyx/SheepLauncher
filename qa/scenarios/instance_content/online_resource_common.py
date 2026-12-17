@@ -73,8 +73,7 @@ def latest(ui, project, game=GAME, loader=None):
 
 @contextmanager
 def content_fixture(ui, app, mode, *, game=GAME, fabric=False, world=False):
-    # The OS-open case never uses the copy test's fixed destination.
-    with fixture(ui, app, mode, unique=mode == "open_resource_target") as root:
+    with fixture(ui, app, mode, unique=True) as root:
         components = [{"uid": "net.minecraft", "version": game, "important": True}]
         if fabric:
             components.append({"uid": FABRIC, "version": "0.16.10", "cachedName": "Fabric Loader"})

@@ -721,6 +721,7 @@ impl Preferences {
             Field::Custom("console-preview") => return self.console_preview(cx),
             Field::Custom("sheep-java") => return self.sheep_java_control(cx).into_any_element(),
             Field::Custom(_) => return div().into_any_element(),
+            Field::Action("open-workspace", label) => return self.workspace_folder_row(label, cx),
             Field::Action(id, _) => {
                 return editor::button(id, translate(label), true)
                     .on_click(
@@ -736,6 +737,32 @@ impl Preferences {
                 let toggle = move |this: &mut Self, cx: &mut Context<Self>| {
                     this.set(key, if on { "false" } else { "true" }, cx);
                 };
+                if matches!(
+                    key,
+                    "DownloadsDirWatchRecursive"
+                        | "MoveModsFromDownloadsDir"
+                        | "ModMetadataDisabled"
+                        | "ModDependenciesDisabled"
+                        | "ShowModIncompat"
+                        | "SkipModpackUpdatePrompt"
+                        | "DownloadGameFilesDuringInstanceCreation"
+                ) {
+                    let enabled = !matches!(
+                        key,
+                        "DownloadsDirWatchRecursive" | "MoveModsFromDownloadsDir"
+                    );
+                    let control = shell::launcher_toggle(key, translate(label), on, enabled);
+                    return shell::setting_row()
+                        .child(div().min_w_0().child(translate(label)))
+                        .child(shell::action(
+                            control,
+                            format!("preferences-toggle/{key}"),
+                            enabled,
+                            cx,
+                            move |this, _, cx| toggle(this, cx),
+                        ))
+                        .into_any_element();
+                }
                 let control = shell::toggle(key, translate(label), on)
                     .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)));
                 if key == "CloseAfterLaunch" {

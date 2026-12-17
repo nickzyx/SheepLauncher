@@ -10,7 +10,7 @@ def exercise(ui, app):
             mkdir -p "$dir/overrides/config"
             cp "$src/config/$key" "$dir/overrides/config/$key"
             cd "$dir"
-            printf '%s' '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"Wool Local","files":[],"dependencies":{"minecraft":"1.21.1"}}' > modrinth.index.json
+            printf '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"%s","files":[],"dependencies":{"minecraft":"1.21.1"}}' "$key" > modrinth.index.json
             zip -qr "$key.mrpack" modrinth.index.json overrides
             sed -i '' 's/wool1/wool2/' modrinth.index.json
             mkdir -p overrides/mods
@@ -31,7 +31,7 @@ def exercise(ui, app):
         ax.get_by_id("sidebar-overview").click()
         ax.get_by_id("editor-nav-Version", name="Version").click()
         choose = ax.get_by_id("managed-pack-import", name="Use Local File…")
-        native_choose = ax.get_by_role("AXButton", name="Choose a local Modrinth .mrpack file")
+        native_choose = ax.get_by_role("AXButton", name="Open")
         for accept in (False, True):
             choose.wait_until_actionable(30).click()
             native(ui, f"/tmp/{key}/update.mrpack", chooser=native_choose)
@@ -49,7 +49,7 @@ def exercise(ui, app):
                     test ! -e "$game/mods/updated.jar"
                     test "$(cat "$game/saves/Fixture/marker")" = "$tag"
                 """, "Declined managed update modified the original")
-        ax.get_by_id("managed-pack-name", name="Wool Local · Modrinth · wool2").wait_until_visible(60)
+        ax.get_by_id("managed-pack-name", name=f"{key} · Modrinth · wool2").wait_until_visible(60)
         ui.stop(app, menu=False)
         ui.launch(app)
         ax.get_by_id("instance/" + key).wait_until_visible(45)

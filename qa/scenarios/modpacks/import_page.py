@@ -109,7 +109,7 @@ INI
 
             printf '%s' "$tag" > overrides/config/mrpack-check
             printf 'synthetic bundled mod' > overrides/mods/fixture.jar
-            printf '%s\n' '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"Archive Pack","files":[],"dependencies":{"minecraft":"1.21.1"}}' > modrinth.index.json
+            printf '{"formatVersion":1,"game":"minecraft","versionId":"wool1","name":"%s","files":[],"dependencies":{"minecraft":"1.21.1"}}\n' "$tag" > modrinth.index.json
             zip -qr "${tag}pack.mrpack" modrinth.index.json overrides
             printf 'invalid archive' > "${tag}broken.zip"
             printf 'unsupported' > unsupported.txt
@@ -307,9 +307,10 @@ def local_imports(ui, ax, base, tag):
 
     browse = action(form, "creation-import-browse", "Browse…")
     browse.click()
-    ui.wait("Choose Archive", timeout=20)
+    chooser = ax.get_by_role("AXButton", name="Open")
+    chooser.wait_until_visible(20)
     native(ui)
-    browse.wait_until_actionable()
+    browse.wait_until_actionable(20)
     name_field(form).run("value", value=tag + "broken")
     guest(ui, base, 'mv "$dir/${tag}zip.zip" "$dir/held.zip"', "Could not hold a disposable local archive")
     try:
@@ -320,8 +321,7 @@ def local_imports(ui, ax, base, tag):
         guest(ui, base, 'mv "$dir/held.zip" "$dir/${tag}zip.zip"', "Could not restore the disposable local archive",
               cleanup=True)
     browse.click()
-    ui.wait("Choose Archive", timeout=20)
-    native(ui, zip_path)
+    native(ui, zip_path, chooser=chooser)
     browse.wait_until_actionable()
     name_field(form).run("value", value=tag + "zip")
     form.get_by_id("creation-error").expect_absent()
@@ -476,7 +476,7 @@ def exercise(ui, app):
             ui.stop(app, menu=False)
             persisted(ui, base)
             print("The three imported instances, archive contents and selected group survived restart.", flush=True)
-    except AXError as error:
+    except (AXError, AssertionError) as error:
         lines = [line for frame, line in traceback.walk_tb(error.__traceback__)
                  if frame.f_code.co_filename == __file__]
         print(f"Create Instance archive accessibility check failed at scenario lines {lines}.", flush=True)

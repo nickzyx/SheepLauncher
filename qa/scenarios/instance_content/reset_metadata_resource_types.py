@@ -158,7 +158,7 @@ def confirm(ax, reset):
 
 def exercise(ui, app, kind):
     _, prefix, _, extension = SCOPES[kind]
-    with fixture(ui, app, "reset_metadata_" + kind) as root:
+    with fixture(ui, app, "reset_metadata_" + kind, unique=True) as root:
         base = root + r'''
             test -d WoolSource && test ! -L WoolSource && test -f "WoolSource/$tag"
             cd WoolSource/.minecraft

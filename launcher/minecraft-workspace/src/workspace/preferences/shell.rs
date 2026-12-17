@@ -466,10 +466,20 @@ pub(in crate::workspace) fn toggle(
     label: SharedString,
     on: bool,
 ) -> Stateful<Div> {
+    launcher_toggle(key, label, on, true)
+}
+
+pub(super) fn launcher_toggle(
+    key: &'static str,
+    label: SharedString,
+    on: bool,
+    enabled: bool,
+) -> Stateful<Div> {
     switch(
         key,
         label,
         on,
+        enabled,
         color("controls.switchActive"),
         color("controls.activeSwitchKnob"),
     )
@@ -484,6 +494,7 @@ pub(super) fn preferences_toggle(
         key,
         label,
         on,
+        true,
         preset_color("settings.switchActive", "controls.switchActive"),
         preset_color("settings.activeSwitchKnob", "controls.activeSwitchKnob"),
     )
@@ -493,6 +504,7 @@ fn switch(
     key: &'static str,
     label: SharedString,
     on: bool,
+    enabled: bool,
     active_track: gpui::Rgba,
     active_knob: gpui::Rgba,
 ) -> Stateful<Div> {
@@ -505,9 +517,12 @@ fn switch(
         } else {
             gpui::Toggled::False
         })
-        .focusable()
-        .tab_stop(true)
-        .cursor_pointer()
+        .when(enabled, |control| {
+            control.focusable().tab_stop(true).cursor_pointer()
+        })
+        .when(!enabled, |control| {
+            control.opacity(crate::workspace::theme::DISABLED_OPACITY)
+        })
         .flex_none()
         .flex()
         .items_center()
