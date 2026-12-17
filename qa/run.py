@@ -445,13 +445,16 @@ def main():
         with tempfile.TemporaryDirectory(dir=BUILD) as temp:
             payload = Path(temp) / "payload"
             game = accounts and not args.enroll and not args.authorize_ax and any(case.game for case in cases)
-            package(payload, accounts=accounts, game=game)
+            sdl_probe = game and any(case.id == "instance_settings.native_sdl_load" for case in cases)
+            package(payload, accounts=accounts, game=game, sdl_probe=sdl_probe)
             if any(case.id == "accounts.skin_reset" for case in cases):
                 textures = Path(__file__).resolve().parents[1] / "launcher/minecraft-workspace/resources/skins/textures"
                 shutil.copytree(textures, payload / "default-skins")
             library_bounds = {
                 "launcher_settings.nested_scroll", "launcher_settings.mods_and_modpacks_toggles", "workspace.library_background_menu", "workspace.new_tab", "workspace.library_icon",
-                "workspace.quit", "instance_management.restore_selection", "instance_management.total_playtime",
+                "workspace.quit", "launching.console_auto_close", "launching.console_in_game_crash",
+                "instance_management.restore_selection", "instance_management.total_playtime",
+                "launcher_settings.minecraft_use_system_glfw",
                 "instance_management.playtime", "launcher_settings.minecraft_show_total_playtime",
                 "launcher_settings.minecraft_playtime_hours", "launcher_settings.rex_presets",
             }

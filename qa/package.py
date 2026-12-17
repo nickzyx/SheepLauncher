@@ -16,7 +16,7 @@ def output(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def package(destination, *, accounts=False, game=False):
+def package(destination, *, accounts=False, game=False, sdl_probe=False):
     destination.mkdir(parents=True, exist_ok=False)
     if accounts:
         from ax import build_ax
@@ -30,6 +30,11 @@ def package(destination, *, accounts=False, game=False):
     libs = destination / "lib"
     libs.mkdir()
     pending = []
+    if sdl_probe:
+        sdl = brew / "opt/sdl3/lib/libSDL3.0.dylib"
+        if not sdl.is_file():
+            raise RuntimeError("Missing the trusted Homebrew SDL3 library for the guest probe")
+        shutil.copy2(sdl, destination / "qa-sdl.dylib")
     if game:
         if os.environ.get("SHEEP_QA_SOFTWARE_GL") == "1":
             # Only the disposable game instances opt into this local build.

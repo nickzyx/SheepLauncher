@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-pub(super) fn action<T: 'static>(
+pub(in crate::workspace) fn action<T: 'static>(
     control: Stateful<Div>,
     id: impl Into<SharedString>,
     enabled: bool,
@@ -32,6 +32,149 @@ pub(super) fn action<T: 'static>(
         .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
             let _ = owner.update(cx, |this, cx| activate(this, window, cx));
         })
+}
+
+pub(in crate::workspace) fn environment_row(
+    name: impl IntoElement,
+    value: impl IntoElement,
+    actions: impl IntoElement,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_h(px(36.))
+        .px_3()
+        .py_1()
+        .child(
+            div()
+                .w(gpui::relative(0.32))
+                .flex_none()
+                .min_w_0()
+                .truncate()
+                .child(name),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(value))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .justify_end()
+                .gap_1()
+                .w(px(64.))
+                .child(actions),
+        )
+}
+
+pub(in crate::workspace) fn environment_table(rows: impl IntoIterator<Item = Div>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(7.))
+        .border_1()
+        .border_color(color("window.border"))
+        .child(environment_row(
+            super::translate("Name"),
+            super::translate("Value"),
+            div(),
+        ))
+        .children(rows.into_iter().enumerate().map(|(index, row)| {
+            row.border_t_1()
+                .border_color(color("window.border"))
+                .when(index % 2 == 0, |row| row.bg(color("window.control")))
+        }))
+}
+
+pub(in crate::workspace) fn environment_icon(
+    id: SharedString,
+    remove: bool,
+    enabled: bool,
+) -> Stateful<Div> {
+    let (icon, label, tint) = if remove {
+        ("trash", "Remove", "window.danger")
+    } else {
+        ("pencil", "Edit", "window.mutedText")
+    };
+    crate::workspace::editor::button(id, "", enabled)
+        .aria_label(super::translate(label))
+        .w(px(28.))
+        .px_0()
+        .child(crate::icons::glyph(icon, color(tint).into()).size(px(13.)))
+}
+
+pub(in crate::workspace) fn environment_value(id: String, value: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Label)
+        .a11y_synthetic_children(|tree| tree.parent_node().set_hidden())
+        .truncate()
+        .child(value)
+}
+
+pub(in crate::workspace) const WINDOW_DIMENSION_BOUNDS: (u32, u32) = (1, 65_536);
+
+pub(in crate::workspace) struct NumberStepper<'a> {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub value: &'a str,
+    pub fallback: &'a str,
+    pub bounds: (u32, u32),
+    pub step: u32,
+    pub editable: bool,
+}
+
+impl NumberStepper<'_> {
+    pub(in crate::workspace) fn render<T: 'static>(
+        self,
+        field: impl IntoElement,
+        cx: &Context<T>,
+        set: impl Fn(&mut T, u32, &mut Context<T>) + Clone + 'static,
+    ) -> Div {
+        let (minimum, maximum) = self.bounds;
+        let parse = |text: &str| {
+            text.trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|value| (minimum..=maximum).contains(value))
+        };
+        let typed = parse(self.value);
+        let value = typed.or_else(|| parse(self.fallback)).unwrap_or(minimum);
+        let button = |direction, symbol, next: u32| {
+            let id = format!("{}/{direction}", self.id);
+            let enabled = self.editable && typed != Some(next);
+            let label = format!(
+                "{} {}",
+                super::translate(direction),
+                super::translate(self.label)
+            );
+            let control = crate::workspace::editor::button(id.clone(), symbol, enabled)
+                .aria_label(label)
+                .w(px(29.))
+                .px_0();
+            let set = set.clone();
+            action(control, id, enabled, cx, move |this, _, cx| {
+                set(this, next, cx)
+            })
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .w(px(168.))
+            .max_w(gpui::relative(0.60))
+            .child(button(
+                "Decrease",
+                "−",
+                value.saturating_sub(self.step).max(minimum),
+            ))
+            .child(div().flex_1().min_w_0().child(field))
+            .child(button(
+                "Increase",
+                "+",
+                value.saturating_add(self.step).min(maximum),
+            ))
+    }
 }
 
 pub(in crate::workspace) fn dropdown_action<T: 'static>(

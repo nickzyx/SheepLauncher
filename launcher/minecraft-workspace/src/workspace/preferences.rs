@@ -433,6 +433,8 @@ fn input(
                 | "RequestTimeout"
                 | "ConsoleMaxLines"
                 | "ConsoleFontSize"
+                | "MinecraftWinWidth"
+                | "MinecraftWinHeight"
         ) {
             field.accessible_id(key)
         } else {
@@ -447,6 +449,7 @@ fn numeric_bounds(key: &str) -> Option<(u32, u32)> {
         "NetworkRetryLimit" | "RequestTimeout" => Some((0, 99)),
         "ConsoleMaxLines" => Some((10_000, 1_000_000)),
         "ConsoleFontSize" => Some((5, 16)),
+        "MinecraftWinWidth" | "MinecraftWinHeight" => Some(shell::WINDOW_DIMENSION_BOUNDS),
         _ => None,
     }
 }
@@ -761,43 +764,20 @@ impl Preferences {
         maximum: u32,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let parse = |text: &str| {
-            text.trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|value| (minimum..=maximum).contains(value))
-        };
-        let typed = parse(&self.get(key, cx));
-        let value = typed
-            .or_else(|| self.initial.get(key).and_then(|value| parse(value)))
-            .unwrap_or(minimum);
-        let step = if key == "ConsoleMaxLines" { 10_000 } else { 1 };
-        let button = |action, symbol, next: u32| {
-            let id = format!("{key}/{action}");
-            let enabled = typed != Some(next);
-            let label = format!("{} {}", translate(action), translate(label));
-            let control = editor::button(id.clone(), symbol, enabled)
-                .aria_label(label)
-                .w(px(29.))
-                .px_0();
-            shell::action(control, id, enabled, cx, move |this, _, cx| {
-                this.set(key, &next.to_string(), cx);
-            })
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .w(px(168.))
-            .max_w(gpui::relative(0.60))
-            .child(button(
-                "Decrease",
-                "−",
-                value.saturating_sub(step).max(minimum),
-            ))
-            .child(div().flex_1().min_w_0().child(self.inputs[key].clone()))
-            .child(button("Increase", "+", (value + step).min(maximum)))
-            .into_any_element()
+        let value = self.get(key, cx);
+        shell::NumberStepper {
+            id: key,
+            label,
+            value: &value,
+            fallback: self.initial.get(key).map_or("", String::as_str),
+            bounds: (minimum, maximum),
+            step: if key == "ConsoleMaxLines" { 10_000 } else { 1 },
+            editable: true,
+        }
+        .render(self.inputs[key].clone(), cx, move |this, value, cx| {
+            this.set(key, &value.to_string(), cx);
+        })
+        .into_any_element()
     }
 
     fn control(&mut self, field: Field, window: &Window, cx: &Context<Self>) -> AnyElement {
