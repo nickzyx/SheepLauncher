@@ -27,6 +27,7 @@ pub(super) use themes::ColorThemeCache;
 
 use super::{Field, Group, PageSpec, Preferences};
 use crate::{
+    backend::LogLevel,
     client::{WorkspaceStore, setting},
     macos,
 };
@@ -158,22 +159,62 @@ impl Preferences {
             .find(|name| name.as_str() == family.trim())
             .cloned()
             .unwrap_or_else(|| "Menlo".into());
+        let lines = [
+            (
+                "launcher",
+                LogLevel::Launcher,
+                "[Launcher] Starting Minecraft 1.21.1",
+            ),
+            (
+                "info",
+                LogLevel::Info,
+                "[12:41:02] [Render thread/INFO]: Loading mods",
+            ),
+            (
+                "debug",
+                LogLevel::Debug,
+                "[12:41:03] [Render thread/DEBUG]: Atlas 512 × 512",
+            ),
+            (
+                "warning",
+                LogLevel::Warning,
+                "[12:41:03] [Render thread/WARN]: Audio unavailable",
+            ),
+            (
+                "ready",
+                LogLevel::Info,
+                "[12:41:04] [Render thread/INFO]: ✓ World ready!",
+            ),
+        ];
         div()
+            .id("console-preview")
+            .accessibility_id("console-preview")
+            .role(gpui::Role::Group)
+            .aria_label("Console preview")
+            .w_full()
+            .min_w_0()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
+            .flex_col()
+            .rounded(px(6.))
+            .overflow_hidden()
+            .py_1()
+            .bg(super::theme::color("controls.logBackground"))
+            .font_family(font)
+            .text_size(px(size))
+            .line_height(px(size + 8.))
+            .children(lines.map(|(id, level, text)| {
+                let (foreground, background) = super::theme::live_log_colors(text, level);
+                let id = format!("console-preview/{id}");
                 div()
-                    .id("console-preview")
-                    .accessibility_id("console-preview")
+                    .id(id.clone())
+                    .accessibility_id(id)
                     .role(gpui::Role::Label)
-                    .aria_label("[INFO] Minecraft started.")
-                    .font_family(font)
-                    .text_size(px(size))
-                    .child("[INFO] Minecraft started."),
-            )
+                    .aria_label(text)
+                    .px_2()
+                    .when_some(foreground, |row, color| row.text_color(color))
+                    .when_some(background, |row, color| row.bg(color))
+                    .child(text)
+            }))
             .into_any_element()
     }
 

@@ -19,7 +19,7 @@ LINE_LIMIT = "ConsoleMaxLines", "Console line limit"
 FONT = "ConsoleFont", "Font style"
 SIZE = "ConsoleFontSize", "Font size"
 STOP = "ConsoleOverflowStop", "Stop capturing when the console is full"
-PREVIEW = "Minecraft started"
+PREVIEW = "Starting Minecraft"
 STOP_NOTICE = "The console limit was reached."
 FIRST = "Sheep fixture first marker"
 LAST = "Sheep fixture last marker"
@@ -87,7 +87,7 @@ def console_open(ui, app):
         ax.get_by_id(FONT[0]).wait_until_actionable()
         ax.get_by_id(SIZE[0], name=SIZE[1]).wait_until_visible()
         ax.get_by_id(f"preferences-toggle/{STOP[0]}", name=STOP[1]).wait_until_actionable()
-        ax.get_by_id("console-preview", name="[INFO] Minecraft started.").wait_until_visible()
+        ax.get_by_id("console-preview", name="Console preview").wait_until_visible()
 
 
 def set_field(ui, ax, field, value):
@@ -190,12 +190,12 @@ def font_family(ui, app):
         assert_disk(ui, base, FONT, "Arial")
 
 
-def preview_ink(ui):
+def preview_ink(ui, points):
     # Use the aligned settings label and the preview text itself as anchors.
     x, _ = ui.wait("Font size", exact=True)
     _, y = ui.wait(PREVIEW)
     with Image.open(BytesIO(ui.frame)) as raw:
-        image = raw.convert("L").crop((x - 26, y - 10, x + 232, y + 11))
+        image = raw.convert("L").crop((x - 26, y - points // 2 - 2, x + 400, y + points // 2 + 3))
     histogram = image.histogram()
     background = max(range(256), key=histogram.__getitem__)
     points = [
@@ -214,23 +214,32 @@ def preview(ui, app):
     with saved_console_preferences(ui, app) as base:
         ui.launch(app)
         ax = open_console(ui, app)
+        panel = ax.within("console-preview")
+        for key, line in (
+            ("launcher", "[Launcher] Starting Minecraft 1.21.1"),
+            ("info", "[12:41:02] [Render thread/INFO]: Loading mods"),
+            ("debug", "[12:41:03] [Render thread/DEBUG]: Atlas 512 × 512"),
+            ("warning", "[12:41:03] [Render thread/WARN]: Audio unavailable"),
+            ("ready", "[12:41:04] [Render thread/INFO]: ✓ World ready!"),
+        ):
+            panel.get_by_id(f"console-preview/{key}", name=line).wait_until_visible()
         choose_font(ui, ax, "Arial")
         assert_disk(ui, base, FONT, "Arial")
         choose_font(ui, ax, "Menlo")
         set_field(ui, ax, SIZE, "8")
         assert_disk(ui, base, FONT, "Menlo")
         assert_disk(ui, base, SIZE, "8")
-        small_width, small_height = preview_ink(ui)
+        small_width, small_height = preview_ink(ui, 8)
         set_field(ui, ax, SIZE, "16")
         assert_disk(ui, base, SIZE, "16")
         ui.wait(PREVIEW)
-        large_width, large_height = preview_ink(ui)
+        large_width, large_height = preview_ink(ui, 16)
         if large_width <= small_width * 1.5 or large_height <= small_height:
             raise AssertionError("The rendered preview did not grow with the font size")
         choose_font(ui, ax, "Arial")
         assert_disk(ui, base, FONT, "Arial")
         ui.wait(PREVIEW)
-        arial_width, _ = preview_ink(ui)
+        arial_width, _ = preview_ink(ui, 16)
         if arial_width >= large_width - 8:
             raise AssertionError("The rendered preview did not change to the narrower proportional family")
         print("Console sample grew from 8 to 16 and changed to narrower Arial in memory; glyph metrics measured with visual fallback", flush=True)

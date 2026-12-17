@@ -55,7 +55,7 @@
 | launcher_settings.console_overflow_stop | Stop logging when the console exceeds its history limit | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/launcher.rs`, `sheep/GlobalSettings.cpp`, `gpui/launch/console.rs` | Present | Passed 2026-12-17 |
 | launcher_settings.console_font | Choose the game console font family | `ui/widgets/AppearanceWidget.cpp` | `gpui/workspace/preferences/launcher.rs` | Present | Passed 2026-12-17 |
 | launcher_settings.console_font_size | Set the game console font size | `ui/widgets/AppearanceWidget.cpp` | `gpui/workspace/preferences/launcher.rs` | Present | Passed 2026-12-17 |
-| launcher_settings.console_preview | Preview the console font | `ui/widgets/AppearanceWidget.cpp` | `gpui/workspace/preferences/launcher.rs` | Present | Passed 2026-12-17 |
+| launcher_settings.console_preview | Preview console font, symbols and log colors | `ui/widgets/AppearanceWidget.cpp` | `gpui/workspace/preferences/launcher.rs`, `gpui/workspace/theme.rs` | Present | Passed 2026-12-17 |
 | launcher_settings.language_open | Open language settings | `ui/pages/global/LanguagePage.cpp` | `gpui/workspace/preferences/launcher.rs` | Present | Not run |
 | launcher_settings.language_select | Select an interface language | `ui/widgets/LanguageSelectionWidget.cpp` | `gpui/workspace/preferences/launcher.rs`, `gpui/workspace/preferences/language.rs` Sheep applies available catalog strings across translated surfaces. | Partial | Not run |
 | launcher_settings.language_contribute | Open the launcher translation contribution page | `ui/widgets/LanguageSelectionWidget.cpp` | — | Missing | Not run |
