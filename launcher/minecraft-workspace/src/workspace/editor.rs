@@ -406,7 +406,10 @@ impl Workspace {
         self.editors.insert(id.to_owned(), None);
         let bounds = Bounds::centered(None, size(px(1010.), px(720.)), cx);
         let pending = cx.open_window(
-            shell::options(title, bounds, size(px(832.), px(510.))),
+            gpui::WindowOptions {
+                is_minimizable: true,
+                ..shell::options(title, bounds, size(px(832.), px(510.)))
+            },
             move |window, app| {
                 macos::configure_settings_window(window);
                 app.new(|cx| {

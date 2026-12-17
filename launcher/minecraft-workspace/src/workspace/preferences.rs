@@ -197,7 +197,10 @@ impl Workspace {
         self.opening_preferences = true;
         let bounds = Bounds::centered(None, size(px(900.), px(620.)), cx);
         let pending = cx.open_window(
-            shell::options("Launcher Settings", bounds, size(px(640.), px(420.))),
+            gpui::WindowOptions {
+                is_minimizable: true,
+                ..shell::options("Launcher Settings", bounds, size(px(640.), px(420.)))
+            },
             move |window, app| {
                 macos::configure_settings_window(window);
                 app.new(|cx| {
