@@ -28,14 +28,14 @@ pub(super) use tab_preview::DraggedTabPill;
 pub(super) use tooltip::Tooltip;
 use tooltip::{control_tooltip, instance_tooltip};
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use crate::workspace::theme::{self, color, number};
 use gpui::{
     AccessibleAction, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId,
     FontWeight, ImageSource, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point,
-    Render, Role, ScrollHandle, SharedString, SpringAnimation, SpringConfig, Stateful, Window,
-    WindowBackgroundAppearance, canvas, div, img, point, prelude::*, px, rgba,
+    Render, Role, ScrollHandle, SharedString, SpringAnimation, SpringConfig, SpringPlayback,
+    Stateful, Window, WindowBackgroundAppearance, canvas, div, img, point, prelude::*, px, rgba,
 };
 
 use crate::{
@@ -123,7 +123,7 @@ impl Render for Workspace {
             self.hovered_tab = None;
         }
         theme::sync_appearance(window.appearance());
-        macos::sync_development_icon(theme::light_mode());
+        macos::dock_icon::sync(theme::light_mode());
         if let Some(prompt) = self.packwiz_warning(false, cx) {
             return prompt.text_color(color("window.text")).text_size(px(14.0));
         }
@@ -170,6 +170,13 @@ impl Render for Workspace {
         self.presented_backdrops = backdrops;
         let openings = self.game_openings();
         let game_only = self.game_only.is_some();
+        let dim_pane_chrome = !window.is_window_active() && {
+            let frontmost = macos::frontmost_pid();
+            !self
+                .visible_games()
+                .iter()
+                .any(|(pid, _)| *pid == frontmost)
+        };
         if background == WindowBackgroundAppearance::Blurred
             && (was_showing_games || show_game_backdrop)
         {
@@ -325,10 +332,20 @@ impl Render for Workspace {
                 this.drop_tab(drag.id, window, cx);
             }))
             .when(game_only, |root| {
-                root.child(self.game_only_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx))
+                root.child(theme::dim_chrome(
+                    self.game_only_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx),
+                    dim_pane_chrome,
+                    theme::launcher_color(),
+                    0.,
+                ))
             })
             .when(!game_only, |root| {
-                root.child(self.tab_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx))
+                root.child(theme::dim_chrome(
+                    self.tab_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx),
+                    dim_pane_chrome,
+                    theme::launcher_color(),
+                    0.,
+                ))
             })
             .child(
                 div()
@@ -347,8 +364,8 @@ impl Render for Workspace {
                         }
                     })
                     .when(!game_only, |row| {
-                        row.child(self.workspace_panes(cx))
-                            .children(self.instance_sidebar(cx))
+                        row.child(self.workspace_panes(dim_pane_chrome, cx))
+                            .children(self.instance_sidebar(window, cx))
                     }),
             )
             .when(self.tab_drag.is_none(), |root| {
@@ -479,7 +496,7 @@ fn fullscreen_window_controls() -> impl IntoElement {
 }
 
 impl Workspace {
-    fn game_only_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn game_only_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> Stateful<Div> {
         div()
             .id("game-only-presentation")
             .accessibility_id("game-only-presentation")
@@ -503,7 +520,7 @@ impl Workspace {
             )
     }
 
-    fn tab_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn tab_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> Div {
         let can_cycle = self.tabs.iter().nth(1).is_some();
         let action = |id, label: &'static str, icon, shortcut| {
             let button = icon_button(
@@ -575,48 +592,64 @@ impl Workspace {
                     .h_full()
                     .items_center()
                     .child(
-                        div()
-                            .id("workspace-tabs")
-                            .role(Role::TabList)
-                            .track_focus(&self.tab_bar_focus)
-                            .focus_visible(|style| style.border_color(color("window.accent")))
-                            .border_1()
-                            .border_color(gpui::transparent_black())
-                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                                if event.keystroke.modifiers.modified() || this.tab_drag.is_some() {
-                                    return;
-                                }
-                                match event.keystroke.key.as_str() {
-                                    "left" => this.previous_tab(cx),
-                                    "right" => this.next_tab(cx),
-                                    "escape" => {
-                                        window.focus(&this.focus, cx);
-                                        if this.selected_session().is_some() {
-                                            this.publish_selection();
+                        super::scrollbar::horizontal_viewport(
+                            &self.tab_scroll_handle,
+                            super::scrollbar::Axis::Horizontal
+                                .region("workspace-tabs", &self.tab_scroll_handle)
+                                .accessibility_id("workspace-tabs")
+                                .role(Role::TabList)
+                                .track_focus(&self.tab_bar_focus)
+                                .focus_visible(|style| style.border_color(color("window.accent")))
+                                .border_1()
+                                .border_color(gpui::transparent_black())
+                                .on_key_down(cx.listener(
+                                    |this, event: &KeyDownEvent, window, cx| {
+                                        if event.keystroke.modifiers.modified()
+                                            || this.tab_drag.is_some()
+                                        {
+                                            return;
                                         }
-                                    }
-                                    _ => return,
-                                }
-                                cx.stop_propagation();
-                            }))
-                            .flex()
-                            .min_w_0()
-                            .h_full()
-                            .items_center()
-                            .gap_1()
-                            .overflow_x_scroll()
-                            .track_scroll(&self.tab_scroll_handle)
-                            .on_drag_move(cx.listener(
-                                |this, event: &gpui::DragMoveEvent<TabDrag>, window, cx| {
-                                    this.track_tab_drag(event.event.position, window, cx);
-                                },
-                            ))
-                            .children(
-                                self.tabs
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(index, entry)| self.tab_item(index, entry, cx)),
+                                        match event.keystroke.key.as_str() {
+                                            "left" => this.previous_tab(cx),
+                                            "right" => this.next_tab(cx),
+                                            "escape" => {
+                                                window.focus(&this.focus, cx);
+                                                if this.selected_session().is_some() {
+                                                    this.publish_selection();
+                                                }
+                                            }
+                                            _ => return,
+                                        }
+                                        cx.stop_propagation();
+                                    },
+                                ))
+                                .flex()
+                                .min_w_0()
+                                .h_full()
+                                .items_center()
+                                .gap_1()
+                                .on_drag_move(cx.listener(
+                                    |this, event: &gpui::DragMoveEvent<TabDrag>, window, cx| {
+                                        this.track_tab_drag(event.event.position, window, cx);
+                                    },
+                                ))
+                                .children(
+                                    self.tabs
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(index, entry)| self.tab_item(index, entry, cx)),
+                                ),
+                        )
+                        .h_full()
+                        .child(
+                            div().absolute().left_1().right_1().bottom_0().child(
+                                super::scrollbar::horizontal_track(
+                                    "workspace-tab-scrollbar",
+                                    &self.tab_scroll_handle,
+                                )
+                                .h(px(7.)),
                             ),
+                        ),
                     )
                     .child(new_tab_slot)
                     .child(div().flex_1().min_w(px(16.0)).h_full().on_mouse_down(
@@ -651,8 +684,15 @@ impl Workspace {
             .min_w(px(96.))
             .h(px(tab_motion::PILL_HEIGHT))
             .flex_initial();
-        let drag_source = self.tab_drag.filter(|drag| drag.source == id);
-        if drag_source.is_some_and(|drag| !drag.outside) {
+        let owns_preview = self
+            .tab_preview
+            .as_ref()
+            .is_some_and(|(source, _)| *source == id);
+        if self
+            .tab_drag
+            .is_some_and(|drag| drag.source == id && !drag.outside)
+            || (owns_preview && self.tab_drag.is_none())
+        {
             return slot;
         }
         let label = self.tab_label(entry);
@@ -671,10 +711,7 @@ impl Workspace {
             .cursor_pointer()
             .when(!active && self.tab_drag.is_none(), |tab| {
                 tab.when(self.hovered_tab == Some(id), |tab| {
-                    tab.text_color(color("tabs.activeText")).when_some(
-                        theme::override_color("tabs.hoverBackground"),
-                        |tab, hover| tab.bg(hover),
-                    )
+                    tab.text_color(color("tabs.activeText"))
                 })
                 .on_mouse_move(
                     cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
@@ -772,7 +809,7 @@ impl Workspace {
         let target = self.tab_visual_index(index);
         let pitch = self.tab_pitch();
         let tab = div().size_full().child(tab).with_spring(
-            ("tab-slide", id),
+            ("tab-slide", index as u64),
             SpringAnimation::new(TAB_SPRING).to(target as f32),
             move |tab, position| tab.relative().left(pitch * (position - index as f32)),
         );
@@ -798,13 +835,18 @@ impl Workspace {
         } else {
             tab.into_any_element()
         };
-        slot.when(
-            self.tab_preview
-                .as_ref()
-                .is_some_and(|(source, _)| *source == id),
-            |slot| slot.opacity(0.23),
-        )
-        .child(tab)
+        let opacity = if owns_preview {
+            SpringAnimation::new(TAB_SPRING).to(0.16_f32).from(0.)
+        } else {
+            SpringAnimation::new(TAB_SPRING)
+                .to(1.)
+                .playback(SpringPlayback::Completed)
+        };
+        slot.child(div().size_full().child(tab).with_spring(
+            ("tab-ghost-opacity", id),
+            opacity,
+            |tab, opacity: f32| tab.opacity(opacity.clamp(0., 1.)),
+        ))
     }
 
     fn instance_artwork(&self, instance: &Instance) -> gpui::Img {
@@ -812,9 +854,12 @@ impl Workspace {
     }
 
     pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
+        if matches!(pane, Tab::Library(_)) {
+            return crate::icons::launcher_pane_icon(size);
+        }
         div()
-            .size(size)
             .flex_none()
+            .size(size)
             .child(rounded_icon(self.tab_artwork(pane), px(3.)).size_full())
     }
 
@@ -833,6 +878,12 @@ impl Workspace {
     }
 
     fn tab_artwork(&self, pane: &Tab) -> ImageSource {
+        if matches!(pane, Tab::Library(_)) {
+            return ImageSource::Custom(Arc::new(|window, _| {
+                let side = (super::tab_icons::SIDE as f32 * window.scale_factor()).round() as u32;
+                Some(Ok(macos::dock_icon::trimmed_preview(side)))
+            }));
+        }
         if let Tab::Game(path) = pane
             && let Some(instance) = self
                 .instances
@@ -1369,18 +1420,20 @@ impl Workspace {
             icon_navigation(button, scroll, index, count, enabled)
         });
         general_group()
-            .child(
-                div()
-                    .id("tab-icon-strip")
+            .child(super::scrollbar::horizontal_viewport(
+                scroll,
+                super::scrollbar::Axis::Horizontal
+                    .region("tab-icon-strip", scroll)
+                    .accessibility_id("tab-icon-strip")
+                    .role(Role::Group)
+                    .aria_label("Tab icons")
                     .w_full()
                     .min_w_0()
-                    .overflow_x_scroll()
-                    .track_scroll(scroll)
                     .flex()
                     .gap_1()
                     .p_2()
                     .children(tiles),
-            )
+            ))
             .child(general_icon_scroll("tab", scroll, cx))
     }
 

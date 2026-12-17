@@ -67,6 +67,10 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
                 fields: &[Field::Appearance],
             },
             Group {
+                label: "Dock Icon",
+                fields: &[Field::DockIcon],
+            },
+            Group {
                 label: "Light Mode",
                 fields: &[Field::ThemeGallery(true)],
             },
@@ -94,11 +98,15 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
                     Field::Text("AccentColor", "Custom accent color", DEFAULT_ACCENT_COLOR),
                 ],
             },
-            Group {
-                label: "Icon Themes",
-                fields: &[Field::IconThemes],
-            },
         ],
+    },
+    PageSpec {
+        label: ICON_THEMES_PAGE,
+        icon: "icon-themes",
+        sections: &[Group {
+            label: "",
+            fields: &[Field::IconThemes],
+        }],
     },
 ];
 
@@ -107,17 +115,11 @@ mod icon_themes;
 pub(super) use icon_themes::IconGallery;
 const ICON_PACKS: &[(&str, &str)] = &[
     ("workspace", "Sheep Launcher"),
-    ("multimc", "MultiMC · Legacy"),
-    ("pe_colored", "MultiMC · Simple (Colored)"),
-    ("pe_blue", "MultiMC · Simple (Blue)"),
-    ("pe_dark", "MultiMC · Simple (Dark)"),
-    ("pe_light", "MultiMC · Simple (Light)"),
-    ("flat", "MultiMC · Flat"),
-    ("OSX", "MultiMC · OS X"),
-    ("iOS", "MultiMC · iOS"),
+    (crate::icons::KUBAI_LINE, "Kubai Line"),
 ];
 
 pub(super) const APPEARANCE_PAGE: &str = "Appearance";
+pub(super) const ICON_THEMES_PAGE: &str = "Icon Themes";
 pub(super) const DEFAULT_THEME: &str = "dark";
 use crate::workspace::theme::DEFAULT_ACCENT_COLOR;
 
@@ -383,6 +385,11 @@ pub(super) fn apply_appearance(launcher: &WorkspaceStore, cx: &mut App) {
         preferences["TintWithTheme"] != "false",
     );
     crate::workspace::theme::sync_appearance(appearance.unwrap_or_else(|| cx.window_appearance()));
+    macos::dock_icon::select(
+        &setting(&defaults, "DockIcon").unwrap_or_default(),
+        &preferences["ColorScheme"],
+        crate::workspace::theme::light_mode(),
+    );
     let icon_id = setting(&defaults, "IconTheme");
     let icon_sources = icon_id
         .as_deref()

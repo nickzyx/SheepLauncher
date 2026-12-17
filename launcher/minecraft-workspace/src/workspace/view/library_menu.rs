@@ -97,7 +97,6 @@ impl Workspace {
             .focusable()
             .tab_stop(true)
             .aria_keyshortcuts("Shift+F10")
-            .focus_visible(|style| style.bg(color("window.hover")))
             .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.is_right_click() {
                     this.show_library_menu(

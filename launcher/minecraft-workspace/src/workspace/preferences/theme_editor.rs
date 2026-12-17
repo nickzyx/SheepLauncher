@@ -1068,7 +1068,7 @@ impl Render for ThemeEditor {
             }));
         let Some(doc) = self.document.as_ref() else {
             let label = translate("Saving theme…");
-            return view.child(
+            let saving = view.child(
                 div()
                     .id("theme-saving")
                     .accessibility_id("theme-saving")
@@ -1076,16 +1076,20 @@ impl Render for ThemeEditor {
                     .aria_label(label.clone())
                     .child(label),
             );
+            return saving;
         };
         let can_save = !self.name.read(cx).value().trim().is_empty();
         let save = if doc.built_in { "Save Copy…" } else { "Save" };
         let previewing = owns_preview(cx.entity_id());
         let (tabs, body) = if self.simple.is_some() {
-            (self.simple_tabs(cx), self.simple_body(cx))
+            (self.simple_tabs(cx), self.simple_body(window, cx))
         } else {
             (self.legacy_tabs(cx), self.legacy_body(window, cx))
         };
-        view.child(
+        let header = |region| {
+            theme::dim_inactive_chrome(region, window, theme::color("window.background"), 0.)
+        };
+        view.child(header(
             div()
                 .flex()
                 .items_center()
@@ -1096,8 +1100,8 @@ impl Render for ThemeEditor {
                         .child(translate("Theme name")),
                 )
                 .child(div().max_w(px(375.)).flex_1().child(self.name.clone())),
-        )
-        .child(
+        ))
+        .child(header(
             div()
                 .flex()
                 .items_center()
@@ -1121,7 +1125,7 @@ impl Render for ThemeEditor {
                     cx,
                     |this, _, cx| this.toggle_preview(cx),
                 )),
-        )
+        ))
         .child(body)
         .child(
             div()
@@ -1228,7 +1232,7 @@ impl ThemeEditor {
             .flex_1()
             .flex()
             .gap_3()
-            .child(
+            .child(theme::dim_inactive_chrome(
                 div()
                     .flex_none()
                     .w(if window.viewport_size().width < px(740.) {
@@ -1240,7 +1244,10 @@ impl ThemeEditor {
                     .flex()
                     .flex_col()
                     .child(left),
-            )
+                window,
+                theme::color("window.background"),
+                0.,
+            ))
             .child(right)
     }
 }

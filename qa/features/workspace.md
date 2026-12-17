@@ -3,7 +3,7 @@
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | workspace.main_window | Open the main library window and navigate to launcher settings | `ui/MainWindow.cpp` | `gpui/main.rs`, `gpui/keybindings.rs` · Open Settings with ⌘, | Present | Not run |
-| workspace.library_background_menu | Open New Instance or New Group from the library background and confirm an empty group | `ui/MainWindow.cpp` · Background creation; standalone empty groups are specific to Sheep. | `gpui/workspace/view/library_menu.rs`, `gpui/workspace/creation_window.rs`, `sheep/Library.cpp` | Different | Passed 2026-12-15 |
+| workspace.library_background_menu | Open New Instance or New Group from the library background and confirm an empty group | `ui/MainWindow.cpp` · Background creation; standalone empty groups are specific to Sheep. | `gpui/workspace/view/library_menu.rs`, `gpui/workspace/creation_window.rs`, `sheep/Library.cpp` · The library pane keeps its appearance when Shift+F10 becomes available through keyboard focus. | Different | Not run |
 | workspace.close_window | Close the current launcher or auxiliary window | `Application.cpp` | `gpui/main.rs` | Present | Not run |
 | workspace.quit | Quit the launcher through its application command | `ui/MainWindow.cpp` | `gpui/main.rs` | Present | Not run |
 | workspace.window_geometry | Restore main-window position and size on startup | `Application.cpp` | — | Missing | Not run |
@@ -63,16 +63,18 @@
 | workspace.link_launcher_import | Handle a launcher protocol import URL | `ui/MainWindow.cpp` | `gpui/backend/shortcut.rs`, `gpui/workspace/open_request.rs`, `gpui/workspace/creation/archive_import.rs`, `gpui/main.rs`, `gpui/workspace/resource_target.rs` Sheep registers its own scheme and accepts HTTPS archive targets. | Different | Not run |
 | workspace.bundled_tab_icons | Ignore local tab packs, restore grass and uploaded artwork, and fall back from stale keys | — | `gpui/workspace/tab_icons.rs`, `gpui/workspace/sheep.rs`, `gpui/workspace/view.rs` | Different | Not run |
 | workspace.application_icon | Verify the app icon variants, absence of the backend label and retired Prism controls | `Application.cpp`, `ui/MainWindow.cpp`, `ui/widgets/AppearanceWidget.cpp`, `ui/pages/modplatform/legacy_ftb/Page.cpp` | `gpui/macos.rs`, `gpui/macos.m`, `gpui/workspace/view.rs` · Switching the Dock to dark icons remains unverified. | Different | Passed 2026-12-15 |
-| workspace.library_icon | Grass block on library tabs, distinct General artwork and plain Java glyph in light and dark modes | `ui/MainWindow.cpp`, `Application.cpp` · Static application logo | `gpui/workspace/view.rs`, `gpui/workspace/tab_icons.rs`, `gpui/icons.rs` | Different | Not run |
+| workspace.library_icon | Dock artwork on library tabs, in library pane headers, and in General, plus a plain Java glyph in light and dark modes | `ui/MainWindow.cpp`, `Application.cpp` · Static application logo | `gpui/workspace/view.rs`, `gpui/workspace/panes/header.rs`, `gpui/icons.rs`, `gpui/macos/dock_icon.rs` · Library and game pane icons use the same dimensions and retain their own artwork. | Different | Not run |
 | workspace.new_tab | Open a new library tab | — | `gpui/workspace/tabs.rs`, `gpui/workspace/view.rs` | Different | Passed 2026-12-15 |
 | workspace.select_tab | Switch directly to a library or game tab | — | `gpui/workspace/view.rs` | Different | Not run |
 | workspace.next_tab | Select the next workspace tab | — | `gpui/workspace.rs` | Different | Not run |
 | workspace.previous_tab | Select the previous workspace tab | — | `gpui/workspace.rs` | Different | Not run |
 | workspace.rename_tab | Give a workspace tab a custom name | — | `gpui/workspace.rs` | Different | Not run |
-| workspace.close_tab | Close a workspace tab from its close control or keyboard action | — | `gpui/workspace.rs` | Different | Not run |
-| workspace.reorder_tab | Reorder workspace tabs by dragging them | — | `gpui/workspace/view/tab_motion.rs` | Different | Not run |
+| workspace.close_tab | Close a workspace tab from its close control or keyboard action | — | `gpui/workspace.rs`, `gpui/workspace/view.rs` Remaining tabs stay visible as the strip shrinks. | Different | Not run |
+| workspace.reorder_tab | Reorder workspace tabs by dragging them | — | `gpui/workspace/view/tab_motion.rs`, `gpui/workspace/view.rs` A faint placeholder appears with the expanded drag preview. The returning preview hands off to the fully opaque tab in its slot. | Different | Not run |
 | workspace.tab_preview | Preview a tab by hovering over it in the tab strip | — | `gpui/workspace/view/tab_preview.rs` | Different | Not run |
 | workspace.focus_tab_bar | Focus the tab bar from the launcher or the game with the configured shortcut | — | `gpui/workspace.rs` | Different | Not run |
+| workspace.inactive_window_appearance | Dim sidebars and headers on window deactivation and restore them on activation | — | `gpui/workspace/theme.rs`, `gpui/workspace/view.rs`, `gpui/workspace/preferences.rs` The tab bar and pane headers stay bright while an embedded pane has focus. | Different | Not run |
+| workspace.caret_blink | Fit the insertion caret to the text, fade it in and out across fields, restart on edits and hide for selection and blur | `ui/instanceview/InstanceDelegate.cpp`, `ui/pages/instance/NotesPage.cpp` Qt manages the caret. | `gpui/workspace/input.rs`, `gpui/workspace/input/caret.rs` Sheep uses the active theme’s accent text color, shares fade timing across its text fields and keeps the caret steady with reduced motion. | Different | Not run |
 | workspace.command_palette | Open the searchable command palette and run a command | — | `gpui/workspace/palette.rs` | Different | Not run |
 | workspace.shortcut_record | Record or replace a workspace shortcut | — | `gpui/workspace.rs` | Different | Not run |
 | workspace.shortcut_reset | Reset a workspace shortcut to its default | — | `gpui/workspace.rs` | Different | Not run |

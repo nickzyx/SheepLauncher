@@ -1,3 +1,5 @@
+mod caret;
+
 use std::ops::Range;
 
 use crate::workspace::theme::color;
@@ -24,6 +26,7 @@ pub(super) struct TextInput {
     accessible_id: Option<&'static str>,
     anchor: usize,
     cursor: usize,
+    caret: caret::CaretBlink,
     marked: Option<Range<usize>>,
     layout: Option<TextLayout>,
     multiline: bool,
@@ -46,6 +49,7 @@ impl TextInput {
             focus: cx.focus_handle().tab_stop(true),
             anchor: 0,
             cursor: value.len(),
+            caret: caret::CaretBlink::default(),
             value,
             placeholder: placeholder.into(),
             translate_placeholder: true,
@@ -143,6 +147,7 @@ impl TextInput {
         self.cursor = self.value.len();
         self.anchor = self.cursor;
         self.marked = None;
+        self.caret.reset();
         cx.notify();
     }
 
@@ -159,6 +164,7 @@ impl TextInput {
         if !extend {
             self.anchor = offset;
         }
+        self.caret.reset();
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
     }
@@ -325,6 +331,7 @@ impl EntityInputHandler for TextInput {
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.marked = None;
+        self.caret.reset();
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }
@@ -360,6 +367,7 @@ impl EntityInputHandler for TextInput {
             self.cursor = self.utf8_offset(base.saturating_add(selection.end).min(end));
         }
         self.marked = (!inserted.is_empty()).then_some(inserted);
+        self.caret.reset();
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }
@@ -509,6 +517,19 @@ impl TextLayout {
         self.line_origin(row) + point(line.shaped.x_for_index(offset - line.start), px(0.0))
     }
 
+    fn caret_bounds(&self, offset: usize, font_size: Pixels) -> Bounds<Pixels> {
+        let line = &self.lines[self.row(offset)].shaped;
+        let text_height = line.ascent + line.descent;
+        let height = if text_height > px(0.) {
+            text_height
+        } else {
+            font_size
+        }
+        .min(self.line_height);
+        let origin = self.position(offset) + point(px(0.), (self.line_height - height) / 2.);
+        Bounds::from_corners(origin, origin + point(px(1.), height))
+    }
+
     fn index(&self, position: Point<Pixels>) -> usize {
         let row = ((position.y - self.origin.y) / self.line_height) as usize;
         let line = &self.lines[row.min(self.lines.len().saturating_sub(1))];
@@ -585,14 +606,21 @@ impl Element for InputText {
         };
         let range = input.selected();
         let cursor_offset = input.cursor;
-        let text_color = match (&input.presentation, empty) {
-            (Presentation::Palette, true) => color("commandPalette.mutedText").into(),
-            (Presentation::Palette, false) => color("commandPalette.text").into(),
-            (Presentation::Inline, true) => color("controls.placeholder").into(),
-            (Presentation::Boxed, true) => color("window.mutedText").into(),
-            (_, false) => super::theme::role_color("Text")
+        let foreground = match input.presentation {
+            Presentation::Palette => color("commandPalette.text").into(),
+            _ => super::theme::role_color("Text")
                 .map(Into::into)
                 .unwrap_or(style.color),
+        };
+        let text_color = if empty {
+            color(match input.presentation {
+                Presentation::Palette => "commandPalette.mutedText",
+                Presentation::Inline => "controls.placeholder",
+                Presentation::Boxed => "window.mutedText",
+            })
+            .into()
+        } else {
+            foreground
         };
         let font_size = style.font_size.to_pixels(window.rem_size());
         let mut start = 0;
@@ -687,14 +715,18 @@ impl Element for InputText {
             );
         }
 
-        if focused && range.is_empty() {
-            let cursor = layout.position(cursor_offset);
-            window.paint_quad(fill(
-                Bounds::from_corners(cursor, cursor + point(px(1.0), layout.line_height)),
-                color("window.accentText"),
-            ));
+        let caret = layout.caret_bounds(cursor_offset, font_size);
+        let in_view = focused
+            && window.is_window_active()
+            && range.is_empty()
+            && caret.intersects(&window.content_mask().bounds);
+        let opacity = self.0.update(cx, |input, cx| {
+            input.layout = Some(layout);
+            input.caret_opacity(in_view, window, cx)
+        });
+        if opacity > 0. {
+            window.paint_quad(fill(caret, color("window.accentText").opacity(opacity)));
         }
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
-        self.0.update(cx, |input, _| input.layout = Some(layout));
     }
 }

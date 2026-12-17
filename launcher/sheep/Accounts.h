@@ -32,7 +32,7 @@ class Accounts final : public QObject {
     QString loadError() const { return m_storageError; }
     MinecraftAccountPtr offlineOwner(bool allowReauthentication = false) const;
     QString addOffline(const QString& name);
-    QString login(const QString& id, const QString& accountId = {});
+    QString login(const QString& id, const QString& accountId, bool useDeviceCode);
     QString cancel(const QString& id);
     QString select(const QString& id, bool demo = false);
     QString move(const QString& id, const QString& targetId);

@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "live_pane.h"
+#include "pane_corners.h"
 #include "shortcut_keys.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -133,6 +134,8 @@ static void concealStartupWindow(NSWindow *window) {
 - (void)mw_makeKeyAndOrderFront:(id)sender;
 - (void)mw_toggleFullScreen:(id)sender;
 - (void)mw_setStyleMask:(NSWindowStyleMask)style;
+- (BOOL)mw_canBecomeKeyWindow;
+- (BOOL)mw_canBecomeMainWindow;
 - (NSRect)mw_constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen;
 @end
 
@@ -177,13 +180,22 @@ static void concealStartupWindow(NSWindow *window) {
 }
 
 - (void)mw_setStyleMask:(NSWindowStyleMask)style {
-    if ((style & NSWindowStyleMaskResizable) && objc_getAssociatedObject(self, &managedPaneStyleKey)) {
-        style &= ~NSWindowStyleMaskResizable;
+    if (objc_getAssociatedObject(self, &managedPaneStyleKey)) {
+        style &= ~(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+                   NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView);
         if (style == self.styleMask) {
             return;
         }
     }
     [self mw_setStyleMask:style];
+}
+
+- (BOOL)mw_canBecomeKeyWindow {
+    return objc_getAssociatedObject(self, &managedPaneStyleKey) != nil || [self mw_canBecomeKeyWindow];
+}
+
+- (BOOL)mw_canBecomeMainWindow {
+    return objc_getAssociatedObject(self, &managedPaneStyleKey) != nil || [self mw_canBecomeMainWindow];
 }
 
 - (NSRect)mw_constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {
@@ -1087,6 +1099,12 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
         class_getInstanceMethod(NSWindow.class, @selector(setStyleMask:)),
         class_getInstanceMethod(NSWindow.class, @selector(mw_setStyleMask:)));
     method_exchangeImplementations(
+        class_getInstanceMethod(NSWindow.class, @selector(canBecomeKeyWindow)),
+        class_getInstanceMethod(NSWindow.class, @selector(mw_canBecomeKeyWindow)));
+    method_exchangeImplementations(
+        class_getInstanceMethod(NSWindow.class, @selector(canBecomeMainWindow)),
+        class_getInstanceMethod(NSWindow.class, @selector(mw_canBecomeMainWindow)));
+    method_exchangeImplementations(
         class_getInstanceMethod(NSWindow.class, @selector(constrainFrameRect:toScreen:)),
         class_getInstanceMethod(NSWindow.class, @selector(mw_constrainFrameRect:toScreen:)));
     installSwapHook();
@@ -1226,11 +1244,10 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                 }
                 managedWindow = game;
                 objc_setAssociatedObject(game, &managedPaneStyleKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                NSWindowStyleMask paneStyle = game.styleMask & ~NSWindowStyleMaskResizable;
-                if (paneStyle & NSWindowStyleMaskTitled) {
-                    paneStyle |= NSWindowStyleMaskFullSizeContentView;
-                }
-                game.styleMask = paneStyle;
+                game.styleMask = NSWindowStyleMaskBorderless;
+                game.opaque = NO;
+                game.backgroundColor = NSColor.clearColor;
+                game.contentView.superview.wantsLayer = YES;
                 markPaneAccessibility(game);
                 game.animationBehavior = NSWindowAnimationBehaviorNone;
                 NSNumber *originalBehavior = objc_getAssociatedObject(game, &originalBehaviorKey);
@@ -1238,15 +1255,10 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
                 windowedBehavior = windowedPaneBehavior(original);
                 inFullScreenSpace = originalBehavior != nil;
                 game.collectionBehavior = inFullScreenSpace ? fullScreenPaneBehavior(windowedBehavior) : windowedBehavior;
-                game.titleVisibility = NSWindowTitleHidden;
-                game.titlebarAppearsTransparent = YES;
                 game.hasShadow = NO;
                 game.hidesOnDeactivate = NO;
                 game.movable = NO;
                 game.movableByWindowBackground = NO;
-                for (NSWindowButton button = NSWindowCloseButton; button <= NSWindowZoomButton; button++) {
-                    [game standardWindowButton:button].hidden = YES;
-                }
                 legacyPlacement.pending = NO;
                 legacyPlacement = legacyWindowPlacement(game);
                 atomic_store_explicit(&hasLegacyPlacement, legacyPlacement != nil, memory_order_release);
@@ -1283,6 +1295,7 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             NSRect area = frame;
             if (show) {
                 frame = mw_pane_rect(area, selection.ownPane, NO);
+                mw_clip_pane_bottom(game.contentView.superview, mw_pane_corner_radius(selection.ownPane));
             }
             if (@available(macOS 14, *)) {
                 BOOL changingFocus = overviewVisible && selection.pid > 0 && selection.pid != getpid() &&
@@ -1373,7 +1386,7 @@ int Agent_OnLoad(__unused void *vm, char *options, __unused void *reserved) {
             }
             BOOL sizeSettling = !fullScreen && !splitting && !NSEqualSizes(game.frame.size, frame.size) &&
                 now - sizeChangedAt < 0.20 && preview.phase != MWLivePaneResume;
-            if (sizeSettling && wasShown) {
+            if (sizeSettling && wasShown && NSWidth(game.frame) <= NSWidth(frame) && NSHeight(game.frame) <= NSHeight(frame)) {
                 frame.origin.y = NSMaxY(frame) - NSHeight(game.frame);
                 frame.size = game.frame.size;
             }

@@ -1,7 +1,8 @@
 use gpui::{
-    Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    Pixels, Role, ScrollHandle, SharedString, Size, Stateful, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, point, prelude::*, px,
+    Bounds, BoxShadow, ContentMask, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
+    KeyDownEvent, MouseButton, Pixels, Rgba, Role, ScrollHandle, SharedString, Size, Stateful,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, fill, linear_color_stop,
+    linear_gradient, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -264,12 +265,150 @@ pub(in crate::workspace) fn header(
         )
 }
 
+pub(in crate::workspace) fn page(
+    header: impl IntoElement,
+    body: impl IntoElement,
+    background: Rgba,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .child(header)
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(body)
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let blur = px(8.);
+                            let margin = blur * 3.;
+                            let edge = Bounds::new(
+                                bounds.origin - point(margin, margin),
+                                size(bounds.size.width + margin * 2., margin),
+                            );
+                            let seam = Bounds::new(bounds.origin, size(bounds.size.width, px(14.)));
+                            let shadow =
+                                BoxShadow::new(px(0.), px(0.), background.into()).blur_radius(blur);
+                            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                                window.paint_drop_shadows(edge, Default::default(), &[shadow]);
+                                window.paint_quad(fill(
+                                    seam,
+                                    linear_gradient(
+                                        180.,
+                                        linear_color_stop(background, 0.),
+                                        linear_color_stop(background.opacity(0.), 1.),
+                                    ),
+                                ));
+                            });
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(28.)),
+                ),
+        )
+}
+
 pub(in crate::workspace) fn card() -> Div {
     div().rounded(px(10.)).bg(color("controls.card")).px_3()
 }
 
 pub(super) fn preferences_card() -> Div {
     card().bg(preset_color("settings.card", "controls.card"))
+}
+
+pub(super) const PICKER_HEADING_HEIGHT: f32 = 23.;
+pub(super) const PICKER_PREVIEW_HEIGHT: f32 = 76.;
+pub(super) const PICKER_FIRST_ITEM: usize = 1;
+
+pub(super) fn picker_panel(
+    scroll: &ScrollHandle,
+    track_id: &'static str,
+    region: Stateful<Div>,
+    cards: impl IntoIterator<Item = Stateful<Div>>,
+) -> Div {
+    let inset = || div().w(px(2.)).flex_none();
+    let row = region
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .gap_2()
+        .pt_2()
+        .pb(px(6.))
+        .child(inset())
+        .children(cards)
+        .child(inset());
+    preferences_card()
+        .px_0()
+        .min_w_0()
+        .overflow_hidden()
+        .child(scrollbar::horizontal_viewport(scroll, row))
+        .child(
+            div()
+                .px_1()
+                .pb_2()
+                .child(scrollbar::horizontal_track(track_id, scroll)),
+        )
+}
+
+pub(super) fn picker_heading(label: SharedString) -> Div {
+    div()
+        .h(px(PICKER_HEADING_HEIGHT))
+        .pl_1()
+        .text_size(px(12.))
+        .text_color(color("controls.secondary"))
+        .child(label)
+}
+
+pub(super) fn picker_preview(width: f32, ring: Rgba) -> Div {
+    div()
+        .relative()
+        .w(px(width))
+        .h(px(PICKER_PREVIEW_HEIGHT))
+        .p(px(2.))
+        .rounded(px(18.))
+        .border_2()
+        .border_color(ring)
+}
+
+pub(super) fn picker_divider() -> Div {
+    div()
+        .absolute()
+        .left(px(-10.))
+        .top(px(14.))
+        .h(px(48.))
+        .w(px(1.))
+        .bg(color("window.text").opacity(0.26))
+}
+
+pub(super) fn picker_caption(label: impl Into<SharedString>, selected: bool) -> Div {
+    div()
+        .truncate()
+        .px_1()
+        .text_center()
+        .text_size(px(11.))
+        .text_color(color(if selected {
+            "window.text"
+        } else {
+            "controls.secondary"
+        }))
+        .when(selected, |caption| {
+            caption.font_weight(FontWeight::SEMIBOLD)
+        })
+        .child(label.into())
 }
 
 pub(in crate::workspace) fn card_row(divided: bool) -> Div {

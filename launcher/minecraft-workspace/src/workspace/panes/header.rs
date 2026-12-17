@@ -58,7 +58,7 @@ impl Workspace {
                     .pr(unit(4.))
                     .text_size(unit(13.))
                     .text_color(color("sidebar.text"))
-                    .child(self.pane_icon(leaf, unit(14.)))
+                    .child(self.pane_icon(leaf, unit(18.)))
                     .child(
                         div()
                             .min_w_0()

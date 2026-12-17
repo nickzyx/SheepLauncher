@@ -21,7 +21,7 @@ def guest(ui, command):
 
 
 @contextmanager
-def packs(ui, app):
+def packs(ui, app, extra_icons=False):
     with fixture(ui, app, "appearance") as root, preferences(ui, app, root) as base:
         base += r"""
             cd "$prefs"
@@ -49,6 +49,16 @@ def packs(ui, app):
                 sed -Ei '' '/^(ColorScheme|DarkTheme|Theme|IconTheme)=/d' "$localcfg"
                 printf '\nColorScheme=dark\nDarkTheme=dark\nTheme=dark\nIconTheme=workspace\n' >> "$localcfg"
             """)
+            if extra_icons:
+                guest(ui, base + r"""
+                    for index in $(seq 1 16); do
+                        dir="iconthemes/WoolPackScroll$index"
+                        mkdir "$dir" && touch "$dir/$tag" || exit 71
+                        mkdir "$dir/scalable"
+                        printf '{"name":"Scroll Sample %s","directories":["scalable"]}\n' "$index" > "$dir/sheep-icons.json"
+                        cp iconthemes/WoolPack/scalable/java.svg "$dir/scalable/java.svg"
+                    done
+                """)
             yield base
         finally:
             if ui.process and ui.process.poll() is None:
@@ -58,6 +68,9 @@ def packs(ui, app):
                     for name in WoolPack WoolForeign WoolBroken; do
                         if test -f "$dir/$name/$tag"; then rm -rf -- "$dir/$name"; fi
                     done
+                done
+                for dir in iconthemes/WoolPackScroll*; do
+                    if test -f "$dir/$tag"; then rm -rf -- "$dir"; fi
                 done
                 sync
             """)
@@ -70,16 +83,30 @@ def field(ax, identifier, label):
     return control
 
 
+def select_icon_themes(ax):
+    entry = ax.get_by_id("preferences-navigation/Icon Themes", name="Icon Themes")
+    if not {"AXButton", "id", "AXPress"}.issubset(entry.wait_until_actionable().inspect()):
+        raise AssertionError("Icon Themes must be an accessible Settings navigation button")
+    entry.click()
+    ax.get_by_id("launcher-settings-page", name="Icon Themes").wait_until_visible()
+    ax.get_by_id("preferences-navigation/Icon Themes", name="Current page").wait_until_visible()
+
+
 def gallery(ui, app, icons):
     ui.launch(app)
     ax = ui.ax(app)
     ax.get_by_id("instance/Seed").wait_until_visible(45)
     open_page(ui, app, "Appearance")
-    ax.get_by_id("launcher-settings-page", name="Appearance").wait_until_visible()
-    field(ax, "launcher-settings-search", "Search launcher settings").fill("Icon Themes" if icons else "Dark Mode")
-    ui.click("Appearance", leftmost=True, exact=True)
+    settings_search = field(ax, "launcher-settings-search", "Search launcher settings")
     if icons:
+        ax.get_by_id("icon-theme-options").expect_absent()
+        settings_search.fill("Icon Themes")
+        ax.get_by_id("preferences-navigation/Appearance").expect_absent()
+        select_icon_themes(ax)
         field(ax, "icon-theme-search", "Search icon themes").fill("Wool")
+    else:
+        settings_search.fill("Dark Mode")
+        ui.click("Appearance", leftmost=True, exact=True)
     prefix = "icon-theme/" if icons else "theme-card/"
     scope = "icon-theme-options" if icons else "dark-theme-options"
     if ax.get_by_id(scope, name="Icon Themes" if icons else "Dark Mode").wait_until_visible().inspect()[:2] != ["AXList", "id"]:
@@ -101,6 +128,12 @@ def exercise(ui, app, *, icons):
         card.click()
         card.expect_selected()
         if icons:
+            preview = ax.within("icon-theme-preview-grid")
+            preview.get_by_id("icon-preview/manage").expect_absent()
+            for icon_id, label in (("java", "Java"), ("add-account", "Add account")):
+                icon = preview.get_by_id(f"icon-preview/{icon_id}", name=label)
+                if icon.wait_until_visible().inspect()[:2] != ["AXImage", "id"]:
+                    raise AssertionError(f"Expected a named icon preview for {label}")
             apply = ax.get_by_id("apply-icon-theme", name="Apply Theme")
             cancel = ax.get_by_id("cancel-icon-theme", name="Cancel")
             for button in (apply, cancel):

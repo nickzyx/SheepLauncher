@@ -8,8 +8,8 @@ pub(super) fn contrast(ink: Rgba, fill: Rgba) -> f32 {
 }
 
 use gpui::{
-    App, Div, Rgba, SharedString, Window, WindowAppearance, WindowBackgroundAppearance, div,
-    prelude::*, px,
+    App, Div, Rgba, SharedString, Window, WindowAppearance, WindowBackgroundAppearance, canvas,
+    div, fill, prelude::*, px,
 };
 use serde_json::Value;
 use std::{cell::RefCell, collections::BTreeMap};
@@ -34,6 +34,38 @@ fn fill_log_defaults(logs: &mut Palette, light: bool) {
 }
 
 pub(super) const DISABLED_OPACITY: f32 = 0.52;
+
+pub(super) fn dim_inactive_chrome<E: Styled + ParentElement>(
+    section: E,
+    window: &Window,
+    background: Rgba,
+    radius: f32,
+) -> E {
+    dim_chrome(section, !window.is_window_active(), background, radius)
+}
+
+pub(super) fn dim_chrome<E: Styled + ParentElement>(
+    section: E,
+    dim: bool,
+    background: Rgba,
+    radius: f32,
+) -> E {
+    if !dim {
+        return section;
+    }
+    let tint = background.alpha(0.36);
+    section.relative().child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                window.paint_quad(fill(bounds, tint).corner_radii(px(radius)));
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full(),
+    )
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum ButtonStyle {

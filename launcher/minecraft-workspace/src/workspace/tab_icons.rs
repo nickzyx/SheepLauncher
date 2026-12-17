@@ -1,6 +1,6 @@
 const CUSTOM_PREFIX: &str = "custom/";
 
-pub(super) const SIDE: u32 = 18;
+pub(super) const SIDE: u32 = 20;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Selection<'a> {

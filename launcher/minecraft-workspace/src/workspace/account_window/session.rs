@@ -23,7 +23,7 @@ pub(super) struct Session {
     login_request: Option<Task<()>>,
     canceling: Option<String>,
     recovery: Option<AccountRecovery>,
-    restart_after_cancel: bool,
+    restart_after_cancel: Option<SignInMethod>,
     reload_after_request: bool,
 }
 
@@ -34,9 +34,16 @@ pub(super) enum Notice {
 
 pub(super) struct SignIn {
     id: String,
+    pub(super) method: SignInMethod,
     pub(super) login: Option<Login>,
     pub(super) error: Option<String>,
     pub(super) qr: Option<(String, Arc<RenderImage>)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SignInMethod {
+    Device,
+    Browser,
 }
 
 impl SignIn {
@@ -65,7 +72,7 @@ impl Session {
             login_request: None,
             canceling: None,
             recovery: None,
-            restart_after_cancel: false,
+            restart_after_cancel: None,
             reload_after_request: false,
         }
     }
@@ -118,11 +125,12 @@ impl AccountsWindow {
         self.session.backend = next;
         self.session.accounts = None;
         self.session.sign_in = None;
+        self.close_sign_in_window(cx);
         self.session.notice = None;
         self.session.busy = false;
         self.session.operation = None;
         self.session.canceling = None;
-        self.session.restart_after_cancel = false;
+        self.session.restart_after_cancel = None;
         self.session.reload_after_request = false;
         self.refresh_accounts(cx);
         cx.notify();
@@ -155,7 +163,7 @@ impl AccountsWindow {
         if self.session.sign_in.as_ref().is_some_and(SignIn::pending) {
             return;
         }
-        self.session.sign_in = None;
+        self.dismiss_sign_in(cx);
         if id == self.session.active_id() {
             cx.notify();
             return;
@@ -223,7 +231,6 @@ impl AccountsWindow {
     }
 
     fn begin_recovery(&mut self, cx: &mut Context<Self>) {
-        self.open_page(Page::SignIn, cx);
         if self.session.can_sign_in() {
             self.start_sign_in(cx);
         } else {
@@ -232,10 +239,13 @@ impl AccountsWindow {
     }
 
     pub(super) fn start_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.start_sign_in_with(SignInMethod::Device, cx);
+    }
+
+    fn start_sign_in_with(&mut self, method: SignInMethod, cx: &mut Context<Self>) {
         if !self.session.can_sign_in() {
             return;
         }
-        self.open_page(Page::SignIn, cx);
         static NEXT_LOGIN: AtomicU64 = AtomicU64::new(1);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -245,20 +255,26 @@ impl AccountsWindow {
         let id = format!("{}-{now}-{sequence}", std::process::id());
         self.session.sign_in = Some(SignIn {
             id: id.clone(),
+            method,
             login: None,
             error: None,
             qr: None,
         });
-        let mut parameters = json!({ "loginId": id });
+        let flow = match method {
+            SignInMethod::Device => "device",
+            SignInMethod::Browser => "browser",
+        };
+        let mut parameters = json!({ "loginId": id, "flow": flow });
         if let Some(AccountRecovery::Reauthenticate { account_id }) = &self.session.recovery {
             parameters["accountId"] = json!(account_id);
         }
         self.request_accounts("accounts.login", parameters, None, cx);
+        self.open_sign_in_window(cx);
     }
 
     pub(super) fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
         self.session.recovery = None;
-        self.session.restart_after_cancel = false;
+        self.session.restart_after_cancel = None;
         let Some(mut sign_in) = self.session.sign_in.take() else {
             return;
         };
@@ -278,13 +294,22 @@ impl AccountsWindow {
     }
 
     pub(super) fn start_fresh_sign_in(&mut self, cx: &mut Context<Self>) {
+        let method = self
+            .session
+            .sign_in
+            .as_ref()
+            .map_or(SignInMethod::Device, |sign_in| sign_in.method);
+        self.switch_sign_in(method, cx);
+    }
+
+    pub(super) fn switch_sign_in(&mut self, method: SignInMethod, cx: &mut Context<Self>) {
         if self.session.sign_in.as_ref().is_some_and(SignIn::pending) {
             let recovery = self.session.recovery.take();
             self.cancel_sign_in(cx);
             self.session.recovery = recovery;
-            self.session.restart_after_cancel = true;
+            self.session.restart_after_cancel = Some(method);
         } else {
-            self.start_sign_in(cx);
+            self.start_sign_in_with(method, cx);
         }
     }
 
@@ -303,6 +328,7 @@ impl AccountsWindow {
     }
 
     pub(super) fn close_session(&mut self, cx: &mut App) {
+        self.close_sign_in_window(cx);
         if let Some(sign_in) = self.session.sign_in.as_mut() {
             sign_in.drop_qr(cx);
         }
@@ -387,8 +413,11 @@ impl AccountsWindow {
                             .is_some_and(|next| Arc::ptr_eq(next, &backend))
                         {
                             this.session.canceling = None;
-                            let restart = std::mem::take(&mut this.session.restart_after_cancel)
-                                && response.is_ok();
+                            let restart = this
+                                .session
+                                .restart_after_cancel
+                                .take()
+                                .filter(|_| response.is_ok());
                             let reload = std::mem::take(&mut this.session.reload_after_request);
                             let created = if method == "accounts.addOffline" {
                                 response.as_ref().ok().and_then(|snapshot| {
@@ -416,8 +445,8 @@ impl AccountsWindow {
                             if let Some(error) = refresh_error {
                                 this.session.notice = Some(Notice::Error(error));
                             }
-                            if restart {
-                                this.start_sign_in(cx);
+                            if let Some(method) = restart {
+                                this.start_sign_in_with(method, cx);
                             } else if reload {
                                 this.reload_accounts(cx);
                             }
@@ -477,6 +506,16 @@ impl AccountsWindow {
                             {
                                 sign_in.drop_qr(cx);
                             }
+                            if sign_in.method == SignInMethod::Browser
+                                && let Some(url) = &login.browser_url
+                                && sign_in
+                                    .login
+                                    .as_ref()
+                                    .and_then(|old| old.browser_url.as_ref())
+                                    != Some(url)
+                            {
+                                cx.open_url(url);
+                            }
                             sign_in.login = Some(login.clone());
                         }
                         Some(login) if login.state == "success" => {
@@ -513,6 +552,7 @@ impl AccountsWindow {
                 }
                 self.session.accounts = Some(snapshot);
                 if signed_in {
+                    self.close_sign_in_window(cx);
                     let recovered = self.session.recovery.take().is_some();
                     self.open_page(self.preferred_page(), cx);
                     self.session.notice = Some(Notice::Status(if recovered {

@@ -1,3 +1,4 @@
+pub(crate) mod dock_icon;
 mod shortcuts;
 pub use shortcuts::{GameShortcut, GameShortcuts};
 
@@ -29,7 +30,6 @@ enum PaneResizeCursor {
 }
 
 unsafe extern "C" {
-    fn mw_set_development_icon(bytes: *const u8, len: usize);
     fn mw_bind_overview_window(view: *mut c_void);
     fn mw_copy_screenshots(paths: *const *const libc::c_char, count: usize, image: bool) -> bool;
     fn mw_set_backend_pid(pid: libc::pid_t);
@@ -103,21 +103,6 @@ pub fn copy_screenshots(paths: &[PathBuf], image: bool) -> bool {
     };
     let pointers = strings.iter().map(|path| path.as_ptr()).collect::<Vec<_>>();
     unsafe { mw_copy_screenshots(pointers.as_ptr(), pointers.len(), image) }
-}
-
-pub(crate) fn sync_development_icon(light: bool) {
-    thread_local! {
-        static LAST_LIGHT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-    }
-    if LAST_LIGHT.replace(Some(light)) == Some(light) {
-        return;
-    }
-    let icon: &[u8] = if light {
-        include_bytes!("../../../branding/macos/SheepLauncher.icns")
-    } else {
-        include_bytes!("../../../branding/macos/SheepLauncher-dark.icns")
-    };
-    unsafe { mw_set_development_icon(icon.as_ptr(), icon.len()) };
 }
 
 pub fn bind_overview_window(window: &Window) {

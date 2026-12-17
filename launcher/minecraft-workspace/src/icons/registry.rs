@@ -18,10 +18,14 @@ macro_rules! artwork {
 }
 
 macro_rules! registry {
-    ($($key:literal => $name:literal $(in $directory:literal)? $(, [$($alias:literal),+])?;)+) => {
+    ($($group:literal { $($key:literal => $label:literal, $name:literal $(in $directory:literal)? $(, [$($alias:literal),+])?;)+ })+) => {
+        pub(super) const PREVIEW_GROUPS: &[super::PreviewGroup] = &[
+            $(($group, &[$(($key, $label)),+])),+
+        ];
+
         pub(super) fn lookup(key: &str) -> Spec {
             match key {
-                $($key => artwork!($name, &[$($($alias),+)?] $(, $directory)?),)+
+                $($($key => artwork!($name, &[$($($alias),+)?] $(, $directory)?),)+)+
                 _ => artwork!("image-off", &[]),
             }
         }
@@ -29,83 +33,99 @@ macro_rules! registry {
 }
 
 registry! {
-    "command-palette" => "command";
-    "new-tab" => "plus";
-    "close-tab" => "x";
-    "pane-layout" => "columns-2";
-    "split-horizontal" => "panel-left";
-    "split-vertical" => "panel-top";
-    "move-pane-to-tab" => "copy";
-    "zoom-pane" => "maximize-2";
-    "restore-pane" => "minimize-2";
-    "pane-split-right" => "split-right" in "pane-controls", ["split-horizontal"];
-    "pane-split-down" => "split-down" in "pane-controls", ["split-vertical"];
-    "pane-move-to-new-tab" => "move-to-new-tab" in "pane-controls", ["move-pane-to-tab"];
-    "pane-zoom" => "zoom" in "pane-controls", ["zoom-pane"];
-    "pane-restore" => "restore" in "pane-controls", ["restore-pane"];
-    "pane-close" => "close" in "pane-controls", ["close-tab"];
-    "sidebar-left" => "sidebar-left" in "pane-controls", ["pane-layout"];
-    "sidebar-toggle" => "sidebar-right" in "pane-controls";
-    "search" => "search";
-    "chevron-left" => "chevron-left";
-    "chevron-right" => "chevron-right";
-    "chevron-down" => "chevron-down";
-    "add-account" => "users";
-    "more" => "ellipsis";
-    "check" => "check";
-    "import" => "upload";
-    "download" => "download", ["export"];
-    "export" => "download", ["download"];
-    "refresh" => "refresh-cw";
-    "play" => "play", ["launch"];
-    "folder" => "folder", ["viewfolder"];
-    "viewfolder" => "folder", ["folder"];
-    "rename" => "pencil" in "workspace";
-    "change-group" => "folder-input" in "workspace", ["tag"];
-    "copy" => "copy";
-    "shortcut" => "square-arrow-out" in "workspace";
-    "delete" => "trash" in "workspace";
-    "accounts" => "users", ["noaccount"];
-    "noaccount" => "users", ["accounts"];
-    "instances" => "boxes", ["instance-settings", "manage", "launcher"];
-    "manage" => "boxes", ["launcher", "instances", "instance-settings"];
-    "version" => "box", ["minecraft"];
-    "minecraft" => "box", ["version"];
-    "memory" => "server", ["instances", "instance-settings", "manage", "launcher"];
-    "nil-mods" => "package", ["mods", "loader-mods", "loadermods"];
-    "mods" => "package", ["loader-mods", "loadermods"];
-    "loader-mods" => "package", ["loadermods", "mods"];
-    "core-mods" => "package-open", ["coremods"];
-    "resource-packs" => "layers", ["resourcepacks"];
-    "data-packs" => "file-text", ["datapacks"];
-    "texture-packs" => "images", ["texturepacks", "resourcepacks"];
-    "shader-packs" => "sun", ["shaderpacks"];
-    "worlds" => "earth";
-    "servers" => "server", ["server"];
-    "screenshots" => "camera";
-    "settings" => "settings";
-    "appearance" => "palette", ["settings"];
-    "notes" => "notebook";
-    "log" => "file-text", ["logs"];
-    "logs" => "file-text", ["log"];
-    "log-upload" => "file-up", ["log", "logs"];
-    "upgrade" => "arrow-up-circle", ["checkupdate"];
-    "java" => "java" in "workspace";
-    "game-windows" => "app-window", ["instance-settings"];
-    "custom-commands" => "terminal";
-    "workarounds" => "wrench", ["externaltools"];
-    "external-tools" => "terminal", ["externaltools", "workarounds"];
-    "miscellaneous" => "sliders-horizontal", ["settings"];
-    "language" => "languages";
-    "proxy" => "network", ["servers", "server"];
-    "loaders/fabric" => "fabric" in "loaders", ["fabricmc"];
-    "loaders/forge" => "forge" in "loaders", ["forge"];
-    "loaders/neoforge" => "neoforge" in "loaders", ["neoforged"];
-    "loaders/quilt" => "quilt" in "loaders", ["quiltmc"];
-    "providers/ftb" => "ftb" in "providers", ["ftb", "ftb_logo"];
-    "providers/modrinth" => "modrinth" in "providers", ["modrinth"];
-    "providers/atlauncher" => "atlauncher" in "providers", ["atlauncher"];
-    "providers/technic" => "technic" in "providers", ["technic"];
+    "Launcher" {
+        "java" => "Java", "java" in "workspace";
+        "appearance" => "Appearance", "palette", ["settings"];
+        "language" => "Language", "languages";
+        "accounts" => "Accounts", "users", ["noaccount"];
+        "settings" => "Settings", "settings";
+        "add-account" => "Add account", "users";
+        "noaccount" => "No account", "users", ["accounts"];
+        "icon-themes" => "Icon themes", "images", ["appearance"];
+        "game-windows" => "Game windows", "app-window", ["instance-settings"];
+        "miscellaneous" => "Miscellaneous", "sliders-horizontal", ["settings"];
+    }
+    "Instances" {
+        "instances" => "Instances", "boxes", ["instance-settings", "manage", "launcher"];
+        "version" => "Version", "box", ["minecraft"];
+        "minecraft" => "Minecraft", "box", ["version"];
+        "mods" => "Mods", "package", ["loader-mods", "loadermods"];
+        "worlds" => "Worlds", "earth";
+        "screenshots" => "Screenshots", "camera";
+        "folder" => "Folder", "folder", ["viewfolder"];
+        "notes" => "Notes", "notebook";
+        "viewfolder" => "View folder", "folder", ["folder"];
+        "play" => "Play", "play", ["launch"];
+        "rename" => "Rename", "pencil" in "workspace";
+        "change-group" => "Change group", "folder-input" in "workspace", ["tag"];
+        "copy" => "Copy", "copy";
+        "shortcut" => "Shortcut", "square-arrow-out" in "workspace";
+        "delete" => "Delete", "trash" in "workspace";
+    }
+    "Game content" {
+        "resource-packs" => "Resources", "layers", ["resourcepacks"];
+        "shader-packs" => "Shaders", "sun", ["shaderpacks"];
+        "data-packs" => "Data packs", "file-text", ["datapacks"];
+        "texture-packs" => "Texture packs", "images", ["texturepacks", "resourcepacks"];
+        "servers" => "Servers", "server", ["server"];
+        "core-mods" => "Core mods", "package-open", ["coremods"];
+        "nil-mods" => "Nil mods", "package", ["mods", "loader-mods", "loadermods"];
+        "loader-mods" => "Loader mods", "package", ["loadermods", "mods"];
+    }
+    "Tools & network" {
+        "custom-commands" => "Commands", "terminal";
+        "logs" => "Logs", "file-text", ["log"];
+        "memory" => "Memory", "server", ["instances", "instance-settings", "manage", "launcher"];
+        "proxy" => "Proxy", "network", ["servers", "server"];
+        "refresh" => "Refresh", "refresh-cw";
+        "upgrade" => "Updates", "arrow-up-circle", ["checkupdate"];
+        "log" => "Log", "file-text", ["logs"];
+        "log-upload" => "Upload log", "file-up", ["log", "logs"];
+        "workarounds" => "Workarounds", "wrench", ["externaltools"];
+        "external-tools" => "External tools", "terminal", ["externaltools", "workarounds"];
+        "import" => "Import", "upload";
+        "download" => "Download", "download", ["export"];
+        "export" => "Export", "download", ["download"];
+    }
+    "Tabs & panes" {
+        "command-palette" => "Command palette", "command";
+        "new-tab" => "New tab", "plus";
+        "close-tab" => "Close tab", "x";
+        "pane-layout" => "Pane layout", "columns-2";
+        "split-horizontal" => "Horizontal split", "panel-left";
+        "split-vertical" => "Vertical split", "panel-top";
+        "move-pane-to-tab" => "Move pane to tab", "copy";
+        "zoom-pane" => "Zoom pane", "maximize-2";
+        "restore-pane" => "Restore pane", "minimize-2";
+        "pane-split-right" => "Split right", "split-right" in "pane-controls", ["split-horizontal"];
+        "pane-split-down" => "Split down", "split-down" in "pane-controls", ["split-vertical"];
+        "pane-move-to-new-tab" => "Move to new tab", "move-to-new-tab" in "pane-controls", ["move-pane-to-tab"];
+        "pane-zoom" => "Zoom control", "zoom" in "pane-controls", ["zoom-pane"];
+        "pane-restore" => "Restore control", "restore" in "pane-controls", ["restore-pane"];
+        "pane-close" => "Close pane", "close" in "pane-controls", ["close-tab"];
+        "sidebar-left" => "Left sidebar", "sidebar-left" in "pane-controls", ["pane-layout"];
+        "sidebar-toggle" => "Right sidebar", "sidebar-right" in "pane-controls";
+    }
+    "Navigation" {
+        "search" => "Search", "search";
+        "chevron-left" => "Back", "chevron-left";
+        "chevron-right" => "Forward", "chevron-right";
+        "chevron-down" => "Expand", "chevron-down";
+        "more" => "More", "ellipsis";
+        "check" => "Check", "check";
+    }
+    "Mod loaders" {
+        "loaders/fabric" => "Fabric", "fabric" in "loaders", ["fabricmc"];
+        "loaders/forge" => "Forge", "forge" in "loaders", ["forge"];
+        "loaders/neoforge" => "NeoForge", "neoforge" in "loaders", ["neoforged"];
+        "loaders/quilt" => "Quilt", "quilt" in "loaders", ["quiltmc"];
+    }
+    "Pack providers" {
+        "providers/ftb" => "FTB", "ftb" in "providers", ["ftb", "ftb_logo"];
+        "providers/modrinth" => "Modrinth", "modrinth" in "providers", ["modrinth"];
+        "providers/atlauncher" => "ATLauncher", "atlauncher" in "providers", ["atlauncher"];
+        "providers/technic" => "Technic", "technic" in "providers", ["technic"];
+    }
 }
 
 #[cfg(test)]

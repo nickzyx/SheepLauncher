@@ -94,54 +94,6 @@ impl IconGallery {
     }
 }
 
-type Sample = (&'static str, &'static str);
-const GROUPS: &[(&str, &[Sample])] = &[
-    (
-        "Launcher",
-        &[
-            ("manage", "Launcher"),
-            ("java", "Java"),
-            ("appearance", "Appearance"),
-            ("language", "Language"),
-            ("accounts", "Accounts"),
-            ("settings", "Settings"),
-        ],
-    ),
-    (
-        "Instances",
-        &[
-            ("version", "Version"),
-            ("mods", "Mods"),
-            ("worlds", "Worlds"),
-            ("screenshots", "Screenshots"),
-            ("folder", "Folder"),
-            ("notes", "Notes"),
-        ],
-    ),
-    (
-        "Game content",
-        &[
-            ("resource-packs", "Resources"),
-            ("shader-packs", "Shaders"),
-            ("data-packs", "Data Packs"),
-            ("texture-packs", "Textures"),
-            ("servers", "Servers"),
-            ("core-mods", "Core Mods"),
-        ],
-    ),
-    (
-        "Tools & network",
-        &[
-            ("custom-commands", "Commands"),
-            ("logs", "Logs"),
-            ("memory", "Memory"),
-            ("proxy", "Proxy"),
-            ("refresh", "Refresh"),
-            ("upgrade", "Updates"),
-        ],
-    ),
-];
-
 impl Preferences {
     pub(in crate::workspace::preferences) fn icon_themes(
         &mut self,
@@ -284,15 +236,13 @@ impl Preferences {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let id = p.id.clone();
-        let (title, description) = if p.custom {
-            (p.name.as_str(), "Custom theme")
+        let title = p.name.as_str();
+        let description = if p.custom {
+            "Custom theme"
         } else if id == "workspace" {
-            (p.name.as_str(), "Default")
+            "Default"
         } else {
-            (
-                p.name.strip_prefix("MultiMC · ").unwrap_or(&p.name),
-                "MultiMC",
-            )
+            "Kubai Icons"
         };
         let card = div()
             .id(("icon-theme", index))
@@ -422,7 +372,7 @@ impl Preferences {
             .px_3()
             .py_2()
             .text_color(theme::mode_color(light, "window.text"))
-            .children(GROUPS.iter().map(|&(group, items)| {
+            .children(icons::preview_groups().map(|(group, items)| {
                 div()
                     .flex_none()
                     .flex()
@@ -439,7 +389,13 @@ impl Preferences {
                             .grid_cols(if compact { 3 } else { 6 })
                             .gap_y_2()
                             .children(items.iter().map(|&(key, label)| {
+                                let id = format!("icon-preview/{key}");
+                                let label = translate(label);
                                 div()
+                                    .id(id.clone())
+                                    .accessibility_id(id)
+                                    .role(Role::Image)
+                                    .aria_label(label.clone())
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
@@ -451,10 +407,13 @@ impl Preferences {
                                     .child(
                                         div()
                                             .max_w_full()
-                                            .truncate()
+                                            .px_1()
+                                            .text_center()
+                                            .whitespace_normal()
+                                            .line_clamp(2)
                                             .text_color(secondary)
                                             .text_size(px(if compact { 10. } else { 11. }))
-                                            .child(translate(label)),
+                                            .child(label),
                                     )
                             })),
                     )

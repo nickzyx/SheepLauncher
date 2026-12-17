@@ -68,13 +68,13 @@ def outer(ui, heading, point):
     for direction in (5, 4):
         wheel(ui, point, direction, 4)
         if changed(start, frame(ui), (x-35, y-9, x+35, y+9)):
-            print("Outer Settings content responds outside overflowing children", flush=True)
+            print("Outer Settings content responds to wheel input", flush=True)
             return
     raise AssertionError("Outer Settings content did not scroll")
 
 
 def launcher(ui, app):
-    with packs.packs(ui, app) as base:
+    with packs.packs(ui, app, extra_icons=True) as base:
         ax, _ = packs.gallery(ui, app, False)
         # Narrow the 900-point Settings window so the icon grid wraps to three columns.
         left, top = map(int, ui.shell('"$HOME/SheepQA/runtime/window-bounds" prefs-close').split())
@@ -90,20 +90,19 @@ def launcher(ui, app):
             ui.screen.mouseUp(1)
         for title in ("Dark Mode", "Icon Themes"):
             if title == "Icon Themes":
-                ax.get_by_id("launcher-settings-search").fill(title)
-                ui.click("Appearance", leftmost=True, exact=True)
+                ax.get_by_id("launcher-settings-search").fill("")
+                packs.select_icon_themes(ax)
             time.sleep(.5)
             ui.wait(title)
-            # Ignore the matching search query in the left navigation.
+            # Use the content heading, including when the sidebar has the same title.
             x, y = max(((x, y) for label, x, y in ui.labels + ui.enlarged_words()
                         if title.casefold() in label.casefold()), key=lambda item: item[0])
             print("Testing", title, "at", x, y, flush=True)
             if title == "Dark Mode":
                 selected = ax.within("dark-theme-options").get_by_id("theme-card/dark")
                 selected.expect_selected()
-                contained(ui, (x, y), (x+60, y+77))
-                selected.expect_selected()
-                outer(ui, (x, y), (x+150, y))
+                # The horizontal gallery lets vertical wheel input reach Settings.
+                outer(ui, (x, y), (x+60, y+77))
             else:
                 selected = ax.within("icon-theme-options").get_by_id("icon-theme/workspace")
                 selected.expect_selected()
@@ -115,7 +114,7 @@ def launcher(ui, app):
                 selected.expect_selected()
                 ax.get_by_id("apply-icon-theme").expect_disabled()
                 ax.get_by_id("icon-theme-search").fill("Wool")
-                outer(ui, (x, y), (x+45, y+110))
+                ax.get_by_id("icon-theme/workspace").expect_absent()
         ui.stop(app, menu=False)
         packs.guest(ui, base + 'grep -qx DarkTheme=dark "$localcfg" && grep -qx IconTheme=workspace "$localcfg" || exit 75')
 

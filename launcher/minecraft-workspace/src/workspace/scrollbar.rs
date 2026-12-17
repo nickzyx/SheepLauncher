@@ -4,7 +4,8 @@ use gpui::{
     AccessibleAction, App, Bounds, CursorStyle, DispatchPhase, Div, Element, ElementId,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
-    ScrollHandle, Stateful, Style, Window, div, fill, point, prelude::*, px, relative, size,
+    ScrollHandle, Stateful, Style, Window, canvas, div, fill, point, prelude::*, px, relative,
+    size,
 };
 
 use super::theme::color;
@@ -41,6 +42,42 @@ pub(super) fn horizontal_track(id: &'static str, handle: &ScrollHandle) -> Div {
             axis: Axis::Horizontal,
             preview_scale: None,
         })
+}
+
+pub(super) fn horizontal_viewport(handle: &ScrollHandle, content: impl IntoElement) -> Div {
+    let wheel_scroll = handle.clone();
+    div()
+        .relative()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, hitbox, window, _| {
+                    let handle = wheel_scroll.clone();
+                    let before = Cell::new(None);
+                    window.on_mouse_event(move |_: &ScrollEvent, phase, window, _| match phase {
+                        DispatchPhase::Capture => before.set(
+                            hitbox
+                                .should_handle_scroll(window)
+                                .then(|| handle.offset().x),
+                        ),
+                        DispatchPhase::Bubble => {
+                            if let Some(x) = before.take() {
+                                let offset = handle.offset();
+                                if x != offset.x {
+                                    handle.set_offset(point(x, offset.y));
+                                }
+                            }
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(content)
 }
 
 fn with_track(
@@ -129,7 +166,7 @@ impl Axis {
         let region = div().id(id).track_scroll(handle);
         let (mut region, back, forward) = match self {
             Self::Horizontal => (
-                region.overflow_x_scroll(),
+                region.overflow_x_scroll().restrict_scroll_to_axis(),
                 AccessibleAction::ScrollLeft,
                 AccessibleAction::ScrollRight,
             ),
@@ -181,13 +218,6 @@ impl Axis {
             Self::Vertical => position.y = offset,
         }
         handle.set_offset(position);
-    }
-
-    fn wheel_delta(self, delta: Point<Pixels>) -> Pixels {
-        match self {
-            Self::Horizontal if delta.x == px(0.) => delta.y,
-            _ => self.coordinate(delta),
-        }
     }
 }
 
@@ -410,9 +440,12 @@ impl Element for Track {
         let line_height = window.line_height();
         let scroll = self.handle.clone();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && hovered.should_handle_scroll(window) {
+            if matches!(axis, Axis::Vertical)
+                && phase == DispatchPhase::Bubble
+                && hovered.should_handle_scroll(window)
+            {
                 let current = axis.coordinate(scroll.offset());
-                let delta = axis.wheel_delta(event.delta.pixel_delta(line_height));
+                let delta = event.delta.pixel_delta(line_height).y;
                 let next = (current + delta).clamp(-axis.coordinate(scroll.max_offset()), px(0.));
                 if next != current {
                     axis.set_offset(&scroll, next);

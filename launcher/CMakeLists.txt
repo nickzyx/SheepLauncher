@@ -1162,15 +1162,8 @@ if(WIN32)
 endif()
 
 qt_add_resources(LAUNCHER_RESOURCES
-    resources/multimc/multimc.qrc
-    resources/pe_dark/pe_dark.qrc
-    resources/pe_light/pe_light.qrc
-    resources/pe_colored/pe_colored.qrc
-    resources/pe_blue/pe_blue.qrc
     resources/breeze_dark/breeze_dark.qrc
     resources/breeze_light/breeze_light.qrc
-    resources/flat/flat.qrc
-    resources/flat_white/flat_white.qrc
     resources/documents/documents.qrc
     resources/shaders/shaders.qrc
 )
@@ -1614,7 +1607,11 @@ if(TARGET sheep-backend)
     qt_add_resources(sheep-backend "sheep_logo" PREFIX "/"
         BASE "${CMAKE_SOURCE_DIR}/branding/artwork"
         FILES "${CMAKE_SOURCE_DIR}/branding/artwork/blue.svg")
-    set(SHEEP_ARTWORK "${CMAKE_CURRENT_SOURCE_DIR}/minecraft-workspace/resources")
-    qt_add_resources(sheep-backend "sheep_instances" PREFIX "/icons/multimc/32x32/instances"
-                     BASE "${SHEEP_ARTWORK}" FILES "${SHEEP_ARTWORK}/grass.png")
 endif()
+set(SHEEP_ARTWORK "${CMAKE_CURRENT_SOURCE_DIR}/minecraft-workspace/resources")
+foreach(target IN ITEMS ${Launcher_Name} sheep-backend)
+    if(TARGET ${target})
+        qt_add_resources(${target} "sheep_instances" PREFIX "/icons/sheep/instances"
+                         BASE "${SHEEP_ARTWORK}" FILES "${SHEEP_ARTWORK}/grass.png")
+    endif()
+endforeach()

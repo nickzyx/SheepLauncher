@@ -1,29 +1,15 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
-#import <CoreImage/CoreImage.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <libproc.h>
 #include <notify.h>
 #include <signal.h>
 
+#include "dock_tile_preferences.h"
 #include "live_pane.h"
+#include "pane_corners.h"
 #include "shortcut_keys.h"
-
-int mw_login_qr(const uint8_t *link, size_t length, uint8_t *pixels, size_t capacity) {
-    @autoreleasepool {
-        CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
-        [filter setValue:[NSData dataWithBytes:link length:length] forKey:@"inputMessage"];
-        [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
-        CIImage *qr = filter.outputImage;
-        if (!qr || qr.extent.size.width != qr.extent.size.height) return 0;
-        size_t side = (size_t)qr.extent.size.width;
-        if (side < 21 || side > 179 || side * side > capacity) return 0;
-        [[CIContext contextWithOptions:nil] render:qr toBitmap:pixels rowBytes:side
-                                            bounds:qr.extent format:kCIFormatL8 colorSpace:nil];
-        return (int)side;
-    }
-}
 
 bool mw_copy_screenshots(const char *const *paths, size_t count, bool image) {
     if (count == 0 || (image && count != 1)) {
@@ -255,10 +241,51 @@ void mw_configure_settings_window(void *nativeView) {
     [delegate updateLevel:window];
 }
 
-void mw_set_development_icon(const uint8_t *bytes, size_t length) {
-    if ([NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleIconName"]) return;
+static void mw_publish_dock_icon(NSBundle *bundle, NSString *iconID) {
+    NSString *identifier = bundle.bundleIdentifier;
+    if (!identifier || ![bundle objectForInfoDictionaryKey:@"NSDockTilePlugIn"]) return;
+
+    CFStringRef domain = (__bridge CFStringRef)identifier;
+    CFPreferencesSetValue(SHEEP_DOCK_TILE_ICON_KEY, (__bridge CFStringRef)iconID, domain,
+        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)) {
+        [NSDistributedNotificationCenter.defaultCenter postNotificationName:SHEEP_DOCK_TILE_CHANGED
+            object:identifier userInfo:nil deliverImmediately:YES];
+    }
+}
+
+void mw_set_dock_icon(const uint8_t *bytes, size_t length, const uint8_t *idBytes, size_t idLength) {
+    NSBundle *bundle = NSBundle.mainBundle;
+    bool systemDefault = idLength == 0;
+    if (systemDefault && ([bundle objectForInfoDictionaryKey:@"CFBundleIconName"] ||
+                          [bundle objectForInfoDictionaryKey:@"CFBundleIconFile"])) {
+        NSApp.applicationIconImage = nil;
+        mw_publish_dock_icon(bundle, nil);
+        return;
+    }
     NSImage *icon = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
-    if (icon.isValid) NSApp.applicationIconImage = icon;
+    if (icon.isValid) {
+        NSApp.applicationIconImage = icon;
+        NSString *iconID = systemDefault ? nil : [[NSString alloc] initWithBytes:idBytes
+            length:idLength encoding:NSUTF8StringEncoding];
+        mw_publish_dock_icon(bundle, iconID);
+    }
+}
+
+bool mw_copy_application_icon(uint8_t *pixels, size_t side) {
+    NSRect bounds = NSMakeRect(0, 0, side, side);
+    CGImageRef image = [NSApp.applicationIconImage CGImageForProposedRect:&bounds context:nil hints:nil];
+    if (!image) return false;
+
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(pixels, side, side, 8, side * 4, colorSpace,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) return false;
+    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+    CGContextDrawImage(context, CGRectMake(0, 0, side, side), image);
+    CGContextRelease(context);
+    return true;
 }
 
 void mw_bind_overview_window(void *nativeView) {
@@ -296,8 +323,23 @@ void mw_mask_game_blur(const float (*rects)[4], size_t count, float top, float r
             const float *r = rects[i];
             NSRect rect = NSMakeRect(r[0], content.isFlipped ? top + r[1] : NSHeight(content.bounds) - top - r[3],
                                      r[2] - r[0], r[3] - r[1]);
-            CGFloat corner = MIN(radius, MIN(rect.size.width, rect.size.height) / 2);
-            CGPathAddRoundedRect(path, NULL, [view convertRectToLayer:[view convertRect:rect fromView:content]], corner, corner);
+            CGRect opening = [view convertRectToLayer:[view convertRect:rect fromView:content]];
+            CGFloat corner = MIN(radius, MIN(CGRectGetWidth(opening), CGRectGetHeight(opening)) / 2);
+            if (corner <= 0) {
+                CGPathAddRect(path, NULL, opening);
+                continue;
+            }
+            NSPoint bottomPoint = NSMakePoint(NSMidX(rect), content.isFlipped ? NSMaxY(rect) : NSMinY(rect));
+            CGPoint layerBottom = [view convertPointToLayer:[view convertPoint:bottomPoint fromView:content]];
+            BOOL bottomIsMaxY = layerBottom.y > CGRectGetMidY(opening);
+            CGFloat bottom = bottomIsMaxY ? CGRectGetMaxY(opening) : CGRectGetMinY(opening);
+            CGFloat header = bottomIsMaxY ? CGRectGetMinY(opening) : CGRectGetMaxY(opening);
+            CGFloat left = CGRectGetMinX(opening), right = CGRectGetMaxX(opening);
+            CGPathMoveToPoint(path, NULL, left, header);
+            CGPathAddLineToPoint(path, NULL, right, header);
+            CGPathAddArcToPoint(path, NULL, right, bottom, left, bottom, corner);
+            CGPathAddArcToPoint(path, NULL, left, bottom, left, header, corner);
+            CGPathCloseSubpath(path);
         }
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -909,7 +951,7 @@ static BOOL showLivePane(NSWindow *window, MWLivePresentation *pane) {
     if (!content || NSIsEmptyRect(bounds)) return NO;
     MWLivePaneView *view = [[MWLivePaneView alloc] initWithFrame:bounds];
     view.wantsLayer = YES;
-    view.layer.masksToBounds = YES;
+    mw_clip_pane_bottom(view, mw_pane_corner_radius(pane.bounds));
     view.layer.contentsGravity = kCAGravityResize;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];

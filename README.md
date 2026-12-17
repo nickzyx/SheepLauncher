@@ -2,7 +2,7 @@
 
 SheepLauncher is a Minecraft Java Edition launcher for macOS. You can run two instances side by side in one window, move between them with keyboard shortcuts, and keep other instances open in tabs. Each game runs in its own JVM.
 
-Choose **Accounts → Manage Accounts → Add Account** to sign in with Microsoft. Scan the QR code or open the link and enter the displayed code. Use the Accounts menu to switch profiles or choose Minecraft Demo. Skin and cape previews are local and leave your online appearance unchanged.
+Choose **Accounts → Manage Accounts → Add Account** to open the Microsoft sign-in window. Scan the QR code or enter the displayed code on Microsoft's device sign-in page. The copy icon beside the code puts it on the clipboard. Click **Microsoft** below the code to sign in through your browser without entering a code. Use the Accounts menu to switch profiles or choose Minecraft Demo. Skin and cape previews are local and leave your online appearance unchanged.
 
 SheepLauncher is an independent fork of [Prism Launcher](https://prismlauncher.org/). The Prism Launcher project is unaffiliated with SheepLauncher and does not endorse it.
 
@@ -81,7 +81,7 @@ Modrinth and CurseForge exports bundle selected files directly as overrides, inc
 
 ### Share a theme
 
-Use **More → Export Theme** and import the ZIP from Appearance. Put one theme folder in each ZIP.
+Use **More → Export Theme** and import the ZIP from the corresponding Settings page. Use **Appearance** for color themes and **Icon Themes** for icon packs. Put one theme folder in each ZIP.
 
 - New color themes use `sheep-theme-v2`. The [Midnight example](launcher/minecraft-workspace/examples/themes/Midnight/theme.json) is a complete four-color theme. Existing `sheep-theme-v1` themes retain their original editor and format. Earlier Sheep files with `"launcher": {"version": 1}` also load.
 - For an icon pack, put `sheep-icons.json` beside your artwork folders. For example, `{"name":"Meadow","directories":["scalable","instances"],"inherits":["workspace"]}` searches the listed folders in order for SVG or PNG files, then falls back to the built-in workspace icons. Use `scalable/settings.svg` for the settings icon and `instances/grass.png` for the grass instance icon.
@@ -114,7 +114,9 @@ To add a built-in theme, give it a stable ID and fill in one [palette](launcher/
 
 Install a current Rust toolchain with Cargo, Xcode with the Metal toolchain, and Homebrew. Run these commands from the repository root.
 
-For Microsoft sign-in, set `LAUNCHER_MSA_CLIENT_ID` to your own public application ID before configuring CMake. Optionally set `SHEEP_MSA_APP_NAME` to the name users will see on the Microsoft sign-in page. No client secret is needed. CMake retains the registration in the local build directory across rebuilds. Set `LAUNCHER_MSA_CLIENT_ID` to an empty string during configuration to return to demo mode. Changing registrations requires signing in again.
+Sheep's public Microsoft application ID is the [CMake build default](CMakeLists.txt), used by local builds and packaged builds. Set `LAUNCHER_MSA_CLIENT_ID` before configuring to use a different registration, or set it to an empty string for demo mode. CMake caches the override. To return an existing build to Sheep's default, unset the environment variable and add `-U Launcher_MSA_CLIENT_ID` when configuring. Changing registrations requires signing in again.
+
+For browser sign-in, register `http://localhost` as a **Mobile and desktop applications** redirect URI on the Microsoft app registration. Sheep listens on a temporary local port. Device-code sign-in uses the **Allow public client flows** setting.
 
 ```sh
 git submodule update --init libraries/libnbtplusplus
@@ -134,6 +136,8 @@ cp build/sheep/cargo/debug/minecraft-workspace build/sheep/SheepLauncher
 ```
 
 For subsequent launches, run `./build/sheep/SheepLauncher`. Keep `sheep-backend` and its `jars/` directory together. The client looks for the backend beside its own executable unless you set `SHEEP_BACKEND` to the backend’s absolute path.
+
+The first macOS Cargo build downloads checksum-pinned Nayuki QR Code Generator and OpenCV sources. To build without network access, set `SHEEP_QR_ARCHIVE_DIR` to an absolute directory containing the [Nayuki v1.8.0 archive](https://codeload.github.com/nayuki/QR-Code-generator/tar.gz/refs/tags/v1.8.0) as `nayuki.tar.gz` and the [OpenCV 4.13.0 archive](https://codeload.github.com/opencv/opencv/tar.gz/refs/tags/4.13.0) as `opencv.tar.gz`.
 
 JDK 17 builds the launcher’s Java helpers. Minecraft may need a different Java version depending on the instance.
 
@@ -250,4 +254,4 @@ By default, SheepLauncher stores data under `~/Library/Application Support/Minec
 
 The launcher code is licensed under [GPL-3.0-only](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream credits and third-party licenses, including work from Prism Launcher, PolyMC, and MultiMC. Prism Launcher’s logo and related assets are licensed under CC BY-SA 4.0.
 
-SheepLauncher ships with empty Microsoft, CurseForge, and Imgur credentials. If you distribute a fork, use your own registrations or leave those integrations disabled. See [CMakeLists.txt](CMakeLists.txt) for the build settings.
+SheepLauncher ships with its public Microsoft application ID. If you distribute a fork, use your own registration. The CurseForge and Imgur build credentials default to empty. See [CMakeLists.txt](CMakeLists.txt) for the build settings.

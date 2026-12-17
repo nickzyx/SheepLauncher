@@ -190,6 +190,7 @@ enum GroupChoice {
 struct DownloadFailureDialog {
     name: String,
     failures: Vec<crate::backend::DownloadFailure>,
+    url_scroll: Vec<ScrollHandle>,
     copied: Option<String>,
     focus: FocusHandle,
 }
@@ -459,6 +460,13 @@ impl Workspace {
                         .update(cx, |workspace, cx| {
                             if macos::frontmost_pid() == pid {
                                 workspace.reflect_game_focus(pid, cx);
+                                if workspace
+                                    .selection
+                                    .as_ref()
+                                    .is_ok_and(|selection| selection.has_visible_games())
+                                {
+                                    cx.notify();
+                                }
                             }
                         })
                         .is_err()
@@ -1616,7 +1624,11 @@ impl Workspace {
             Some("PhysicalDir") => RenameFolder::Always,
             _ => RenameFolder::Ask(false),
         };
-        let value = cx.new(|cx| TextInput::new(instance.name, "Name", cx));
+        let value = cx.new(|cx| {
+            TextInput::new(instance.name, "Name", cx)
+                .accessible_label("Name")
+                .accessible_id("rename-instance-name")
+        });
         self.show_dialog(
             Dialog::Rename {
                 id: instance.id,

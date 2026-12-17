@@ -653,13 +653,22 @@ impl Editor {
                         ready,
                         |body| {
                             let scroll = &self.log.scroll.0.borrow().base_handle;
-                            body.child(with_scrollbar("instance-log-scrollbar", scroll, rows))
-                                .when(!self.log.display.wrap, |body| {
-                                    body.child(super::super::scrollbar::horizontal_track(
+                            let rows = with_scrollbar("instance-log-scrollbar", scroll, rows);
+                            if self.log.display.wrap {
+                                body.child(rows)
+                            } else {
+                                body.child(
+                                    super::super::scrollbar::horizontal_viewport(scroll, rows)
+                                        .flex_1()
+                                        .min_h_0(),
+                                )
+                                .child(
+                                    super::super::scrollbar::horizontal_track(
                                         "console-horizontal-scrollbar",
                                         scroll,
-                                    ))
-                                })
+                                    ),
+                                )
+                            }
                         },
                         |body| {
                             let message = if self.log.follows_saved_log() && self.details.loading {

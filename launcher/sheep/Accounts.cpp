@@ -444,7 +444,7 @@ QJsonObject Accounts::snapshot() const
     return result;
 }
 
-QString Accounts::login(const QString& id, const QString& accountId)
+QString Accounts::login(const QString& id, const QString& accountId, bool useDeviceCode)
 {
     if (!m_configured) {
         return "Microsoft sign-in is unavailable. Configure SheepLauncher with a Microsoft application client ID.";
@@ -464,9 +464,27 @@ QString Accounts::login(const QString& id, const QString& accountId)
     }
 
     m_usedLoginIds.insert(id);
-    m_loginState = { { "id", id }, { "state", "pending" }, { "status", "Requesting a sign-in code from Microsoft…" } };
+    m_loginState = {
+        { "id", id },
+        { "state", "pending" },
+        { "status", useDeviceCode ? "Requesting a sign-in code from Microsoft…" : "Preparing Microsoft browser sign-in…" },
+    };
     m_candidate = MinecraftAccount::createBlankMSA();
-    m_task = m_candidate->login(true);
+    m_task = m_candidate->login(useDeviceCode);
+    connect(m_task.get(), &AuthFlow::authorizeWithBrowser, this, [this](const QUrl& url) {
+        if (!url.isValid() || url.scheme() != "https" || url.host() != "login.microsoftonline.com" || url.port(443) != 443 ||
+            !url.userInfo().isEmpty() || url.path() != "/consumers/oauth2/v2.0/authorize") {
+            QTimer::singleShot(0, this, [this, currentId = m_loginState.value("id")] {
+                if (m_task && m_loginState.value("id") == currentId) {
+                    stopLogin("Microsoft returned an invalid sign-in link. Start sign-in again.");
+                }
+            });
+            return;
+        }
+        m_loginState.insert("browserUrl", url.toString(QUrl::FullyEncoded));
+        m_loginState.insert("status", "Finish signing in in your browser.");
+        m_loginTimer.start(600000);
+    });
     connect(m_task.get(), &AuthFlow::authorizeWithBrowserWithExtra, this, [this](const QString& url, const QString& code, int expiresIn) {
         if (!validDeviceChallenge(url, code, expiresIn)) {
             // Let the current auth-step callback unwind before stopping its timers.
@@ -485,9 +503,10 @@ QString Accounts::login(const QString& id, const QString& accountId)
         m_loginState.insert("userCode", code);
     });
     connect(m_task.get(), &Task::status, this, [this](const QString&) {
-        if (m_loginState.contains("userCode")) {
+        if (m_loginState.contains("userCode") || m_loginState.contains("browserUrl")) {
             m_loginState.remove("url");
             m_loginState.remove("userCode");
+            m_loginState.remove("browserUrl");
             m_loginState.insert("status", "Checking your Minecraft account…");
             m_loginTimer.start(120000);
         }

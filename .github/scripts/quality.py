@@ -65,9 +65,13 @@ def llvm_tool(name, *, local):
 
 
 def source_checks(base, *, local=False):
-    diff = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", base, "HEAD")
-    private = rb"/(?:Users|private/var)/|\.ts\.net|ses_[A-Za-z0-9]{20}"
-    if re.search(private, diff):
+    options = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", base, "HEAD"]
+    # Use a distinct addition marker so patch headers cannot be mistaken for added lines.
+    diff = git(*options, "--output-indicator-new=>", "--unified=0", "--")
+    paths = git(*options, "--diff-filter=ACR", "--name-only", "-z", "--").split(b"\0")
+    private = re.compile(rb"/(?:Users|private/var)/|\.ts\.net|ses_[A-Za-z0-9]{20}")
+    if (any(private.search(line) for line in diff.split(b"\n") if line.startswith(b">"))
+            or any(private.search(b"/" + path) for path in paths)):
         raise SystemExit("Potential private identifier in the diff. Inspect the changes privately.")
     if subprocess.run(["git", "diff", "--check", base, "HEAD"], stdout=subprocess.DEVNULL).returncode:
         raise SystemExit("Check whitespace and conflict markers with git diff --check.")

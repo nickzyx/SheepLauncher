@@ -34,11 +34,13 @@
  */
 
 #pragma once
+#include <QOAuthHttpServerReplyHandler>
 #include <QObject>
 
 #include "minecraft/auth/AuthStep.h"
 
 #include <QtNetworkAuth/qoauth2authorizationcodeflow.h>
+
 class MSAStep : public AuthStep {
     Q_OBJECT
    public:
@@ -46,6 +48,7 @@ class MSAStep : public AuthStep {
     virtual ~MSAStep() noexcept = default;
 
     void perform() override;
+    void abort() override;
 
     QString describe() override;
 
@@ -56,4 +59,5 @@ class MSAStep : public AuthStep {
     bool m_silent;
     QString m_clientId;
     QOAuth2AuthorizationCodeFlow m_oauth2;
+    QOAuthHttpServerReplyHandler* m_loopback = nullptr;
 };

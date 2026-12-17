@@ -363,8 +363,8 @@ impl AccountsWindow {
             .pb(px(19.))
             .child(self.header(cx))
             .gap_3();
-        if self.session.sign_in.is_some() || self.page == Page::SignIn {
-            main.child(self.login_page(cx))
+        if self.page == Page::SignIn {
+            main.child(self.sign_in_start(cx))
         } else if self.page == Page::Offline {
             main.child(self.offline_form(cx))
         } else if let Some(profile) = selected {
@@ -420,7 +420,7 @@ impl AccountsWindow {
             main.child(self.no_default_choices(cx))
                 .child(self.appearance(None, window, cx))
         } else {
-            main.child(self.login_page(cx))
+            main.child(self.sign_in_start(cx))
         }
     }
 

@@ -842,6 +842,10 @@ impl Workspace {
                             .download_failures
                             .push_back(DownloadFailureDialog {
                                 name: session.name.clone(),
+                                url_scroll: download_failures
+                                    .iter()
+                                    .map(|_| gpui::ScrollHandle::new())
+                                    .collect(),
                                 failures: download_failures,
                                 copied: None,
                                 focus: cx.focus_handle(),

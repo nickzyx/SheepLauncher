@@ -52,6 +52,7 @@ enum Field {
     Action(&'static str, &'static str),
     Custom(&'static str),
     Appearance,
+    DockIcon,
     ThemeGallery(bool),
     ThemeTools,
     IconThemes,
@@ -67,6 +68,7 @@ impl Field {
             | Self::Number(key, _, value)
             | Self::Choice(key, _, value, _) => Some((key, value)),
             Self::IconThemes => Some(("IconTheme", "workspace")),
+            Self::DockIcon => Some(("DockIcon", macos::dock_icon::SYSTEM)),
             _ => None,
         }
     }
@@ -82,6 +84,7 @@ impl Field {
             | Self::Action(_, label)
             | Self::Custom(label) => label,
             Self::Appearance => "Color scheme, interface style, glass, tint with theme",
+            Self::DockIcon => "Dock icon",
             Self::IconThemes => "Icons, icon themes",
             Self::ThemeTools => "Import, edit and manage themes",
             Self::ThemeGallery(_) => "Color theme",
@@ -129,6 +132,7 @@ pub(super) struct Preferences {
     background: Option<WindowBackgroundAppearance>,
     color_themes: launcher::ColorThemeCache,
     icon_gallery: launcher::IconGallery,
+    dock_icon_scroll: ScrollHandle,
 }
 
 impl Workspace {
@@ -223,6 +227,13 @@ impl Workspace {
                         values.insert(key, value);
                     }
                     launcher::normalize_preferences(&mut values);
+                    let dock_icon_scroll = ScrollHandle::new();
+                    if let Some(index) = macos::dock_icon::ARTWORK
+                        .iter()
+                        .position(|icon| icon.id == values["DockIcon"])
+                    {
+                        dock_icon_scroll.scroll_to_item(index + shell::PICKER_FIRST_ITEM + 1);
+                    }
                     let inputs: BTreeMap<_, _> = pages()
                         .flat_map(|page| page.sections)
                         .flat_map(|group| group.fields)
@@ -291,12 +302,13 @@ impl Workspace {
                         .detach();
                     }
                     cx.observe_window_activation(window, |prefs, window, cx| {
-                        if window.is_window_active()
-                            && prefs.page.label == launcher::APPEARANCE_PAGE
-                        {
-                            prefs.invalidate_theme_gallery();
+                        if window.is_window_active() {
+                            macos::dock_icon::invalidate_system_preview();
+                            if prefs.page.label == launcher::APPEARANCE_PAGE {
+                                prefs.invalidate_theme_gallery();
+                            }
                             cx.notify();
-                        } else if !window.is_window_active() && prefs.pending_save.is_some() {
+                        } else if prefs.pending_save.is_some() {
                             prefs.autosave(cx);
                         }
                     })
@@ -343,6 +355,7 @@ impl Workspace {
                         background: None,
                         color_themes: Default::default(),
                         icon_gallery: launcher::IconGallery::new(cx),
+                        dock_icon_scroll,
                     };
                     prefs.load_global_settings(cx);
                     prefs.prepare_java_page(cx);
@@ -496,8 +509,14 @@ impl Preferences {
             }) {
                 launcher::apply_appearance(&self.launcher, cx);
             }
+            if let Some(icon) = changes.get("DockIcon") {
+                macos::dock_icon::select(icon, &self.initial["ColorScheme"], theme::light_mode());
+            }
+            let reload_library = changes.keys().any(|key| *key != "DockIcon");
             let _ = self.owner.update(cx, |workspace, cx| {
-                workspace.load_library(cx);
+                if reload_library {
+                    workspace.load_library(cx);
+                }
                 cx.notify();
             });
         }
@@ -612,7 +631,10 @@ impl Preferences {
             let index = count;
             count += 1;
             let row = shell::action(
-                shell::preferences_row(page.label, label, page.icon, active),
+                shell::preferences_row(page.label, label, page.icon, active)
+                    .when(active && page.label == launcher::ICON_THEMES_PAGE, |row| {
+                        row.aria_description(translate("Current page"))
+                    }),
                 format!("preferences-navigation/{}", page.label),
                 true,
                 cx,
@@ -645,6 +667,7 @@ impl Preferences {
             Field::Custom("language-selector") => return self.language_selector(cx),
             Field::ThemeGallery(light) => return self.theme_gallery(light, cx),
             Field::Appearance => return self.appearance_card(cx),
+            Field::DockIcon => return self.dock_icon_card(window, cx),
             Field::ThemeTools => return self.theme_tools(cx),
             Field::IconThemes => return self.icon_themes(window, cx).into_any_element(),
             Field::Custom("console-preview") => return self.console_preview(cx),
@@ -759,6 +782,7 @@ impl Render for Preferences {
                     if let [
                         field @ (Field::ThemeGallery(_)
                         | Field::Appearance
+                        | Field::DockIcon
                         | Field::ThemeTools
                         | Field::IconThemes),
                     ] = group.fields
@@ -787,11 +811,10 @@ impl Render for Preferences {
             &self.scroll.handle,
             body,
         );
+        let background =
+            super::theme::preset_color("settings.background", "window.settingsBackground");
         shell::shortcuts(
-            shell::root(&self.focus).bg(super::theme::preset_color(
-                "settings.background",
-                "window.settingsBackground",
-            )),
+            shell::root(&self.focus).bg(background),
             cx,
             self.search.clone(),
             Self::navigate_history,
@@ -803,15 +826,15 @@ impl Render for Preferences {
                 this.drop_theme(paths.paths(), cx)
             }))
         })
-        .child(self.sidebar(cx))
+        .child(theme::dim_inactive_chrome(
+            self.sidebar(cx),
+            window,
+            theme::preset_color("settings.sidebar", "sidebar.background"),
+            theme::number("sidebar.borderRadius"),
+        ))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(
+            shell::page(
+                theme::dim_inactive_chrome(
                     shell::header(
                         translate(self.page.label),
                         editor::history_buttons(
@@ -825,29 +848,34 @@ impl Render for Preferences {
                     .accessibility_id("launcher-settings-page")
                     .role(gpui::Role::Group)
                     .aria_label(translate(self.page.label)),
-                )
-                .child(body)
-                .when_some(
-                    self.save_error.clone().or_else(|| self.notice.clone()),
-                    |view, text| {
-                        view.child(
-                            div()
-                                .id("preferences-status")
-                                .accessibility_id("preferences-status")
-                                .role(if self.save_error.is_some() {
-                                    gpui::Role::Alert
-                                } else {
-                                    gpui::Role::Status
-                                })
-                                .aria_label(text.clone())
-                                .flex_none()
-                                .px_4()
-                                .py_2()
-                                .text_size(px(12.))
-                                .child(text),
-                        )
-                    },
+                    window,
+                    background,
+                    0.,
                 ),
+                body,
+                background,
+            )
+            .when_some(
+                self.save_error.clone().or_else(|| self.notice.clone()),
+                |view, text| {
+                    view.child(
+                        div()
+                            .id("preferences-status")
+                            .accessibility_id("preferences-status")
+                            .role(if self.save_error.is_some() {
+                                gpui::Role::Alert
+                            } else {
+                                gpui::Role::Status
+                            })
+                            .aria_label(text.clone())
+                            .flex_none()
+                            .px_4()
+                            .py_2()
+                            .text_size(px(12.))
+                            .child(text),
+                    )
+                },
+            ),
         )
     }
 }

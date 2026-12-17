@@ -14,6 +14,7 @@ use crate::{icons::rounded_icon, workspace::tab_icons::SIDE};
 
 const STEP: f32 = 7.;
 const SHRINK: f32 = 2.;
+const CORNER_RADIUS: f32 = 4.5;
 const FADE: Duration = Duration::from_millis(150);
 
 #[derive(Clone, IntoElement)]
@@ -26,11 +27,11 @@ pub(super) struct TabLabel {
 
 pub(super) fn card(source: ImageSource, scale: f32) -> Div {
     let side = SIDE as f32 * scale;
-    div()
-        .relative()
-        .flex_none()
-        .size(px(side))
-        .child(rounded_icon(source, px(3. * scale)).absolute().size_full())
+    div().relative().flex_none().size(px(side)).child(
+        rounded_icon(source, px(CORNER_RADIUS * scale))
+            .absolute()
+            .size_full(),
+    )
 }
 
 fn rear_layer(source: ImageSource, depth: usize) -> Div {
@@ -43,14 +44,6 @@ fn rear_layer(source: ImageSource, depth: usize) -> Div {
         .top(px(2. + SHRINK * d / 2.))
         .size(px(side))
         .child(card(source, scale))
-        .child(
-            div()
-                .absolute()
-                .inset(px(scale))
-                .rounded(px(4. * scale))
-                .bg(crate::workspace::theme::color("window.modalBackdrop")
-                    .opacity(if depth == 1 { 0.28 } else { 0.56 })),
-        )
 }
 
 fn tilted(source: &RenderImage, scale: u32) -> Arc<RenderImage> {
@@ -59,6 +52,7 @@ fn tilted(source: &RenderImage, scale: u32) -> Arc<RenderImage> {
     let bytes = source.as_bytes(0).expect("decoded tab artwork");
     let (sin, cos) = 7_f32.to_radians().sin_cos();
     let half = SIDE as f32 / 2.;
+    let corner_center = half - CORNER_RADIUS;
     let side = SIDE * scale;
     const SAMPLES: u32 = 4;
     let coord = |p, i| (p as f32 + (i as f32 + 0.5) / SAMPLES as f32) / scale as f32 - half;
@@ -68,7 +62,9 @@ fn tilted(source: &RenderImage, scale: u32) -> Arc<RenderImage> {
             for i in 0..SAMPLES {
                 let (x, y) = (coord(x, i), coord(y, j));
                 let (u, v) = (cos * x - sin * y, sin * x + cos * y);
-                if u.abs() >= half || v.abs() >= half {
+                let corner_x = (u.abs() - corner_center).max(0.);
+                let corner_y = (v.abs() - corner_center).max(0.);
+                if corner_x * corner_x + corner_y * corner_y >= CORNER_RADIUS * CORNER_RADIUS {
                     continue;
                 }
                 let col = (((u / half + 1.) * 0.5 * width as f32) as usize).min(width - 1);
@@ -192,7 +188,7 @@ impl RenderOnce for TabLabel {
         let stack = div()
             .relative()
             .w(px(SIDE as f32 + (STEP - SHRINK) * self.behind.len() as f32))
-            .h(px(22.))
+            .h(px(SIDE as f32 + 4.))
             .flex_none()
             .children(
                 self.behind

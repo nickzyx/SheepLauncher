@@ -550,8 +550,7 @@ QJsonObject Library::shortcut(const QString& id, const QJsonObject& params, QStr
         return {};
     }
     const auto icon = loadCustomInstanceIcon(requestedIcon.toString(instance->iconKey()));
-    const QIcon artwork(icon.isNull() ? QIcon(QStringLiteral(":/icons/multimc/32x32/instances/grass.png"))
-                                      : QIcon(QPixmap::fromImage(icon)));
+    const QIcon artwork(icon.isNull() ? QIcon(QStringLiteral(":/icons/sheep/instances/grass.png")) : QIcon(QPixmap::fromImage(icon)));
     if (artwork.isNull()) {
         error = tr("Could not load the shortcut icon.");
         return {};

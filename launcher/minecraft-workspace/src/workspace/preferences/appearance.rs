@@ -1,11 +1,14 @@
 use gpui::{
     AnyElement, Background, Bounds, Context, Div, FontWeight, PathBuilder, Pixels, Role, Stateful,
-    Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
-    rgba, size,
+    Toggled, Window, canvas, div, fill, img, linear_color_stop, linear_gradient, point, prelude::*,
+    px, rgb, rgba, size,
 };
 
 use super::{Preferences, translate};
-use crate::workspace::{preferences::shell, theme::color};
+use crate::{
+    macos::dock_icon,
+    workspace::{preferences::shell, scrollbar, theme::color},
+};
 
 #[derive(Clone, Copy)]
 enum Preview {
@@ -100,6 +103,98 @@ impl Preferences {
             .into_any_element()
     }
 
+    pub(in crate::workspace::preferences) fn dock_icon_card(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let current = dock_icon::resolve(self.initial.get("DockIcon").map_or("", String::as_str));
+        let accent = color("window.accent");
+        let scale = dock_icon::preview_scale(window.scale_factor());
+        let scroll = &self.dock_icon_scroll;
+        let preview_size = dock_icon::PREVIEW_SIZE as f32;
+        let tile_height = shell::PICKER_PREVIEW_HEIGHT;
+        let dynamic_gap = 4.;
+        let dynamic_previews = dock_icon::dynamic_previews(&self.initial["ColorScheme"]);
+        let dynamic_count = dynamic_previews.len() as f32;
+        let dynamic_width = tile_height + (dynamic_count - 1.) * (preview_size + dynamic_gap);
+        let outline_inset = (tile_height - preview_size) / 2. + preview_size * (100. / 1024.) - 6.;
+        let tile = |width, selected| {
+            shell::picker_preview(width, gpui::transparent_black().into())
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(selected, |tile| {
+                    tile.child(
+                        div()
+                            .absolute()
+                            .inset(px(outline_inset))
+                            .rounded(px(14.))
+                            .border_2()
+                            .border_color(accent),
+                    )
+                })
+        };
+        let dynamic = translate("Dynamic");
+        let dynamic_selected = current.is_none();
+        let dynamic_tile = dock_icon_option(
+            dock_icon::SYSTEM,
+            dynamic.clone(),
+            dynamic_selected,
+            div()
+                .w(px(dynamic_width))
+                .flex()
+                .flex_col()
+                .child(shell::picker_heading(dynamic))
+                .child(
+                    tile(dynamic_width, dynamic_selected)
+                        .gap(px(dynamic_gap))
+                        .children(
+                            dynamic_previews
+                                .into_iter()
+                                .map(|artwork| dock_preview(artwork, scale)),
+                        ),
+                )
+                .child(shell::picker_caption("Sheep Launcher", dynamic_selected)),
+            cx,
+        );
+        let icons = dock_icon::ARTWORK.iter().enumerate().map(|(index, icon)| {
+            let label = translate(icon.label);
+            let selected = current.is_some_and(|current| current.id == icon.id);
+            let first = index == 0;
+            dock_icon_option(
+                icon.id,
+                label.clone(),
+                selected,
+                div()
+                    .pt(px(shell::PICKER_HEADING_HEIGHT))
+                    .w(px(tile_height))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        tile(tile_height, selected)
+                            .when(first, |tile| tile.child(shell::picker_divider()))
+                            .child(dock_preview(&icon.artwork, scale)),
+                    )
+                    .child(shell::picker_caption(label, selected).w_full()),
+                cx,
+            )
+            .when(first, |option| option.ml_2())
+        });
+        shell::picker_panel(
+            scroll,
+            "dock-icons",
+            scrollbar::Axis::Horizontal
+                .region("dock-icon-options", scroll)
+                .accessibility_id("preferences-dock-icons")
+                .role(Role::RadioGroup)
+                .aria_label(translate("Dock Icon")),
+            std::iter::once(dynamic_tile).chain(icons),
+        )
+        .into_any_element()
+    }
+
     fn appearance_option(
         &self,
         preview: Preview,
@@ -177,6 +272,47 @@ impl Preferences {
                 Preview::Classic | Preview::Glass => prefs.set("InterfaceStyle", id, cx),
             }))
     }
+}
+
+fn dock_preview(artwork: &dock_icon::DockPreview, scale: usize) -> Div {
+    let side = px(dock_icon::PREVIEW_SIZE as f32);
+    div()
+        .flex_none()
+        .size(side)
+        .child(img(artwork.preview(scale)).size(side))
+}
+
+fn dock_icon_option(
+    id: &'static str,
+    label: gpui::SharedString,
+    selected: bool,
+    content: Div,
+    cx: &Context<Preferences>,
+) -> Stateful<Div> {
+    let control_id = format!("preferences-dock-icon/{id}");
+    let accent = color("window.accent");
+    shell::action(
+        div()
+            .id(control_id.clone())
+            .role(Role::RadioButton)
+            .aria_label(label)
+            .aria_toggled(if selected {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .flex_none()
+            .rounded(px(10.))
+            .focus_visible(move |option| option.bg(accent.opacity(0.15)))
+            .child(content),
+        control_id,
+        true,
+        cx,
+        move |prefs, _, cx| prefs.set("DockIcon", id, cx),
+    )
 }
 
 fn option_group(

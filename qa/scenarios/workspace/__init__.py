@@ -61,39 +61,38 @@ def icon_match(ui, light, general=False):
     """Compare only the pixels left of a fixed label. Never save guest frames."""
     from io import BytesIO
     from pathlib import Path
-    from PIL import Image, ImageChops, ImageDraw, ImageStat
+    from PIL import Image, ImageChops, ImageStat
 
     root = Path(__file__).resolve().parents[3]
-    artwork = root / "launcher/minecraft-workspace/resources"
+    dock = root / "branding/macos/dock"
+    paths = (dock / "sky.png", dock / "midnight.png")
+    if not light:
+        paths = paths[::-1]
     if general:
         x, y = ui.wait("General", exact=True, leftmost=True)
-        paths = ("settings/manage-light.png", "settings/manage-dark.png")
-        offsets, sizes = range(26, 61), range(13, 22)
+        offsets, sizes = range(26, 61), range(13, 26)
     else:
         x, y = library_tab_center(ui)
-        paths = ("grass.png", "settings/manage-light.png" if light else "settings/manage-dark.png")
-        offsets, sizes = range(42, 93), [18]
+        offsets, sizes = range(42, 93), [20]
     frame = Image.open(BytesIO(ui.frame)).convert("L")
     if not general:
         brightness = ImageStat.Stat(frame.crop((x-35, y+10, x+35, y+14))).median[0]
         if (brightness > 128) != light:
             raise AssertionError("Library tab has the wrong appearance")
     def best(path, alternate):
-        source = Image.open(artwork / path).convert("RGBA")
+        source = Image.open(path).convert("RGBA")
         error, opposite = 255, 255
-        other = Image.open(artwork / alternate).convert("RGBA")
+        other = Image.open(alternate).convert("RGBA")
+        if not general:
+            source = source.crop(source.getchannel("A").point(lambda a: 255 if a >= 64 else 0).getbbox())
+            other = other.crop(other.getchannel("A").point(lambda a: 255 if a >= 64 else 0).getbbox())
         for size in sizes:
             target = source.resize((size, size), Image.Resampling.LANCZOS)
             alpha = target.getchannel("A")
-            if not general:
-                if alpha.getextrema() != (255, 255):
-                    raise AssertionError("Expected grass artwork without transparent margins")
-                alpha = Image.new("L", (size, size))
-                ImageDraw.Draw(alpha).rounded_rectangle((0, 0, size - 1, size - 1), radius=3, fill=255)
             mask = alpha.point(lambda a: 255 if a > 210 else 0)
             clear = alpha.point(lambda a: 255 if a < 16 else 0)
             if general and ImageStat.Stat(clear).mean[0] < 55:
-                raise AssertionError("Expected transparent margins around the General icon")
+                raise AssertionError("Expected transparent margins around the Dock icon")
             target = target.convert("L")
             alternate_ink = other.resize((size, size), Image.Resampling.LANCZOS).convert("L")
             for offset in offsets:
@@ -102,15 +101,16 @@ def icon_match(ui, light, general=False):
                     top = int(y + dy - size//2)
                     region = frame.crop((left, top, left+size, top+size))
                     diff = ImageChops.difference(target, region)
-                    surface = ImageStat.Stat(region, clear)
-                    if surface.stddev[0] > 25 or (surface.median[0] > 128) != light:
-                        continue
+                    if general:
+                        surface = ImageStat.Stat(region, clear)
+                        if surface.stddev[0] > 25 or (surface.median[0] > 128) != light:
+                            continue
                     score = ImageStat.Stat(diff, mask).mean[0]
                     if score < error:
                         error = score
                         opposite = ImageStat.Stat(ImageChops.difference(alternate_ink, region), mask).mean[0]
         return error, opposite
-    expected, opposite = best(*(paths if light or not general else reversed(paths)))
+    expected, opposite = best(*paths)
     print("Icon comparison", "General" if general else "library", "light" if light else "dark",
           round(expected, 1), round(opposite, 1), flush=True)
     if expected > 45 or expected + 10 >= opposite:
@@ -128,10 +128,11 @@ def library_icon(ui, app):
     ui.shell(setup + 'test ! -e "$backup" && test ! -L "$backup" && cp -p launcher.cfg "$backup"')
     try:
         for scheme in ("light", "dark"):
+            dock_icon = "sky" if scheme == "light" else "midnight"
             ui.shell(setup + r'''
                 test -f "$backup" && test ! -L "$backup" || exit 61
-                sed '/^ColorScheme=/d; /^IconTheme=/d' "$backup" > launcher.cfg
-                printf '\nIconTheme=workspace\nColorScheme=%s\n' ''' + scheme + ' >> launcher.cfg')
+                sed '/^ColorScheme=/d; /^IconTheme=/d; /^DockIcon=/d' "$backup" > launcher.cfg
+            ''' + f"printf '\\nIconTheme=workspace\\nColorScheme={scheme}\\nDockIcon={dock_icon}\\n' >> launcher.cfg")
             ui.launch(app)
             try:
                 ui.ax(app).get_by_id("instance/Seed", name="WoolTest").wait_until_actionable(45)

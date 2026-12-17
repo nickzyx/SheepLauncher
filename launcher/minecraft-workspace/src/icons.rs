@@ -1,27 +1,27 @@
 use gpui::{
-    AnyElement, AssetSource, Div, Hsla, ImageSource, Img, SharedString, canvas, div, img,
+    AnyElement, AssetSource, Div, Hsla, ImageSource, Img, Pixels, SharedString, canvas, div, img,
     prelude::*, px,
 };
 use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, path::PathBuf};
 
+mod kubai;
 mod registry;
 
 pub struct LauncherIcons;
 
-const LIGHT_MANAGE_ICON: &str = "workspace/manage-light.png";
-const DARK_MANAGE_ICON: &str = "workspace/manage-dark.png";
+pub(crate) const KUBAI_LINE: &str = "kubai-line";
 
-pub(crate) const THEMES: &[&str] = &[
-    "workspace",
-    "multimc",
-    "pe_colored",
-    "pe_blue",
-    "pe_dark",
-    "pe_light",
-    "flat",
-    "OSX",
-    "iOS",
-];
+pub(crate) const THEMES: &[&str] = &["workspace", KUBAI_LINE];
+type PreviewGroup = (&'static str, &'static [(&'static str, &'static str)]);
+
+pub(crate) fn preview_groups() -> impl Iterator<Item = PreviewGroup> {
+    const INSTANCE_ARTWORK: PreviewGroup =
+        ("Instance artwork", &[(INSTANCE_GRASS, "Default instance")]);
+    registry::PREVIEW_GROUPS
+        .iter()
+        .copied()
+        .chain(std::iter::once(INSTANCE_ARTWORK))
+}
 
 #[derive(Debug)]
 pub(crate) enum IconLayer {
@@ -63,42 +63,17 @@ pub(crate) fn invalidate_theme_images(cx: &mut gpui::App) {
     });
 }
 
-macro_rules! themed_icons {
-    ($($theme:literal),+; $names:tt) => {
-        const THEMES_ASSETS: &[(&str, &[(&str, &[u8])])] = &[
-            $(($theme, themed_icons!(@icons $theme; $names))),+
-        ];
-    };
-    (@icons $theme:literal; [$($name:literal),+ $(,)?]) => {
-        &[$(($name, include_bytes!(concat!("../resources/", $theme, "/scalable/", $name, ".svg")))),+]
-    };
-}
-
-themed_icons!("pe_colored", "pe_blue", "pe_dark", "pe_light", "flat", "OSX", "iOS"; [
-    "copy", "help", "new", "refresh", "accounts", "centralmods", "checkupdate", "coremods", "custom-commands", "externaltools", "instance-settings", "jarmods", "java", "language", "launcher", "loadermods", "log", "minecraft", "notes", "proxy", "resourcepacks", "screenshots", "settings", "shaderpacks", "viewfolder", "worlds",
-]);
-
-fn theme_assets(theme: &str) -> &[(&'static str, &'static [u8])] {
-    if theme == "multimc" {
-        return ICONS;
-    }
-    THEMES_ASSETS
-        .iter()
-        .find(|(name, _)| *name == theme)
-        .map_or(&[], |(_, icons)| icons)
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum Artwork {
     File(PathBuf),
-    Embedded(String),
+    TintedSvg(&'static str, &'static [u8]),
 }
 
 impl Artwork {
-    fn source(self) -> ImageSource {
+    fn source(self) -> Option<ImageSource> {
         match self {
-            Self::File(path) => path.into(),
-            Self::Embedded(path) => path.into(),
+            Self::File(path) => Some(path.into()),
+            Self::TintedSvg(..) => None,
         }
     }
 }
@@ -110,65 +85,68 @@ fn resolve(layers: &[IconLayer], key: &str) -> Option<Artwork> {
             .chain(spec.aliases.iter().copied())
             .find_map(|name| match layer {
                 IconLayer::Custom(files) => files.get(name).cloned().map(Artwork::File),
-                IconLayer::Builtin(theme) => theme_assets(theme)
-                    .iter()
-                    .any(|(key, _)| *key == name)
-                    .then(|| Artwork::Embedded(format!("theme/{theme}/{name}"))),
+                IconLayer::Builtin(KUBAI_LINE) => {
+                    kubai::lookup(name).map(|(path, svg)| Artwork::TintedSvg(path, svg))
+                }
+                IconLayer::Builtin(_) => None,
             })
     })
 }
 
-fn themed_source(key: &str) -> Option<ImageSource> {
-    ACTIVE.with_borrow(|layers| resolve(layers, key).map(Artwork::source))
+fn themed_artwork(key: &str) -> Option<Artwork> {
+    ACTIVE.with_borrow(|layers| resolve(layers, key))
 }
 
 fn monochrome(key: &str, color: Option<Hsla>) -> impl IntoElement + use<> {
     let spec = registry::lookup(key);
+    tinted_svg(spec.path, spec.svg, color)
+}
+
+fn tinted_svg(path: &'static str, svg: &'static [u8], color: Option<Hsla>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
             let ink = color.unwrap_or_else(|| window.text_style().color);
-            let _ = window.paint_svg(
-                bounds,
-                spec.path.into(),
-                Some(spec.svg),
-                Default::default(),
-                ink,
-                cx,
-            );
+            let _ = window.paint_svg(bounds, path.into(), Some(svg), Default::default(), ink, cx);
         },
     )
     .size_full()
 }
 
 pub(crate) fn preview_icon(layers: &[IconLayer], key: &'static str, light: bool) -> Div {
-    icon_or(resolve(layers, key).map(Artwork::source), move || {
+    icon_or(resolve(layers, key), None, move || {
         workspace_glyph(key, None, light)
     })
 }
 
-fn themed_or(key: &'static str, fallback: impl Fn() -> AnyElement + 'static) -> Div {
-    icon_or(themed_source(key), fallback)
+fn themed_or(
+    key: &'static str,
+    color: Option<Hsla>,
+    fallback: impl Fn() -> AnyElement + 'static,
+) -> Div {
+    icon_or(themed_artwork(key), color, fallback)
 }
 
-fn icon_or(source: Option<ImageSource>, fallback: impl Fn() -> AnyElement + 'static) -> Div {
+fn icon_or(
+    artwork: Option<Artwork>,
+    color: Option<Hsla>,
+    fallback: impl Fn() -> AnyElement + 'static,
+) -> Div {
     let container = div().flex_none().size(px(16.));
-    match source {
+    if let Some(Artwork::TintedSvg(path, svg)) = artwork {
+        return container.child(tinted_svg(path, svg, color));
+    }
+    match artwork.and_then(Artwork::source) {
         Some(source) => container.child(img(source).size_full().with_fallback(fallback)),
         None => container.child(fallback()),
     }
 }
 
 fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyElement {
-    if key == "manage" {
-        let path = if light {
-            LIGHT_MANAGE_ICON
-        } else {
-            DARK_MANAGE_ICON
-        };
-        return img(path).size_full().into_any_element();
-    }
-    if matches!(key, "providers/ftb" | "providers/atlauncher") {
+    if matches!(
+        key,
+        "providers/ftb" | "providers/atlauncher" | INSTANCE_GRASS
+    ) {
         return img(key).size_full().into_any_element();
     }
     let colors = match key {
@@ -184,12 +162,43 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
     monochrome(key, tint.or(brand)).into_any_element()
 }
 
+pub(crate) fn launcher_icon(size: Pixels) -> Div {
+    launcher_artwork(size, crate::macos::dock_icon::active_preview)
+}
+
+pub(crate) fn launcher_pane_icon(size: Pixels) -> Div {
+    launcher_artwork(size, crate::macos::dock_icon::trimmed_preview)
+}
+
+fn launcher_artwork(size: Pixels, preview: fn(u32) -> std::sync::Arc<gpui::RenderImage>) -> Div {
+    div().flex_none().size(size).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let side = (f32::from(bounds.size.width) * window.scale_factor()).round() as u32;
+                let image = preview(side);
+                let _ = window.paint_image(bounds, bounds, Default::default(), image, 0, false);
+            },
+        )
+        .size_full(),
+    )
+}
+
 pub(crate) fn settings_icon(key: &'static str) -> Div {
+    if key == "manage" {
+        return div()
+            .flex_none()
+            .size(px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(launcher_icon(px(24.)));
+    }
     inherited_glyph(key).size(px(20.))
 }
 
 pub(crate) fn glyph(key: &'static str, color: Hsla) -> Div {
-    themed_or(key, move || {
+    themed_or(key, Some(color), move || {
         workspace_glyph(key, Some(color), crate::workspace::light_mode())
     })
 }
@@ -206,89 +215,41 @@ pub(crate) fn loader_icon(loader: &str) -> Option<Div> {
 }
 
 pub(crate) fn inherited_glyph(key: &'static str) -> Div {
-    themed_or(key, move || {
+    themed_or(key, None, move || {
         workspace_glyph(key, None, crate::workspace::light_mode())
     })
 }
 
 pub(crate) fn monochrome_glyph(key: &'static str) -> Div {
-    div().flex_none().size(px(16.)).child(monochrome(key, None))
+    let container = div().flex_none().size(px(16.));
+    if let Some(Artwork::TintedSvg(path, svg)) = themed_artwork(key) {
+        return container.child(tinted_svg(path, svg, None));
+    }
+    container.child(monochrome(key, None))
 }
 
-macro_rules! icons {
-    ($($path:literal),+ $(,)?) => {
-        const ICONS: &[(&str, &[u8])] = &[
-            $(($path, include_bytes!(concat!("../resources/multimc/32x32/", $path, ".png")))),+,
-            ("instances/grass", include_bytes!("../resources/grass.png")),
-            ("java", include_bytes!("../resources/multimc/scalable/java.svg")),
-            ("language", include_bytes!("../resources/multimc/scalable/language.svg")),
-            ("launcher", include_bytes!("../resources/multimc/scalable/launcher.svg")),
-            ("custom-commands", include_bytes!("../resources/multimc/scalable/custom-commands.svg")),
-            ("proxy", include_bytes!("../resources/multimc/scalable/proxy.svg")),
-        ];
-    };
-}
-
-icons!(
-    "new",
-    "coremods",
-    "loadermods",
-    "resourcepacks",
-    "screenshots",
-    "worlds",
-    "copy",
-    "settings",
-    "viewfolder",
-    "refresh",
-    "centralmods",
-    "checkupdate",
-    "jarmods",
-    "log",
-    "minecraft",
-    "instance-settings",
-    "noaccount",
-    "help",
-);
+const INSTANCE_GRASS: &str = "instances/grass";
 
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        if path == LIGHT_MANAGE_ICON {
-            return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../resources/settings/manage-light.png"
-            ))));
+        if path.starts_with("providers/") {
+            return Ok(Some(Cow::Borrowed(registry::lookup(path).svg)));
         }
-        if path == DARK_MANAGE_ICON {
-            return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../resources/settings/manage-dark.png"
-            ))));
-        }
-        let (assets, path) = match path
-            .strip_prefix("theme/")
-            .and_then(|path| path.split_once('/'))
-        {
-            Some((theme, icon)) => (theme_assets(theme), icon),
-            None if path.starts_with("providers/") => {
-                return Ok(Some(Cow::Borrowed(registry::lookup(path).svg)));
-            }
-            None => (ICONS, path),
-        };
-        Ok(assets
-            .iter()
-            .find(|(name, _)| *name == path)
-            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+        Ok((path == INSTANCE_GRASS)
+            .then(|| Cow::Borrowed(include_bytes!("../resources/grass.png").as_slice())))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(ICONS
-            .iter()
-            .filter(|(name, _)| name.starts_with(path))
-            .map(|(name, _)| (*name).into())
+        Ok([INSTANCE_GRASS]
+            .into_iter()
+            .filter(|name| name.starts_with(path))
+            .map(SharedString::from)
             .collect())
     }
 }
 
 pub fn icon(name: &'static str) -> Div {
-    themed_or(name, move || {
+    themed_or(name, None, move || {
         if name.starts_with("instances/") {
             img(name).size_full().into_any_element()
         } else {
@@ -323,5 +284,7 @@ pub(crate) fn library_icon_source(
     {
         return path.as_path().into();
     }
-    themed_source("instances/grass").unwrap_or_else(|| "instances/grass".into())
+    themed_artwork("instances/grass")
+        .and_then(Artwork::source)
+        .unwrap_or_else(|| "instances/grass".into())
 }

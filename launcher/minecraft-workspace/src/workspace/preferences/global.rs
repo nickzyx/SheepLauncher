@@ -35,6 +35,7 @@ pub(super) fn local_only(key: &str) -> bool {
             | "InterfaceStyle"
             | "TintWithTheme"
             | "IconTheme"
+            | "DockIcon"
             | "Language"
             | "ConsoleFont"
             | "ConsoleFontSize"
