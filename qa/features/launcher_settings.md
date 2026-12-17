@@ -3,6 +3,7 @@
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | launcher_settings.general | Open General launcher settings | `ui/pages/global/LauncherPage.h` | `gpui/workspace/preferences/general.rs` | Present | Not run |
+| launcher_settings.shortcuts | Open Shortcuts from launcher settings and select a command to edit its binding | — | `gpui/workspace/preferences/shortcuts.rs`, `gpui/workspace/palette.rs` | Different | Not run |
 | launcher_settings.apply | Apply and persist changes to launcher settings | `ui/pagedialog/PageDialog.cpp` | `gpui/workspace/preferences.rs` Auto-saves valid edits. | Different | Not run |
 | launcher_settings.cancel | Close settings and discard unapplied edits | `ui/pagedialog/PageDialog.cpp` | `gpui/workspace/preferences.rs` Prompts to discard when saving fails. | Different | Not run |
 | launcher_settings.help | Open context-sensitive settings help | `ui/pagedialog/PageDialog.cpp` | — | Missing | Not run |

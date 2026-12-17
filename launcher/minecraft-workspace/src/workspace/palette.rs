@@ -397,7 +397,12 @@ impl Workspace {
         }
     }
 
-    pub(super) fn open_keyboard_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_keyboard_shortcut(
+        &mut self,
+        command: TabCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.dialog.is_some() {
             return;
         }
@@ -408,8 +413,7 @@ impl Workspace {
             if !matches!(palette.search().page, Page::Shortcuts) {
                 palette.pages.push(PaletteSearch::new(Page::Shortcuts, cx));
             }
-            window.focus(&palette.focus_handle(cx), cx);
-            cx.notify();
+            self.edit_command_binding(command, window, cx);
         }
     }
 

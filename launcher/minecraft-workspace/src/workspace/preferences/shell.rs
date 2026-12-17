@@ -34,6 +34,43 @@ pub(super) fn action<T: 'static>(
         })
 }
 
+pub(in crate::workspace) fn dropdown_action<T: 'static>(
+    control: Stateful<Div>,
+    id: impl Into<SharedString>,
+    enabled: bool,
+    open: bool,
+    cx: &Context<T>,
+    activate: impl Fn(&mut T, &mut Window, &mut Context<T>) + Clone + 'static,
+) -> Stateful<Div> {
+    let keyboard = activate.clone();
+    action(
+        control.when(enabled, |control| {
+            control
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .focus_visible(|control| control.bg(color("controls.controlHover")))
+                .on_key_down(
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if !open
+                            && matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
+                            && !event.keystroke.modifiers.modified()
+                        {
+                            if !event.is_held {
+                                keyboard(this, window, cx);
+                            }
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
+        }),
+        id,
+        enabled,
+        cx,
+        activate,
+    )
+}
+
 pub(in crate::workspace) fn options(
     title: impl Into<SharedString>,
     bounds: Bounds<Pixels>,

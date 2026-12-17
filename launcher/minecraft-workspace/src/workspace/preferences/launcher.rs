@@ -302,18 +302,6 @@ impl Preferences {
             cx.notify();
             return;
         }
-        if id == "open-keybindings" {
-            let home = self.owner.upgrade().map(|owner| owner.read(cx).home);
-            if let Some(home) = home {
-                cx.defer(move |cx| {
-                    let _ = home.update(cx, |workspace, window, cx| {
-                        window.activate_window();
-                        workspace.open_keyboard_shortcuts(window, cx);
-                    });
-                });
-            }
-            return;
-        }
         if id == "open-workspace" {
             self.open_launcher_folder(Ok(self.launcher.root.clone()), "workspace", cx);
         }
