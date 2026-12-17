@@ -1,4 +1,5 @@
 mod chrome;
+pub(super) use chrome::hint_below;
 mod login;
 pub(super) mod offline;
 mod preview;

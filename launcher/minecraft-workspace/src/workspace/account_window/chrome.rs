@@ -1,6 +1,8 @@
+use std::{cell::Cell, rc::Rc};
+
 use gpui::{
-    AnyView, App, Context, Div, FontWeight, Render, Role, SharedString, Stateful, Window, div,
-    prelude::*, px,
+    Anchor, AnyView, App, Bounds, Context, Div, FontWeight, Pixels, Render, Role, SharedString,
+    Stateful, Window, anchored, canvas, div, point, prelude::*, px,
 };
 
 use crate::{
@@ -11,11 +13,14 @@ use crate::{
     },
 };
 
-struct Hint(SharedString);
+struct Hint {
+    label: SharedString,
+    target: Option<Rc<Cell<Bounds<Pixels>>>>,
+}
 
 impl Render for Hint {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let bubble = div()
             .max_w(px(380.))
             .px_2()
             .py_1()
@@ -26,12 +31,50 @@ impl Render for Hint {
             .bg(color("window.surface"))
             .text_size(px(11.))
             .text_color(color("controls.text"))
-            .child(self.0.clone())
+            .child(self.label.clone());
+        match &self.target {
+            Some(target) => anchored()
+                .attach(target.get(), Anchor::BottomCenter)
+                .anchor(Anchor::TopCenter)
+                .offset(point(px(0.), px(5.)))
+                .snap_to_window_with_margin(px(6.))
+                .child(bubble)
+                .into_any_element(),
+            None => bubble.into_any_element(),
+        }
     }
 }
 
 pub(super) fn hint(label: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
-    move |_, app| app.new(|_| Hint(label.clone())).into()
+    move |_, app| {
+        app.new(|_| Hint {
+            label: label.clone(),
+            target: None,
+        })
+        .into()
+    }
+}
+
+pub(in crate::workspace) fn hint_below(
+    control: Stateful<Div>,
+    label: SharedString,
+) -> Stateful<Div> {
+    let bounds = Rc::new(Cell::new(Bounds::default()));
+    let target = bounds.clone();
+    control
+        .relative()
+        .child(
+            canvas(move |bounds, _, _| target.set(bounds), |_, _, _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+        .tooltip(move |_, app| {
+            app.new(|_| Hint {
+                label: label.clone(),
+                target: Some(bounds.clone()),
+            })
+            .into()
+        })
 }
 
 #[derive(Clone, Copy)]

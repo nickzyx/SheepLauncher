@@ -2,8 +2,8 @@ mod global;
 mod launcher;
 mod runtime;
 mod services;
-mod shortcuts;
 pub(in crate::workspace) mod shell;
+mod shortcuts;
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -137,6 +137,9 @@ pub(super) struct Preferences {
     dock_icon_scroll: ScrollHandle,
     open_choice: Option<&'static str>,
     highlighted_choice: Option<usize>,
+    shortcut_recording: Option<shortcuts::ShortcutRecording>,
+    closing_shortcut_rows: Vec<shortcuts::ShortcutRecording>,
+    _shortcut_interceptor: gpui::Subscription,
 }
 
 impl Workspace {
@@ -334,6 +337,21 @@ impl Workspace {
                     window.focus(&focus, cx);
                     cx.activate(true);
                     window.activate_window();
+                    let settings_window = window.window_handle();
+                    let preferences = cx.weak_entity();
+                    let shortcut_interceptor =
+                        cx.intercept_keystrokes(move |event, window, app| {
+                            if window.window_handle() != settings_window {
+                                return;
+                            }
+                            if let Some(preferences) = preferences.upgrade()
+                                && preferences.read(app).recording_shortcut(window)
+                            {
+                                preferences.update(app, |prefs, cx| {
+                                    prefs.record_shortcut(&event.keystroke, window, cx);
+                                });
+                            }
+                        });
                     let mut prefs = Preferences {
                         global: Default::default(),
                         profiler_checks: BTreeMap::new(),
@@ -365,6 +383,9 @@ impl Workspace {
                         dock_icon_scroll,
                         open_choice: None,
                         highlighted_choice: None,
+                        shortcut_recording: None,
+                        closing_shortcut_rows: Vec::new(),
+                        _shortcut_interceptor: shortcut_interceptor,
                     };
                     prefs.load_global_settings(cx);
                     prefs.prepare_java_page(cx);
@@ -570,6 +591,8 @@ impl Preferences {
     }
 
     fn select(&mut self, page: &'static PageSpec, section: Option<usize>, cx: &mut Context<Self>) {
+        self.shortcut_recording = None;
+        self.closing_shortcut_rows.clear();
         self.open_choice = None;
         self.highlighted_choice = None;
         if self.page.label != page.label {
@@ -604,6 +627,8 @@ impl Preferences {
             (&mut self.back, &mut self.forward)
         };
         if let Some(page) = from.pop() {
+            self.shortcut_recording = None;
+            self.closing_shortcut_rows.clear();
             to.push(self.page);
             self.page = page;
             self.prepare_java_page(cx);
@@ -816,7 +841,7 @@ impl Render for Preferences {
                     page.restrict_scroll_to_axis()
                 })
                 .when(self.page.label == shortcuts::SHORTCUTS_PAGE.label, |body| {
-                    body.child(self.shortcuts_page(cx))
+                    body.child(self.shortcuts_page(window, cx))
                 })
                 .children(sections.iter().enumerate().map(|(i, group)| {
                     let section = div()

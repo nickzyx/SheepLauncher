@@ -458,7 +458,11 @@ impl TabBinding {
     }
 
     pub fn display(&self) -> String {
-        let mut label = String::new();
+        self.display_keys().concat()
+    }
+
+    pub fn display_keys(&self) -> Vec<String> {
+        let mut keys = Vec::new();
         for (held, glyph) in [
             (self.modifiers.control, '⌃'),
             (self.modifiers.alt, '⌥'),
@@ -466,7 +470,7 @@ impl TabBinding {
             (self.modifiers.platform, '⌘'),
         ] {
             if held {
-                label.push(glyph);
+                keys.push(glyph.to_string());
             }
         }
         let key = match self.key.as_str() {
@@ -486,12 +490,12 @@ impl TabBinding {
             "pagedown" => "⇟",
             "insert" => "Insert",
             _ => {
-                label.push_str(&self.key.to_ascii_uppercase());
-                return label;
+                keys.push(self.key.to_ascii_uppercase());
+                return keys;
             }
         };
-        label.push_str(key);
-        label
+        keys.push(key.to_owned());
+        keys
     }
 
     pub fn keystroke(&self) -> Keystroke {
@@ -658,6 +662,38 @@ impl TabKeybindings {
         }
         self.0
             .insert(command.settings_key(), SavedBindings::Single(binding));
+        Ok(())
+    }
+
+    pub(crate) fn update_at(
+        &mut self,
+        command: TabCommand,
+        index: usize,
+        binding: TabBinding,
+        insert: bool,
+    ) -> Result<(), String> {
+        self.validate_binding(command, &binding)?;
+        let mut bindings = self.bindings(command).to_vec();
+        if bindings
+            .iter()
+            .enumerate()
+            .any(|(existing_index, existing)| {
+                (insert || existing_index != index) && existing == &binding
+            })
+        {
+            return Err(format!(
+                "{} is already assigned to this command.",
+                binding.display()
+            ));
+        }
+        if insert || bindings.is_empty() && index == 0 {
+            bindings.insert(index.min(bindings.len()), binding);
+        } else if let Some(existing) = bindings.get_mut(index) {
+            *existing = binding;
+        } else {
+            return Err("This shortcut is no longer available.".into());
+        }
+        self.0.insert(command.settings_key(), bindings.into());
         Ok(())
     }
 

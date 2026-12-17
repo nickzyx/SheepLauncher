@@ -91,6 +91,7 @@ registry! {
         "command-palette" => "Command palette", "command";
         "new-tab" => "New tab", "plus";
         "close-tab" => "Close tab", "x";
+        "undo-2" => "Undo", "undo-2";
         "pane-layout" => "Pane layout", "columns-2";
         "split-horizontal" => "Horizontal split", "panel-left";
         "split-vertical" => "Vertical split", "panel-top";
