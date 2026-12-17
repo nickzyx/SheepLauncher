@@ -383,7 +383,7 @@ impl Preferences {
                 Ok(doc) => doc,
                 Err(error) => {
                     let _ = weak.update(cx, |prefs, cx| {
-                        prefs.notice = Some(error.to_string());
+                        prefs.operation_error = Some(error.to_string());
                         cx.notify();
                     });
                     return;
@@ -427,7 +427,7 @@ impl Preferences {
             });
             if let Err(error) = pending.await {
                 let _ = weak.update(cx, |prefs, cx| {
-                    prefs.notice = Some(error.to_string());
+                    prefs.operation_error = Some(error.to_string());
                     cx.notify();
                 });
             }
@@ -740,7 +740,7 @@ impl ThemeEditor {
                         if was_active {
                             super::apply_appearance(&prefs.launcher, cx);
                         }
-                        prefs.notice = Some(translate("Theme saved.").to_string());
+                        prefs.operation_error = None;
                     });
                     window.remove_window();
                 }

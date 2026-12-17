@@ -562,7 +562,6 @@ pub struct Library {
 
 #[derive(Deserialize)]
 pub struct JavaRuntimes {
-    pub paths: Vec<String>,
     pub selected: String,
     pub pinnable: Vec<u32>,
     #[serde(rename = "metadataLoaded")]

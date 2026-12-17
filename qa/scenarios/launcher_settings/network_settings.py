@@ -199,11 +199,11 @@ def configure(ui, app, base, mode, previous, value, *, invalid=False):
         error_label = label.removesuffix(" (seconds)")
         for invalid_value in (minimum - 1, 100):
             field.fill(str(invalid_value))
-            status = ax.get_by_id("preferences-status", name=f"{error_label} must be between {minimum} and 99.")
+            status = ax.within("preferences-status-dialog").get_by_id("preferences-status", name=f"{error_label} must be between {minimum} and 99.")
             status.wait_until_visible()
             saved(ui, base, key, previous)
             field.fill(str(previous))
-            status.expect_absent()
+            ax.get_by_id("preferences-status-dialog").expect_absent()
         print(f"{label} rejected both out-of-range edits and kept the previous saved value.", flush=True)
     decrement = ax.get_by_id(f"{key}/Decrease", name=f"Decrease {label}")
     increment = ax.get_by_id(f"{key}/Increase", name=f"Increase {label}")

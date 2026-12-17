@@ -280,6 +280,7 @@ CASES = (
     Scenario("java.instance_empty_recommendations", "Show every provider major without a Minecraft version", partial(catalog_sources.instance_sources, case="empty"), manages_app=True),
     Scenario("java.instance_missing_recommendations", "Recover from missing Minecraft metadata by clearing Recommended", partial(catalog_sources.instance_sources, case="missing"), manages_app=True),
     Scenario("java.pin_majors", "Merge default, metadata and saved Java pin rows and restart", catalog_sources.pin_majors, manages_app=True),
+    Scenario("java.pin_detect", "Filter detected Java by major and save the selected pin automatically", partial(instance_detect.exercise, mode="pin"), manages_app=True, game=True),
     Scenario("java.pin_edit", "Resolve absolute, PATH and relative pins and cancel a draft", partial(pins.exercise, mode="edit"), manages_app=True),
     Scenario("java.pin_clear", "Clear a saved Java pin and restart", partial(pins.exercise, mode="clear"), manages_app=True),
     Scenario("java.pin_missing_warning", "Warn but save missing, non-executable and data-only bare pins", partial(pins.exercise, mode="missing"), manages_app=True),

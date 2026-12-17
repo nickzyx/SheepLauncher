@@ -107,6 +107,21 @@ fn pages() -> impl Iterator<Item = &'static PageSpec> {
         ])
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct SettingsStatus {
+    id: SharedString,
+    text: SharedString,
+}
+
+impl SettingsStatus {
+    fn new(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+}
+
 pub(super) struct Preferences {
     sheep: Option<Arc<crate::backend::Backend>>,
     java_runtimes: Option<crate::backend::JavaRuntimes>,
@@ -131,7 +146,8 @@ pub(super) struct Preferences {
     inputs: BTreeMap<&'static str, Entity<TextInput>>,
     pending_save: Option<gpui::Task<()>>,
     save_error: Option<String>,
-    notice: Option<String>,
+    operation_error: Option<String>,
+    dismissed_status: Vec<SettingsStatus>,
     background: Option<WindowBackgroundAppearance>,
     color_themes: launcher::ColorThemeCache,
     icon_gallery: launcher::IconGallery,
@@ -219,7 +235,7 @@ impl Workspace {
                             prefs.java_runtimes = None;
                             prefs.load_global_settings(cx);
                             if prefs.java_busy {
-                                prefs.notice = None;
+                                prefs.operation_error = None;
                                 prefs.java_busy = false;
                             }
                             if prefs.page.label == runtime::JAVA_PAGE.label {
@@ -330,6 +346,7 @@ impl Workspace {
                     })
                     .detach();
                     cx.on_app_quit(|prefs, cx| {
+                        prefs.finish_java_pin_edit(cx);
                         prefs.autosave(cx);
                         std::future::ready(())
                     })
@@ -382,7 +399,8 @@ impl Workspace {
                         inputs,
                         pending_save: None,
                         save_error: None,
-                        notice: None,
+                        operation_error: None,
+                        dismissed_status: Vec::new(),
                         background: None,
                         color_themes: Default::default(),
                         icon_gallery: launcher::IconGallery::new(cx),
@@ -514,7 +532,7 @@ impl Preferences {
             return;
         }
         self.update_value(key, value, cx);
-        self.notice = None;
+        self.operation_error = None;
         self.autosave(cx);
     }
 
@@ -593,6 +611,7 @@ impl Preferences {
         if self.runtime.installing_java() {
             return false;
         }
+        self.finish_java_pin_edit(cx);
         self.autosave(cx);
         if self.wait_for_settings(window, cx) {
             return false;
@@ -633,6 +652,7 @@ impl Preferences {
         self.open_choice = None;
         self.highlighted_choice = None;
         if self.page.label != page.label {
+            self.finish_java_pin_edit(cx);
             self.back.push(self.page);
             self.forward.clear();
         }
@@ -658,6 +678,7 @@ impl Preferences {
     }
 
     fn navigate_history(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_java_pin_edit(cx);
         let (from, to) = if forward {
             (&mut self.forward, &mut self.back)
         } else {
@@ -1015,12 +1036,96 @@ impl Preferences {
     }
 }
 
+impl Preferences {
+    fn settings_status(&mut self, cx: &Context<Self>) -> Vec<SettingsStatus> {
+        let preferences_status = self
+            .save_error
+            .as_ref()
+            .or(self.operation_error.as_ref())
+            .map(|error| SettingsStatus::new("preferences-status", error.clone()));
+        let pin_status = self.java_pin_feedback(cx);
+        self.dismissed_status.retain(|status| {
+            preferences_status.as_ref() == Some(status) || pin_status.as_ref() == Some(status)
+        });
+        preferences_status
+            .into_iter()
+            .chain(pin_status.filter(|_| self.page.label == runtime::JAVA_PAGE.label))
+            .filter(|status| !self.dismissed_status.contains(status))
+            .collect()
+    }
+
+    fn status_dialog(statuses: Vec<SettingsStatus>, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let dismiss = statuses.clone();
+        div()
+            .id("preferences-status-dialog")
+            .accessibility_id("preferences-status-dialog")
+            .role(gpui::Role::Dialog)
+            .aria_label(translate("Settings error"))
+            .occlude()
+            .absolute()
+            .bottom_4()
+            .right_4()
+            .w(gpui::relative(0.64))
+            .max_w(px(320.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .rounded_md()
+            .border_1()
+            .border_color(color("controls.divider"))
+            .bg(color("window.surface"))
+            .shadow_md()
+            .child(
+                div()
+                    .id("preferences-status-messages")
+                    .max_h(px(108.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(statuses.into_iter().map(|status| {
+                        div()
+                            .id(status.id.clone())
+                            .accessibility_id(status.id)
+                            .role(gpui::Role::Alert)
+                            .aria_label(status.text.clone())
+                            .a11y_synthetic_children(|tree| {
+                                tree.parent_node().set_live(accesskit::Live::Assertive)
+                            })
+                            .child(status.text)
+                    })),
+            )
+            .child(
+                div().flex().justify_end().child(shell::dropdown_action(
+                    editor::button("preferences-status-close", "Close", true)
+                        .aria_label(translate("Dismiss status")),
+                    "preferences-status-close",
+                    true,
+                    false,
+                    cx,
+                    move |this, _, cx| {
+                        if dismiss.iter().any(|status| {
+                            status.id == "preferences-status"
+                                && this.operation_error.as_deref() == Some(status.text.as_ref())
+                        }) {
+                            this.operation_error = None;
+                        }
+                        this.dismissed_status.extend(dismiss.iter().cloned());
+                        cx.notify();
+                    },
+                )),
+            )
+    }
+}
+
 impl Render for Preferences {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::sync_background(window, &mut self.background);
         if self.page.label == launcher::APPEARANCE_PAGE {
             self.load_theme_gallery();
         }
+        let status = self.settings_status(cx);
         let sections = self.page.sections;
         let body =
             editor::section_scroll("launcher-preference-sections", &self.scroll)
@@ -1077,7 +1182,7 @@ impl Render for Preferences {
             shell::with_header_fade(body, background),
         );
         shell::shortcuts(
-            shell::root(&self.focus).bg(background),
+            shell::root(&self.focus).relative().bg(background),
             cx,
             self.search.clone(),
             Self::navigate_history,
@@ -1178,49 +1283,29 @@ impl Render for Preferences {
             theme::preset_color("settings.sidebar", "sidebar.background"),
             theme::number("sidebar.borderRadius"),
         ))
-        .child(
-            shell::page(
-                theme::dim_inactive_chrome(
-                    shell::header(
-                        translate(self.page.label),
-                        editor::history_buttons(
-                            !self.back.is_empty(),
-                            !self.forward.is_empty(),
-                            cx,
-                            Self::navigate_history,
-                        ),
-                    )
-                    .id("launcher-settings-page")
-                    .accessibility_id("launcher-settings-page")
-                    .role(gpui::Role::Group)
-                    .aria_label(translate(self.page.label)),
-                    window,
-                    background,
-                    0.,
-                ),
-                body,
-            )
-            .when_some(
-                self.save_error.clone().or_else(|| self.notice.clone()),
-                |view, text| {
-                    view.child(
-                        div()
-                            .id("preferences-status")
-                            .accessibility_id("preferences-status")
-                            .role(if self.save_error.is_some() {
-                                gpui::Role::Alert
-                            } else {
-                                gpui::Role::Status
-                            })
-                            .aria_label(text.clone())
-                            .flex_none()
-                            .px_4()
-                            .py_2()
-                            .text_size(px(12.))
-                            .child(text),
-                    )
-                },
+        .child(shell::page(
+            theme::dim_inactive_chrome(
+                shell::header(
+                    translate(self.page.label),
+                    editor::history_buttons(
+                        !self.back.is_empty(),
+                        !self.forward.is_empty(),
+                        cx,
+                        Self::navigate_history,
+                    ),
+                )
+                .id("launcher-settings-page")
+                .accessibility_id("launcher-settings-page")
+                .role(gpui::Role::Group)
+                .aria_label(translate(self.page.label)),
+                window,
+                background,
+                0.,
             ),
-        )
+            body,
+        ))
+        .when(!status.is_empty(), |root| {
+            root.child(Self::status_dialog(status, cx))
+        })
     }
 }

@@ -313,7 +313,7 @@ impl Preferences {
             return;
         }
         if id == "open-translations" {
-            self.notice = open_folder(self.launcher.data.join("translations"))
+            self.operation_error = open_folder(self.launcher.data.join("translations"))
                 .err()
                 .map(|error| error.to_string());
             cx.notify();
@@ -336,7 +336,7 @@ impl Preferences {
                 .spawn(async move { folder.and_then(open_folder) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
-                this.notice = result
+                this.operation_error = result
                     .err()
                     .map(|error| format!("Couldn’t open the {label} folder: {error}"));
                 cx.notify();

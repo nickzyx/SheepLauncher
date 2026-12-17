@@ -1,3 +1,5 @@
+mod java_detection;
+
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use gpui::{
@@ -8,13 +10,16 @@ use serde_json::{Value, json};
 
 use crate::{
     backend::{JavaInstallation, JavaInstallations},
+    icons::glyph,
     macos,
+    workspace::account_window::hint_below,
 };
 
 use crate::workspace::java_catalog::{self, Catalog, CatalogAction, InstallOperation};
 
 use super::{
-    Edits, Field, Group, PageSpec, Preferences, TextInput, color, editor, shell, translate,
+    Edits, Field, Group, PageSpec, Preferences, SettingsStatus, TextInput, color, editor, shell,
+    translate,
 };
 
 const PLAYTIME_HOURS: &str = "Always show durations in hours";
@@ -141,10 +146,10 @@ pub(super) static JAVA_PAGE: PageSpec = PageSpec {
         Group {
             label: "Java Installation",
             fields: &[
+                Field::Text("JavaPath", JAVA_EXECUTABLE, ""),
                 Field::Toggle("AutomaticJavaSwitch", AUTO_DETECT, false),
                 Field::Toggle("AutomaticJavaDownload", AUTO_DOWNLOAD, false),
                 Field::Toggle("AutomaticJavaUpdate", AUTO_UPDATE, false),
-                Field::Text("JavaPath", JAVA_EXECUTABLE, ""),
                 Field::Toggle(
                     "IgnoreJavaCompatibility",
                     "Skip Java compatibility checks",
@@ -202,11 +207,14 @@ pub(super) struct RuntimePreferences {
     variable_editing: Option<String>,
     confirm_clear: bool,
     pinned_path: Entity<TextInput>,
-    pinned_editing: Option<u32>,
+    pinned_editing: Option<(u32, gpui::Subscription)>,
     pinnable: Vec<u32>,
     pub(super) pending_pin: Option<u32>,
+    pin_feedback: Option<u32>,
+    java_test_result: Option<(Value, String)>,
     pub(super) pin_results: BTreeMap<String, bool>,
-    detected: Option<(PathTarget, Vec<JavaInstallation>)>,
+    detection_window: Option<gpui::WindowHandle<java_detection::JavaDetectionWindow>>,
+    detection_opening: bool,
     managed: Option<Vec<JavaInstallation>>,
     catalog: Option<Catalog>,
     catalog_generation: u64,
@@ -241,8 +249,11 @@ impl RuntimePreferences {
             pinned_editing: None,
             pinnable: Vec::new(),
             pending_pin: None,
+            pin_feedback: None,
+            java_test_result: None,
             pin_results: BTreeMap::new(),
-            detected: None,
+            detection_window: None,
+            detection_opening: false,
             managed: None,
             catalog: None,
             catalog_generation: 0,
@@ -257,9 +268,11 @@ impl RuntimePreferences {
 
     pub(super) fn reset_backend(&mut self) {
         self.catalog_generation = self.catalog_generation.wrapping_add(1);
+        self.pinned_editing = None;
+        self.pin_feedback = None;
+        self.java_test_result = None;
         self.confirm_clear = false;
         self.busy = false;
-        self.detected = None;
         self.managed = None;
         self.catalog = None;
         self.java_install = None;
@@ -363,14 +376,27 @@ impl Preferences {
             ENVIRONMENT => self.environment_control(cx),
             JAVA_EXECUTABLE => self.sheep_java_control(cx),
             PINNED_JAVA => self.pinned_java_control(cx),
-            "Test Java settings" => shell::setting_row().child(
-                editor::button(
+            "Test Java settings" => div()
+                .child(shell::setting_row().child(runtime_button(
                     "test-prism-java",
                     "Test Settings",
                     self.runtime_ready() && !self.java_busy,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.test_java(cx))),
-            ),
+                    |this, _, cx| this.test_java(cx),
+                    cx,
+                )))
+                .when_some(
+                    self.runtime
+                        .java_test_result
+                        .as_ref()
+                        .filter(|(tested, _)| {
+                            self.java_test_parameters(cx)
+                                .as_ref()
+                                .is_ok_and(|current| current == tested)
+                        }),
+                    |row, (_, result)| {
+                        row.child(runtime_status("java-test-result", result.clone(), false))
+                    },
+                ),
             "Download, remove and refresh managed Java installations" => {
                 self.managed_java_control(cx)
             }
@@ -462,7 +488,6 @@ impl Preferences {
         let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             if on && key == "AutomaticJavaSwitch" {
                 this.update_value("AutomaticJavaDownload", "false", cx);
-                this.runtime.detected = None;
                 this.runtime.pinned_editing = None;
             }
             if on && matches!(key, "AutomaticJavaSwitch" | "AutomaticJavaDownload") {
@@ -723,7 +748,7 @@ impl Preferences {
                 self.set("Env", &encoded, cx);
             }
             Err(error) => {
-                self.notice = Some(error);
+                self.operation_error = Some(error);
                 cx.notify();
             }
         }
@@ -749,8 +774,7 @@ impl Preferences {
             });
         }
         let editing = self
-            .runtime
-            .pinned_editing
+            .edited_java_major()
             .filter(|major| !self.runtime.pinnable.contains(major));
         let rows = self.runtime.pinnable.iter().copied().chain(editing);
         div()
@@ -761,275 +785,317 @@ impl Preferences {
             .children(rows.map(|major| {
                 let path = paths.get(&major.to_string()).cloned().unwrap_or_default();
                 let target = PathTarget::Pinned(major);
-                let editing = self.runtime.pinned_editing == Some(major);
+                let editing = self.edited_java_major() == Some(major);
+                let can_edit = self.can_edit_java_pin(major)
+                    && (self.runtime.pending_pin != Some(major) || self.global.pin_save_failed);
+                let value = if editing {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.runtime.pinned_path.clone())
+                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                            let key = &event.keystroke;
+                            let modifiers = gpui::Modifiers {
+                                shift: false,
+                                ..key.modifiers
+                            };
+                            if modifiers.modified() {
+                                return;
+                            }
+                            match key.key.as_str() {
+                                "tab" => {
+                                    if key.modifiers.shift {
+                                        window.focus_prev(cx);
+                                    } else {
+                                        window.focus_next(cx);
+                                    }
+                                    window.prevent_default();
+                                    this.finish_java_pin_edit(cx);
+                                }
+                                "enter" | "return" if !key.modifiers.shift => {
+                                    this.finish_java_pin_edit(cx)
+                                }
+                                "escape" if !key.modifiers.shift => {
+                                    this.runtime.pinned_editing = None;
+                                    cx.notify();
+                                }
+                                _ => return,
+                            }
+                            cx.stop_propagation();
+                        }))
+                        .into_any_element()
+                } else {
+                    let id = format!("java-pin-edit/{major}");
+                    let path = path.clone();
+                    shell::dropdown_action(
+                        self.java_path_name(id.clone(), &path)
+                            .role(Role::Button)
+                            .aria_label(format!("Edit Java {major} pin"))
+                            .cursor_pointer(),
+                        id,
+                        can_edit,
+                        false,
+                        cx,
+                        move |this: &mut Self, window, cx| {
+                            this.edit_java_pin(major, &path, window, cx);
+                        },
+                    )
+                    .into_any_element()
+                };
                 div()
                     .id(("pinned-java-major", major as usize))
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(shell::setting_row().child(format!("Java {major}")).when(
-                        !editing,
-                        |row| {
-                            row.child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(self.pin_status(major, &path)),
-                            )
+                    .child(
+                        shell::setting_row()
+                            .child(div().min_w_0().child(format!("Java {major}")))
                             .child(
-                                runtime_button(
-                                    format!("java-pin-edit/{major}"),
-                                    "Edit",
-                                    true,
-                                    move |this, window, cx| {
-                                        this.runtime.pinned_editing = Some(major);
-                                        this.runtime.detected = None;
-                                        this.runtime.pinned_path.update(cx, |input, cx| {
-                                            input.set_value(path.clone(), cx)
-                                        });
-                                        window.focus(
-                                            &this.runtime.pinned_path.read(cx).focus_handle(),
-                                            cx,
-                                        );
-                                        cx.notify();
-                                    },
-                                    cx,
-                                )
-                                .aria_label(format!("Edit Java {major} pin")),
-                            )
-                        },
-                    ))
-                    .when(editing, |row| {
-                        row.child(self.runtime.pinned_path.clone())
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(runtime_button(
-                                        "java-pin-browse",
-                                        "Browse…",
-                                        !self.runtime.busy,
-                                        move |this, _, cx| this.browse_java(target, cx),
+                                java_path_controls()
+                                    .child(Self::java_reset_slot(
+                                        target,
+                                        !path.is_empty(),
+                                        can_edit && self.runtime_ready() && !self.java_busy,
                                         cx,
                                     ))
-                                    .child(runtime_button(
-                                        "java-pin-detect",
-                                        "Detect",
-                                        self.runtime_ready(),
-                                        move |this, _, cx| this.detect_java(target, cx),
-                                        cx,
-                                    ))
-                                    .child(runtime_button(
-                                        "java-pin-save",
-                                        "Save",
-                                        true,
-                                        move |this, _, cx| this.save_pinned_java(major, cx),
-                                        cx,
-                                    ))
-                                    .child(runtime_button(
-                                        "java-pin-cancel",
-                                        "Cancel",
-                                        true,
-                                        |this, _, cx| {
-                                            this.runtime.pinned_editing = None;
-                                            this.runtime.detected = None;
-                                            cx.notify();
+                                    .child(
+                                        if path.is_empty()
+                                            && !editing
+                                            && self.runtime.pending_pin != Some(major)
+                                        {
+                                            div()
+                                                .id(("java-pin-automatic", major as usize))
+                                                .accessibility_id(format!(
+                                                    "java-pin-automatic/{major}"
+                                                ))
+                                                .role(Role::Group)
+                                                .aria_label(translate("Automatic"))
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(value)
+                                                .into_any_element()
+                                        } else {
+                                            value
                                         },
+                                    )
+                                    .children(Self::java_path_buttons(
+                                        target,
+                                        can_edit && self.runtime_ready() && !self.java_busy,
                                         cx,
                                     )),
-                            )
-                            .child(self.detected_java_control(target, cx))
-                    })
+                            ),
+                    )
             }))
     }
 
-    fn pin_status(&self, major: u32, path: &str) -> Stateful<Div> {
+    pub(super) fn java_pin_feedback(&self, cx: &Context<Self>) -> Option<SettingsStatus> {
+        let major = self.runtime.pin_feedback?;
         if self.runtime.pending_pin == Some(major) {
-            if self.global.pin_save_failed {
-                return runtime_status(
+            return self.global.pin_save_failed.then(|| {
+                SettingsStatus::new(
                     "java-pin-error",
                     format!("Could not confirm the Java {major} pin was saved. Retry saving."),
-                    true,
-                );
-            }
-            return runtime_status(format!("java-pin-saving/{major}"), "Saving…", false);
+                )
+            });
         }
-        if path.is_empty() {
-            return runtime_status(format!("java-pin-automatic/{major}"), "Automatic", false);
+        if self.runtime.pin_results.get(&major.to_string()) != Some(&false) {
+            return None;
         }
-        match self.runtime.pin_results.get(&major.to_string()) {
-            Some(false) => runtime_status(
-                format!("java-pin-missing/{major}"),
-                format!(
-                    "Java {major} could not be found at {path}. The pin was saved. Instances can use automatic detection."
-                ),
-                true,
+        let path = parse_map(&self.get("PinnedJavaPaths", cx))
+            .ok()?
+            .remove(&major.to_string())?;
+        Some(SettingsStatus::new(
+            format!("java-pin-missing/{major}"),
+            format!(
+                "Java {major} could not be found at {path}. The pin was saved. Instances can use automatic detection."
             ),
-            Some(true) => {
-                runtime_status(format!("java-pin-resolved/{major}"), path.to_owned(), false)
-                    .aria_label(format!("Java {major} executable found at {path}"))
-            }
-            None => runtime_status(format!("java-pin-value/{major}"), path.to_owned(), false),
-        }
+        ))
     }
 
-    fn save_pinned_java(&mut self, major: u32, cx: &mut Context<Self>) {
-        let Ok(mut paths) = parse_map(&self.get("PinnedJavaPaths", cx)) else {
+    pub(super) fn finish_java_pin_edit(&mut self, cx: &mut Context<Self>) {
+        let Some((major, _)) = self.runtime.pinned_editing.take() else {
             return;
         };
         let value = self.runtime.pinned_path.read(cx).value().trim().to_owned();
+        self.set_java_pin(major, &value, cx);
+        cx.notify();
+    }
+
+    fn set_java_pin(&mut self, major: u32, value: &str, cx: &mut Context<Self>) {
+        let Ok(mut paths) = parse_map(&self.get("PinnedJavaPaths", cx)) else {
+            return;
+        };
+        if value.is_empty()
+            && !paths.contains_key(&major.to_string())
+            && !self.global.pin_save_failed
+        {
+            self.runtime.pinned_editing = None;
+            cx.notify();
+            return;
+        }
         if value.is_empty() {
             paths.remove(&major.to_string());
         } else {
-            paths.insert(major.to_string(), value);
+            paths.insert(major.to_string(), value.to_owned());
         }
         let encoded = map_text(&paths);
         if let Err(error) = validate(
             &Edits::from([("PinnedJavaPaths", encoded.clone())]),
             &self.values,
         ) {
-            self.notice = Some(error);
+            self.operation_error = Some(error);
             cx.notify();
             return;
         }
+        if let Some(previous) = self.java_pin_feedback(cx) {
+            self.dismissed_status.retain(|status| *status != previous);
+        }
         self.runtime.pinned_editing = None;
-        self.runtime.detected = None;
         self.runtime.pending_pin = Some(major);
-        self.runtime.pin_results.clear();
+        self.runtime.pin_feedback = Some(major);
+        self.runtime.pin_results.remove(&major.to_string());
         self.set("PinnedJavaPaths", &encoded, cx);
     }
 
-    fn browse_java(&self, target: PathTarget, cx: &mut Context<Self>) {
-        let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
+    fn browse_java(&mut self, target: PathTarget, window: &Window, cx: &mut Context<Self>) {
+        let Some(backend) = self.sheep.clone() else {
+            return;
+        };
+        let value = match target {
+            PathTarget::Executable => self.get("JavaPath", cx),
+            PathTarget::Pinned(major) if self.edited_java_major() == Some(major) => {
+                self.runtime.pinned_path.read(cx).value().to_owned()
+            }
+            PathTarget::Pinned(major) => parse_map(&self.get("PinnedJavaPaths", cx))
+                .ok()
+                .and_then(|mut pins| pins.remove(&major.to_string()))
+                .unwrap_or_default(),
+        };
+        let configured = super::general::expand_home(&value);
+        let configured = if configured.is_absolute() {
+            configured
+        } else {
+            backend.data_directory().join(configured)
+        };
+        let start = configured
+            .ancestors()
+            .find(|path| path.is_dir())
+            .unwrap_or(Path::new("/"));
+        let picker = match macos::pick_files_in(window, start, false) {
+            Ok(picker) => picker,
+            Err(error) => {
+                self.operation_error = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
         cx.spawn(async move |view, cx| {
-            let result = picker.await;
-            let _ = view.update(cx, |this, cx| match result {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.first() {
-                        match executable_path(path) {
-                            Ok(path) => this.apply_java_path(target, &path, cx),
-                            Err(error) => {
-                                this.notice = Some(error);
-                                cx.notify();
-                            }
-                        }
+            let Ok(paths) = picker.recv().await else {
+                return;
+            };
+            let Some(path) = paths.first() else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| {
+                if !this
+                    .sheep
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &backend))
+                    || !this.java_detection_target_available(target)
+                {
+                    return;
+                }
+                match executable_path(path) {
+                    Ok(path) => this.apply_java_path(target, &path, cx),
+                    Err(error) => {
+                        this.operation_error = Some(error);
+                        cx.notify();
                     }
                 }
-                Ok(Err(error)) => {
-                    this.notice = Some(error.to_string());
-                    cx.notify();
-                }
-                _ => {}
             });
         })
         .detach();
     }
 
     fn apply_java_path(&mut self, target: PathTarget, path: &str, cx: &mut Context<Self>) {
-        self.runtime.detected = None;
         match target {
-            PathTarget::Executable => self.select_java(path.to_owned(), true, cx),
-            PathTarget::Pinned(major) if self.runtime.pinned_editing == Some(major) => {
-                self.runtime
-                    .pinned_path
-                    .update(cx, |input, cx| input.set_value(path.to_owned(), cx));
-                cx.notify();
+            PathTarget::Executable => self.select_java(path.to_owned(), cx),
+            PathTarget::Pinned(major) if self.java_detection_target_available(target) => {
+                self.set_java_pin(major, path, cx);
             }
             PathTarget::Pinned(_) => {}
         }
     }
 
-    fn detect_java(&mut self, target: PathTarget, cx: &mut Context<Self>) {
-        self.runtime_request(
-            "settings.java.detect",
-            json!({}),
-            "Detecting Java installations…",
-            move |this, data| {
-                let mut found: JavaInstallations = decode(data)?;
-                if let PathTarget::Pinned(major) = target {
-                    found
-                        .installations
-                        .retain(|installation| installation.major == major);
-                }
-                this.runtime.detected = Some((target, found.installations));
-                Ok(None)
-            },
-            cx,
-        );
+    fn edited_java_major(&self) -> Option<u32> {
+        self.runtime
+            .pinned_editing
+            .as_ref()
+            .map(|(major, _)| *major)
     }
 
-    fn detected_java_control(&self, target: PathTarget, cx: &Context<Self>) -> Div {
-        let Some((_, choices)) = self
-            .runtime
-            .detected
-            .as_ref()
-            .filter(|(active, _)| *active == target)
-        else {
-            return div();
-        };
-        div().flex().flex_col().gap_2()
-            .when(choices.is_empty(), |panel| panel.child(runtime_notice("No matching Java installations were detected.")))
-            .children(choices.iter().cloned().enumerate().map(|(index, java)| {
-                let path = java.path.clone();
-                shell::setting_row().child(java_installation_label(&java)).child(
-                    editor::button(("select-detected-java", index), "Select", true).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.apply_java_path(target, &path, cx);
-                            if !java.is_64_bit && memory(&this.get("MaxMemAlloc", cx)).is_some_and(|max| max > 2048) {
-                                this.notice = Some("The selected 32-bit Java installation supports at most 2048 MiB of memory.".into());
-                                cx.notify();
-                            }
-                        }),
-                    ),
-                )
-            }))
-            .child(
-                editor::button("dismiss-java-detection", "Done", true).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.runtime.detected = None;
-                        cx.notify();
-                    }),
-                ),
-            )
+    fn can_edit_java_pin(&self, major: u32) -> bool {
+        self.edited_java_major()
+            .is_none_or(|active| active == major)
+    }
+
+    fn edit_java_pin(
+        &mut self,
+        major: u32,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_edit_java_pin(major) {
+            return;
+        }
+        self.runtime
+            .pinned_path
+            .update(cx, |input, cx| input.set_value(path.to_owned(), cx));
+        let focus = self.runtime.pinned_path.read(cx).focus_handle();
+        let blur = cx.on_blur(&focus, window, |this, _, cx| this.finish_java_pin_edit(cx));
+        self.runtime.pinned_editing = Some((major, blur));
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    fn java_test_parameters(&self, cx: &Context<Self>) -> Result<Value, String> {
+        let path = self.get("JavaPath", cx);
+        let (minimum, maximum) =
+            memory_pair(&self.get("MinMemAlloc", cx), &self.get("MaxMemAlloc", cx))?;
+        if path.trim().is_empty() {
+            return Err("Select a Java executable before testing.".into());
+        }
+        let args = self.get("JvmArgs", cx).replace(['\r', '\n'], " ");
+        Ok(json!({
+            "javaPath": path, "jvmArgs": args,
+            "minMemory": minimum, "maxMemory": maximum,
+        }))
     }
 
     fn test_java(&mut self, cx: &mut Context<Self>) {
-        let path = self.get("JavaPath", cx);
-        let (minimum, maximum) =
-            match memory_pair(&self.get("MinMemAlloc", cx), &self.get("MaxMemAlloc", cx)) {
-                Ok(limits) => limits,
-                Err(error) => {
-                    self.notice = Some(error);
-                    cx.notify();
-                    return;
-                }
-            };
-        if path.trim().is_empty() {
-            self.notice = Some("Select a Java executable before testing.".into());
-            cx.notify();
-            return;
-        }
-        let args = self.get("JvmArgs", cx).replace(['\r', '\n'], " ");
+        self.runtime.java_test_result = None;
+        let parameters = match self.java_test_parameters(cx) {
+            Ok(parameters) => parameters,
+            Err(error) => {
+                self.operation_error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
         self.runtime_request(
             "settings.java.test",
-            json!({
-                "javaPath": path, "jvmArgs": args,
-                "minMemory": minimum, "maxMemory": maximum,
-            }),
-            "Testing Java settings…",
-            |_, data| {
+            parameters.clone(),
+            move |this, data| {
                 let details = ["vendor", "version", "architecture", "warnings"]
                     .iter()
                     .filter_map(|key| data[key].as_str())
                     .filter(|value| !value.is_empty())
                     .collect::<Vec<_>>()
                     .join(" · ");
-                Ok(Some(format!("Java test passed · {details}")))
+                this.runtime.java_test_result =
+                    Some((parameters, format!("Java test passed · {details}")));
+                Ok(())
             },
             cx,
         );
@@ -1136,10 +1202,9 @@ impl Preferences {
             self.runtime_request(
                 "settings.java.installed",
                 json!({}),
-                "Looking for managed Java installations…",
                 |this, data| {
                     this.runtime.managed = Some(decode::<JavaInstallations>(data)?.installations);
-                    Ok(None)
+                    Ok(())
                 },
                 cx,
             );
@@ -1172,11 +1237,10 @@ impl Preferences {
                     this.runtime_request(
                         "settings.java.remove",
                         json!({"id": id}),
-                        "Removing Java…",
                         |this, data| {
                             this.runtime.managed =
                                 Some(decode::<JavaInstallations>(data)?.installations);
-                            Ok(Some("Java installation removed.".into()))
+                            Ok(())
                         },
                         cx,
                     );
@@ -1201,7 +1265,7 @@ impl Preferences {
         self.runtime.catalog_generation = self.runtime.catalog_generation.wrapping_add(1);
         let generation = self.runtime.catalog_generation;
         self.runtime.busy = true;
-        self.notice = None;
+        self.operation_error = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = java_catalog::load_catalog(&backend, query, None).await;
@@ -1247,7 +1311,7 @@ impl Preferences {
         let operation_id = operation.id.clone();
         self.runtime.java_install = Some(operation);
         self.runtime.busy = true;
-        self.notice = None;
+        self.operation_error = None;
         if let Some(catalog) = self.runtime.catalog.as_mut() {
             catalog.set_install_notice(None);
         }
@@ -1272,21 +1336,21 @@ impl Preferences {
                 }
                 this.runtime.busy = false;
                 this.runtime.java_install = None;
-                this.notice = match result.and_then(|data| {
-                    if data["canceled"] == true {
-                        if let Some(catalog) = this.runtime.catalog.as_mut() {
-                            catalog.set_install_notice(Some("Java download canceled."));
+                this.operation_error = result
+                    .and_then(|data| {
+                        if data["canceled"] == true {
+                            if let Some(catalog) = this.runtime.catalog.as_mut() {
+                                catalog.set_install_notice(Some("Java download canceled."));
+                            }
+                            return Ok(());
                         }
-                        return Ok(None);
-                    }
-                    this.runtime.managed = Some(decode::<JavaInstallations>(data)?.installations);
-                    this.runtime.catalog = None;
-                    this.java_runtimes = None;
-                    Ok(Some("Java installation completed.".into()))
-                }) {
-                    Ok(notice) => notice,
-                    Err(error) => Some(error),
-                };
+                        this.runtime.managed =
+                            Some(decode::<JavaInstallations>(data)?.installations);
+                        this.runtime.catalog = None;
+                        this.java_runtimes = None;
+                        Ok(())
+                    })
+                    .err();
                 cx.notify();
             });
         })
@@ -1315,7 +1379,7 @@ impl Preferences {
                         .as_mut()
                         .is_some_and(|operation| operation.cancel_failed(&id))
                     {
-                        this.notice = Some(error);
+                        this.operation_error = Some(error);
                         cx.notify();
                     }
                 });
@@ -1328,8 +1392,7 @@ impl Preferences {
         &mut self,
         method: &'static str,
         params: Value,
-        status: &'static str,
-        complete: impl FnOnce(&mut Self, Value) -> Result<Option<String>, String> + 'static,
+        complete: impl FnOnce(&mut Self, Value) -> Result<(), String> + 'static,
         cx: &mut Context<Self>,
     ) {
         let Some(backend) = self.sheep.clone() else {
@@ -1339,7 +1402,7 @@ impl Preferences {
             return;
         }
         self.runtime.busy = true;
-        self.notice = Some(status.into());
+        self.operation_error = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = backend.request(method, params).await;
@@ -1352,10 +1415,7 @@ impl Preferences {
                     return;
                 }
                 this.runtime.busy = false;
-                this.notice = match result.and_then(|data| complete(this, data)) {
-                    Ok(notice) => notice,
-                    Err(error) => Some(error),
-                };
+                this.operation_error = result.and_then(|data| complete(this, data)).err();
                 cx.notify();
             });
         })
@@ -1365,39 +1425,34 @@ impl Preferences {
     pub(super) fn sheep_java_control(&self, cx: &Context<Self>) -> Div {
         let configured = self.get("JavaPath", cx);
         let active = self.java_runtimes.as_ref().map_or_else(
-            || {
-                if self.java_busy {
-                    "Loading…"
-                } else if configured.is_empty() {
-                    "Automatic"
-                } else {
-                    &configured
-                }
-            },
-            |runtimes| {
-                if runtimes.selected.is_empty() {
-                    "Automatic"
-                } else {
-                    &runtimes.selected
-                }
-            },
+            || configured.as_str(),
+            |runtimes| runtimes.selected.as_str(),
         );
         let available = self.runtime_ready() && !self.java_busy;
-        let enabled = available && self.java_runtimes.is_some();
         div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .py_2()
             .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(translate(JAVA_EXECUTABLE)),
-            )
-            .child(
-                div()
-                    .text_color(color("controls.secondary"))
-                    .child(active.to_owned()),
+                shell::setting_row()
+                    .child(div().min_w_0().child(translate(JAVA_EXECUTABLE)))
+                    .child(
+                        java_path_controls()
+                            .child(Self::java_reset_slot(
+                                PathTarget::Executable,
+                                !configured.is_empty() || !active.is_empty(),
+                                available,
+                                cx,
+                            ))
+                            .child(if active.is_empty() && self.java_busy {
+                                let loading = translate("Loading…");
+                                Self::path_name("java-executable-path", &loading, &loading)
+                            } else {
+                                self.java_path_name("java-executable-path", active)
+                            })
+                            .children(Self::java_path_buttons(
+                                PathTarget::Executable,
+                                available,
+                                cx,
+                            )),
+                    ),
             )
             .when_some(std::env::var_os("SHEEP_JAVA_PATH"), |panel, path| {
                 panel.child(div().text_color(color("controls.secondary")).child(format!(
@@ -1405,35 +1460,106 @@ impl Preferences {
                     path.to_string_lossy()
                 )))
             })
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        editor::button("sheep-java-choice", "Choose…", enabled).on_click(
-                            cx.listener(|this, _, window, cx| this.choose_sheep_java(window, cx)),
-                        ),
-                    )
-                    .child(
-                        editor::button("sheep-java-browse", "Browse…", available).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.browse_java(PathTarget::Executable, cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        editor::button("prism-java-detect", "Detect", available).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.detect_java(PathTarget::Executable, cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        editor::button("sheep-java-reload", "Refresh", available)
-                            .on_click(cx.listener(|this, _, _, cx| this.load_sheep_java(cx))),
-                    ),
-            )
-            .child(self.detected_java_control(PathTarget::Executable, cx))
+    }
+
+    fn java_path_name(&self, id: impl Into<SharedString>, path: &str) -> Stateful<Div> {
+        if path.is_empty() {
+            let automatic = translate("Automatic");
+            return Self::path_name(id, &automatic, &automatic);
+        }
+        if path.contains('/') {
+            return self.folder_name(id, path);
+        }
+        // Bare pins use PATH, while relative file paths are based on launcher data.
+        if let Some(executable) = std::env::var_os("PATH").and_then(|search| {
+            std::env::split_paths(&search)
+                .filter(|directory| directory.is_absolute())
+                .find_map(|directory| executable_path(&directory.join(path)).ok())
+        }) {
+            return self.folder_name(id, &executable);
+        }
+        Self::path_name(id, path, path)
+    }
+
+    fn java_reset_slot(
+        target: PathTarget,
+        visible: bool,
+        enabled: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        div().size(px(30.)).flex_none().when(visible, |slot| {
+            slot.child(Self::java_reset_button(target, enabled, cx))
+        })
+    }
+
+    fn java_reset_button(target: PathTarget, enabled: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let id: SharedString = match target {
+            PathTarget::Executable => "java-executable/reset".into(),
+            PathTarget::Pinned(major) => format!("java-pin/{major}/reset").into(),
+        };
+        let label = translate("Reset to Automatic");
+        let button = editor::button(id.clone(), "", enabled)
+            .size(px(30.))
+            .px_0()
+            .aria_label(label.clone())
+            .child(glyph("undo-2", color("window.mutedText").into()).size(px(14.)));
+        hint_below(
+            shell::dropdown_action(
+                button,
+                id,
+                enabled,
+                false,
+                cx,
+                move |this: &mut Self, _, cx| {
+                    if !this.runtime_ready()
+                        || this.java_busy
+                        || !this.java_detection_target_available(target)
+                    {
+                        return;
+                    }
+                    match target {
+                        PathTarget::Executable => this.select_java(String::new(), cx),
+                        PathTarget::Pinned(major) => this.set_java_pin(major, "", cx),
+                    }
+                },
+            ),
+            label,
+        )
+    }
+
+    fn java_path_buttons(
+        target: PathTarget,
+        enabled: bool,
+        cx: &Context<Self>,
+    ) -> [Stateful<Div>; 2] {
+        let id = match target {
+            PathTarget::Executable => "java-executable".to_owned(),
+            PathTarget::Pinned(major) => format!("java-pin/{major}"),
+        };
+        let browse: SharedString = format!("{id}/browse").into();
+        let detect: SharedString = format!("{id}/detect").into();
+        [
+            shell::dropdown_action(
+                editor::button(browse.clone(), "Browse", enabled)
+                    .w(px(super::general::FOLDER_BUTTON_WIDTH))
+                    .px_1(),
+                browse,
+                enabled,
+                false,
+                cx,
+                move |this: &mut Self, window, cx| this.browse_java(target, window, cx),
+            ),
+            shell::dropdown_action(
+                editor::button(detect.clone(), "Detect", enabled)
+                    .w(px(super::general::FOLDER_BUTTON_WIDTH))
+                    .px_1(),
+                detect,
+                enabled,
+                false,
+                cx,
+                move |this: &mut Self, window, cx| this.open_java_detection(target, window, cx),
+            ),
+        ]
     }
 
     pub(super) fn load_sheep_java(&mut self, cx: &mut Context<Self>) {
@@ -1444,7 +1570,7 @@ impl Preferences {
             return;
         }
         self.java_busy = true;
-        self.notice = Some("Looking for Java runtimes…".into());
+        self.operation_error = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = backend.java().await;
@@ -1460,7 +1586,7 @@ impl Preferences {
                     return;
                 }
                 view.java_busy = false;
-                view.notice = match result {
+                view.operation_error = match result {
                     Ok(mut runtimes) => {
                         view.runtime.pinnable = std::mem::take(&mut runtimes.pinnable);
                         view.java_runtimes = Some(runtimes);
@@ -1489,54 +1615,7 @@ impl Preferences {
         .detach();
     }
 
-    fn choose_sheep_java(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(runtimes) = self.java_runtimes.as_ref() else {
-            return;
-        };
-        if self.java_busy {
-            return;
-        }
-        let mut paths = vec![String::new()];
-        paths.extend(
-            runtimes
-                .paths
-                .iter()
-                .filter(|path| !path.is_empty())
-                .cloned(),
-        );
-        if !paths.contains(&runtimes.selected) {
-            paths.push(runtimes.selected.clone());
-        }
-        let choices = paths
-            .iter()
-            .map(|path| {
-                (
-                    if path.is_empty() {
-                        "Automatic"
-                    } else {
-                        path.as_str()
-                    },
-                    true,
-                )
-            })
-            .collect::<Vec<_>>();
-        let checked = paths.iter().position(|path| path == &runtimes.selected);
-        let Some(choice) =
-            macos::show_checked_context_menu(window, window.mouse_position(), &choices, checked)
-        else {
-            return;
-        };
-        cx.spawn(async move |view, cx| {
-            if let Ok(index) = choice.recv().await
-                && let Some(path) = paths.get(index)
-            {
-                let _ = view.update(cx, |view, cx| view.select_java(path.clone(), false, cx));
-            }
-        })
-        .detach();
-    }
-
-    fn select_java(&mut self, path: String, preserve_automatic: bool, cx: &mut Context<Self>) {
+    fn select_java(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(backend) = self.sheep.clone() else {
             return;
         };
@@ -1544,13 +1623,14 @@ impl Preferences {
             return;
         }
         self.java_busy = true;
-        self.notice = Some("Saving Java preference…".into());
+        self.operation_error = None;
+        self.runtime.java_test_result = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = backend
                 .request(
                     "java.select",
-                    json!({ "path": path, "preserveAutomatic": preserve_automatic }),
+                    json!({ "path": path, "preserveAutomatic": true }),
                 )
                 .await;
             let _ = view.update(cx, |view, cx| {
@@ -1567,13 +1647,22 @@ impl Preferences {
                         view.load_global_settings(cx);
                         view.load_sheep_java(cx);
                     }
-                    Err(error) => view.notice = Some(error),
+                    Err(error) => view.operation_error = Some(error),
                 }
                 cx.notify();
             });
         })
         .detach();
     }
+}
+
+fn java_path_controls() -> Div {
+    div()
+        .w(gpui::relative(0.70))
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_2()
 }
 
 fn runtime_action(

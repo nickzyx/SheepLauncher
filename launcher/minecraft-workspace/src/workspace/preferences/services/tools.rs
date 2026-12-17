@@ -428,7 +428,7 @@ impl Preferences {
                     }
                 }
                 Ok(Err(error)) => {
-                    this.notice = Some(error.to_string());
+                    this.operation_error = Some(error.to_string());
                     cx.notify();
                 }
                 _ => {}
@@ -439,7 +439,7 @@ impl Preferences {
 
     fn use_tool_path(&mut self, tool: ToolPath, path: PathBuf, cx: &mut Context<Self>) {
         let Some(value) = path.to_str() else {
-            self.notice = Some("The selected path must be valid UTF-8.".into());
+            self.operation_error = Some("The selected path must be valid UTF-8.".into());
             cx.notify();
             return;
         };
@@ -448,7 +448,8 @@ impl Preferences {
             return;
         }
         if !executable(&path) {
-            self.notice = Some(translate("The selected file must be executable.").to_string());
+            self.operation_error =
+                Some(translate("The selected file must be executable.").to_string());
             cx.notify();
             return;
         }
@@ -465,7 +466,7 @@ impl Preferences {
             row.command.update(cx, |field, cx| {
                 field.set_value(world_tool_command(value), cx)
             });
-            self.notice = None;
+            self.operation_error = None;
             self.update_world_tools(cx);
         } else if let Some(key) = tool.setting() {
             self.set(key, value, cx);

@@ -5,7 +5,7 @@ from .catalog_filter_refresh import majors
 from .instance_detect import guest_check
 from .instance_download import INDEX
 from .instance_memory_notice import open_java
-from .pins import isolated_pins, preferences, button, save
+from .pins import isolated_pins, preferences, save
 from ..instance_management.copy import fixture
 
 
@@ -34,13 +34,13 @@ def pin_majors(ui, app):
             print("Checking Java pin row", major, flush=True)
             action(ax.get_by_id(f"java-pin-edit/{major}", name=f"Edit Java {major} pin"))
         print("Default, metadata and custom saved pin rows available.", flush=True)
-        save(ax, "", "/bin/sh", "resolved")
+        save(ui, ax, "", "/bin/sh", "resolved")
         ui.stop(app, menu=False)
         ax = preferences(ui, app)
         for major in (17, 97):
             action(ax.get_by_id(f"java-pin-edit/{major}", name=f"Edit Java {major} pin")).click()
             ax.get_by_id("java-pin-path", name="Pinned Java executable").run("value", value="/bin/sh")
-            button(ax, "cancel").click()
+            ui.key("esc")
         ui.stop(app, menu=False)
         print("Saving a standard pin preserved the custom pin after restart.", flush=True)
 
