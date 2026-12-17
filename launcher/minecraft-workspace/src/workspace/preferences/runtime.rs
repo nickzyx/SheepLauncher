@@ -1470,7 +1470,6 @@ impl Preferences {
         if path.contains('/') {
             return self.folder_name(id, path);
         }
-        // Bare pins use PATH, while relative file paths are based on launcher data.
         if let Some(executable) = std::env::var_os("PATH").and_then(|search| {
             std::env::split_paths(&search)
                 .filter(|directory| directory.is_absolute())
