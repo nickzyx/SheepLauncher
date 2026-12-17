@@ -451,13 +451,17 @@ def main():
                 shutil.copytree(textures, payload / "default-skins")
             library_bounds = {
                 "launcher_settings.nested_scroll", "launcher_settings.mods_and_modpacks_toggles", "workspace.library_background_menu", "workspace.new_tab", "workspace.library_icon",
-                "instance_management.restore_selection", "instance_management.total_playtime",
+                "workspace.quit", "instance_management.restore_selection", "instance_management.total_playtime",
                 "instance_management.playtime", "launcher_settings.minecraft_show_total_playtime",
                 "launcher_settings.minecraft_playtime_hours", "launcher_settings.rex_presets",
             }
             if args.account_ui or any(case.id in library_bounds or case.id.startswith(("instance_settings.window_", "instance_settings.maximized")) or case.id in ("instance_management.details", "instance_settings.hide_launcher", "launching.close_after_launch", "launcher_settings.minecraft_hide_launcher", "java.downloader_abort", "java.instance_download_select", "instance_content.notes_edit", "instance_settings.open_global_minecraft", "instance_settings.open_global_java") for case in cases):
                 sp.run(["clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "CoreGraphics",
                         Path(__file__).with_name("window-bounds.m"), "-o", payload / "window-bounds"], check=True)
+            if any(case.id == "workspace.quit" for case in cases):
+                native = Path(__file__).resolve().parents[1] / "launcher/minecraft-workspace/src/macos.m"
+                sp.run(["clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "Carbon", "-framework", "QuartzCore",
+                        Path(__file__).with_name("window-kvo.m"), native, "-o", payload / "window-kvo"], check=True)
             if any(case.id in ("modpacks.archive_drag_drop", "modpacks.archive_drop_batch", "modpacks.remote_modrinth_project") for case in cases):
                 sp.run(["clang", "-fobjc-arc", "-framework", "AppKit",
                         Path(__file__).with_name("pack-drag.m"), "-o", payload / "pack-drag"], check=True)
