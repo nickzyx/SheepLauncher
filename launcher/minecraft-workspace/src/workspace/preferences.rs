@@ -198,12 +198,9 @@ impl Workspace {
         self.opening_preferences = true;
         let bounds = Bounds::centered(None, size(px(900.), px(620.)), cx);
         let pending = cx.open_window(
-            gpui::WindowOptions {
-                is_minimizable: true,
-                ..shell::options("Launcher Settings", bounds, size(px(640.), px(420.)))
-            },
+            shell::settings_options("Launcher Settings", bounds, size(px(640.), px(420.))),
             move |window, app| {
-                macos::configure_settings_window(window);
+                macos::configure_positioned_settings_window(window);
                 app.new(|cx| {
                     if let Some(workspace) = owner.upgrade() {
                         cx.observe(&workspace, |prefs: &mut Preferences, workspace, cx| {
