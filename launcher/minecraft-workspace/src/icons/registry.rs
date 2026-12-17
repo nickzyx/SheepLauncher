@@ -36,6 +36,9 @@ registry! {
     "Launcher" {
         "java" => "Java", "java" in "workspace";
         "appearance" => "Appearance", "palette", ["settings"];
+        "theme-auto" => "Auto theme", "monitor";
+        "theme-light" => "Light theme", "sun";
+        "theme-dark" => "Dark theme", "moon";
         "language" => "Language", "languages";
         "accounts" => "Accounts", "users", ["noaccount"];
         "settings" => "Settings", "settings";
@@ -103,7 +106,7 @@ registry! {
         "pane-move-to-new-tab" => "Move to new tab", "move-to-new-tab" in "pane-controls", ["move-pane-to-tab"];
         "pane-zoom" => "Zoom control", "zoom" in "pane-controls", ["zoom-pane"];
         "pane-restore" => "Restore control", "restore" in "pane-controls", ["restore-pane"];
-        "pane-close" => "Close pane", "close" in "pane-controls", ["close-tab"];
+        "pane-close" => "Close pane", "x", ["close-tab"];
         "sidebar-left" => "Left sidebar", "sidebar-left" in "pane-controls", ["pane-layout"];
         "sidebar-toggle" => "Right sidebar", "sidebar-right" in "pane-controls";
     }

@@ -236,7 +236,18 @@ pub(in crate::workspace) fn options(
     bounds: Bounds<Pixels>,
     min: Size<Pixels>,
 ) -> WindowOptions {
-    auxiliary_options(title.into(), bounds, min, false)
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(20.), px(19.))),
+        }),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(min),
+        is_minimizable: false,
+        app_owns_titlebar_drag: true,
+        ..Default::default()
+    }
 }
 
 pub(in crate::workspace) fn settings_options(
@@ -244,26 +255,38 @@ pub(in crate::workspace) fn settings_options(
     bounds: Bounds<Pixels>,
     min: Size<Pixels>,
 ) -> WindowOptions {
-    auxiliary_options(title.into(), bounds, min, true)
+    positioned_settings_options(
+        title.into(),
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(min),
+            ..Default::default()
+        },
+    )
 }
 
-fn auxiliary_options(
-    title: SharedString,
-    bounds: Bounds<Pixels>,
-    min: Size<Pixels>,
-    settings: bool,
+pub(in crate::workspace) fn standard_settings_options(
+    title: impl Into<SharedString>,
+    opening_height: Pixels,
+    minimum_height: Pixels,
+    cx: &gpui::App,
 ) -> WindowOptions {
+    positioned_settings_options(
+        title.into(),
+        crate::macos::settings_window_options(opening_height, minimum_height, cx),
+    )
+}
+
+fn positioned_settings_options(title: SharedString, size_options: WindowOptions) -> WindowOptions {
     WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some(title),
             appears_transparent: true,
-            traffic_light_position: (!settings).then_some(point(px(20.), px(19.))),
+            traffic_light_position: None,
         }),
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(min),
-        is_minimizable: settings,
+        is_minimizable: true,
         app_owns_titlebar_drag: true,
-        ..Default::default()
+        ..size_options
     }
 }
 

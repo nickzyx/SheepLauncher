@@ -11,7 +11,10 @@ pub struct LauncherIcons;
 
 pub(crate) const KUBAI_LINE: &str = "kubai-line";
 
-pub(crate) const THEMES: &[&str] = &["workspace", KUBAI_LINE];
+pub(crate) const KUBAI_TWO_TONE: &str = "kubai-two-tone";
+pub(crate) const KUBAI_LINE_SOLID: &str = "kubai-line-solid";
+
+pub(crate) const THEMES: &[&str] = &["workspace", KUBAI_LINE, KUBAI_TWO_TONE, KUBAI_LINE_SOLID];
 type PreviewGroup = (&'static str, &'static [(&'static str, &'static str)]);
 
 pub(crate) fn preview_groups() -> impl Iterator<Item = PreviewGroup> {
@@ -85,10 +88,9 @@ fn resolve(layers: &[IconLayer], key: &str) -> Option<Artwork> {
             .chain(spec.aliases.iter().copied())
             .find_map(|name| match layer {
                 IconLayer::Custom(files) => files.get(name).cloned().map(Artwork::File),
-                IconLayer::Builtin(KUBAI_LINE) => {
-                    kubai::lookup(name).map(|(path, svg)| Artwork::TintedSvg(path, svg))
+                IconLayer::Builtin(pack) => {
+                    kubai::lookup(pack, name).map(|(path, svg)| Artwork::TintedSvg(path, svg))
                 }
-                IconLayer::Builtin(_) => None,
             })
     })
 }

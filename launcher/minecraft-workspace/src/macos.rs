@@ -15,7 +15,8 @@ use std::{
 use async_channel::Receiver;
 use block2::{Block, RcBlock};
 use gpui::{
-    App, Image, ImageFormat, ImageSource, Pixels, Point, RenderImage, Size, Window, px, size,
+    App, Bounds, Image, ImageFormat, ImageSource, Pixels, Point, RenderImage, Size, Window,
+    WindowBounds, WindowOptions, px, size,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tempfile::TempDir;
@@ -44,7 +45,11 @@ unsafe extern "C" {
         text_color: u32,
         border: u32,
     ) -> bool;
-    fn mw_configure_settings_window(view: *mut c_void, position_titlebar_buttons: bool);
+    fn mw_configure_settings_window(
+        view: *mut c_void,
+        position_titlebar_buttons: bool,
+        max_width: f64,
+    );
     fn mw_prepare_settings_windows_for_shutdown();
     fn mw_reduce_motion() -> bool;
     fn mw_system_accent() -> u32;
@@ -213,15 +218,36 @@ pub(crate) fn hide_pane_hint() {
     }
 }
 
-pub(crate) fn configure_settings_window(window: &Window) {
-    if let Some(view) = native_view(window) {
-        unsafe { mw_configure_settings_window(view, false) };
+const SETTINGS_MIN_WIDTH: f32 = 700.;
+const SETTINGS_OPENING_WIDTH: f32 = 900.;
+const SETTINGS_MAX_WIDTH: f64 = 1100.;
+
+pub(crate) fn settings_window_options(
+    opening_height: Pixels,
+    minimum_height: Pixels,
+    cx: &App,
+) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(SETTINGS_OPENING_WIDTH), opening_height), cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(SETTINGS_MIN_WIDTH), minimum_height)),
+        ..Default::default()
     }
 }
 
+pub(crate) fn configure_settings_window(window: &Window) {
+    configure_settings_window_chrome(window, false);
+}
+
 pub(crate) fn configure_positioned_settings_window(window: &Window) {
+    configure_settings_window_chrome(window, true);
+}
+
+fn configure_settings_window_chrome(window: &Window, position_titlebar_buttons: bool) {
     if let Some(view) = native_view(window) {
-        unsafe { mw_configure_settings_window(view, true) };
+        unsafe {
+            mw_configure_settings_window(view, position_titlebar_buttons, SETTINGS_MAX_WIDTH)
+        };
     }
 }
 

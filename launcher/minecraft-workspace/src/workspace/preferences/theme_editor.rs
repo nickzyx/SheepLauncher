@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui::{
-    App, Bounds, Context, Div, ElementId, Entity, EntityId, EntityInputHandler, FontWeight, Render,
-    Role, ScrollHandle, SharedString, Stateful, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, size,
+    App, Context, Div, ElementId, Entity, EntityId, EntityInputHandler, FontWeight, Render, Role,
+    ScrollHandle, SharedString, Stateful, TitlebarOptions, WeakEntity, Window, WindowOptions, div,
+    prelude::*, px,
 };
 use serde_json::{Map, Value};
 
@@ -376,7 +376,7 @@ impl Preferences {
         cx: &mut Context<Self>,
     ) {
         let owner = cx.weak_entity();
-        let bounds = Bounds::centered(None, size(px(810.), px(640.)), cx);
+        let size_options = crate::macos::settings_window_options(px(640.), px(510.), cx);
         cx.spawn(async move |weak, cx| {
             let result = cx.background_executor().spawn(async move { load() }).await;
             let doc = match result {
@@ -396,9 +396,7 @@ impl Preferences {
                             title: Some(translate("Theme Editor")),
                             ..Default::default()
                         }),
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        window_min_size: Some(size(px(685.), px(510.))),
-                        ..Default::default()
+                        ..size_options
                     },
                     move |window, app| {
                         crate::macos::configure_settings_window(window);

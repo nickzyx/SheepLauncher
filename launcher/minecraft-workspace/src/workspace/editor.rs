@@ -18,9 +18,9 @@ use std::{
 };
 
 use gpui::{
-    Bounds, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, FontWeight, Pixels,
-    PromptLevel, Render, Role, ScrollHandle, SharedString, Stateful, Task, UniformListScrollHandle,
-    Window, div, prelude::*, px, size, uniform_list,
+    ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, FontWeight, Pixels, PromptLevel,
+    Render, Role, ScrollHandle, SharedString, Stateful, Task, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
 };
 
 use crate::{
@@ -404,9 +404,10 @@ impl Workspace {
         let title = format!("Edit Instance — {}", instance.name);
         let page = page.unwrap_or(Page::Overview);
         self.editors.insert(id.to_owned(), None);
-        let bounds = Bounds::centered(None, size(px(1010.), px(720.)), cx);
+        let options = shell::standard_settings_options(title, px(720.), px(510.), cx);
+        #[rustfmt::skip]
         let pending = cx.open_window(
-            shell::settings_options(title, bounds, size(px(832.), px(510.))),
+            options,
             move |window, app| {
                 macos::configure_positioned_settings_window(window);
                 app.new(|cx| {

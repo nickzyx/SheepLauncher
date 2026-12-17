@@ -288,7 +288,7 @@ static void mw_place_settings_titlebar_buttons(NSWindow* window) {
     setButtonGroupOffset(window, setOffset, CGSizeMake(offset.width + 20.0 - NSMinX(buttonFrame), 0.0));
 }
 
-void mw_configure_settings_window(void* nativeView, bool positionTitlebarButtons) {
+void mw_configure_settings_window(void* nativeView, bool positionTitlebarButtons, double maxWidth) {
     NSView* view = (__bridge NSView*)nativeView;
     NSWindow* window = view.window;
     if (!window) return;
@@ -297,7 +297,7 @@ void mw_configure_settings_window(void* nativeView, bool positionTitlebarButtons
                   NSWindowCollectionBehaviorFullScreenAllowsTiling);
     window.collectionBehavior = behavior | NSWindowCollectionBehaviorFullScreenAuxiliary |
                                 NSWindowCollectionBehaviorFullScreenDisallowsTiling;
-    window.maxSize = NSMakeSize(1100.0, window.maxSize.height);
+    window.maxSize = NSMakeSize(maxWidth, window.maxSize.height);
 
     if (objc_getAssociatedObject(window, &settingsWindowDelegateKey)) return;
     MWSettingsWindowDelegate *delegate = [[MWSettingsWindowDelegate alloc] init];

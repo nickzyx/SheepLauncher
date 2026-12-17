@@ -6,7 +6,7 @@ use gpui::{
 };
 
 #[path = "appearance.rs"]
-mod appearance;
+pub(super) mod appearance;
 #[path = "schemes.rs"]
 mod schemes;
 pub(super) use schemes::theme_preferences;
@@ -64,7 +64,7 @@ pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
         icon: "appearance",
         sections: &[
             Group {
-                label: "",
+                label: APPEARANCE_PAGE,
                 fields: &[Field::Appearance],
             },
             Group {
@@ -117,6 +117,8 @@ pub(super) use icon_themes::IconGallery;
 const ICON_PACKS: &[(&str, &str)] = &[
     ("workspace", "Sheep Launcher"),
     (crate::icons::KUBAI_LINE, "Kubai Line"),
+    (crate::icons::KUBAI_TWO_TONE, "Kubai Two-tone"),
+    (crate::icons::KUBAI_LINE_SOLID, "Kubai Line Solid"),
 ];
 
 pub(super) const APPEARANCE_PAGE: &str = "Appearance";

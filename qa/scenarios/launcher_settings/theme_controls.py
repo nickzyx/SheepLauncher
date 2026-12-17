@@ -247,7 +247,18 @@ def rex_presets(ui, app):
         settings_page(ax, "General")
         merino_settings(ui, ax)
         settings_page(ax, "Appearance")
-        toggle_appearance(ui, ax, base, "TintWithTheme", "Tint with theme")
+        toggle_appearance(ui, ax, base, "TintWithTheme", "Theme tint")
+        for key, options in (
+            ("ColorScheme", (("auto", "Auto"), ("light", "Light"), ("dark", "Dark"))),
+            ("InterfaceStyle", (("glass", "Glass"), ("classic", "Default"))),
+        ):
+            group = "preferences-appearance/" + key
+            for value, label in options:
+                option = ax.get_by_id(f"{group}/{value}", name=label)
+                option.click()
+                option.expect_checked()
+                time.sleep(.8)
+                guest(ui, base + f'grep -qx "{key}={value}" "$localcfg" || exit 78')
         for mode in ("light", "dark"):
             gallery_mode(mode)
             ax.get_by_id(mode.title() + "ExtendedPalette").expect_absent()
