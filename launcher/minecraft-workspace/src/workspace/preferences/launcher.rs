@@ -165,6 +165,10 @@ impl Preferences {
             .gap_2()
             .child(
                 div()
+                    .id("console-preview")
+                    .accessibility_id("console-preview")
+                    .role(gpui::Role::Label)
+                    .aria_label("[INFO] Minecraft started.")
                     .font_family(font)
                     .text_size(px(size))
                     .child("[INFO] Minecraft started."),

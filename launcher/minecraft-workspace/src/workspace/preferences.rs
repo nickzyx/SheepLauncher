@@ -280,7 +280,7 @@ impl Workspace {
                                 ))
                             }
                             Field::Text(key, label, ..) | Field::Number(key, label, ..) => {
-                                Some((key, input(&values[key], label, cx)))
+                                Some((key, input(&values[key], key, label, cx)))
                             }
                             _ => None,
                         })
@@ -413,11 +413,30 @@ impl Workspace {
     }
 }
 
-fn input(value: &str, label: &'static str, cx: &mut Context<Preferences>) -> Entity<TextInput> {
+fn input(
+    value: &str,
+    key: &'static str,
+    label: &'static str,
+    cx: &mut Context<Preferences>,
+) -> Entity<TextInput> {
     cx.new(|cx| {
-        TextInput::new(value, "", cx)
+        let field = TextInput::new(value, "", cx)
             .inset()
-            .accessible_label(label)
+            .accessible_label(label);
+        if matches!(
+            key,
+            "NumberOfConcurrentTasks"
+                | "NumberOfConcurrentDownloads"
+                | "NetworkRetryLimit"
+                | "RequestTimeout"
+                | "ConsoleMaxLines"
+                | "ConsoleFont"
+                | "ConsoleFontSize"
+        ) {
+            field.accessible_id(key)
+        } else {
+            field
+        }
     })
 }
 
@@ -746,6 +765,7 @@ impl Preferences {
                         | "ShowModIncompat"
                         | "SkipModpackUpdatePrompt"
                         | "DownloadGameFilesDuringInstanceCreation"
+                        | "ConsoleOverflowStop"
                 ) {
                     let enabled = !matches!(
                         key,

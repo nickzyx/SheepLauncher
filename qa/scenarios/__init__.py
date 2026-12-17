@@ -10,7 +10,7 @@ from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launching import console_upload
 from . import settings_scroll
-from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls, mods_toggles, mod_behavior
+from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls, mods_toggles, mod_behavior, network_settings, console_settings
 from .launching import profiler
 from .modpacks import archive_clients, archives, atl_options, external_packs, ftb_app_import, import_page, live_archives, platform_archives, real_archive_import
 from .accounts import avatar, offline, skins
@@ -170,6 +170,25 @@ CASES = (
     Scenario("launcher_settings.icon_theme", "Cancel, apply and reload Sheep icons and reject foreign packs", partial(appearance_packs.exercise, icons=True), manages_app=True),
     Scenario("launcher_settings.general", "Open sorting and rename preferences", launcher_settings.general),
     Scenario("launcher_settings.mods_and_modpacks_toggles", "Verify all seven Mods and Modpacks settings switches and preference persistence", mods_toggles.exercise, manages_app=True),
+    *(Scenario(f"launcher_settings.{mode}", description, partial(network_settings.exercise, mode=mode),
+               manages_app=True, game=mode != "concurrent_tasks")
+      for mode, description in (
+          ("concurrent_tasks", "Persist task concurrency and measure the peak of synthetic server checks"),
+          ("concurrent_downloads", "Persist download concurrency and measure simultaneous loopback requests"),
+          ("network_retry_limit", "Persist retry limits and count loopback failures and retries"),
+          ("network_timeout", "Persist HTTP timeout and measure loopback disconnects"),
+      )),
+    Scenario("launcher_settings.console_open", "Find the Console controls and preview on General", console_settings.console_open, manages_app=True),
+    Scenario("launcher_settings.console_history_limit", "Validate, save and reopen the console history line limit",
+             console_settings.history_limit, manages_app=True),
+    Scenario("launcher_settings.console_overflow_stop", "Verify stop-on-overflow and rolling capture with synthetic live output",
+             console_settings.overflow_stop, manages_app=True, game=True),
+    Scenario("launcher_settings.console_font", "Set an installed console font and verify persistence after restart",
+             console_settings.font_family, manages_app=True),
+    Scenario("launcher_settings.console_font_size", "Validate, save and reopen the console font size",
+             console_settings.font_size, manages_app=True),
+    Scenario("launcher_settings.console_preview", "Verify console preview changes as font preferences change",
+             console_settings.preview, manages_app=True),
     Scenario("launcher_settings.mod_download_baseline", "Install a mod and its required dependencies with provider metadata",
              mod_behavior.mod_downloads, manages_app=True),
     Scenario("launcher_settings.mod_metadata", "Check archive indexing with provider metadata enabled and disabled",
