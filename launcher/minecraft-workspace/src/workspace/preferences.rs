@@ -733,9 +733,10 @@ impl Preferences {
             }
             Field::Toggle(key, _, _) => {
                 let value = self.get(key, cx);
-                let on = value.eq_ignore_ascii_case("true") || value == "1";
+                let stored_on = value.eq_ignore_ascii_case("true") || value == "1";
+                let on = stored_on ^ (key == "DownloadGameFilesDuringInstanceCreation");
                 let toggle = move |this: &mut Self, cx: &mut Context<Self>| {
-                    this.set(key, if on { "false" } else { "true" }, cx);
+                    this.set(key, if stored_on { "false" } else { "true" }, cx);
                 };
                 if matches!(
                     key,

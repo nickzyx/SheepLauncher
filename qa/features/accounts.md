@@ -3,7 +3,7 @@
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | accounts.open_manager | Open the account manager from the launcher | `ui/MainWindow.cpp` | `gpui/workspace/account_window.rs` | Present | Not run |
-| accounts.saved_session | Load previously saved Microsoft sessions and restore the default account | `minecraft/auth/AccountList.cpp` | `sheep/Accounts.cpp` | Present | Passed 2026-12-16 |
+| accounts.saved_session | Load previously saved Microsoft sessions and restore the default account | `minecraft/auth/AccountList.cpp` | `sheep/Accounts.cpp` | Present | Passed 2026-12-17 |
 | accounts.microsoft_sign_in | Start Microsoft device-code sign-in and enroll the resulting Minecraft profile | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` Opens in a dedicated sign-in window. | Present | Not run |
 | accounts.open_login_page | Open the Microsoft device verification page | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` Sheep presents the device verification URL through the scannable QR code. | Different | Not run |
 | accounts.copy_device_code | Copy the device code from the sign-in UI | `ui/dialogs/MSALoginDialog.cpp` | `gpui/workspace/account_window/login.rs` An accessible copy icon sits next to the current code. | Present | Not run |
