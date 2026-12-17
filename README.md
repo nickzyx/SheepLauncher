@@ -212,7 +212,7 @@ If you use a separate build directory, set `SHEEP_BUILD_DIR` to that directory w
 
 | Trigger | Checks |
 | --- | --- |
-| Every PR, including drafts | Source diff and formatting, QA syntax and checklist validation, CI decision tests, parallel macOS jobs for all-target Clippy and console unit tests |
+| Every PR, including drafts | Source diff and formatting, CI decision tests, parallel macOS jobs for all-target Clippy and console unit tests |
 | Cargo manifest, lockfile, Rust toolchain, Cargo config, QR sources, Rust build script or CI workflow changes on `main` | Run the PR checks and warm the shared Rust dependency cache |
 | Every four hours at 17 minutes past the hour UTC | Build and verify the macOS app bundle, run backend and Rust tests (excluding theme tests), and run Clang-Tidy |
 | Manual dispatch | Force the full build and test jobs |
