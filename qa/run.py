@@ -457,6 +457,7 @@ def main():
                 "launcher_settings.minecraft_use_system_glfw",
                 "instance_management.playtime", "launcher_settings.minecraft_show_total_playtime",
                 "launcher_settings.minecraft_playtime_hours", "launcher_settings.rex_presets",
+                "java.auto_dependencies", "java.global_compatibility_skip", "java.startup_skip_wizard",
             }
             if args.account_ui or any(case.id in library_bounds or case.id.startswith(("instance_settings.window_", "instance_settings.maximized")) or case.id in ("instance_management.details", "instance_settings.hide_launcher", "launching.close_after_launch", "launcher_settings.minecraft_hide_launcher", "java.downloader_abort", "java.instance_download_select", "instance_content.notes_edit", "instance_settings.open_global_minecraft", "instance_settings.open_global_java") for case in cases):
                 sp.run(["clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "CoreGraphics",

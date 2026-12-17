@@ -552,7 +552,7 @@ impl Preferences {
         cx: &mut Context<Self>,
     ) {
         let [source] = paths else {
-            self.notice = Some(translate("Drop one theme ZIP at a time.").to_string());
+            self.operation_error = Some(translate("Drop one theme ZIP at a time.").to_string());
             cx.notify();
             return;
         };
@@ -573,7 +573,7 @@ impl Preferences {
                     this.set(kind.key(), &id, cx);
                 }
                 Err(error) => {
-                    this.notice = Some(error.to_string());
+                    this.operation_error = Some(error.to_string());
                     cx.notify();
                 }
             });
@@ -620,7 +620,7 @@ impl Preferences {
                             this.set(key, &id, cx);
                         }
                         Err(error) => {
-                            this.notice = Some(error.to_string());
+                            this.operation_error = Some(error.to_string());
                             cx.notify();
                         }
                     });
@@ -647,7 +647,7 @@ impl Preferences {
                             this.set(key, &id, cx);
                         }
                         Err(error) => {
-                            this.notice = Some(error.to_string());
+                            this.operation_error = Some(error.to_string());
                             cx.notify();
                         }
                     });
@@ -666,10 +666,7 @@ impl Preferences {
                         .spawn(async move { custom_theme::export(&root, &id, &path, kind) })
                         .await;
                     let _ = weak.update(cx, |this, cx| {
-                        this.notice = Some(match result {
-                            Ok(()) => translate("Theme exported.").to_string(),
-                            Err(error) => error.to_string(),
-                        });
+                        this.operation_error = result.err().map(|error| error.to_string());
                         cx.notify();
                     });
                 })
@@ -713,7 +710,7 @@ impl Preferences {
                             }
                         }
                         Err(error) => {
-                            this.notice = Some(error.to_string());
+                            this.operation_error = Some(error.to_string());
                             cx.notify();
                         }
                     });
@@ -726,7 +723,7 @@ impl Preferences {
                     crate::icons::invalidate_theme_images(cx);
                 }
                 apply_appearance(&self.launcher, cx);
-                self.notice = Some(translate("Applied theme files reloaded.").to_string());
+                self.operation_error = None;
                 cx.notify();
             }
             ThemeAction::ResetColors => {

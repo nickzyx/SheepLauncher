@@ -97,7 +97,7 @@ impl Preferences {
                     return;
                 }
                 if let Err(error) = this.receive_settings(&backend, result, &Edits::new(), cx) {
-                    this.notice = Some(error);
+                    this.operation_error = Some(error);
                 }
                 cx.notify();
             });

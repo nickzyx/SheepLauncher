@@ -21,7 +21,7 @@ from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
 from .launching import progress
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl, version_open
-from .java import catalog_sources, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
+from .java import catalog_sources, global_installation, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
 from .launching import account as launch_identity
 from .launching import prelaunch_profile, restart, stop
 from .workspace import bundled_tabs, application_icon, caret_blink, library_actions, clear_metadata, single_instance
@@ -293,12 +293,20 @@ CASES = (
     Scenario("java.downloader_refresh", "Refresh the active Java provider and selected build metadata", partial(catalog_sources.global_page, scenario=catalog_filter_refresh.exercise), manages_app=True),
     Scenario("java.instance_detect", "Detect and cancel the scoped Java installation picker", partial(instance_detect.exercise, mode="detect"), manages_app=True, game=True),
     Scenario("java.instance_detect_select", "Select Java, check 32-bit advice and persist Java 17", instance_detect.exercise, manages_app=True, game=True),
-    Scenario("java.global_detect", "Detect the synthetic and trusted Java entries without editing global settings", partial(instance_detect.exercise, mode="global"), manages_app=True, game=True),
+    Scenario("java.global_detect", "Scan installed Java, check runtime details and 32-bit advice, refresh and cancel", partial(instance_detect.exercise, mode="global"), manages_app=True, game=True),
+    Scenario("java.global_detect_select", "Choose detected Java and verify selection and reset over restarts", partial(instance_detect.exercise, mode="global_select"), manages_app=True, game=True),
+    Scenario("java.global_browse", "Cancel, reject a non-executable file, and save a valid Java selection", global_installation.browse, manages_app=True, game=True),
+    Scenario("java.global_test", "Test Java with fixed heap settings and JVM arguments, then report an empty path", global_installation.test_settings, manages_app=True, game=True),
+    Scenario("java.auto_dependencies", "Check Java automatic setting prerequisites and stored toggle values", global_installation.dependencies, manages_app=True),
+    Scenario("java.global_compatibility_skip", "Toggle and verify the saved Java compatibility-check preference", partial(global_installation.setting_toggle, key="IgnoreJavaCompatibility"), manages_app=True),
+    Scenario("java.startup_skip_wizard", "Verify the persisted startup prompt preference", partial(global_installation.setting_toggle, key="IgnoreJavaWizard"), manages_app=True),
     Scenario("java.instance_memory_notice", "Check live memory advice, cancellation, sorted limits and inheritance", instance_memory_notice.exercise, manages_app=True),
     Scenario("java.instance_providers", "Compare instance compatibility filters across all four providers", partial(catalog_sources.instance_sources, case="providers"), manages_app=True),
     Scenario("java.instance_empty_recommendations", "Show every provider major without a Minecraft version", partial(catalog_sources.instance_sources, case="empty"), manages_app=True),
     Scenario("java.instance_missing_recommendations", "Recover from missing Minecraft metadata by clearing Recommended", partial(catalog_sources.instance_sources, case="missing"), manages_app=True),
-    Scenario("java.pin_majors", "Merge default, metadata and saved Java pin rows and restart", catalog_sources.pin_majors, manages_app=True),
+    Scenario("java.pin_majors", "Merge pin rows, refresh and cancel an empty Detect result, and restart", catalog_sources.pin_majors, manages_app=True),
+    Scenario("java.pin_browse", "Cancel, reject a non-executable file, and persist a Java pin from Browse", pins.browse, manages_app=True, game=True),
+    Scenario("java.pin_detect", "Filter detected Java by major and save the selected pin automatically", partial(instance_detect.exercise, mode="pin"), manages_app=True, game=True),
     Scenario("java.pin_edit", "Resolve absolute, PATH and relative pins and cancel a draft", partial(pins.exercise, mode="edit"), manages_app=True),
     Scenario("java.pin_clear", "Clear a saved Java pin and restart", partial(pins.exercise, mode="clear"), manages_app=True),
     Scenario("java.pin_missing_warning", "Warn but save missing, non-executable and data-only bare pins", partial(pins.exercise, mode="missing"), manages_app=True),

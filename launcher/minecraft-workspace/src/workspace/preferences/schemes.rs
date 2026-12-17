@@ -163,7 +163,7 @@ impl Preferences {
             self.active_theme(cx)
         };
         self.update_value("Theme", &selected, cx);
-        self.notice = None;
+        self.operation_error = None;
         self.autosave(cx);
     }
 

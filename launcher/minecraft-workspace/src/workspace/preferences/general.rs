@@ -17,7 +17,7 @@ use crate::{
 };
 
 pub(in crate::workspace::preferences) const EXTRA_INSTANCE_DIRS: &str = "AdditionalInstanceDirs";
-const FOLDER_BUTTON_WIDTH: f32 = 88.;
+pub(in crate::workspace::preferences) const FOLDER_BUTTON_WIDTH: f32 = 88.;
 const RELEASE: &str = r#"["release"]"#;
 const RELEASE_AND_BETA: &str = r#"["release", "beta"]"#;
 
@@ -188,7 +188,7 @@ fn display_folder_path(value: &str, base: Option<&Path>) -> String {
     }
 }
 
-fn expand_home(value: &str) -> PathBuf {
+pub(in crate::workspace::preferences) fn expand_home(value: &str) -> PathBuf {
     let path = Path::new(value);
     if let Ok(relative) = path.strip_prefix("~")
         && let Some(home) = std::env::home_dir()
@@ -444,20 +444,32 @@ impl Preferences {
             .into_any_element()
     }
 
-    fn folder_name(&self, id: impl Into<gpui::SharedString>, folder: &str) -> gpui::Stateful<Div> {
-        let id = id.into();
+    pub(in crate::workspace::preferences) fn folder_name(
+        &self,
+        id: impl Into<gpui::SharedString>,
+        folder: &str,
+    ) -> gpui::Stateful<Div> {
         let displayed = display_folder_path(folder, self.folder_base());
         let name = Path::new(&displayed)
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or(&displayed);
+        Self::path_name(id, &displayed, name)
+    }
+
+    pub(in crate::workspace::preferences) fn path_name(
+        id: impl Into<gpui::SharedString>,
+        displayed: &str,
+        name: &str,
+    ) -> gpui::Stateful<Div> {
+        let id = id.into();
         hint_below(
             div()
                 .id(id.clone())
                 .accessibility_id(id)
                 .role(Role::Group)
                 .aria_label(name.to_owned())
-                .aria_description(displayed.clone())
+                .aria_description(displayed.to_owned())
                 .flex()
                 .flex_1()
                 .min_w_0()
@@ -475,7 +487,7 @@ impl Preferences {
                         .flex_none(),
                 )
                 .child(div().min_w_0().truncate().child(name.to_owned())),
-            displayed.into(),
+            displayed.to_owned().into(),
         )
     }
 
@@ -529,7 +541,7 @@ impl Preferences {
                 .detach();
             }
             Err(error) => {
-                self.notice = Some(error.to_string());
+                self.operation_error = Some(error.to_string());
                 cx.notify();
             }
         }
@@ -569,7 +581,7 @@ impl Preferences {
             selection
         };
         let Some(selection) = selection.to_str() else {
-            self.notice =
+            self.operation_error =
                 Some("Choose a folder with a name that can be represented in UTF-8.".into());
             cx.notify();
             return;
@@ -586,7 +598,7 @@ impl Preferences {
         if folders.iter().any(|folder| matches_selection(folder))
             || matches_selection(&self.get("InstanceDir", cx))
         {
-            self.notice = Some("This instance folder is already in the list.".into());
+            self.operation_error = Some("This instance folder is already in the list.".into());
             cx.notify();
             return;
         }

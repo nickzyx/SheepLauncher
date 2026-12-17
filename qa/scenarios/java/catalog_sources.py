@@ -5,7 +5,7 @@ from .catalog_filter_refresh import majors
 from .instance_detect import guest_check
 from .instance_download import INDEX
 from .instance_memory_notice import open_java
-from .pins import isolated_pins, preferences, button, save
+from .pins import isolated_pins, preferences, save
 from ..instance_management.copy import fixture
 
 
@@ -34,13 +34,28 @@ def pin_majors(ui, app):
             print("Checking Java pin row", major, flush=True)
             action(ax.get_by_id(f"java-pin-edit/{major}", name=f"Edit Java {major} pin"))
         print("Default, metadata and custom saved pin rows available.", flush=True)
-        save(ax, "", "/bin/sh", "resolved")
+        action(ax.get_by_id("java-pin/97/detect", name="Detect")).click()
+        picker = ax.within("java-detection")
+        refresh = picker.get_by_id("java-detect-refresh", name="Refresh")
+        empty = picker.get_by_id("java-detect-empty", name="No matching Java installations were detected.")
+        select = picker.get_by_id("java-detect-select", name="Select")
+        refresh.wait_until_actionable(30)
+        empty.wait_until_visible()
+        select.expect_disabled()
+        refresh.click()
+        refresh.wait_until_actionable(30)
+        empty.wait_until_visible()
+        select.expect_disabled()
+        picker.get_by_id("java-detect-cancel", name="Cancel").click()
+        ax.get_by_id("java-detection").expect_absent()
+        print("Java 97 Detect stayed empty across refresh and canceled with no selection.", flush=True)
+        save(ui, ax, "", "/bin/sh", "resolved")
         ui.stop(app, menu=False)
         ax = preferences(ui, app)
         for major in (17, 97):
             action(ax.get_by_id(f"java-pin-edit/{major}", name=f"Edit Java {major} pin")).click()
             ax.get_by_id("java-pin-path", name="Pinned Java executable").run("value", value="/bin/sh")
-            button(ax, "cancel").click()
+            ui.key("esc")
         ui.stop(app, menu=False)
         print("Saving a standard pin preserved the custom pin after restart.", flush=True)
 
