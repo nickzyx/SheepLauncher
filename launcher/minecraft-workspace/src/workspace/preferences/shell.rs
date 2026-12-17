@@ -39,68 +39,85 @@ pub(in crate::workspace) fn environment_row(
     value: impl IntoElement,
     actions: impl IntoElement,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
+    setting_row()
         .gap_2()
-        .min_h(px(36.))
-        .px_3()
-        .py_1()
+        .flex_none()
         .child(
             div()
                 .w(gpui::relative(0.32))
                 .flex_none()
                 .min_w_0()
-                .truncate()
+                .flex()
+                .items_center()
                 .child(name),
         )
-        .child(div().flex_1().min_w_0().truncate().child(value))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .justify_end()
-                .gap_1()
-                .w(px(64.))
-                .child(actions),
-        )
+        .child(div().flex_1().min_w_0().flex().items_center().child(value))
+        .child(div().flex().flex_none().justify_end().child(actions))
 }
 
-pub(in crate::workspace) fn environment_table(rows: impl IntoIterator<Item = Div>) -> Div {
+pub(in crate::workspace) fn environment_table(
+    actions: impl IntoElement,
+    status: Option<Stateful<Div>>,
+    rows: impl IntoIterator<Item = Div>,
+) -> Div {
     div()
         .flex()
         .flex_col()
-        .overflow_hidden()
-        .rounded(px(7.))
-        .border_1()
-        .border_color(color("window.border"))
-        .child(environment_row(
-            super::translate("Name"),
-            super::translate("Value"),
-            div(),
-        ))
-        .children(rows.into_iter().enumerate().map(|(index, row)| {
-            row.border_t_1()
-                .border_color(color("window.border"))
-                .when(index % 2 == 0, |row| row.bg(color("window.control")))
-        }))
+        .px_3()
+        .child(
+            card_row(false).child(environment_row(
+                div().truncate().child(super::translate("Name")),
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_none().child(super::translate("Value")))
+                    .children(status.map(|status| status.min_w_0().truncate())),
+                actions,
+            )),
+        )
+        .children(rows.into_iter().map(|row| card_row(true).child(row)))
+}
+
+pub(in crate::workspace) enum EnvironmentAction {
+    Edit,
+    Save,
+    Remove,
 }
 
 pub(in crate::workspace) fn environment_icon(
     id: SharedString,
-    remove: bool,
+    action: EnvironmentAction,
     enabled: bool,
 ) -> Stateful<Div> {
-    let (icon, label, tint) = if remove {
-        ("trash", "Remove", "window.danger")
-    } else {
-        ("pencil", "Edit", "window.mutedText")
+    let (icon, label, tint) = match action {
+        EnvironmentAction::Edit => ("rename", "Edit", "window.text"),
+        EnvironmentAction::Save => ("save", "Save Variable", "window.text"),
+        EnvironmentAction::Remove => ("delete", "Remove", "window.danger"),
     };
     crate::workspace::editor::button(id, "", enabled)
         .aria_label(super::translate(label))
         .w(px(28.))
         .px_0()
         .child(crate::icons::glyph(icon, color(tint).into()).size(px(13.)))
+}
+
+pub(in crate::workspace) fn environment_cell(content: impl IntoElement) -> Div {
+    div()
+        .min_w_0()
+        .w_full()
+        .opacity(0.75)
+        .h(px(29.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .border_1()
+        .border_color(color("controls.insetBorder"))
+        .bg(color("controls.insetInput"))
+        .px_2()
+        .child(div().min_w_0().truncate().child(content))
 }
 
 pub(in crate::workspace) fn environment_value(id: String, value: String) -> Stateful<Div> {

@@ -508,7 +508,7 @@ impl Preferences {
             Ok(variables) => variables,
             Err(error) => return div().child(runtime_status("launcher-env-status", error, true)),
         };
-        let editing = self.runtime.variable_editing.is_some();
+        let editing = self.runtime.variable_editing.is_some() || self.runtime.variable_adding;
         let changed = text != self.initial["Env"];
         let saving = changed && (self.global.saving || self.pending_save.is_some());
         let failed = changed && !saving && self.save_error.is_some();
@@ -564,26 +564,77 @@ impl Preferences {
                         )),
                 );
         }
-        let rows = variables.iter().enumerate().map(|(index, (name, value))| {
-            let name = name.clone();
-            let edit_name = name.clone();
-            let value = value.clone();
-            let edit_id = SharedString::from(format!("launcher-env-edit-{index}"));
-            let remove_id = SharedString::from(format!("launcher-env-remove-{index}"));
-            let edit_value = value.clone();
+        use shell::EnvironmentAction::{Edit, Remove, Save};
+        let row_editor = |save_id: SharedString, remove: Stateful<Div>| {
             shell::environment_row(
-                name.clone(),
-                shell::environment_value(format!("launcher-env-row-value/{index}"), value),
+                self.runtime.variable_name.clone(),
+                self.runtime.variable_value.clone(),
                 div()
                     .flex()
                     .gap_1()
                     .child(shell::action(
-                        shell::environment_icon(edit_id.clone(), false, ready),
-                        edit_id,
+                        shell::environment_icon(save_id.clone(), Save, ready),
+                        save_id,
                         ready,
                         cx,
+                        |this, _, cx| this.save_variable(cx),
+                    ))
+                    .child(remove),
+            )
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "enter" | "return" => this.save_variable(cx),
+                    "escape" => {
+                        this.clear_variable_editor(cx);
+                        this.notice = None;
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+        };
+        let actions_ready = ready && !editing;
+        let rows = variables.iter().enumerate().map(|(index, (name, value))| {
+            let active = self.runtime.variable_editing.as_ref() == Some(name);
+            let edit_name = name.clone();
+            let remove_name = name.clone();
+            let remove_id = SharedString::from(format!("launcher-env-remove-{index}"));
+            let can_remove = actions_ready || (active && ready);
+            let remove = shell::action(
+                shell::environment_icon(remove_id.clone(), Remove, can_remove),
+                remove_id,
+                can_remove,
+                cx,
+                move |this, _, cx| {
+                    if let Ok(mut values) = parse_map(&this.get("Env", cx)) {
+                        values.remove(&remove_name);
+                        if this.runtime.variable_editing.as_ref() == Some(&remove_name) {
+                            this.clear_variable_editor(cx);
+                        }
+                        this.set("Env", &map_text(&values), cx);
+                    }
+                },
+            );
+            if active {
+                return row_editor(format!("launcher-env-save-{index}").into(), remove);
+            }
+            let edit_id = SharedString::from(format!("launcher-env-edit-{index}"));
+            let edit_value = value.clone();
+            shell::environment_row(
+                shell::environment_cell(name.clone()),
+                shell::environment_cell(shell::environment_value(
+                    format!("launcher-env-row-value/{index}"),
+                    value.clone(),
+                )),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(shell::action(
+                        shell::environment_icon(edit_id.clone(), Edit, actions_ready),
+                        edit_id,
+                        actions_ready,
+                        cx,
                         move |this, window, cx| {
-                            this.runtime.variable_adding = false;
                             this.runtime.variable_editing = Some(edit_name.clone());
                             this.runtime
                                 .variable_name
@@ -595,86 +646,61 @@ impl Preferences {
                             cx.notify();
                         },
                     ))
-                    .child(shell::action(
-                        shell::environment_icon(remove_id.clone(), true, ready),
-                        remove_id,
-                        ready,
-                        cx,
-                        move |this, _, cx| {
-                            if let Ok(mut values) = parse_map(&this.get("Env", cx)) {
-                                values.remove(&name);
-                                if this.runtime.variable_editing.as_ref() == Some(&name) {
-                                    this.clear_variable_editor(cx);
-                                }
-                                this.set("Env", &map_text(&values), cx);
-                            }
-                        },
-                    )),
+                    .child(remove),
             )
         });
-        div()
+        let actions = div()
             .flex()
-            .flex_col()
+            .items_center()
+            .justify_end()
             .gap_2()
-            .py_2()
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(runtime_button(
-                        "launcher-env-add",
-                        "Add Variable",
-                        ready,
-                        |this, window, cx| {
-                            this.clear_variable_editor(cx);
-                            this.runtime.variable_adding = true;
-                            window.focus(&this.runtime.variable_name.read(cx).focus_handle(), cx);
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .child(runtime_button(
-                        "launcher-env-clear",
-                        "Clear All",
-                        ready && !variables.is_empty(),
-                        |this, _, cx| {
-                            this.runtime.confirm_clear = true;
-                            cx.notify();
-                        },
-                        cx,
-                    )),
+                runtime_button(
+                    "launcher-env-add",
+                    "Add Variable",
+                    actions_ready,
+                    |this, window, cx| {
+                        this.clear_variable_editor(cx);
+                        this.runtime.variable_adding = true;
+                        window.focus(&this.runtime.variable_name.read(cx).focus_handle(), cx);
+                        cx.notify();
+                    },
+                    cx,
+                )
+                .flex_none(),
             )
-            .children(status)
-            .child(shell::environment_table(rows))
-            .when(editing || self.runtime.variable_adding, |panel| {
-                panel
-                    .child(shell::environment_row(
-                        self.runtime.variable_name.clone(),
-                        self.runtime.variable_value.clone(),
-                        div(),
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(runtime_button(
-                                "launcher-env-edit-cancel",
-                                "Cancel",
-                                true,
-                                |this, _, cx| this.clear_variable_editor(cx),
-                                cx,
-                            ))
-                            .child(runtime_button(
-                                "launcher-env-save",
-                                if editing { "Save Changes" } else { "Add" },
-                                ready,
-                                |this, _, cx| this.save_variable(cx),
-                                cx,
-                            )),
-                    )
-            })
+            .child(
+                runtime_button(
+                    "launcher-env-clear",
+                    "Clear All",
+                    actions_ready && !variables.is_empty(),
+                    |this, _, cx| {
+                        this.runtime.confirm_clear = true;
+                        cx.notify();
+                    },
+                    cx,
+                )
+                .flex_none(),
+            );
+        shell::environment_table(
+            actions,
+            status,
+            rows.chain(self.runtime.variable_adding.then(|| {
+                let remove_id = SharedString::from("launcher-env-remove-new");
+                let remove = shell::action(
+                    shell::environment_icon(remove_id.clone(), Remove, ready),
+                    remove_id,
+                    ready,
+                    cx,
+                    |this, _, cx| {
+                        this.clear_variable_editor(cx);
+                        this.notice = None;
+                    },
+                );
+                row_editor("launcher-env-save-new".into(), remove)
+            })),
+        )
+        .py_2()
     }
 
     fn clear_variable_editor(&mut self, cx: &mut Context<Self>) {

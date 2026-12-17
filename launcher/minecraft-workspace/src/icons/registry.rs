@@ -114,6 +114,7 @@ registry! {
         "chevron-down" => "Expand", "chevron-down";
         "more" => "More", "ellipsis";
         "check" => "Check", "check";
+        "save" => "Save", "save";
     }
     "Mod loaders" {
         "loaders/fabric" => "Fabric", "fabric" in "loaders", ["fabricmc"];

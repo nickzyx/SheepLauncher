@@ -3,7 +3,7 @@ from ..instance_management.copy import fixture
 from .command_variables import guest_check
 
 def exercise(ui, app):
-    with fixture(ui, app, "environment_clear") as root:
+    with fixture(ui, app, "environment_clear", unique=True) as root:
         base = root + '''
             cfg=WoolSource/instance.cfg
             test -f "WoolSource/$tag" && test -f "$cfg" && test ! -L "$cfg"

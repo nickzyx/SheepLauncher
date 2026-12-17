@@ -158,7 +158,7 @@
 | launcher_settings.minecraft_wrapper | Run Minecraft through a wrapper command | `ui/widgets/CustomCommands.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
 | launcher_settings.minecraft_command_variables | Show instance and Java variables available to custom commands | `ui/widgets/CustomCommands.ui` | — | Missing | Not run |
 | launcher_settings.minecraft_post_exit | Run a custom command after game exit | `ui/widgets/CustomCommands.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
-| launcher_settings.environment_add | Add a custom environment variable | `ui/widgets/EnvironmentVariables.cpp` | `gpui/workspace/preferences/runtime.rs` The VM scenario also covers editing, removing and clearing. Sheep autosaves, preserves value whitespace and rejects duplicate names. | Different | Passed 2026-12-17 |
+| launcher_settings.environment_add | Add a custom environment variable | `ui/widgets/EnvironmentVariables.cpp` | `gpui/workspace/preferences/runtime.rs` The VM scenario also covers editing, removing and clearing. Sheep autosaves, preserves value whitespace and rejects duplicate names. | Different | Not run |
 | launcher_settings.environment_name | Edit an environment variable name | `ui/widgets/EnvironmentVariables.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
 | launcher_settings.environment_value | Edit an environment variable value | `ui/widgets/EnvironmentVariables.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |
 | launcher_settings.environment_remove | Remove a selected environment variable | `ui/widgets/EnvironmentVariables.cpp` | `gpui/workspace/preferences/runtime.rs` | Present | Not run |

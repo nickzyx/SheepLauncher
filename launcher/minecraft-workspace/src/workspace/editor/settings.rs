@@ -1194,6 +1194,12 @@ impl Editor {
         cx.notify();
     }
 
+    fn finish_environment_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.env_editing = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     fn env_rows(&self, cx: &Context<Self>) -> Div {
         let enabled = !self.settings_locked();
         let can_clear = enabled && !self.settings.env.is_empty();
@@ -1203,95 +1209,104 @@ impl Editor {
             .iter()
             .enumerate()
             .map(|(i, (name, value))| {
-                let edit_id = SharedString::from(format!("instance-env-edit/{i}"));
+                use preferences_shell::EnvironmentAction::{Edit, Remove, Save};
+                let active = enabled && self.settings.env_editing == Some(i);
+                let edit_id = SharedString::from(if active {
+                    format!("instance-env-save/{i}")
+                } else {
+                    format!("instance-env-edit/{i}")
+                });
                 let remove_id = SharedString::from(format!("instance-env-remove/{i}"));
-                if enabled && self.settings.env_editing == Some(i) {
-                    return preferences_shell::environment_row(
-                        name.clone(),
-                        value.clone(),
-                        preferences_shell::action(
-                            button("instance-env-done", "Done", true),
-                            "instance-env-done",
-                            true,
-                            cx,
-                            |editor, _, cx| {
-                                editor.settings.env_editing = None;
-                                cx.notify();
-                            },
-                        ),
-                    );
-                }
                 let focus = name.clone();
-                preferences_shell::environment_row(
-                    name.read(cx).value().to_owned(),
-                    preferences_shell::environment_value(
-                        format!("instance-env-row-value/{i}"),
-                        value.read(cx).value().to_owned(),
-                    ),
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(preferences_shell::action(
-                            preferences_shell::environment_icon(edit_id.clone(), false, enabled),
-                            edit_id,
+                let actions = div()
+                    .flex()
+                    .gap_1()
+                    .child(preferences_shell::action(
+                        preferences_shell::environment_icon(
+                            edit_id.clone(),
+                            if active { Save } else { Edit },
                             enabled,
-                            cx,
-                            move |editor, window, cx| {
+                        ),
+                        edit_id,
+                        enabled,
+                        cx,
+                        move |editor, window, cx| {
+                            if active {
+                                editor.finish_environment_edit(window, cx);
+                            } else {
                                 editor.settings.env_editing = Some(i);
                                 window.focus(&focus.read(cx).focus_handle(), cx);
                                 cx.notify();
-                            },
-                        ))
-                        .child(preferences_shell::action(
-                            preferences_shell::environment_icon(remove_id.clone(), true, enabled),
-                            remove_id,
-                            enabled,
-                            cx,
-                            move |editor, _, cx| {
-                                editor.settings.env.remove(i);
-                                editor.settings.env_editing =
-                                    editor.settings.env_editing.and_then(|index| {
-                                        (index != i).then(|| index - usize::from(index > i))
-                                    });
-                                cx.notify();
-                            },
-                        )),
-                )
-            });
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .w_full()
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(preferences_shell::action(
-                        button("env-add", "Add Variable", enabled),
-                        "instance-environment-add",
-                        enabled,
-                        cx,
-                        |editor, window, cx| {
-                            let name = input("Name", "", "Name", Some("instance-env-name"), cx);
-                            let value = input("Value", "", "Value", Some("instance-env-value"), cx);
-                            window.focus(&name.read(cx).focus_handle(), cx);
-                            editor.settings.env_editing = Some(editor.settings.env.len());
-                            editor.settings.env.push((name, value));
-                            cx.notify();
+                            }
                         },
                     ))
                     .child(preferences_shell::action(
-                        button("env-clear", "Clear All", can_clear),
-                        "instance-environment-clear",
-                        can_clear,
+                        preferences_shell::environment_icon(remove_id.clone(), Remove, enabled),
+                        remove_id,
+                        enabled,
                         cx,
-                        Self::clear_environment,
+                        move |editor, window, cx| {
+                            if editor.settings.env_editing == Some(i) {
+                                window.focus(&editor.focus, cx);
+                            }
+                            editor.settings.env.remove(i);
+                            editor.settings.env_editing =
+                                editor.settings.env_editing.and_then(|index| {
+                                    (index != i).then(|| index - usize::from(index > i))
+                                });
+                            cx.notify();
+                        },
+                    ));
+                if active {
+                    return preferences_shell::environment_row(
+                        name.clone(),
+                        value.clone(),
+                        actions,
+                    )
+                    .on_key_down(cx.listener(
+                        |editor, event: &gpui::KeyDownEvent, window, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "return") {
+                                editor.finish_environment_edit(window, cx);
+                                cx.stop_propagation();
+                            }
+                        },
+                    ));
+                }
+                preferences_shell::environment_row(
+                    preferences_shell::environment_cell(name.read(cx).value().to_owned()),
+                    preferences_shell::environment_cell(preferences_shell::environment_value(
+                        format!("instance-env-row-value/{i}"),
+                        value.read(cx).value().to_owned(),
                     )),
-            )
-            .child(preferences_shell::environment_table(rows))
+                    actions,
+                )
+            });
+        let actions = div()
+            .flex()
+            .justify_end()
+            .gap_2()
+            .child(preferences_shell::action(
+                button("env-add", "Add Variable", enabled),
+                "instance-environment-add",
+                enabled,
+                cx,
+                |editor, window, cx| {
+                    let name = input("Name", "", "Name", Some("instance-env-name"), cx);
+                    let value = input("Value", "", "Value", Some("instance-env-value"), cx);
+                    window.focus(&name.read(cx).focus_handle(), cx);
+                    editor.settings.env_editing = Some(editor.settings.env.len());
+                    editor.settings.env.push((name, value));
+                    cx.notify();
+                },
+            ))
+            .child(preferences_shell::action(
+                button("env-clear", "Clear All", can_clear),
+                "instance-environment-clear",
+                can_clear,
+                cx,
+                Self::clear_environment,
+            ));
+        preferences_shell::environment_table(actions, None, rows).w_full()
     }
 
     fn settings_text_input(
