@@ -173,3 +173,27 @@ def exercise(ui, app, mode):
             ui.key("esc")
         ui.stop(app, menu=False)
         print("Java pin survived restart with expected value.", flush=True)
+
+
+def browse(ui, app):
+    from .global_installation import dismiss_error, isolated_installation, native_picker, trusted_runtime
+
+    path, runtime, *_ = trusted_runtime(ui)
+    with isolated_installation(ui, app) as (_, plain), isolated_pins(ui, app):
+        ax = preferences(ui, app, first=True)
+        automatic = ax.get_by_id("java-pin-automatic/17", name="Automatic")
+        automatic.wait_until_visible()
+        native_picker(ui, ax, button(ax, "browse"))
+        automatic.wait_until_visible()
+        native_picker(ui, ax, button(ax, "browse"), plain)
+        dismiss_error(ax, "Choose an executable Java binary.")
+        automatic.wait_until_visible()
+        native_picker(ui, ax, button(ax, "browse"), path)
+        ax.get_by_id("java-pin/17/reset", name="Reset to Automatic").wait_until_actionable(25)
+        ax.get_by_id("preferences-status-dialog").expect_absent()
+        ui.stop(app, menu=False)
+        ax = preferences(ui, app)
+        edit(ax, runtime)
+        ui.key("esc")
+        ax.get_by_id("java-pin-path").expect_absent()
+        print("Java 17 browse cancellation, rejection and persisted pin checked.", flush=True)

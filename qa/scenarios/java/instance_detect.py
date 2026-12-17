@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Exercise instance Java detection with a trusted JDK and a 32-bit probe fixture."""
+"""Exercise Java detection with a trusted JDK and a 32-bit probe fixture."""
 
+from contextlib import nullcontext
 import subprocess
+import uuid
 
 from .instance_memory_notice import open_java, save
 from ..instance_management.copy import fixture
@@ -16,16 +18,29 @@ def guest_check(ui, command):
 
 
 def exercise(ui, app, mode="select"):
-    with fixture(ui, app, "java_detect") as root:
-        base = root + r'''
-            cfg=WoolSource/instance.cfg
+    global_or_pin = mode in ("global", "global_select", "pin")
+    if global_or_pin:
+        root = nullcontext(f"""
+            set -eu
+            cd "$HOME/SheepQA/sheep"
+            test -f ../.guest-only
+            tag=java-detect-{uuid.uuid4().hex}
+        """)
+    else:
+        root = fixture(ui, app, "java_detect")
+    with root as commands:
+        base = commands + r'''
             sdk="$HOME/.sdkman/candidates/java"
             real="$sdk/WoolJdk-$tag"
             fake="$sdk/Wool32-$tag"
             runtime="$HOME/SheepQA/runtime/java17/bin/java"
             jar="$HOME/SheepQA/runtime/SheepLauncher.app/Contents/MacOS/jars/JavaCheck.jar"
-            test -f "WoolSource/$tag" && test -f "$cfg" && test ! -L "$cfg"
         '''
+        if not global_or_pin:
+            base += r'''
+                cfg=WoolSource/instance.cfg
+                test -f "WoolSource/$tag" && test -f "$cfg" && test ! -L "$cfg"
+            '''
         try:
             guest_check(ui, base + r'''
                 test -x "$runtime" && test -f "$jar" || exit 61
@@ -47,9 +62,12 @@ def exercise(ui, app, mode="select"):
 printf 'os.arch=x86\njava.version=1.8.0_432\njava.vendor=Sheep QA probe\n'
 EOF
                 chmod 700 "$fake/bin/java"
-                printf 'OverrideJavaLocation=true\nJavaPath=\nAutomaticJava=true\n' >> "$cfg"
-                printf 'OverrideMemory=true\nMinMemAlloc=512\nMaxMemAlloc=4096\n' >> "$cfg"
             ''')
+            if not global_or_pin:
+                guest_check(ui, base + r'''
+                    printf 'OverrideJavaLocation=true\nJavaPath=\nAutomaticJava=true\n' >> "$cfg"
+                    printf 'OverrideMemory=true\nMinMemAlloc=512\nMaxMemAlloc=4096\n' >> "$cfg"
+                ''')
             real_details, real_path, fake_path = guest_check(ui, base + r'''
                 probe=$("$runtime" -jar "$jar")
                 version=$(printf '%s\n' "$probe" | sed -n 's/^java.version=//p')
@@ -61,37 +79,11 @@ EOF
                 raise AssertionError("Invalid disposable Java fixture paths.")
 
             print("Java QA trusted probe ready.", flush=True)
-            if mode == "global":
-                from ..launcher_settings import open_page
-                ui.launch(app)
-                open_page(ui, app, "Java")
-                ui.wait("Java Executable")
-                ax = ui.ax(app)
-                ax.get_by_id("java-executable/browse").wait_until_actionable()
-                detect = ax.get_by_id("java-executable/detect")
-                detect.click()
-                picker = ax.within("java-detection")
-                refresh = picker.get_by_id("java-detect-refresh")
-                select = picker.get_by_id("java-detect-select")
-                real_choice = picker.get_by_name(f"{real_details} · {real_path}")
-                fake_choice = picker.get_by_name(f"Java 1.8.0_432 · x86 · {fake_path}")
-                refresh.wait_until_actionable(30)
-                select.expect_disabled()
-                picker.get_by_name("Automatic").expect_absent()
-                real_choice.wait_until_visible()
-                fake_choice.click()
-                fake_choice.expect_selected()
-                select.wait_until_actionable()
-                refresh.click()
-                refresh.wait_until_actionable(30)
-                select.expect_disabled()
-                real_choice.wait_until_visible()
-                fake_choice.wait_until_visible()
-                picker.get_by_id("java-detect-cancel").click()
-                ax.get_by_id("java-detection").expect_absent()
-                detect.wait_until_actionable()
-                ui.stop(app, menu=False)
-                print("Java QA global scan verified.", flush=True)
+            if mode in ("global", "global_select"):
+                from .global_installation import isolated_installation
+
+                with isolated_installation(ui, app, MaxMemAlloc="4096") as (config, _):
+                    check_global(ui, app, mode, config, real_details, real_path, fake_path)
                 return
             if mode == "pin":
                 from .pins import edit, isolated_pins, preferences
@@ -184,3 +176,57 @@ EOF
                     fi
                 done
             ''')
+
+
+def check_global(ui, app, mode, config, real_details, real_path, fake_path):
+    from .global_installation import persisted, preferences
+
+    ax = preferences(ui, app)
+    detect = ax.get_by_id("java-executable/detect", name="Detect")
+    detect.click()
+    picker = ax.within("java-detection")
+    refresh = picker.get_by_id("java-detect-refresh")
+    select = picker.get_by_id("java-detect-select")
+    real_choice = picker.get_by_name(f"{real_details} · {real_path}")
+    fake_choice = picker.get_by_name(f"Java 1.8.0_432 · x86 · {fake_path}")
+    refresh.wait_until_actionable(30)
+    select.expect_disabled()
+    picker.get_by_name("Automatic").expect_absent()
+    real_choice.wait_until_visible()
+    warning = picker.get_by_id("java-detect-32-bit-warning")
+    if mode == "global":
+        fake_choice.click()
+        fake_choice.expect_selected()
+        warning.wait_until_visible()
+        select.wait_until_actionable()
+        refresh.click()
+        refresh.wait_until_actionable(30)
+        select.expect_disabled()
+        warning.expect_absent()
+        real_choice.wait_until_visible()
+        fake_choice.wait_until_visible()
+        picker.get_by_id("java-detect-cancel").click()
+        ax.get_by_id("java-detection").expect_absent()
+        detect.wait_until_actionable()
+        persisted(ui, config, "JavaPath", "")
+        print("Global Java scan, runtime details, refresh and cancellation checked.", flush=True)
+        return
+
+    real_choice.click()
+    real_choice.expect_selected()
+    warning.expect_absent()
+    select.click()
+    ax.get_by_id("java-detection").expect_absent()
+    persisted(ui, config, "JavaPath", real_path)
+    ui.stop(app, menu=False)
+    ax = preferences(ui, app)
+    ax.get_by_id("java-executable-path", name="java").wait_until_visible()
+    persisted(ui, config, "JavaPath", real_path)
+    ax.get_by_id("java-executable/reset", name="Reset to Automatic").click()
+    ax.get_by_id("java-executable-path", name="Automatic").wait_until_visible(25)
+    persisted(ui, config, "JavaPath", "")
+    ui.stop(app, menu=False)
+    ax = preferences(ui, app)
+    ax.get_by_id("java-executable-path", name="Automatic").wait_until_visible()
+    ax.get_by_id("java-executable/reset").expect_absent()
+    print("Global Java detected selection and reset survived restart.", flush=True)
