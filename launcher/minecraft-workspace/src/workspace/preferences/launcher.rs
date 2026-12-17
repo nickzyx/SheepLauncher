@@ -13,7 +13,7 @@ pub(super) use schemes::theme_preferences;
 #[path = "custom_theme.rs"]
 mod custom_theme;
 #[path = "general.rs"]
-mod general;
+pub(super) mod general;
 pub(super) use general::{LAUNCHER_PAGE, normalize_preferences};
 #[path = "language.rs"]
 mod language;

@@ -19,6 +19,7 @@ use super::{
 };
 use crate::{CloseAuxiliaryWindow, client::WorkspaceStore, macos};
 
+use launcher::general;
 pub(super) use launcher::translate;
 
 pub(super) fn apply_appearance(launcher: &WorkspaceStore, cx: &mut gpui::App) {
@@ -138,6 +139,7 @@ pub(super) struct Preferences {
     open_choice: Option<&'static str>,
     highlighted_choice: Option<usize>,
     shortcut_recording: Option<shortcuts::ShortcutRecording>,
+    instance_folder_add: Option<general::InstanceFolderAdd>,
     closing_shortcut_rows: Vec<shortcuts::ShortcutRecording>,
     _shortcut_interceptor: gpui::Subscription,
 }
@@ -236,6 +238,11 @@ impl Workspace {
                             .unwrap_or_else(|| default.to_owned());
                         values.insert(key, value);
                     }
+                    values.insert(
+                        general::EXTRA_INSTANCE_DIRS,
+                        crate::client::setting(&config, general::EXTRA_INSTANCE_DIRS)
+                            .unwrap_or_else(|| "[]".into()),
+                    );
                     launcher::normalize_preferences(&mut values);
                     let dock_icon_scroll = ScrollHandle::new();
                     if let Some(index) = macos::dock_icon::ARTWORK
@@ -272,9 +279,7 @@ impl Workspace {
                                     }),
                                 ))
                             }
-                            Field::Folder(key, label, ..)
-                            | Field::Text(key, label, ..)
-                            | Field::Number(key, label, ..) => {
+                            Field::Text(key, label, ..) | Field::Number(key, label, ..) => {
                                 Some((key, input(&values[key], label, cx)))
                             }
                             _ => None,
@@ -384,6 +389,7 @@ impl Workspace {
                         open_choice: None,
                         highlighted_choice: None,
                         shortcut_recording: None,
+                        instance_folder_add: None,
                         closing_shortcut_rows: Vec::new(),
                         _shortcut_interceptor: shortcut_interceptor,
                     };
@@ -592,6 +598,7 @@ impl Preferences {
 
     fn select(&mut self, page: &'static PageSpec, section: Option<usize>, cx: &mut Context<Self>) {
         self.shortcut_recording = None;
+        self.instance_folder_add = None;
         self.closing_shortcut_rows.clear();
         self.open_choice = None;
         self.highlighted_choice = None;
@@ -628,6 +635,7 @@ impl Preferences {
         };
         if let Some(page) = from.pop() {
             self.shortcut_recording = None;
+            self.instance_folder_add = None;
             self.closing_shortcut_rows.clear();
             to.push(self.page);
             self.page = page;
@@ -657,7 +665,12 @@ impl Preferences {
                 None
             } else {
                 let Some(index) = page.sections.iter().position(|group| {
-                    matches(group.label) || group.fields.iter().any(|field| matches(field.label()))
+                    matches(group.label)
+                        || group.fields.iter().any(|field| {
+                            matches(field.label())
+                                || matches!(field, Field::Folder("InstanceDir", ..))
+                                    && matches("Additional Instance Folders")
+                        })
                 }) else {
                     continue;
                 };
@@ -697,10 +710,8 @@ impl Preferences {
             return row;
         }
         let control = match field {
+            Field::Folder("InstanceDir", ..) => return self.instance_folders(window, cx),
             Field::Folder(key, label, _) => return self.launcher_folder(key, label, cx),
-            Field::Text("AdditionalInstanceDirs", ..) => {
-                return self.additional_instance_folders(cx);
-            }
             Field::Custom("language-selector") => return self.language_selector(cx),
             Field::ThemeGallery(light) => return self.theme_gallery(light, cx),
             Field::Appearance => return self.appearance_card(cx),
@@ -896,6 +907,10 @@ impl Render for Preferences {
             Self::navigate_history,
         )
         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            if event.keystroke.key == "escape" && this.dismiss_instance_folder_add(cx) {
+                cx.stop_propagation();
+                return;
+            }
             let Some(key) = this.open_choice else {
                 return;
             };
