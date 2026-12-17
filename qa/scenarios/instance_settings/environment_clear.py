@@ -3,7 +3,7 @@ from ..instance_management.copy import fixture
 from .command_variables import guest_check
 
 def exercise(ui, app):
-    with fixture(ui, app, "environment_clear") as root:
+    with fixture(ui, app, "environment_clear", unique=True) as root:
         base = root + '''
             cfg=WoolSource/instance.cfg
             test -f "WoolSource/$tag" && test -f "$cfg" && test ! -L "$cfg"
@@ -39,9 +39,9 @@ def exercise(ui, app):
         save.expect_disabled()
         clear.wait_until_actionable()
         print("Environment clear available.", flush=True)
-        for text in ("QA_ONE", "alpha", "QA_TWO", "beta"):
-            print("Environment synthetic field index", ("QA_ONE", "alpha", "QA_TWO", "beta").index(text), flush=True)
-            ax.get_by_role("AXTextField", name=text).wait_until_visible()
+        for index in range(2):
+            ax.get_by_id(f"instance-env-edit/{index}", name="Edit").wait_until_actionable()
+            ax.get_by_id(f"instance-env-remove/{index}", name="Remove").wait_until_actionable()
         if not {"AXButton", "id", "AXPress"}.issubset(clear.inspect()):
             raise AssertionError("Expected an identified Clear All button with AXPress.")
         print("Environment rows and clear action verified.", flush=True)
@@ -49,7 +49,7 @@ def exercise(ui, app):
         clear.expect_disabled()
         for text in ("QA_ONE", "alpha", "QA_TWO", "beta"):
             ax.get_by_role("AXTextField", name=text).expect_absent()
-        ax.get_by_role("AXButton", name="Remove").expect_absent()
+        ax.get_by_id("instance-env-remove/0").expect_absent()
         save.wait_until_actionable()
         guest_check(ui, base + '''
             grep -q '^Env=.*QA_ONE.*QA_TWO' "$cfg"
@@ -59,9 +59,9 @@ def exercise(ui, app):
         save.expect_disabled()
         clear.wait_until_actionable()
         print("Environment clear available.", flush=True)
-        for text in ("QA_ONE", "alpha", "QA_TWO", "beta"):
-            print("Environment synthetic field index", ("QA_ONE", "alpha", "QA_TWO", "beta").index(text), flush=True)
-            ax.get_by_role("AXTextField", name=text).wait_until_visible()
+        for index in range(2):
+            ax.get_by_id(f"instance-env-edit/{index}", name="Edit").wait_until_actionable()
+            ax.get_by_id(f"instance-env-remove/{index}", name="Remove").wait_until_actionable()
         if not {"AXButton", "id", "AXPress"}.issubset(clear.inspect()):
             raise AssertionError("Expected an identified Clear All button with AXPress.")
         print("Environment rows and clear action verified.", flush=True)
@@ -76,7 +76,7 @@ def exercise(ui, app):
         ax = open_settings()
         ax.get_by_id("instance-environment-clear").expect_disabled()
         ax.get_by_id("save-settings").expect_disabled()
-        ax.get_by_role("AXButton", name="Remove").expect_absent()
+        ax.get_by_id("instance-env-remove/0").expect_absent()
         print("Environment empty override survived restart.", flush=True)
         ui.stop(app, menu=False)
 

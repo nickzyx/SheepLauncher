@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-pub(super) fn action<T: 'static>(
+pub(in crate::workspace) fn action<T: 'static>(
     control: Stateful<Div>,
     id: impl Into<SharedString>,
     enabled: bool,
@@ -32,6 +32,166 @@ pub(super) fn action<T: 'static>(
         .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
             let _ = owner.update(cx, |this, cx| activate(this, window, cx));
         })
+}
+
+pub(in crate::workspace) fn environment_row(
+    name: impl IntoElement,
+    value: impl IntoElement,
+    actions: impl IntoElement,
+) -> Div {
+    setting_row()
+        .gap_2()
+        .flex_none()
+        .child(
+            div()
+                .w(gpui::relative(0.32))
+                .flex_none()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .child(name),
+        )
+        .child(div().flex_1().min_w_0().flex().items_center().child(value))
+        .child(div().flex().flex_none().justify_end().child(actions))
+}
+
+pub(in crate::workspace) fn environment_table(
+    actions: impl IntoElement,
+    status: Option<Stateful<Div>>,
+    rows: impl IntoIterator<Item = Div>,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .px_3()
+        .child(
+            card_row(false).child(environment_row(
+                div().truncate().child(super::translate("Name")),
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_none().child(super::translate("Value")))
+                    .children(status.map(|status| status.min_w_0().truncate())),
+                actions,
+            )),
+        )
+        .children(rows.into_iter().map(|row| card_row(true).child(row)))
+}
+
+pub(in crate::workspace) enum EnvironmentAction {
+    Edit,
+    Save,
+    Remove,
+}
+
+pub(in crate::workspace) fn environment_icon(
+    id: SharedString,
+    action: EnvironmentAction,
+    enabled: bool,
+) -> Stateful<Div> {
+    let (icon, label, tint) = match action {
+        EnvironmentAction::Edit => ("rename", "Edit", "window.text"),
+        EnvironmentAction::Save => ("save", "Save Variable", "window.text"),
+        EnvironmentAction::Remove => ("delete", "Remove", "window.danger"),
+    };
+    crate::workspace::editor::button(id, "", enabled)
+        .aria_label(super::translate(label))
+        .w(px(28.))
+        .px_0()
+        .child(crate::icons::glyph(icon, color(tint).into()).size(px(13.)))
+}
+
+pub(in crate::workspace) fn environment_cell(content: impl IntoElement) -> Div {
+    div()
+        .min_w_0()
+        .w_full()
+        .opacity(0.75)
+        .h(px(29.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .border_1()
+        .border_color(color("controls.insetBorder"))
+        .bg(color("controls.insetInput"))
+        .px_2()
+        .child(div().min_w_0().truncate().child(content))
+}
+
+pub(in crate::workspace) fn environment_value(id: String, value: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Label)
+        .a11y_synthetic_children(|tree| tree.parent_node().set_hidden())
+        .truncate()
+        .child(value)
+}
+
+pub(in crate::workspace) const WINDOW_DIMENSION_BOUNDS: (u32, u32) = (1, 65_536);
+
+pub(in crate::workspace) struct NumberStepper<'a> {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub value: &'a str,
+    pub fallback: &'a str,
+    pub bounds: (u32, u32),
+    pub step: u32,
+    pub editable: bool,
+}
+
+impl NumberStepper<'_> {
+    pub(in crate::workspace) fn render<T: 'static>(
+        self,
+        field: impl IntoElement,
+        cx: &Context<T>,
+        set: impl Fn(&mut T, u32, &mut Context<T>) + Clone + 'static,
+    ) -> Div {
+        let (minimum, maximum) = self.bounds;
+        let parse = |text: &str| {
+            text.trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|value| (minimum..=maximum).contains(value))
+        };
+        let typed = parse(self.value);
+        let value = typed.or_else(|| parse(self.fallback)).unwrap_or(minimum);
+        let button = |direction, symbol, next: u32| {
+            let id = format!("{}/{direction}", self.id);
+            let enabled = self.editable && typed != Some(next);
+            let label = format!(
+                "{} {}",
+                super::translate(direction),
+                super::translate(self.label)
+            );
+            let control = crate::workspace::editor::button(id.clone(), symbol, enabled)
+                .aria_label(label)
+                .w(px(29.))
+                .px_0();
+            let set = set.clone();
+            action(control, id, enabled, cx, move |this, _, cx| {
+                set(this, next, cx)
+            })
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .w(px(168.))
+            .max_w(gpui::relative(0.60))
+            .child(button(
+                "Decrease",
+                "−",
+                value.saturating_sub(self.step).max(minimum),
+            ))
+            .child(div().flex_1().min_w_0().child(field))
+            .child(button(
+                "Increase",
+                "+",
+                value.saturating_add(self.step).min(maximum),
+            ))
+    }
 }
 
 pub(in crate::workspace) fn dropdown_action<T: 'static>(

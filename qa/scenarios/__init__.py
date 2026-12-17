@@ -8,9 +8,9 @@ from typing import Callable
 from . import accounts, instance_settings, java, launcher_settings, launching, mod_loaders, modpacks, workspace
 from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
-from .launching import console_upload
+from .launching import console_upload, console_lifecycle, runtime_arguments, legacy_live, real_game
 from . import settings_scroll
-from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls, mods_toggles, mod_behavior, network_settings, console_settings
+from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls, mods_toggles, mod_behavior, network_settings, console_settings, runtime_parity
 from .launching import profiler
 from .modpacks import archive_clients, archives, atl_options, external_packs, ftb_app_import, import_page, live_archives, platform_archives, real_archive_import
 from .accounts import avatar, offline, skins
@@ -126,6 +126,17 @@ CASES = (
              partial(instance_profile.exercise, mode="launch"), manages_app=True, game=True),
     Scenario("accounts.instance_profile_precedence", "A primary shortcut overrides a secondary instance pin",
              partial(instance_profile.exercise, mode="precedence"), manages_app=True, game=True),
+    *(Scenario(f"launching.legacy_live_{mode}", "Probe the shipped legacy handler against the live " + mode + " service",
+               partial(legacy_live.exercise, mode=mode), manages_app=True, game=True)
+      for mode in ("skin", "cape", "join")),
+    Scenario("launching.console_in_game_crash", "Verify console policy after Minecraft’s in-game debug crash",
+             real_game.in_game_crash, manages_app=True, game=True),
+    Scenario("launching.console_show_on_launch", "Verify automatic Logs visibility during a held launch",
+             console_lifecycle.show_on_launch, manages_app=True, game=True),
+    Scenario("launching.console_show_on_error", "Verify automatic Logs visibility after a synthetic failed launch",
+             console_lifecycle.show_on_error, manages_app=True, game=True),
+    Scenario("launching.console_auto_close", "Verify whether the Logs editor closes after normal Minecraft exit",
+             console_lifecycle.auto_close, manages_app=True, game=True),
     Scenario("launching.download_failures", "Inspect and copy failed launch downloads, then cancel a delayed launch",
              download_failures.exercise, manages_app=True, game=True),
     Scenario("launching.stop_confirmation", "Cancel then confirm Force Stop against a single live client", stop.exercise, manages_app=True, game=True),
@@ -180,6 +191,14 @@ CASES = (
           ("network_retry_limit", "Persist retry limits and count loopback failures and retries"),
           ("network_timeout", "Persist HTTP timeout and measure loopback disconnects"),
       )),
+    Scenario("launcher_settings.minecraft_legacy_online_fixes", "Save and reload the global legacy online fixes switch",
+             runtime_parity.legacy, manages_app=True),
+    Scenario("launcher_settings.minecraft_use_system_glfw", "Toggle and reload all three global native library paths",
+             runtime_parity.native, manages_app=True),
+    Scenario("launcher_settings.environment_add", "Add, edit, remove and clear synthetic global environment variables",
+             runtime_parity.environment, manages_app=True),
+    Scenario("launcher_settings.minecraft_open_console", "Save and reload all three global console lifecycle switches",
+             runtime_parity.console_switches, manages_app=True),
     Scenario("launcher_settings.console_open", "Find the Console controls and preview on General", console_settings.console_open, manages_app=True),
     Scenario("launcher_settings.console_history_limit", "Validate, save and reopen the console history line limit",
              console_settings.history_limit, manages_app=True),
@@ -302,6 +321,16 @@ CASES = (
     Scenario("instance_settings.help", "Check the official context Help URL and browser handoff", instance_help.exercise, manages_app=True),
     Scenario("instance_settings.open_global_minecraft", "Open global Minecraft settings and retarget to Java with an unsaved draft", partial(open_global.exercise, page="Minecraft"), manages_app=True),
     Scenario("instance_settings.open_global_java", "Open global Java settings and retarget to Minecraft with an unsaved draft", partial(open_global.exercise, page="Java"), manages_app=True),
+    Scenario("instance_settings.legacy_override", "Verify the effective legacy online fixes flag in synthetic launch arguments",
+             runtime_arguments.legacy, manages_app=True, game=True),
+    Scenario("instance_settings.native_sdl_load", "Pass the custom SDL path to a Java fixture and verify the exact library is mapped",
+             runtime_arguments.load_sdl, manages_app=True, game=True),
+    Scenario("instance_settings.native_override_load", "Verify custom GLFW and OpenAL load in the disposable Minecraft JVM",
+             real_game.native_libraries, manages_app=True, game=True),
+    Scenario("instance_settings.native_override", "Verify effective native paths and custom environment passed to an instance wrapper",
+             runtime_arguments.native_and_environment, manages_app=True, game=True),
+    Scenario("instance_settings.environment_add", "Add, edit and remove an instance variable and verify Save and restart",
+             runtime_parity.instance_environment, manages_app=True),
     Scenario("instance_settings.environment_clear", "Clear all synthetic variables, revert and save an empty override", environment_clear.exercise, manages_app=True),
     Scenario("instance_settings.settings", "Open per-instance game window overrides", instance_settings.minecraft, manages_app=True),
     Scenario("mod_loaders.download_all", "Download game files from Version without launching Minecraft", download_all.download_all, manages_app=True),

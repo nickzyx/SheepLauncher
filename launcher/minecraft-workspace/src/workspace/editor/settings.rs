@@ -1,7 +1,7 @@
 use super::navigation::muted;
 use super::shell::{card_row, setting_row};
 use super::*;
-use crate::workspace::scrollbar::Axis;
+use crate::workspace::{preferences::shell as preferences_shell, scrollbar::Axis};
 use gpui::{AccessibleAction, AnyElement, Toggled, relative};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -351,7 +351,12 @@ fn input(
             .inset()
             .accessible_label(label);
         if let Some(id) = id {
-            input.accessible_id(id).accessible_label(translate(label))
+            let input = input.accessible_id(id).accessible_label(translate(label));
+            if id == "instance-env-value" {
+                input.hide_accessible_value()
+            } else {
+                input
+            }
         } else {
             input
         }
@@ -366,6 +371,7 @@ pub(super) struct Settings {
     draft: Object,
     inputs: HashMap<Key, Entity<TextInput>>,
     env: Vec<(Entity<TextInput>, Entity<TextInput>)>,
+    env_editing: Option<usize>,
     world: bool,
     java_detection: JavaDetection,
     java_download: java_download::InstanceJavaDownload,
@@ -417,11 +423,18 @@ impl Settings {
             }
         }
         self.env.clear();
+        self.env_editing = None;
         if let Some(env) = self.draft.get("Env").and_then(Value::as_object) {
             for (key, value) in env {
                 self.env.push((
-                    input("Name", key, "Name", None, cx),
-                    input("Value", value.as_str().unwrap_or(""), "Value", None, cx),
+                    input("Name", key, "Name", Some("instance-env-name"), cx),
+                    input(
+                        "Value",
+                        value.as_str().unwrap_or(""),
+                        "Value",
+                        Some("instance-env-value"),
+                        cx,
+                    ),
                 ));
             }
         }
@@ -1176,71 +1189,124 @@ impl Editor {
         }
         window.focus(&self.focus, cx);
         self.settings.env.clear();
+        self.settings.env_editing = None;
         self.settings.notice = None;
         cx.notify();
     }
 
+    fn finish_environment_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.env_editing = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     fn env_rows(&self, cx: &Context<Self>) -> Div {
-        let can_clear = !self.settings_locked() && !self.settings.env.is_empty();
-        let editor = cx.weak_entity();
-        div()
+        let enabled = !self.settings_locked();
+        let can_clear = enabled && !self.settings.env.is_empty();
+        let rows = self
+            .settings
+            .env
+            .iter()
+            .enumerate()
+            .map(|(i, (name, value))| {
+                use preferences_shell::EnvironmentAction::{Edit, Remove, Save};
+                let active = enabled && self.settings.env_editing == Some(i);
+                let edit_id = SharedString::from(if active {
+                    format!("instance-env-save/{i}")
+                } else {
+                    format!("instance-env-edit/{i}")
+                });
+                let remove_id = SharedString::from(format!("instance-env-remove/{i}"));
+                let focus = name.clone();
+                let actions = div()
+                    .flex()
+                    .gap_1()
+                    .child(preferences_shell::action(
+                        preferences_shell::environment_icon(
+                            edit_id.clone(),
+                            if active { Save } else { Edit },
+                            enabled,
+                        ),
+                        edit_id,
+                        enabled,
+                        cx,
+                        move |editor, window, cx| {
+                            if active {
+                                editor.finish_environment_edit(window, cx);
+                            } else {
+                                editor.settings.env_editing = Some(i);
+                                window.focus(&focus.read(cx).focus_handle(), cx);
+                                cx.notify();
+                            }
+                        },
+                    ))
+                    .child(preferences_shell::action(
+                        preferences_shell::environment_icon(remove_id.clone(), Remove, enabled),
+                        remove_id,
+                        enabled,
+                        cx,
+                        move |editor, window, cx| {
+                            if editor.settings.env_editing == Some(i) {
+                                window.focus(&editor.focus, cx);
+                            }
+                            editor.settings.env.remove(i);
+                            editor.settings.env_editing =
+                                editor.settings.env_editing.and_then(|index| {
+                                    (index != i).then(|| index - usize::from(index > i))
+                                });
+                            cx.notify();
+                        },
+                    ));
+                if active {
+                    return preferences_shell::environment_row(
+                        name.clone(),
+                        value.clone(),
+                        actions,
+                    )
+                    .on_key_down(cx.listener(
+                        |editor, event: &gpui::KeyDownEvent, window, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "return") {
+                                editor.finish_environment_edit(window, cx);
+                                cx.stop_propagation();
+                            }
+                        },
+                    ));
+                }
+                preferences_shell::environment_row(
+                    preferences_shell::environment_cell(name.read(cx).value().to_owned()),
+                    preferences_shell::environment_cell(preferences_shell::environment_value(
+                        format!("instance-env-row-value/{i}"),
+                        value.read(cx).value().to_owned(),
+                    )),
+                    actions,
+                )
+            });
+        let actions = div()
             .flex()
-            .flex_col()
+            .justify_end()
             .gap_2()
-            .w_full()
-            .children(self.settings.env.iter().enumerate().map(|(i, (k, v))| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(k.clone()))
-                    .child(div().flex_1().min_w_0().child(v.clone()))
-                    .child(
-                        button(("remove-env", i), "Remove", true).on_click(cx.listener(
-                            move |e, _, _, cx| {
-                                e.settings.env.remove(i);
-                                cx.notify();
-                            },
-                        )),
-                    )
-            }))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(
-                        button("env-add", "Add Variable", true).on_click(cx.listener(
-                            |e, _, window, cx| {
-                                let k = input("Name", "", "Name", None, cx);
-                                window.focus(&k.read(cx).focus_handle(), cx);
-                                e.settings
-                                    .env
-                                    .push((k, input("Value", "", "Value", None, cx)));
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(
-                        button("env-clear", "Clear All", can_clear)
-                            .accessibility_id("instance-environment-clear")
-                            .when(!can_clear, crate::workspace::view::disabled_control)
-                            .when(can_clear, |button| {
-                                button
-                                    .on_click(cx.listener(|e, _, window, cx| {
-                                        e.clear_environment(window, cx)
-                                    }))
-                                    .on_a11y_action(
-                                        AccessibleAction::Click,
-                                        move |_, window, cx| {
-                                            let _ = editor.update(cx, |e, cx| {
-                                                e.clear_environment(window, cx)
-                                            });
-                                        },
-                                    )
-                            }),
-                    ),
-            )
+            .child(preferences_shell::action(
+                button("env-add", "Add Variable", enabled),
+                "instance-environment-add",
+                enabled,
+                cx,
+                |editor, window, cx| {
+                    let name = input("Name", "", "Name", Some("instance-env-name"), cx);
+                    let value = input("Value", "", "Value", Some("instance-env-value"), cx);
+                    window.focus(&name.read(cx).focus_handle(), cx);
+                    editor.settings.env_editing = Some(editor.settings.env.len());
+                    editor.settings.env.push((name, value));
+                    cx.notify();
+                },
+            ))
+            .child(preferences_shell::action(
+                button("env-clear", "Clear All", can_clear),
+                "instance-environment-clear",
+                can_clear,
+                cx,
+                Self::clear_environment,
+            ));
+        preferences_shell::environment_table(actions, None, rows).w_full()
     }
 
     fn settings_text_input(
@@ -1321,6 +1387,33 @@ impl Editor {
                 },
                 cx,
             )),
+            "MinecraftWinWidth" | "MinecraftWinHeight" => {
+                let Some(field) = s.inputs.get(key) else {
+                    return div();
+                };
+                let fallback = s.draft[key].to_string();
+                row.child(
+                    crate::workspace::preferences::shell::NumberStepper {
+                        id: setting_input_id(key).expect("window dimension input ID"),
+                        label,
+                        value: field.read(cx).value(),
+                        fallback: s.draft[key].as_str().unwrap_or(&fallback),
+                        bounds: crate::workspace::preferences::shell::WINDOW_DIMENSION_BOUNDS,
+                        step: 1,
+                        editable: !self.settings_locked(),
+                    }
+                    .render(
+                        self.settings_text_input(key, label, field, cx),
+                        cx,
+                        move |editor, value, cx| {
+                            if !editor.settings_locked() {
+                                editor.settings.inputs[key]
+                                    .update(cx, |input, cx| input.set_value(value.to_string(), cx));
+                            }
+                        },
+                    ),
+                )
+            }
             _ if s.draft[key].is_boolean() => row.child(self.setting_switch(key, label, cx)),
             _ => {
                 let Some(field) = s.inputs.get(key) else {
