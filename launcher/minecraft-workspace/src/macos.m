@@ -1455,18 +1455,25 @@ bool mw_register_tabs_hotkey(const char *binding) {
 }
 @end
 
-void mw_pick_files(void *nativeView, const char *directory, const char *prompt,
-                   bool multiple, void (^onPath)(const char *)) {
+void mw_pick_paths(void *nativeView, const char *directory,
+                   bool multiple, bool chooseDirectory, void (^onPath)(const char *)) {
     NSWindow *window = [(__bridge NSView *)nativeView window];
     if (!window) {
         onPath(NULL);
         return;
     }
     NSOpenPanel *panel = NSOpenPanel.openPanel;
+    if (!panel) {
+        onPath(NULL);
+        return;
+    }
     panel.directoryURL = [NSURL fileURLWithFileSystemRepresentation:directory isDirectory:YES relativeToURL:nil];
-    panel.prompt = [NSString stringWithUTF8String:prompt];
-    panel.canChooseFiles = YES;
-    panel.canChooseDirectories = multiple;
+    panel.canChooseFiles = !chooseDirectory;
+    panel.canChooseDirectories = chooseDirectory || multiple;
+    if (chooseDirectory) {
+        panel.canCreateDirectories = YES;
+        panel.resolvesAliases = NO;
+    }
     panel.allowsMultipleSelection = multiple;
     [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
         if (result == NSModalResponseOK) {

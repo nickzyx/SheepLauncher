@@ -13,7 +13,7 @@ pub(super) use schemes::theme_preferences;
 #[path = "custom_theme.rs"]
 mod custom_theme;
 #[path = "general.rs"]
-mod general;
+pub(super) mod general;
 pub(super) use general::{LAUNCHER_PAGE, normalize_preferences};
 #[path = "language.rs"]
 mod language;
@@ -300,18 +300,6 @@ impl Preferences {
                 .err()
                 .map(|error| error.to_string());
             cx.notify();
-            return;
-        }
-        if id == "open-keybindings" {
-            let home = self.owner.upgrade().map(|owner| owner.read(cx).home);
-            if let Some(home) = home {
-                cx.defer(move |cx| {
-                    let _ = home.update(cx, |workspace, window, cx| {
-                        window.activate_window();
-                        workspace.open_keyboard_shortcuts(window, cx);
-                    });
-                });
-            }
             return;
         }
         if id == "open-workspace" {

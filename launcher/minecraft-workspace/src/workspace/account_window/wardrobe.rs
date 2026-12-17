@@ -988,15 +988,14 @@ impl AccountsWindow {
         let Some(folder) = &self.wardrobe.picker_directory else {
             return;
         };
-        let prompt =
-            match crate::macos::pick_files_in(window, folder, &translate("Import Skin"), false) {
-                Ok(prompt) => prompt,
-                Err(error) => {
-                    self.wardrobe.notice = Some(error.to_string());
-                    cx.notify();
-                    return;
-                }
-            };
+        let prompt = match crate::macos::pick_files_in(window, folder, false) {
+            Ok(prompt) => prompt,
+            Err(error) => {
+                self.wardrobe.notice = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
         cx.spawn(async move |view, cx| {
             if let Ok(paths) = prompt.recv().await
                 && let [path] = paths.as_slice()

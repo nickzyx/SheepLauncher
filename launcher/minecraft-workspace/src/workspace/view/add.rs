@@ -167,11 +167,7 @@ pub(in crate::workspace) fn dropdown_trigger(
         .px_2()
         .rounded(px(6.))
         .border_1()
-        .border_color(color(if open {
-            "controls.focus"
-        } else {
-            "window.border"
-        }))
+        .border_color(color("window.border"))
         .bg(color("window.control"))
         .hover(|style| style.bg(color("controls.controlHover")))
         .child(div().min_w_0().truncate().child(value))
@@ -182,7 +178,11 @@ pub(in crate::workspace) fn dropdown_trigger(
         )
 }
 
-pub(in crate::workspace) fn menu_choice(id: String, label: SharedString, selected: bool) -> Stateful<Div> {
+pub(in crate::workspace) fn menu_choice(
+    id: String,
+    label: SharedString,
+    selected: bool,
+) -> Stateful<Div> {
     div()
         .id(id.clone())
         .accessibility_id(id)
@@ -204,10 +204,10 @@ pub(in crate::workspace) fn menu_choice(id: String, label: SharedString, selecte
                 .font_weight(FontWeight::SEMIBOLD)
         })
         .when(!selected, |s| s.hover(|s| s.bg(color("window.hover"))))
+        .child(div().flex_1().min_w_0().truncate().child(label))
         .child(div().size(px(14.)).flex_none().when(selected, |d| {
             d.child(glyph("check", color("window.text").into()).size_full())
         }))
-        .child(div().min_w_0().truncate().child(label))
 }
 
 pub(in crate::workspace) fn dropdown_menu<V: 'static>(

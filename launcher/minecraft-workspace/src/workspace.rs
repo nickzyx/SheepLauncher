@@ -1923,6 +1923,22 @@ impl Workspace {
         self.save_tab_keybindings(bindings, cx)
     }
 
+    fn record_tab_keybinding(
+        &mut self,
+        command: TabCommand,
+        index: usize,
+        stroke: &Keystroke,
+        insert: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if command == TabCommand::FocusTabBar {
+            return self.change_tab_keybinding(command, Some(stroke), cx);
+        }
+        let mut bindings = self.settings.keybindings.clone();
+        bindings.update_at(command, index, TabBinding::from_keystroke(stroke)?, insert)?;
+        self.save_tab_keybindings(bindings, cx)
+    }
+
     fn reset_tab_keybinding(
         &mut self,
         command: TabCommand,

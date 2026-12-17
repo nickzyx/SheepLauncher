@@ -17,7 +17,7 @@ mod profiler;
 pub(super) use library_keyboard::LibraryKeyboard;
 pub(super) use library_menu::LibraryMenu;
 mod resource_target;
-mod reveal;
+pub(in crate::workspace) mod reveal;
 mod shortcut;
 mod tab_motion;
 mod tab_preview;

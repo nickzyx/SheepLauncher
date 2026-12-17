@@ -3,6 +3,7 @@ mod launcher;
 mod runtime;
 mod services;
 pub(in crate::workspace) mod shell;
+mod shortcuts;
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -18,6 +19,7 @@ use super::{
 };
 use crate::{CloseAuxiliaryWindow, client::WorkspaceStore, macos};
 
+use launcher::general;
 pub(super) use launcher::translate;
 
 pub(super) fn apply_appearance(launcher: &WorkspaceStore, cx: &mut gpui::App) {
@@ -96,6 +98,7 @@ fn pages() -> impl Iterator<Item = &'static PageSpec> {
     std::iter::once(&launcher::LAUNCHER_PAGE)
         .chain(launcher::APPEARANCE_PAGES.iter())
         .chain([
+            &shortcuts::SHORTCUTS_PAGE,
             &runtime::MINECRAFT_PAGE,
             &runtime::JAVA_PAGE,
             &services::SERVICES_PAGE,
@@ -135,6 +138,10 @@ pub(super) struct Preferences {
     dock_icon_scroll: ScrollHandle,
     open_choice: Option<&'static str>,
     highlighted_choice: Option<usize>,
+    shortcut_recording: Option<shortcuts::ShortcutRecording>,
+    instance_folder_add: Option<general::InstanceFolderAdd>,
+    closing_shortcut_rows: Vec<shortcuts::ShortcutRecording>,
+    _shortcut_interceptor: gpui::Subscription,
 }
 
 impl Workspace {
@@ -196,6 +203,9 @@ impl Workspace {
                 app.new(|cx| {
                     if let Some(workspace) = owner.upgrade() {
                         cx.observe(&workspace, |prefs: &mut Preferences, workspace, cx| {
+                            if prefs.page.label == shortcuts::SHORTCUTS_PAGE.label {
+                                cx.notify();
+                            }
                             let next = workspace.read(cx).sheep_backend();
                             match (&prefs.sheep, next) {
                                 (None, None) => return,
@@ -228,6 +238,11 @@ impl Workspace {
                             .unwrap_or_else(|| default.to_owned());
                         values.insert(key, value);
                     }
+                    values.insert(
+                        general::EXTRA_INSTANCE_DIRS,
+                        crate::client::setting(&config, general::EXTRA_INSTANCE_DIRS)
+                            .unwrap_or_else(|| "[]".into()),
+                    );
                     launcher::normalize_preferences(&mut values);
                     let dock_icon_scroll = ScrollHandle::new();
                     if let Some(index) = macos::dock_icon::ARTWORK
@@ -264,9 +279,7 @@ impl Workspace {
                                     }),
                                 ))
                             }
-                            Field::Folder(key, label, ..)
-                            | Field::Text(key, label, ..)
-                            | Field::Number(key, label, ..) => {
+                            Field::Text(key, label, ..) | Field::Number(key, label, ..) => {
                                 Some((key, input(&values[key], label, cx)))
                             }
                             _ => None,
@@ -329,6 +342,21 @@ impl Workspace {
                     window.focus(&focus, cx);
                     cx.activate(true);
                     window.activate_window();
+                    let settings_window = window.window_handle();
+                    let preferences = cx.weak_entity();
+                    let shortcut_interceptor =
+                        cx.intercept_keystrokes(move |event, window, app| {
+                            if window.window_handle() != settings_window {
+                                return;
+                            }
+                            if let Some(preferences) = preferences.upgrade()
+                                && preferences.read(app).recording_shortcut(window)
+                            {
+                                preferences.update(app, |prefs, cx| {
+                                    prefs.record_shortcut(&event.keystroke, window, cx);
+                                });
+                            }
+                        });
                     let mut prefs = Preferences {
                         global: Default::default(),
                         profiler_checks: BTreeMap::new(),
@@ -360,6 +388,10 @@ impl Workspace {
                         dock_icon_scroll,
                         open_choice: None,
                         highlighted_choice: None,
+                        shortcut_recording: None,
+                        instance_folder_add: None,
+                        closing_shortcut_rows: Vec::new(),
+                        _shortcut_interceptor: shortcut_interceptor,
                     };
                     prefs.load_global_settings(cx);
                     prefs.prepare_java_page(cx);
@@ -565,6 +597,9 @@ impl Preferences {
     }
 
     fn select(&mut self, page: &'static PageSpec, section: Option<usize>, cx: &mut Context<Self>) {
+        self.shortcut_recording = None;
+        self.instance_folder_add = None;
+        self.closing_shortcut_rows.clear();
         self.open_choice = None;
         self.highlighted_choice = None;
         if self.page.label != page.label {
@@ -599,6 +634,9 @@ impl Preferences {
             (&mut self.back, &mut self.forward)
         };
         if let Some(page) = from.pop() {
+            self.shortcut_recording = None;
+            self.instance_folder_add = None;
+            self.closing_shortcut_rows.clear();
             to.push(self.page);
             self.page = page;
             self.prepare_java_page(cx);
@@ -621,12 +659,18 @@ impl Preferences {
         let mut count = 0;
         for page in pages() {
             let page_match = matches(page.label)
-                || (page.label == launcher::APPEARANCE_PAGE && matches("Themes"));
+                || (page.label == launcher::APPEARANCE_PAGE && matches("Themes"))
+                || (page.label == shortcuts::SHORTCUTS_PAGE.label && matches("Keyboard Shortcuts"));
             let matching_section = if page_match {
                 None
             } else {
                 let Some(index) = page.sections.iter().position(|group| {
-                    matches(group.label) || group.fields.iter().any(|field| matches(field.label()))
+                    matches(group.label)
+                        || group.fields.iter().any(|field| {
+                            matches(field.label())
+                                || matches!(field, Field::Folder("InstanceDir", ..))
+                                    && matches("Additional Instance Folders")
+                        })
                 }) else {
                     continue;
                 };
@@ -666,10 +710,8 @@ impl Preferences {
             return row;
         }
         let control = match field {
+            Field::Folder("InstanceDir", ..) => return self.instance_folders(window, cx),
             Field::Folder(key, label, _) => return self.launcher_folder(key, label, cx),
-            Field::Text("AdditionalInstanceDirs", ..) => {
-                return self.additional_instance_folders(cx);
-            }
             Field::Custom("language-selector") => return self.language_selector(cx),
             Field::ThemeGallery(light) => return self.theme_gallery(light, cx),
             Field::Appearance => return self.appearance_card(cx),
@@ -713,7 +755,12 @@ impl Preferences {
                 .min_w_0()
                 .child(self.inputs[key].clone())
                 .into_any_element(),
-            Field::Choice(key, _, _, options) if key == "InstSortMode" => {
+            Field::Choice(key, _, _, options) => {
+                let id = if key == "InstSortMode" {
+                    "preferences-instance-sort"
+                } else {
+                    key
+                };
                 let value = self.get(key, cx);
                 let title = options
                     .iter()
@@ -724,57 +771,57 @@ impl Preferences {
                 let title = translate(&title);
                 let open = self.open_choice == Some(key);
                 let trigger = super::view::add::dropdown_trigger(
-                    "preferences-instance-sort",
+                    id,
                     format!("{} · {title}", translate(label)).into(),
                     title,
                     open,
                 )
                 .w(px(225.));
-                let trigger = shell::action(
-                    trigger,
-                    "preferences-instance-sort",
-                    true,
-                    cx,
-                    move |this, _, cx| {
+                let trigger =
+                    shell::dropdown_action(trigger, id, true, open, cx, move |this, _, cx| {
                         if this.open_choice == Some(key) {
                             this.open_choice = None;
                             this.highlighted_choice = None;
                         } else {
                             let current = this.get(key, cx);
                             this.open_choice = Some(key);
-                            this.highlighted_choice = options.iter().position(|(v, _)| *v == current);
+                            this.highlighted_choice =
+                                options.iter().position(|(v, _)| *v == current);
                         }
                         cx.notify();
-                    },
-                );
+                    });
                 let menu = open.then(|| {
                     div().child(
                         div()
-                            .id("preferences-instance-sort-options")
-                            .accessibility_id("preferences-instance-sort-options")
+                            .id(format!("{id}-options"))
+                            .accessibility_id(format!("{id}-options"))
                             .role(gpui::Role::RadioGroup)
                             .aria_label(translate(label))
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .children(options.iter().enumerate().map(|(idx, &(option_value, option_label))| {
-                                let selected = option_value == value;
-                                let highlighted = self.highlighted_choice == Some(idx);
-                                let row_id = format!("preferences-instance-sort/{option_value}");
-                                let row = super::view::add::menu_choice(
-                                    row_id.clone(),
-                                    translate(option_label),
-                                    selected,
-                                )
-                                .h(px(30.))
-                                .py_0()
-                                .when(highlighted && !selected, |s| s.bg(color("window.hover")));
-                                shell::action(row, row_id, true, cx, move |this, _, cx| {
-                                    this.open_choice = None;
-                                    this.highlighted_choice = None;
-                                    this.set(key, option_value, cx);
-                                })
-                            })),
+                            .children(options.iter().enumerate().map(
+                                |(idx, &(option_value, option_label))| {
+                                    let selected = option_value == value;
+                                    let highlighted = self.highlighted_choice == Some(idx);
+                                    let row_id = format!("{id}/{option_value}");
+                                    let row = super::view::add::menu_choice(
+                                        row_id.clone(),
+                                        translate(option_label),
+                                        selected,
+                                    )
+                                    .h(px(30.))
+                                    .py_0()
+                                    .when(highlighted && !selected, |s| {
+                                        s.bg(color("window.hover"))
+                                    });
+                                    shell::action(row, row_id, true, cx, move |this, _, cx| {
+                                        this.open_choice = None;
+                                        this.highlighted_choice = None;
+                                        this.set(key, option_value, cx);
+                                    })
+                                },
+                            )),
                     )
                 });
                 super::view::add::dropdown_menu(trigger, menu, 225., cx, |this, cx| {
@@ -783,46 +830,6 @@ impl Preferences {
                     cx.notify();
                 })
                 .into_any_element()
-            }
-            Field::Choice(key, _, _, options) => {
-                let value = self.get(key, cx);
-                let title = options
-                    .iter()
-                    .find(|(v, _)| *v == value)
-                    .map(|(_, label)| *label)
-                    .unwrap_or(&value)
-                    .to_owned();
-                let open = move |w: &Window, position, cx: &mut Context<Self>| {
-                    let labels: Vec<_> =
-                        options.iter().map(|(_, title)| translate(title)).collect();
-                    let items: Vec<_> = labels.iter().map(|label| (label.as_ref(), true)).collect();
-                    if let Some(reply) = macos::show_context_menu(w, position, &items) {
-                        cx.spawn(async move |this, cx| {
-                            if let Ok(i) = reply.recv().await
-                                && let Some((value, _)) = options.get(i)
-                            {
-                                let _ = this.update(cx, |this, cx| this.set(key, value, cx));
-                            }
-                        })
-                        .detach();
-                    }
-                };
-                let title = translate(&title);
-                editor::button(key, title.clone(), true)
-                    .on_click(cx.listener(move |_, event: &gpui::ClickEvent, w, cx| {
-                        open(w, event.position(), cx)
-                    }))
-                    .when(key == "InstSortMode", |control| {
-                        let owner = cx.weak_entity();
-                        control
-                            .accessibility_id("preferences-instance-sort")
-                            .aria_label(format!("{} · {title}", translate(label)))
-                            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
-                                let _ = owner
-                                    .update(cx, |_, cx| open(window, window.mouse_position(), cx));
-                            })
-                    })
-                    .into_any_element()
             }
         };
         shell::setting_row()
@@ -843,6 +850,9 @@ impl Render for Preferences {
             editor::section_scroll("launcher-preference-sections", &self.scroll)
                 .when(self.page.label == launcher::APPEARANCE_PAGE, |page| {
                     page.restrict_scroll_to_axis()
+                })
+                .when(self.page.label == shortcuts::SHORTCUTS_PAGE.label, |body| {
+                    body.child(self.shortcuts_page(window, cx))
                 })
                 .children(sections.iter().enumerate().map(|(i, group)| {
                     let section = div()
@@ -883,13 +893,13 @@ impl Render for Preferences {
                         }),
                     ))
                 }));
+        let background =
+            super::theme::preset_color("settings.background", "window.settingsBackground");
         let body = super::scrollbar::with_scrollbar(
             "launcher-preferences-scrollbar",
             &self.scroll.handle,
-            body,
+            shell::with_header_fade(body, background),
         );
-        let background =
-            super::theme::preset_color("settings.background", "window.settingsBackground");
         shell::shortcuts(
             shell::root(&self.focus).bg(background),
             cx,
@@ -897,6 +907,10 @@ impl Render for Preferences {
             Self::navigate_history,
         )
         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            if event.keystroke.key == "escape" && this.dismiss_instance_folder_add(cx) {
+                cx.stop_propagation();
+                return;
+            }
             let Some(key) = this.open_choice else {
                 return;
             };
@@ -948,7 +962,10 @@ impl Render for Preferences {
                     }
                     cx.stop_propagation();
                 }
-                typed if !event.keystroke.modifiers.platform && !event.keystroke.modifiers.control => {
+                typed
+                    if !event.keystroke.modifiers.platform
+                        && !event.keystroke.modifiers.control =>
+                {
                     if let Some(ch) = typed.chars().next()
                         && typed.chars().count() == 1
                         && let Some(idx) = options.iter().position(|(_, label)| {
@@ -1000,7 +1017,6 @@ impl Render for Preferences {
                     0.,
                 ),
                 body,
-                background,
             )
             .when_some(
                 self.save_error.clone().or_else(|| self.notice.clone()),

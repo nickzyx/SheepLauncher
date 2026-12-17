@@ -258,16 +258,6 @@ impl LocalVersionAction {
         }
     }
 
-    fn file_prompt(self) -> &'static str {
-        match self {
-            Self::Empty => unreachable!("empty components are created without a file"),
-            Self::Json => "Choose a local Prism component JSON file",
-            Self::JarMod => "Choose a local JAR mod",
-            Self::Replacement => "Choose a replacement Minecraft JAR",
-            Self::Agent => "Choose a local Java agent JAR",
-        }
-    }
-
     fn effect(self) -> &'static str {
         match self {
             Self::Empty => unreachable!("empty components are created without a file"),
@@ -1042,7 +1032,7 @@ impl Editor {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(action.file_prompt().into()),
+            prompt: None,
         });
         cx.spawn_in(window, async move |editor, cx| {
             let Ok(Ok(Some(paths))) = path.await else {
@@ -1585,7 +1575,7 @@ impl Editor {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose a local Modrinth .mrpack file".into()),
+            prompt: None,
         });
         self.versions.busy = true;
         self.versions.notice = None;

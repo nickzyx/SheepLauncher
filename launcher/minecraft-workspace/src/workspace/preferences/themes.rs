@@ -601,7 +601,7 @@ impl Preferences {
                     files: true,
                     directories: false,
                     multiple: false,
-                    prompt: Some(translate("Select a Theme ZIP")),
+                    prompt: None,
                 });
                 cx.spawn(async move |weak, cx| {
                     let Ok(Ok(Some(paths))) = reply.await else {

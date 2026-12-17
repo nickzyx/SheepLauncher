@@ -66,11 +66,11 @@ unsafe extern "C" {
     fn mw_focus_tabs();
     fn mw_keybindings_changed();
     fn notify_post(name: *const libc::c_char) -> u32;
-    fn mw_pick_files(
+    fn mw_pick_paths(
         view: *mut c_void,
         directory: *const libc::c_char,
-        prompt: *const libc::c_char,
         multiple: bool,
+        choose_directory: bool,
         on_path: &Block<dyn Fn(*const libc::c_char)>,
     );
     fn mw_show_context_menu(
@@ -230,13 +230,27 @@ pub(crate) fn system_light() -> bool {
 pub(crate) fn pick_files_in(
     window: &Window,
     directory: &Path,
-    prompt: &str,
     multiple: bool,
 ) -> io::Result<Receiver<Vec<PathBuf>>> {
-    let view = native_view(window).ok_or_else(|| io::Error::other("No active window."))?;
     fs::create_dir_all(directory)?;
+    pick_paths_in(window, directory, multiple, false)
+}
+
+pub(crate) fn pick_directory_in(
+    window: &Window,
+    directory: &Path,
+) -> io::Result<Receiver<Vec<PathBuf>>> {
+    pick_paths_in(window, directory, false, true)
+}
+
+fn pick_paths_in(
+    window: &Window,
+    directory: &Path,
+    multiple: bool,
+    choose_directory: bool,
+) -> io::Result<Receiver<Vec<PathBuf>>> {
+    let view = native_view(window).ok_or_else(|| io::Error::other("No active window."))?;
     let directory = CString::new(directory.as_os_str().as_bytes())?;
-    let prompt = CString::new(prompt)?;
     let (send, receive) = async_channel::bounded(1);
     let paths = std::cell::RefCell::new(Vec::new());
     let on_path = RcBlock::new(move |path: *const libc::c_char| {
@@ -250,11 +264,11 @@ pub(crate) fn pick_files_in(
         }
     });
     unsafe {
-        mw_pick_files(
+        mw_pick_paths(
             view,
             directory.as_ptr(),
-            prompt.as_ptr(),
             multiple,
+            choose_directory,
             &on_path,
         )
     }

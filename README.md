@@ -238,7 +238,7 @@ Review sensitive material before pushing because Actions runs after commits reac
 - The [C++/Qt backend](launcher/sheep) runs Prism’s launcher logic in a separate process without a visible Qt interface. It manages the instance library, Java runtimes, downloads, and game processes.
 - The two processes communicate over a private Unix socket using JSON-RPC 2.0. The backend sends progress, prompts, logs, and exit status to the client.
 
-By default, SheepLauncher stores data under `~/Library/Application Support/Minecraft Workspace/Sheep/`. The `workspace/` directory holds GPUI preferences and `prism/` holds instances, saves, and downloads. This keeps SheepLauncher separate from an existing Prism Launcher installation. To use a different game library, set `SHEEP_DATA_DIR` to an absolute path dedicated to SheepLauncher.
+New installations store game data under `~/Library/Application Support/SheepLauncher/`, with the default instance folder at `instances/` inside it. Existing installations using `~/Library/Application Support/Minecraft Workspace/Sheep/prism/` continue to use that library. GPUI preferences live under `~/Library/Application Support/Minecraft Workspace/Sheep/workspace/`. Set `SHEEP_DATA_DIR` to an absolute path dedicated to SheepLauncher to use a different game library.
 
 ## License and credits
 

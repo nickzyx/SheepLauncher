@@ -2,7 +2,7 @@ use gpui::{Context, FocusHandle, ImageSource, PathPromptOptions, ScrollHandle};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Dialog, Workspace, preferences::translate};
+use super::{Dialog, Workspace};
 use crate::{backend::CustomIcon, client::Instance};
 
 #[derive(Deserialize)]
@@ -54,7 +54,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some(translate("Add Icons")),
+            prompt: None,
         });
         cx.spawn(async move |workspace, cx| {
             let result = prompt.await;

@@ -1,11 +1,22 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
-use gpui::{AnyElement, Context, PathPromptOptions, div, prelude::*};
+use gpui::{AnyElement, Context, Div, PathPromptOptions, Role, Window, div, prelude::*, px};
 
 use super::{CONSOLE_SETTINGS, Field, Group, PageSpec, Preferences, translate};
-use crate::workspace::preferences::{editor, shell};
+use crate::{
+    icons::glyph,
+    workspace::{
+        account_window::hint_below,
+        preferences::{color, editor, shell},
+        view::reveal::Reveal,
+    },
+};
 
-const EXTRA_INSTANCE_DIRS: &str = "AdditionalInstanceDirs";
+pub(in crate::workspace::preferences) const EXTRA_INSTANCE_DIRS: &str = "AdditionalInstanceDirs";
 const RELEASE: &str = r#"["release"]"#;
 const RELEASE_AND_BETA: &str = r#"["release", "beta"]"#;
 
@@ -36,12 +47,11 @@ pub(in crate::workspace::preferences) static LAUNCHER_PAGE: PageSpec = PageSpec 
                     "When renaming an instance",
                     "AskEverytime",
                     &[
-                        ("AskEverytime", "Ask every time"),
-                        ("PhysicalDir", "Rename the folder too"),
-                        ("MetadataOnly", "Change the display name only"),
+                        ("AskEverytime", "Ask what to do"),
+                        ("PhysicalDir", "Always rename folder"),
+                        ("MetadataOnly", "Never rename folder"),
                     ],
                 ),
-                Field::Action("open-keybindings", "Keyboard Shortcuts…"),
                 Field::Action("open-workspace", "Open Workspace Folder"),
             ],
         },
@@ -49,7 +59,6 @@ pub(in crate::workspace::preferences) static LAUNCHER_PAGE: PageSpec = PageSpec 
             label: "Folders",
             fields: &[
                 Field::Folder("InstanceDir", "Instances", "instances"),
-                Field::Text(EXTRA_INSTANCE_DIRS, "Additional Instance Folders", "[]"),
                 Field::Folder("CentralModsDir", "Mods", "mods"),
                 Field::Folder("IconsDir", "Icons", "icons"),
                 Field::Folder("DownloadsDir", "Downloads", ""),
@@ -166,14 +175,49 @@ pub(super) fn validate(values: &BTreeMap<&'static str, String>) -> Result<(), St
     Ok(())
 }
 
+fn display_folder_path(value: &str, base: Option<&Path>) -> String {
+    if value.is_empty() {
+        return String::new();
+    }
+    let configured = expand_home(value);
+    let path = match base {
+        Some(base) if !configured.is_absolute() => base.join(configured),
+        _ => configured,
+    };
+    match std::env::home_dir().and_then(|home| path.strip_prefix(home).ok()) {
+        Some(relative) => format!("~/{}", relative.display()),
+        None => path.to_string_lossy().into_owned(),
+    }
+}
+
+fn expand_home(value: &str) -> PathBuf {
+    let path = Path::new(value);
+    if let Ok(relative) = path.strip_prefix("~")
+        && let Some(home) = std::env::home_dir()
+    {
+        home.join(relative)
+    } else {
+        path.to_owned()
+    }
+}
+
+pub(in crate::workspace::preferences) struct InstanceFolderAdd {
+    open: bool,
+    reveal: Reveal,
+}
+
 impl Preferences {
+    fn folder_base(&self) -> Option<&Path> {
+        self.sheep.as_ref().map(|backend| backend.data_directory())
+    }
+
     pub(in crate::workspace::preferences) fn launcher_folder(
         &self,
         key: &'static str,
         label: &'static str,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let field = shell::setting_row()
+        shell::setting_row()
             .child(div().min_w_0().child(translate(label)))
             .child(
                 div()
@@ -182,68 +226,132 @@ impl Preferences {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(self.inputs[key].clone()))
                     .child(
-                        editor::button(key, "Browse…", true)
-                            .aria_label(format!("Browse for {}", translate(label)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.choose_launcher_folder(key, label, cx);
-                            })),
-                    ),
-            );
-        div()
-            .child(field)
-            .when(key == "InstanceDir", |row| {
-                let guidance = self.sheep.as_ref().map_or_else(
-                    || "Keep instance folders inside the Sheep Launcher data folder.".to_owned(),
-                    |backend| {
-                        format!(
-                            "Keep instance folders inside {}.",
-                            backend.data_directory().display()
-                        )
-                    },
-                );
-                row.child(
-                    div()
-                        .pb_1()
-                        .text_xs()
-                        .text_color(crate::workspace::theme::color("controls.secondary"))
-                        .child(guidance),
-                )
-            })
+                        self.folder_name(format!("preferences-folder/{key}"), &self.get(key, cx)),
+                    )
+                    .child(Self::browse_folder_button(key, label, cx)),
+            )
             .into_any_element()
     }
 
-    pub(in crate::workspace::preferences) fn additional_instance_folders(
-        &self,
+    fn browse_folder_button(
+        key: &'static str,
+        label: &'static str,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        shell::dropdown_action(
+            editor::button(key, "Browse…", true)
+                .aria_label(format!("Browse for {}", translate(label))),
+            format!("preferences-folder/{key}/browse"),
+            true,
+            false,
+            cx,
+            move |this, window, cx| this.browse_launcher_folder(key, window, cx),
+        )
+    }
+
+    pub(in crate::workspace::preferences) fn instance_folders(
+        &mut self,
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let mut expansion = None;
+        if let Some(add) = &mut self.instance_folder_add {
+            let progress = add
+                .reveal
+                .step(add.open, Instant::now(), cx.reduce_motion());
+            if !add.open && progress == 0. {
+                self.instance_folder_add = None;
+            } else {
+                expansion = Some((progress, add.open));
+                if !add.open || progress < 1. {
+                    window.request_animation_frame();
+                }
+            }
+        }
+
+        let add_label = translate("Add instance folder");
+        let add = div()
+            .id("add-instance-folder")
+            .role(Role::Button)
+            .aria_label(add_label.clone())
+            .aria_expanded(expansion.is_some_and(|(_, open)| open))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(30.))
+            .rounded_full()
+            .hover(|button| button.bg(color("controls.controlHover")))
+            .child(glyph("new-tab", color("window.mutedText").into()).size(px(16.)));
+        let add = shell::dropdown_action(
+            hint_below(add, add_label),
+            "add-instance-folder",
+            true,
+            false,
+            cx,
+            |this, _, cx| {
+                this.instance_folder_add
+                    .get_or_insert_with(|| InstanceFolderAdd {
+                        open: true,
+                        reveal: Reveal::with_duration(Instant::now(), Duration::from_millis(180)),
+                    })
+                    .open = true;
+                cx.notify();
+            },
+        )
+        .focus_visible(|button| button.rounded_full().bg(color("controls.controlHover")));
+        let primary = self.get("InstanceDir", cx);
         let folders = self.extra_instance_folders(cx);
         div()
+            .id("preferences-instance-folders")
             .flex()
             .flex_col()
+            .when(expansion.is_some_and(|(_, open)| open), |group| {
+                group.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.dismiss_instance_folder_add(cx);
+                }))
+            })
             .child(
                 shell::setting_row()
-                    .child(translate("Additional Instance Folders"))
+                    .child(div().min_w_0().child(translate("Instances")))
                     .child(
-                        editor::button("add-instance-folder", "Add Folder…", true).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.choose_launcher_folder(
-                                    EXTRA_INSTANCE_DIRS,
-                                    "Additional Instance Folder",
-                                    cx,
-                                );
-                            }),
-                        ),
+                        div()
+                            .w(gpui::relative(0.70))
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .relative()
+                            .child(add.absolute().left(px(-38.)))
+                            .child(self.folder_name("preferences-instance-folder", &primary))
+                            .child(Self::browse_folder_button("InstanceDir", "Instances", cx)),
                     ),
             )
             .children(folders.into_iter().enumerate().map(|(index, folder)| {
-                shell::setting_row()
-                    .child(div().min_w_0().truncate().child(folder.clone()))
-                    .child(
-                        editor::button(("remove-instance-folder", index), "Remove", true)
-                            .aria_label(format!("Remove {folder}"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                let id = format!("remove-instance-folder/{index}");
+                let displayed = display_folder_path(&folder, self.folder_base());
+                div().pt_1().flex().justify_end().child(
+                    div()
+                        .w(gpui::relative(0.70))
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            self.folder_name(
+                                format!("preferences-instance-folder/{index}"),
+                                &folder,
+                            ),
+                        )
+                        .child(shell::dropdown_action(
+                            editor::button(("remove-instance-folder", index), "Remove", true)
+                                .aria_label(format!("Remove {displayed}")),
+                            id,
+                            true,
+                            false,
+                            cx,
+                            move |this, _, cx| {
                                 let mut folders = this.extra_instance_folders(cx);
                                 folders.retain(|path| path != &folder);
                                 this.set(
@@ -251,57 +359,206 @@ impl Preferences {
                                     &serde_json::json!(folders).to_string(),
                                     cx,
                                 );
-                            })),
-                    )
+                            },
+                        )),
+                )
             }))
+            .when_some(expansion, |group, (progress, open)| {
+                group.child(
+                    div()
+                        .pt_1()
+                        .flex()
+                        .justify_end()
+                        .when(progress < 1., |row| {
+                            row.h(px(34. * progress))
+                                .pt(px(4. * progress))
+                                .overflow_hidden()
+                        })
+                        .child(
+                            div()
+                                .w(gpui::relative(0.70))
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap_2()
+                                .child(shell::dropdown_action(
+                                    editor::button(
+                                        "choose-instance-folder",
+                                        "Choose Folder…",
+                                        open,
+                                    ),
+                                    "choose-instance-folder",
+                                    open,
+                                    false,
+                                    cx,
+                                    |this, _, cx| {
+                                        this.choose_launcher_folder(EXTRA_INSTANCE_DIRS, cx)
+                                    },
+                                ))
+                                .child(shell::dropdown_action(
+                                    editor::button("cancel-instance-folder", "Cancel", open),
+                                    "cancel-instance-folder",
+                                    open,
+                                    false,
+                                    cx,
+                                    |this, _, cx| {
+                                        this.dismiss_instance_folder_add(cx);
+                                    },
+                                )),
+                        ),
+                )
+            })
             .into_any_element()
+    }
+
+    fn folder_name(&self, id: impl Into<gpui::SharedString>, folder: &str) -> gpui::Stateful<Div> {
+        let id = id.into();
+        let displayed = display_folder_path(folder, self.folder_base());
+        let name = Path::new(&displayed)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(&displayed);
+        hint_below(
+            div()
+                .id(id.clone())
+                .accessibility_id(id)
+                .role(Role::Group)
+                .aria_label(name.to_owned())
+                .aria_description(displayed.clone())
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .h(px(30.))
+                .px_2()
+                .items_center()
+                .gap_2()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(color("controls.insetBorder"))
+                .bg(color("controls.insetInput"))
+                .child(
+                    glyph("folder", color("window.mutedText").into())
+                        .size(px(16.))
+                        .flex_none(),
+                )
+                .child(div().min_w_0().truncate().child(name.to_owned())),
+            displayed.into(),
+        )
+    }
+
+    pub(in crate::workspace::preferences) fn dismiss_instance_folder_add(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(add) = &mut self.instance_folder_add
+            && add.open
+        {
+            add.open = false;
+            cx.notify();
+            return true;
+        }
+        false
     }
 
     fn extra_instance_folders(&self, cx: &Context<Self>) -> Vec<String> {
         serde_json::from_str(&self.get(EXTRA_INSTANCE_DIRS, cx)).unwrap_or_default()
     }
 
-    fn choose_launcher_folder(
+    fn browse_launcher_folder(
         &mut self,
         key: &'static str,
-        label: &'static str,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let value = self.get(key, cx);
+        let configured = expand_home(&value);
+        let directory = if configured.is_absolute() {
+            configured
+        } else if let Some(backend) = &self.sheep {
+            backend.data_directory().join(configured)
+        } else {
+            self.choose_launcher_folder(key, cx);
+            return;
+        };
+        let Some(start) = directory.ancestors().find(|path| path.is_dir()) else {
+            self.choose_launcher_folder(key, cx);
+            return;
+        };
+        match crate::macos::pick_directory_in(window, start) {
+            Ok(reply) => {
+                cx.spawn(async move |view, cx| {
+                    if let Ok(paths) = reply.recv().await
+                        && let Some(path) = paths.into_iter().next()
+                    {
+                        let _ = view.update(cx, |view, cx| view.set_launcher_folder(key, path, cx));
+                    }
+                })
+                .detach();
+            }
+            Err(error) => {
+                self.notice = Some(error.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    fn choose_launcher_folder(&mut self, key: &'static str, cx: &mut Context<Self>) {
         let reply = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(format!("Choose a folder for {}", translate(label)).into()),
+            prompt: None,
         });
         cx.spawn(async move |view, cx| {
-            let Ok(Ok(Some(paths))) = reply.await else {
-                return;
+            let path = match reply.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
             };
-            if let Some(path) = paths.into_iter().next() {
-                let _ = view.update(cx, |view, cx| view.set_launcher_folder(key, path, cx));
-            }
+            let _ = view.update(cx, |view, cx| {
+                if let Some(path) = path {
+                    view.set_launcher_folder(key, path, cx);
+                } else if key == EXTRA_INSTANCE_DIRS {
+                    view.dismiss_instance_folder_add(cx);
+                }
+            });
         })
         .detach();
     }
 
     fn set_launcher_folder(&mut self, key: &'static str, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(path) = path.to_str() else {
+        let base = self.sheep.as_ref().map(|backend| backend.data_directory());
+        let selection = base
+            .and_then(|base| path.strip_prefix(base).ok())
+            .unwrap_or(&path);
+        let selection = if selection.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            selection
+        };
+        let Some(selection) = selection.to_str() else {
             self.notice =
                 Some("Choose a folder with a name that can be represented in UTF-8.".into());
             cx.notify();
             return;
         };
         if key != EXTRA_INSTANCE_DIRS {
-            self.set(key, path, cx);
+            self.set(key, selection, cx);
             return;
         }
         let mut folders = self.extra_instance_folders(cx);
-        if folders.iter().any(|folder| folder == path) || self.get("InstanceDir", cx) == path {
+        let matches_selection = |folder: &str| {
+            let folder = Path::new(folder);
+            base.map_or_else(|| folder == path, |base| base.join(folder) == path)
+        };
+        if folders.iter().any(|folder| matches_selection(folder))
+            || matches_selection(&self.get("InstanceDir", cx))
+        {
             self.notice = Some("This instance folder is already in the list.".into());
             cx.notify();
             return;
         }
-        folders.push(path.to_owned());
+        self.instance_folder_add = None;
+        folders.push(selection.to_owned());
         self.set(
             EXTRA_INSTANCE_DIRS,
             &serde_json::json!(folders).to_string(),

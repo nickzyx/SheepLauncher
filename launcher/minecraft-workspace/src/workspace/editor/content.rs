@@ -829,7 +829,7 @@ impl Editor {
             && let Ok(owner) = self.home.read(cx)
             && let Some(folder) = &owner.sheep.mods_directory
         {
-            let pick = match crate::macos::pick_files_in(window, folder, "Add to instance", true) {
+            let pick = match crate::macos::pick_files_in(window, folder, true) {
                 Ok(pick) => pick,
                 Err(error) => {
                     self.content.notice = Some(error.to_string());
@@ -855,14 +855,7 @@ impl Editor {
             files: true,
             directories: section != Screenshots,
             multiple: true,
-            prompt: Some(
-                if section == Worlds {
-                    "Import worlds or ZIP files"
-                } else {
-                    "Add to instance"
-                }
-                .into(),
-            ),
+            prompt: None,
         });
         cx.spawn(async move |view, cx| {
             let result = pick.await;

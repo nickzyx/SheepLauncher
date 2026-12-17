@@ -1,8 +1,5 @@
 use super::{Dialog, TextInput, Workspace};
-use crate::workspace::{
-    preferences::translate,
-    remote_pack::{ImportSource, import_source},
-};
+use crate::workspace::remote_pack::{ImportSource, import_source};
 use gpui::{AppContext, Context, Entity, PathPromptOptions};
 
 pub(in crate::workspace) const SOURCE: &str = "import";
@@ -128,7 +125,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(translate("Choose Archive")),
+            prompt: None,
         });
         cx.notify();
         cx.spawn(async move |workspace, cx| {

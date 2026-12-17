@@ -34,6 +34,43 @@ pub(super) fn action<T: 'static>(
         })
 }
 
+pub(in crate::workspace) fn dropdown_action<T: 'static>(
+    control: Stateful<Div>,
+    id: impl Into<SharedString>,
+    enabled: bool,
+    open: bool,
+    cx: &Context<T>,
+    activate: impl Fn(&mut T, &mut Window, &mut Context<T>) + Clone + 'static,
+) -> Stateful<Div> {
+    let keyboard = activate.clone();
+    action(
+        control.when(enabled, |control| {
+            control
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .focus_visible(|control| control.bg(color("controls.controlHover")))
+                .on_key_down(
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if !open
+                            && matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
+                            && !event.keystroke.modifiers.modified()
+                        {
+                            if !event.is_held {
+                                keyboard(this, window, cx);
+                            }
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
+        }),
+        id,
+        enabled,
+        cx,
+        activate,
+    )
+}
+
 pub(in crate::workspace) fn options(
     title: impl Into<SharedString>,
     bounds: Bounds<Pixels>,
@@ -265,11 +302,7 @@ pub(in crate::workspace) fn header(
         )
 }
 
-pub(in crate::workspace) fn page(
-    header: impl IntoElement,
-    body: impl IntoElement,
-    background: Rgba,
-) -> Div {
+pub(in crate::workspace) fn page(header: impl IntoElement, body: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()
@@ -278,46 +311,48 @@ pub(in crate::workspace) fn page(
         .h_full()
         .overflow_hidden()
         .child(header)
+        .child(body)
+}
+
+pub(in crate::workspace) fn with_header_fade(body: impl IntoElement, background: Rgba) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(body)
         .child(
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(body)
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            let blur = px(8.);
-                            let margin = blur * 3.;
-                            let edge = Bounds::new(
-                                bounds.origin - point(margin, margin),
-                                size(bounds.size.width + margin * 2., margin),
-                            );
-                            let seam = Bounds::new(bounds.origin, size(bounds.size.width, px(14.)));
-                            let shadow =
-                                BoxShadow::new(px(0.), px(0.), background.into()).blur_radius(blur);
-                            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                                window.paint_drop_shadows(edge, Default::default(), &[shadow]);
-                                window.paint_quad(fill(
-                                    seam,
-                                    linear_gradient(
-                                        180.,
-                                        linear_color_stop(background, 0.),
-                                        linear_color_stop(background.opacity(0.), 1.),
-                                    ),
-                                ));
-                            });
-                        },
-                    )
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(28.)),
-                ),
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let blur = px(8.);
+                    let margin = blur * 3.;
+                    let edge = Bounds::new(
+                        bounds.origin - point(margin, margin),
+                        size(bounds.size.width + margin * 2., margin),
+                    );
+                    let seam = Bounds::new(bounds.origin, size(bounds.size.width, px(14.)));
+                    let shadow =
+                        BoxShadow::new(px(0.), px(0.), background.into()).blur_radius(blur);
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                        window.paint_drop_shadows(edge, Default::default(), &[shadow]);
+                        window.paint_quad(fill(
+                            seam,
+                            linear_gradient(
+                                180.,
+                                linear_color_stop(background, 0.),
+                                linear_color_stop(background.opacity(0.), 1.),
+                            ),
+                        ));
+                    });
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(28.)),
         )
 }
 

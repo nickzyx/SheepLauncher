@@ -290,7 +290,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose a shortcut folder".into()),
+            prompt: None,
         });
         cx.spawn(async move |workspace, cx| {
             let result = prompt.await;

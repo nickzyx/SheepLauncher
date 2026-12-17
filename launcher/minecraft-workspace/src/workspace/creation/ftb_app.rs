@@ -192,9 +192,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(super::super::preferences::translate(
-                "Select FTB App instances directory",
-            )),
+            prompt: None,
         });
         cx.notify();
         cx.spawn(async move |workspace, cx| {

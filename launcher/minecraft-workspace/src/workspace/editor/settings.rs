@@ -380,6 +380,7 @@ pub(super) struct Settings {
     error: bool,
     scroll: SectionScroll,
     pending_reveal: Option<(Tab, String)>,
+    open_choice: Option<usize>,
 }
 
 impl Settings {
@@ -388,6 +389,7 @@ impl Settings {
     }
 
     fn install(&mut self, data: Snapshot, cx: &mut Context<Editor>) {
+        self.open_choice = None;
         self.draft = data.values.clone();
         self.world = data.capabilities["quickPlaySingleplayer"] == true
             && data.values["JoinServerOnLaunchAddress"].as_str() == Some("")
@@ -597,6 +599,7 @@ impl Settings {
 
 impl Editor {
     pub(super) fn reset_settings_scroll(&mut self) {
+        self.settings.open_choice = None;
         self.settings.scroll = SectionScroll::default();
         self.settings.pending_reveal = None;
     }
@@ -740,7 +743,7 @@ impl Editor {
             files: !folder,
             directories: folder,
             multiple: false,
-            prompt: Some("Select".into()),
+            prompt: None,
         });
         cx.spawn(async move |e, cx| {
             let result = request.await;
@@ -1080,34 +1083,88 @@ impl Editor {
     fn setting_choice(
         &self,
         id: Key,
+        label: Key,
         current: Key,
         options: &'static [(Key, Key)],
         select: fn(&mut Self, Key),
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Div {
+        use crate::workspace::view::add::{dropdown_menu, dropdown_trigger, menu_choice};
+
         let selected = options.iter().position(|&(value, _)| value == current);
-        let label = selected.map_or(current, |index| options[index].1);
-        button(id, label, true).on_click(cx.listener(
-            move |_, event: &gpui::ClickEvent, window, cx| {
-                let labels: Vec<_> = options.iter().map(|&(_, label)| translate(label)).collect();
-                let items: Vec<_> = labels.iter().map(|label| (label.as_ref(), true)).collect();
-                if let Some(reply) =
-                    macos::show_checked_context_menu(window, event.position(), &items, selected)
-                {
-                    cx.spawn(async move |editor, cx| {
-                        if let Ok(index) = reply.recv().await
-                            && let Some(&(value, _)) = options.get(index)
-                        {
-                            let _ = editor.update(cx, |editor, cx| {
+        let value = selected.map_or(current, |index| options[index].1);
+        let enabled = !self.settings_locked();
+        let highlighted = self.settings.open_choice.filter(|_| enabled);
+        let open = highlighted.is_some();
+        let trigger = shell::dropdown_action(
+            dropdown_trigger(id, translate(label), translate(value), open)
+                .w(px(225.))
+                .when(!enabled, |trigger| trigger.opacity(theme::DISABLED_OPACITY)),
+            id,
+            enabled,
+            open,
+            cx,
+            move |editor, _, cx| {
+                editor.settings.open_choice = if editor.settings.open_choice.is_some() {
+                    None
+                } else {
+                    Some(selected.unwrap_or(0))
+                };
+                cx.notify();
+            },
+        )
+        .on_key_down(
+            cx.listener(move |editor, event: &gpui::KeyDownEvent, _, cx| {
+                let Some(index) = highlighted else { return };
+                editor.settings.open_choice = match event.keystroke.key.as_str() {
+                    "escape" => None,
+                    "up" => Some((index + options.len() - 1) % options.len()),
+                    "down" => Some((index + 1) % options.len()),
+                    "enter" | "return" | "space" => {
+                        select(editor, options[index].0);
+                        None
+                    }
+                    _ => return,
+                };
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        );
+        let menu = highlighted.map(|highlighted| {
+            div().child(
+                div()
+                    .id(format!("{id}-options"))
+                    .accessibility_id(format!("{id}-options"))
+                    .role(Role::RadioGroup)
+                    .aria_label(translate(label))
+                    .flex()
+                    .flex_col()
+                    .children(options.iter().enumerate().map(|(index, &(value, name))| {
+                        let row_id = format!("{id}/{value}");
+                        let row =
+                            menu_choice(row_id.clone(), translate(name), Some(index) == selected)
+                                .when(index == highlighted && Some(index) != selected, |row| {
+                                    row.bg(color("window.hover"))
+                                });
+                        shell::dropdown_action(
+                            row,
+                            row_id,
+                            true,
+                            false,
+                            cx,
+                            move |editor, _, cx| {
+                                editor.settings.open_choice = None;
                                 select(editor, value);
                                 cx.notify();
-                            });
-                        }
-                    })
-                    .detach();
-                }
-            },
-        ))
+                            },
+                        )
+                    })),
+            )
+        });
+        dropdown_menu(trigger, menu, 225., cx, |editor, cx| {
+            editor.settings.open_choice = None;
+            cx.notify();
+        })
     }
 
     fn clear_environment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1249,6 +1306,7 @@ impl Editor {
             ),
             "UseLatestMinecraftVersionType" => row.child(self.setting_choice(
                 key,
+                label,
                 if s.draft[key] == "release" {
                     "release"
                 } else {
@@ -1694,7 +1752,7 @@ impl Editor {
             .child(with_scrollbar(
                 "instance-settings-scrollbar",
                 &s.scroll.handle,
-                content,
+                super::shell::with_header_fade(content, color("window.settingsBackground")),
             ))
             .when_some(s.notice.as_ref(), |d, text| {
                 d.child(

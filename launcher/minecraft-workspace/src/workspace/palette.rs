@@ -397,22 +397,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn open_keyboard_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() {
-            return;
-        }
-        if self.palette.is_none() {
-            self.open_command_palette(window, cx);
-        }
-        if let Some(palette) = &mut self.palette {
-            if !matches!(palette.search().page, Page::Shortcuts) {
-                palette.pages.push(PaletteSearch::new(Page::Shortcuts, cx));
-            }
-            window.focus(&palette.focus_handle(cx), cx);
-            cx.notify();
-        }
-    }
-
     fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {
             self.dismiss_command_palette(window, cx);

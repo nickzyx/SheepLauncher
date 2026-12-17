@@ -2,7 +2,8 @@
 
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
-| launcher_settings.general | Open General launcher settings | `ui/pages/global/LauncherPage.h` | `gpui/workspace/preferences/general.rs` | Present | Passed 2026-12-15 |
+| launcher_settings.general | Open General launcher settings | `ui/pages/global/LauncherPage.h` | `gpui/workspace/preferences/general.rs` | Present | Not run |
+| launcher_settings.shortcuts | Edit a shortcut in place or record an additional binding in a new row | — | `gpui/workspace/preferences/shortcuts.rs`, `gpui/keybindings.rs` | Different | Not run |
 | launcher_settings.apply | Apply and persist changes to launcher settings | `ui/pagedialog/PageDialog.cpp` | `gpui/workspace/preferences.rs` Auto-saves valid edits. | Different | Not run |
 | launcher_settings.cancel | Close settings and discard unapplied edits | `ui/pagedialog/PageDialog.cpp` | `gpui/workspace/preferences.rs` Prompts to discard when saving fails. | Different | Not run |
 | launcher_settings.help | Open context-sensitive settings help | `ui/pagedialog/PageDialog.cpp` | — | Missing | Not run |
@@ -16,9 +17,9 @@
 | launcher_settings.menu_bar | Replace the launcher toolbar with a menu bar | `ui/pages/global/LauncherPage.cpp` | — Sheep uses workspace panes and native menus. | Unavailable | Not run |
 | launcher_settings.update_automatic | Enable automatic launcher update checks | `ui/pages/global/LauncherPage.cpp` | — | Missing | Not run |
 | launcher_settings.update_interval | Set launcher update check frequency or check on startup only | `ui/pages/global/LauncherPage.cpp` | — | Missing | Not run |
-| launcher_settings.instance_folder | Set the default instance folder | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs`, `sheep/GlobalSettings.cpp` Sheep limits instance roots to its data directory. | Different | Not run |
+| launcher_settings.instance_folder | Set the default instance folder | `Application.cpp`, `ui/pages/global/LauncherPage.cpp` | `gpui/backend.rs`, `gpui/workspace/preferences/general.rs`, `sheep/GlobalSettings.cpp` Fresh macOS installs use the SheepLauncher data directory and Sheep limits instance roots to that directory. | Different | Not run |
 | launcher_settings.instance_folder_browse | Browse for the default instance folder | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs`, `sheep/GlobalSettings.cpp` Sheep limits instance roots to its data directory. | Different | Not run |
-| launcher_settings.additional_instance_folder_add | Add another instance folder | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs`, `sheep/GlobalSettings.cpp` Sheep limits instance roots to its data directory. | Different | Not run |
+| launcher_settings.additional_instance_folder_add | Add another instance folder using the plus button beside Instances | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs`, `sheep/GlobalSettings.cpp` Sheep limits instance roots to its data directory. | Different | Not run |
 | launcher_settings.additional_instance_folder_remove | Remove an additional instance folder | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs` | Present | Not run |
 | launcher_settings.mods_folder | Set the quick-access mods folder | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs` | Present | Not run |
 | launcher_settings.mods_folder_browse | Browse for the quick-access mods folder | `ui/pages/global/LauncherPage.cpp` | `gpui/workspace/preferences/general.rs` | Present | Not run |
