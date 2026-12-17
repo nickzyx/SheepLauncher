@@ -212,12 +212,14 @@ If you use a separate build directory, set `SHEEP_BUILD_DIR` to that directory w
 
 | Trigger | Checks |
 | --- | --- |
-| Every PR, including drafts | Source diff and formatting, QA syntax and checklist validation, CI decision tests, macOS Cargo check, Clippy and console unit tests |
-| Cargo manifest, lockfile, Rust toolchain, Cargo config or CI workflow changes on `main` | Run the PR checks and warm the shared Rust dependency cache |
+| Every PR, including drafts | Source diff and formatting, QA syntax and checklist validation, CI decision tests, parallel macOS jobs for all-target Clippy and console unit tests |
+| Cargo manifest, lockfile, Rust toolchain, Cargo config, QR sources, Rust build script or CI workflow changes on `main` | Run the PR checks and warm the shared Rust dependency cache |
 | Every four hours at 17 minutes past the hour UTC | Build and verify the macOS app bundle, run backend and Rust tests (excluding theme tests), and run Clang-Tidy |
 | Manual dispatch | Force the full build and test jobs |
 
-PRs read the shared Rust cache. Only `main` saves it. Scheduled builds skip commits that already passed the last successful scheduled run and retry failures. Clang-Tidy checks Sheep backend sources and headers plus changed lines in other C++ code since the previous successful scheduled run. The full build also caches C and C++ compiler outputs.
+Clippy type-checks every Rust target without linking the QR renderer. Console tests and full builds share the compiled QR and OpenCV libraries. CI rebuilds them on a cache miss or when the QR sources, pinned dependencies, build script, compiler, Xcode, SDK, deployment target or architecture change. Local builds still use Cargo’s own build directory.
+
+PRs read separate Clippy and test dependency caches. Only `main` saves these Rust caches. Scheduled builds skip commits that already passed the last successful scheduled run and retry failures. Clang-Tidy checks Sheep backend sources and headers plus changed lines in other C++ code since the previous successful scheduled run. The full build also caches C and C++ compiler outputs.
 
 Each fresh macOS bundle job runs the shared C++ backend tests before building the GPUI client. To run just those tests locally, configure the Sheep build with `-DBUILD_TESTING=ON`, then run
 

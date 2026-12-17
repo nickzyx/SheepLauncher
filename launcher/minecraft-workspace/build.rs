@@ -35,7 +35,11 @@ fn main() {
         .flag("-fobjc-arc")
         .compile("minecraft_workspace_macos");
 
-    build_login_qr(&out);
+    println!("cargo:rerun-if-env-changed=SHEEP_QR_CHECK_ONLY");
+    println!("cargo:rerun-if-env-changed=SHEEP_QR_LIB_DIR");
+    if env::var_os("SHEEP_QR_CHECK_ONLY").is_none() {
+        link_login_qr(&out);
+    }
 
     let agent = out.join("libminecraft_workspace_window.dylib");
     let status = Command::new("/usr/bin/xcrun")
@@ -112,7 +116,36 @@ fn build_dock_previews(out: &Path) {
     }
 }
 
-fn build_login_qr(out: &std::path::Path) {
+fn link_login_qr(out: &Path) {
+    let libraries = ["sheep_login_qr", "opencv_imgproc", "opencv_core"];
+    let dir = match env::var_os("SHEEP_QR_LIB_DIR") {
+        Some(path) => {
+            let dir = PathBuf::from(path);
+            assert!(dir.is_absolute(), "SHEEP_QR_LIB_DIR must be absolute");
+            let archives = libraries.map(|name| format!("lib{name}.a"));
+            if !archives.iter().all(|file| dir.join(file).is_file()) {
+                let built = build_login_qr(out);
+                fs::create_dir_all(&dir).expect("create QR cache");
+                for file in &archives {
+                    fs::copy(built.join(file), dir.join(file)).expect("cache QR library");
+                }
+            }
+            for file in archives {
+                println!("cargo:rerun-if-changed={}", dir.join(file).display());
+            }
+            dir
+        }
+        None => build_login_qr(out),
+    };
+    println!("cargo:rustc-link-search=native={}", dir.display());
+    for library in libraries {
+        println!("cargo:rustc-link-lib=static={library}");
+    }
+    println!("cargo:rustc-link-lib=c++");
+    println!("cargo:rustc-link-lib=z");
+}
+
+fn build_login_qr(out: &Path) -> PathBuf {
     let build = out.join("login-qr");
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
@@ -151,13 +184,5 @@ fn build_login_qr(out: &std::path::Path) {
             .success(),
         "could not build the sign-in QR renderer"
     );
-    println!(
-        "cargo:rustc-link-search=native={}",
-        build.join("lib").display()
-    );
-    for library in ["sheep_login_qr", "opencv_imgproc", "opencv_core"] {
-        println!("cargo:rustc-link-lib=static={library}");
-    }
-    println!("cargo:rustc-link-lib=c++");
-    println!("cargo:rustc-link-lib=z");
+    build.join("lib")
 }
