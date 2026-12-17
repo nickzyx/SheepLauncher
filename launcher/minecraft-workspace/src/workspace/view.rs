@@ -1,5 +1,5 @@
 mod account_manager;
-mod add;
+pub(in crate::workspace) mod add;
 mod archive_import;
 mod backdrop;
 mod copy;

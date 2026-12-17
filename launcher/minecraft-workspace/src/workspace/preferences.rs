@@ -133,6 +133,8 @@ pub(super) struct Preferences {
     color_themes: launcher::ColorThemeCache,
     icon_gallery: launcher::IconGallery,
     dock_icon_scroll: ScrollHandle,
+    open_choice: Option<&'static str>,
+    highlighted_choice: Option<usize>,
 }
 
 impl Workspace {
@@ -356,6 +358,8 @@ impl Workspace {
                         color_themes: Default::default(),
                         icon_gallery: launcher::IconGallery::new(cx),
                         dock_icon_scroll,
+                        open_choice: None,
+                        highlighted_choice: None,
                     };
                     prefs.load_global_settings(cx);
                     prefs.prepare_java_page(cx);
@@ -561,6 +565,8 @@ impl Preferences {
     }
 
     fn select(&mut self, page: &'static PageSpec, section: Option<usize>, cx: &mut Context<Self>) {
+        self.open_choice = None;
+        self.highlighted_choice = None;
         if self.page.label != page.label {
             self.back.push(self.page);
             self.forward.clear();
@@ -707,6 +713,77 @@ impl Preferences {
                 .min_w_0()
                 .child(self.inputs[key].clone())
                 .into_any_element(),
+            Field::Choice(key, _, _, options) if key == "InstSortMode" => {
+                let value = self.get(key, cx);
+                let title = options
+                    .iter()
+                    .find(|(v, _)| *v == value)
+                    .map(|(_, label)| *label)
+                    .unwrap_or(&value)
+                    .to_owned();
+                let title = translate(&title);
+                let open = self.open_choice == Some(key);
+                let trigger = super::view::add::dropdown_trigger(
+                    "preferences-instance-sort",
+                    format!("{} · {title}", translate(label)).into(),
+                    title,
+                    open,
+                )
+                .w(px(225.));
+                let trigger = shell::action(
+                    trigger,
+                    "preferences-instance-sort",
+                    true,
+                    cx,
+                    move |this, _, cx| {
+                        if this.open_choice == Some(key) {
+                            this.open_choice = None;
+                            this.highlighted_choice = None;
+                        } else {
+                            let current = this.get(key, cx);
+                            this.open_choice = Some(key);
+                            this.highlighted_choice = options.iter().position(|(v, _)| *v == current);
+                        }
+                        cx.notify();
+                    },
+                );
+                let menu = open.then(|| {
+                    div().child(
+                        div()
+                            .id("preferences-instance-sort-options")
+                            .accessibility_id("preferences-instance-sort-options")
+                            .role(gpui::Role::RadioGroup)
+                            .aria_label(translate(label))
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .children(options.iter().enumerate().map(|(idx, &(option_value, option_label))| {
+                                let selected = option_value == value;
+                                let highlighted = self.highlighted_choice == Some(idx);
+                                let row_id = format!("preferences-instance-sort/{option_value}");
+                                let row = super::view::add::menu_choice(
+                                    row_id.clone(),
+                                    translate(option_label),
+                                    selected,
+                                )
+                                .h(px(30.))
+                                .py_0()
+                                .when(highlighted && !selected, |s| s.bg(color("window.hover")));
+                                shell::action(row, row_id, true, cx, move |this, _, cx| {
+                                    this.open_choice = None;
+                                    this.highlighted_choice = None;
+                                    this.set(key, option_value, cx);
+                                })
+                            })),
+                    )
+                });
+                super::view::add::dropdown_menu(trigger, menu, 225., cx, |this, cx| {
+                    this.open_choice = None;
+                    this.highlighted_choice = None;
+                    cx.notify();
+                })
+                .into_any_element()
+            }
             Field::Choice(key, _, _, options) => {
                 let value = self.get(key, cx);
                 let title = options
@@ -819,6 +896,76 @@ impl Render for Preferences {
             self.search.clone(),
             Self::navigate_history,
         )
+        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            let Some(key) = this.open_choice else {
+                return;
+            };
+            let Some(options) = this.page.sections.iter().find_map(|group| {
+                group.fields.iter().find_map(|field| match field {
+                    Field::Choice(field_key, _, _, options) if *field_key == key => Some(*options),
+                    _ => None,
+                })
+            }) else {
+                return;
+            };
+            if options.is_empty() {
+                return;
+            }
+            match event.keystroke.key.as_str() {
+                "escape" => {
+                    this.open_choice = None;
+                    this.highlighted_choice = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+                "up" => {
+                    let next = match this.highlighted_choice {
+                        Some(0) | None => options.len() - 1,
+                        Some(i) => i - 1,
+                    };
+                    this.highlighted_choice = Some(next);
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+                "down" => {
+                    let next = match this.highlighted_choice {
+                        Some(i) if i + 1 < options.len() => i + 1,
+                        _ => 0,
+                    };
+                    this.highlighted_choice = Some(next);
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+                "enter" | "return" | "space" => {
+                    if let Some((value, _)) = this.highlighted_choice.and_then(|i| options.get(i)) {
+                        this.open_choice = None;
+                        this.highlighted_choice = None;
+                        this.set(key, value, cx);
+                    } else {
+                        this.open_choice = None;
+                        this.highlighted_choice = None;
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }
+                typed if !event.keystroke.modifiers.platform && !event.keystroke.modifiers.control => {
+                    if let Some(ch) = typed.chars().next()
+                        && typed.chars().count() == 1
+                        && let Some(idx) = options.iter().position(|(_, label)| {
+                            translate(label)
+                                .chars()
+                                .next()
+                                .is_some_and(|c| c.eq_ignore_ascii_case(&ch))
+                        })
+                    {
+                        this.highlighted_choice = Some(idx);
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                }
+                _ => {}
+            }
+        }))
         .on_action(cx.listener(|this, _: &super::CloseTab, w, cx| this.close(w, cx)))
         .on_action(cx.listener(|this, _: &CloseAuxiliaryWindow, w, cx| this.close(w, cx)))
         .when(self.page.label == launcher::APPEARANCE_PAGE, |view| {

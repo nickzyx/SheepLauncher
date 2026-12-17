@@ -145,7 +145,7 @@ impl Workspace {
     }
 }
 
-fn dropdown_trigger(
+pub(in crate::workspace) fn dropdown_trigger(
     id: &'static str,
     title: SharedString,
     value: SharedString,
@@ -182,7 +182,7 @@ fn dropdown_trigger(
         )
 }
 
-fn menu_choice(id: String, label: SharedString, selected: bool) -> Stateful<Div> {
+pub(in crate::workspace) fn menu_choice(id: String, label: SharedString, selected: bool) -> Stateful<Div> {
     div()
         .id(id.clone())
         .accessibility_id(id)
@@ -210,12 +210,12 @@ fn menu_choice(id: String, label: SharedString, selected: bool) -> Stateful<Div>
         .child(div().min_w_0().truncate().child(label))
 }
 
-pub(super) fn dropdown_menu(
+pub(in crate::workspace) fn dropdown_menu<V: 'static>(
     trigger: impl IntoElement,
     menu: Option<Div>,
     width: f32,
-    cx: &Context<Workspace>,
-    dismiss: fn(&mut Workspace, &mut Context<Workspace>),
+    cx: &Context<V>,
+    dismiss: fn(&mut V, &mut Context<V>),
 ) -> Div {
     div()
         .relative()
