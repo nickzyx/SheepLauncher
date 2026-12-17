@@ -237,7 +237,7 @@ def open_palette_import(ui, ax):
 def choose_import_file(ui, dialog, path, *, wait_for_picker=False):
     browse = action(dialog, "creation-import-browse", "Browse…")
     browse.click()
-    chooser = dialog.within(None).get_by_role("AXButton", name="Choose Archive")
+    chooser = dialog.within(None).get_by_role("AXButton", name="Open")
     if wait_for_picker:
         native(ui, path, chooser=chooser)
     else:

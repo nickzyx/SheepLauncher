@@ -19,7 +19,7 @@ SODIUM_RELEASE = "u1OEbNKx"
 
 
 def exercise(ui, app):
-    with fixture(ui, app, "mod_no_loader") as root:
+    with fixture(ui, app, "mod_no_loader", unique=True) as root:
         base = root + 'test -f "WoolSource/$tag" && cd WoolSource/.minecraft\n'
         guest_check(ui, base + r"""
             printf '%s\n' '{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.1","important":true}]}' > ../mmc-pack.json
@@ -38,7 +38,7 @@ def exercise(ui, app):
 
 
 def verify_unrecognized(ui, app):
-    with fixture(ui, app, "mod_verify_dependencies") as root:
+    with fixture(ui, app, "mod_verify_dependencies", unique=True) as root:
         base = root + 'test -f "WoolSource/$tag" && cd WoolSource/.minecraft\n'
         guest_check(ui, base + r'''
             printf '%s\n' '{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.1","important":true},{"uid":"net.fabricmc.fabric-loader","version":"0.16.10","cachedName":"Fabric Loader"}]}' > ../mmc-pack.json
@@ -158,7 +158,7 @@ def check_iris_dependencies(ui, app, status):
 
 
 def verify_recognized(ui, app):
-    with fixture(ui, app, "mod_verify_recognized") as root:
+    with fixture(ui, app, "mod_verify_recognized", unique=True) as root:
         print("Verify QA fetching checked fixtures", flush=True)
         iris = public_json(ui, "version/" + IRIS_VERSION)
         iris_archive = asset(iris, IRIS_PROJECT)

@@ -10,9 +10,9 @@ from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launching import console_upload
 from . import settings_scroll
-from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls
+from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls, mods_toggles, mod_behavior
 from .launching import profiler
-from .modpacks import archive_clients, archives, atl_options, external_packs, ftb_app_import, import_page, live_archives, managed_review, platform_archives, real_archive_import
+from .modpacks import archive_clients, archives, atl_options, external_packs, ftb_app_import, import_page, live_archives, platform_archives, real_archive_import
 from .accounts import avatar, offline, skins
 from .accounts import instance_profile, launch_account, order
 from .launching import download_failures
@@ -169,6 +169,21 @@ CASES = (
     Scenario("launcher_settings.application_theme", "Select and reload Sheep colors and reject foreign definitions", partial(appearance_packs.exercise, icons=False), manages_app=True),
     Scenario("launcher_settings.icon_theme", "Cancel, apply and reload Sheep icons and reject foreign packs", partial(appearance_packs.exercise, icons=True), manages_app=True),
     Scenario("launcher_settings.general", "Open sorting and rename preferences", launcher_settings.general),
+    Scenario("launcher_settings.mods_and_modpacks_toggles", "Verify all seven Mods and Modpacks settings switches and preference persistence", mods_toggles.exercise, manages_app=True),
+    Scenario("launcher_settings.mod_download_baseline", "Install a mod and its required dependencies with provider metadata",
+             mod_behavior.mod_downloads, manages_app=True),
+    Scenario("launcher_settings.mod_metadata", "Check archive indexing with provider metadata enabled and disabled",
+             partial(mod_behavior.mod_downloads, metadata=False), manages_app=True),
+    Scenario("launcher_settings.mod_dependencies", "Install verified required dependencies and leave them manual with automatic dependency resolution disabled",
+             partial(mod_behavior.mod_downloads, automatic_dependencies=False), manages_app=True),
+    Scenario("launcher_settings.mod_incompatibilities", "Show warnings only when incompatible reporting and provider metadata are enabled",
+             mod_behavior.incompatibilities, manages_app=True),
+    Scenario("launcher_settings.modpack_update_prompt", "Skip the second confirmation for an explicit managed pack update",
+             partial(mod_behavior.update_prompt, skip=True), manages_app=True),
+    *(Scenario(f"launcher_settings.duplicate_pack_prompt_{state}", "Check duplicate local packs with the skip prompt preference on and off",
+               partial(mod_behavior.duplicate_pack_prompt, skip=state == "on"), manages_app=True) for state in ("off", "on")),
+    Scenario("launcher_settings.download_on_creation", "Compare creation with and without the client download, without launching Minecraft",
+             mod_behavior.creation_downloads, manages_app=True),
     *(Scenario(f"launcher_settings.{tool}_{mode}", f"{title} {description}",
                partial(profilers.exercise, tool=tool, mode=mode), manages_app=True)
       for tool, title in (("jprofiler", "JProfiler"), ("visualvm", "VisualVM"))
@@ -283,7 +298,7 @@ CASES = (
     Scenario("modpacks.modrinth_optional_mods", "Cancel or confirm Modrinth selections, approve a bundled file and verify enabled and disabled downloads", platform_archives.optional, manages_app=True),
     Scenario("modpacks.atlauncher_optional_mods", "Exercise recommendations, exclusive groups, warnings and share-code outcomes, then verify the installed files", atl_options.exercise, manages_app=True),
     Scenario("modpacks.atlauncher_dependencies", "Select a mod and its dependency, disable the dependency and verify cancellation leaves the library unchanged", atl_options.dependencies, manages_app=True),
-    Scenario("modpacks.managed_modrinth_file", "Cancel and approve a local managed update with a bundled file and verify preserved saves", managed_review.exercise, manages_app=True),
+    Scenario("modpacks.managed_modrinth_file", "Cancel and approve a local managed update with a bundled file and verify preserved saves", partial(mod_behavior.update_prompt, skip=False), manages_app=True),
     Scenario("modpacks.local_curseforge_import", "Reject an invalid manifest, import only local overrides and inspect saved references and remote denials", platform_archives.offline, manages_app=True),
     *(Scenario("modpacks.export_" + case, description, partial(platform_archives.platform,mode=mode), manages_app=True)
       for case,mode,description in (

@@ -17,6 +17,7 @@ use crate::{
 };
 
 pub(in crate::workspace::preferences) const EXTRA_INSTANCE_DIRS: &str = "AdditionalInstanceDirs";
+const FOLDER_BUTTON_WIDTH: f32 = 88.;
 const RELEASE: &str = r#"["release"]"#;
 const RELEASE_AND_BETA: &str = r#"["release", "beta"]"#;
 
@@ -52,7 +53,6 @@ pub(in crate::workspace::preferences) static LAUNCHER_PAGE: PageSpec = PageSpec 
                         ("MetadataOnly", "Never rename folder"),
                     ],
                 ),
-                Field::Action("open-workspace", "Open Workspace Folder"),
             ],
         },
         Group {
@@ -65,6 +65,7 @@ pub(in crate::workspace::preferences) static LAUNCHER_PAGE: PageSpec = PageSpec 
                 Field::Folder("SkinsDir", "Skins", "skins"),
                 Field::Folder("JavaDir", "Java", "java"),
                 Field::Folder("TemplateDir", "Instance templates", "instance-template"),
+                Field::Action("open-workspace", "Open Workspace Folder"),
             ],
         },
         Group {
@@ -234,6 +235,37 @@ impl Preferences {
             .into_any_element()
     }
 
+    pub(in crate::workspace::preferences) fn workspace_folder_row(
+        &self,
+        label: &'static str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = "open-workspace";
+        shell::setting_row()
+            .child(div().min_w_0().child(translate("Workspace")))
+            .child(
+                div()
+                    .w(gpui::relative(0.70))
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.folder_name(
+                        "preferences-workspace-folder",
+                        &self.launcher.root.to_string_lossy(),
+                    ))
+                    .child(shell::dropdown_action(
+                        editor::button(id, label, true),
+                        id,
+                        true,
+                        false,
+                        cx,
+                        move |this, window, cx| this.launcher_action(id, window, cx),
+                    )),
+            )
+            .into_any_element()
+    }
+
     fn browse_folder_button(
         key: &'static str,
         label: &'static str,
@@ -241,6 +273,8 @@ impl Preferences {
     ) -> gpui::Stateful<Div> {
         shell::dropdown_action(
             editor::button(key, "Browse…", true)
+                .w(px(FOLDER_BUTTON_WIDTH))
+                .px_1()
                 .aria_label(format!("Browse for {}", translate(label))),
             format!("preferences-folder/{key}/browse"),
             true,
@@ -346,6 +380,8 @@ impl Preferences {
                         )
                         .child(shell::dropdown_action(
                             editor::button(("remove-instance-folder", index), "Remove", true)
+                                .w(px(FOLDER_BUTTON_WIDTH))
+                                .px_1()
                                 .aria_label(format!("Remove {displayed}")),
                             id,
                             true,

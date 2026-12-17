@@ -450,7 +450,7 @@ def main():
                 textures = Path(__file__).resolve().parents[1] / "launcher/minecraft-workspace/resources/skins/textures"
                 shutil.copytree(textures, payload / "default-skins")
             library_bounds = {
-                "launcher_settings.nested_scroll", "workspace.library_background_menu", "workspace.new_tab", "workspace.library_icon",
+                "launcher_settings.nested_scroll", "launcher_settings.mods_and_modpacks_toggles", "workspace.library_background_menu", "workspace.new_tab", "workspace.library_icon",
                 "instance_management.restore_selection", "instance_management.total_playtime",
                 "instance_management.playtime", "launcher_settings.minecraft_show_total_playtime",
                 "launcher_settings.minecraft_playtime_hours", "launcher_settings.rex_presets",

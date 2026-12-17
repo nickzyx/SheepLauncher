@@ -4,7 +4,7 @@ from .archives import action, check, import_file, native, persisted, sample
 from .pack_prompts import TRUST_TITLE, approve, prompt, review_rows
 
 
-def exercise(ui, app):
+def exercise(ui, app, *, skip_confirmation=False):
     with sample(ui, app) as (ax, base, key):
         check(ui, base + r"""
             mkdir -p "$dir/overrides/config"
@@ -31,12 +31,13 @@ def exercise(ui, app):
         ax.get_by_id("sidebar-overview").click()
         ax.get_by_id("editor-nav-Version", name="Version").click()
         choose = ax.get_by_id("managed-pack-import", name="Use Local File…")
-        native_choose = ax.get_by_role("AXButton", name="Choose a local Modrinth .mrpack file")
+        native_choose = ax.get_by_role("AXButton", name="Open")
         for accept in (False, True):
             choose.wait_until_actionable(30).click()
             native(ui, f"/tmp/{key}/update.mrpack", chooser=native_choose)
             ax.get_by_role("AXButton", name="Update This Instance").click()
-            ax.get_by_role("AXButton", name="Update Modpack").click()
+            if not skip_confirmation:
+                ax.get_by_role("AXButton", name="Update Modpack").click()
             dialog = prompt(ax, TRUST_TITLE)
             review_rows(dialog, "mods/updated.jar")
             if accept:

@@ -3,7 +3,7 @@
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | instance_management.create | Open the new instance workflow | `ui/dialogs/NewInstanceDialog.cpp` | `gpui/workspace/view/library_menu.rs`, `gpui/workspace/view.rs` | Present | Not run |
-| instance_management.create_vanilla | Create an instance with a chosen Minecraft version and name | `minecraft/VanillaInstanceCreationTask.cpp` | `sheep/Library.cpp` | Present | Not run |
+| instance_management.create_vanilla | Create an instance with a chosen Minecraft version and name | `minecraft/VanillaInstanceCreationTask.cpp` | `sheep/Library.cpp` | Present | Passed 2026-12-16 |
 | instance_management.name_default | Suggest a name for a new instance | `ui/dialogs/NewInstanceDialog.cpp` | `gpui/workspace/creation.rs` | Present | Not run |
 | instance_management.select_creation_group | Choose an existing group or create a new group as part of instance creation | `ui/dialogs/NewInstanceDialog.cpp` | `gpui/workspace/view/add/identity.rs`, `gpui/workspace/creation.rs`, `sheep/Library.cpp` · Main Add starts ungrouped. The group menu preselects its own group. | Present | Not run |
 | instance_management.select | Select an instance in the library and display its available actions | `ui/MainWindow.cpp`, `ui/instanceview/InstanceView.cpp`, `ui/instanceview/InstanceDelegate.cpp` | `gpui/workspace/view.rs`, `gpui/workspace/view/groups.rs`, `gpui/workspace/view/instance_sidebar.rs` · Animated full-tile hover with reduced motion support, equal-width columns, full-width rounded square icons and matching left-aligned titles truncated after two lines | Present | Not run |

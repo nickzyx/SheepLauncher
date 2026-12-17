@@ -48,6 +48,6 @@
 | mod_loaders.replace_minecraft_jar | Replace the Minecraft JAR | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.add_java_agent | Add a local Java agent JAR | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.reload_components | Reload all component metadata | `ui/pages/instance/VersionPage.cpp`, `minecraft/PackProfile.cpp`, `minecraft/ComponentUpdateTask.cpp` | `gpui/workspace/editor/versions.rs`, `sheep/InstanceVersions.cpp`, `sheep/Library.cpp` | Present | Passed 2026-12-15 |
-| mod_loaders.download_all | Download all files needed for launch from Version | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs`, `sheep/Library.cpp` | Present | Passed 2026-12-15 |
+| mod_loaders.download_all | Download all files needed for launch from Version | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs`, `sheep/Library.cpp` | Present | Passed 2026-12-16 |
 | mod_loaders.open_minecraft_folder | Open the Minecraft folder from Version | `ui/pages/instance/VersionPage.cpp`, `DesktopServices.cpp` | `gpui/workspace/editor/versions.rs`, `sheep/Library.cpp` | Present | Passed 2026-12-15 |
 | mod_loaders.open_libraries_folder | Open the local libraries folder from Version | `ui/pages/instance/VersionPage.cpp`, `DesktopServices.cpp` | `gpui/workspace/editor/versions.rs`, `sheep/Library.cpp` | Present | Passed 2026-12-15 |
