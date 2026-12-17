@@ -1,7 +1,5 @@
 use super::{Dialog, TextInput, Workspace};
-use crate::workspace::{
-    remote_pack::{ImportSource, import_source},
-};
+use crate::workspace::remote_pack::{ImportSource, import_source};
 use gpui::{AppContext, Context, Entity, PathPromptOptions};
 
 pub(in crate::workspace) const SOURCE: &str = "import";

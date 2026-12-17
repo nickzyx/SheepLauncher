@@ -178,7 +178,11 @@ pub(in crate::workspace) fn dropdown_trigger(
         )
 }
 
-pub(in crate::workspace) fn menu_choice(id: String, label: SharedString, selected: bool) -> Stateful<Div> {
+pub(in crate::workspace) fn menu_choice(
+    id: String,
+    label: SharedString,
+    selected: bool,
+) -> Stateful<Div> {
     div()
         .id(id.clone())
         .accessibility_id(id)
