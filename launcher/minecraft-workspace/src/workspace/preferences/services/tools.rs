@@ -63,15 +63,6 @@ impl ToolPath {
         }
     }
 
-    fn prompt(self) -> &'static str {
-        match self {
-            Self::Editor => "Select the text editor executable",
-            Self::JProfiler => "Select the JProfiler folder",
-            Self::VisualVM => "Select the VisualVM executable",
-            Self::WorldTool(_) => "Select the world tool executable",
-        }
-    }
-
     fn profiler(self) -> Option<&'static str> {
         match self {
             Self::JProfiler => Some("jprofiler"),
@@ -426,7 +417,7 @@ impl Preferences {
             files: !directories,
             directories,
             multiple: false,
-            prompt: Some(translate(tool.prompt())),
+            prompt: None,
         });
         cx.spawn(async move |view, cx| {
             let result = prompt.await;

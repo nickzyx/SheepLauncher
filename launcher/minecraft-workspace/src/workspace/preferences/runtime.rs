@@ -904,7 +904,7 @@ impl Preferences {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose the Java executable".into()),
+            prompt: None,
         });
         cx.spawn(async move |view, cx| {
             let result = picker.await;

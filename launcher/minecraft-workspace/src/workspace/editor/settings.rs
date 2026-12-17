@@ -743,7 +743,7 @@ impl Editor {
             files: !folder,
             directories: folder,
             multiple: false,
-            prompt: Some("Select".into()),
+            prompt: None,
         });
         cx.spawn(async move |e, cx| {
             let result = request.await;

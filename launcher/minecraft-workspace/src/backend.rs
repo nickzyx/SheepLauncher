@@ -61,7 +61,14 @@ impl Configuration {
         let data = override_data
             .map(Path::to_path_buf)
             .or_else(|| env::var_os("SHEEP_DATA_DIR").map(PathBuf::from))
-            .unwrap_or_else(|| root.join("Sheep").join("prism"));
+            .unwrap_or_else(|| {
+                let previous = root.join("Sheep").join("prism");
+                if previous.is_dir() {
+                    previous
+                } else {
+                    root.with_file_name("SheepLauncher")
+                }
+            });
         if !data.is_absolute()
             || data
                 .components()
