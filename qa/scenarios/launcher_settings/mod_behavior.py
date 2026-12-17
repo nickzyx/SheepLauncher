@@ -309,12 +309,12 @@ def creation_downloads(ui, app):
         try:
             for download in (False, True):
                 name = prefix + ("Download" if download else "NoDownload")
-                value = str(download).lower()
-                guest(ui, base + f"""
-                    sed -i '' '/^DownloadGameFilesDuringInstanceCreation=/d' sheeplauncher.cfg
-                    printf 'DownloadGameFilesDuringInstanceCreation={value}\n' > "$guard/download-setting"
-                    sed -i '' "1r $guard/download-setting" sheeplauncher.cfg
-                """)
+                guest(ui, base + """sed -i '' '/^DownloadGameFilesDuringInstanceCreation=/d' sheeplauncher.cfg""")
+                if not download:
+                    guest(ui, base + """
+                        printf 'DownloadGameFilesDuringInstanceCreation=false\n' > "$guard/download-setting"
+                        sed -i '' "1r $guard/download-setting" sheeplauncher.cfg
+                    """)
                 ax = creation_flow.launch(ui, app)
                 form = creation_flow.open_form(ax)
                 creation_flow.choose_minecraft(form, version)

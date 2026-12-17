@@ -5,7 +5,7 @@
 | workspace.main_window | Open the main library window and navigate to launcher settings | `ui/MainWindow.cpp` | `gpui/main.rs`, `gpui/keybindings.rs` · Open Settings with ⌘, | Present | Not run |
 | workspace.library_background_menu | Open New Instance or New Group from the library background and confirm an empty group | `ui/MainWindow.cpp` · Background creation; standalone empty groups are specific to Sheep. | `gpui/workspace/view/library_menu.rs`, `gpui/workspace/creation_window.rs`, `sheep/Library.cpp` · The library pane keeps its appearance when Shift+F10 becomes available through keyboard focus. | Different | Not run |
 | workspace.close_window | Close the current launcher or auxiliary window | `Application.cpp` | `gpui/main.rs` | Present | Not run |
-| workspace.quit | Quit the launcher through its application command | `ui/MainWindow.cpp` | `gpui/main.rs` | Present | Not run |
+| workspace.quit | Quit with Settings open and reopen the launcher | `ui/MainWindow.cpp` | `gpui/main.rs`, `gpui/macos.m` | Present | Passed 2026-12-17 |
 | workspace.window_geometry | Restore main-window position and size on startup | `Application.cpp` | — | Missing | Not run |
 | workspace.status_bar | Show or hide the main-window status bar | `ui/MainWindow.cpp` | — | Missing | Not run |
 | workspace.instance_toolbar | Show or hide the instance actions toolbar | `ui/MainWindow.cpp` | `gpui/workspace/view/instance_sidebar.rs` · Sheep has a separate sidebar toggle and no movable toolbar. | Unavailable | Not run |

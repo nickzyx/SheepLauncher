@@ -63,7 +63,11 @@ typedef uint8_t (^MWLibraryURLDropHandler)(uint8_t, double, double, const char *
 @end
 
 static char libraryURLDropKey;
-static Class libraryURLDropSuperclass;
+static NSDragOperation (*originalDragEntered)(id, SEL, id);
+static NSDragOperation (*originalDragUpdated)(id, SEL, id);
+static BOOL (*originalDragSubmitted)(id, SEL, id);
+static void (*originalDragExited)(id, SEL, id);
+static void (*originalDragConcluded)(id, SEL, id);
 
 static NSPoint mw_url_drop_position(NSWindow *window, id<NSDraggingInfo> sender) {
     NSPoint location = sender.draggingLocation;
@@ -72,6 +76,7 @@ static NSPoint mw_url_drop_position(NSWindow *window, id<NSDraggingInfo> sender)
 
 static NSDragOperation mw_url_drag_entered(NSWindow *window, SEL selector, id<NSDraggingInfo> sender) {
     MWLibraryURLDrop *drop = objc_getAssociatedObject(window, &libraryURLDropKey);
+    if (!drop) return originalDragEntered(window, selector, sender);
     drop.operation = NSDragOperationNone;
     NSPasteboard *board = sender.draggingPasteboard;
     __attribute__((objc_precise_lifetime)) NSMutableArray<NSString *> *urls = [NSMutableArray array];
@@ -85,8 +90,7 @@ static NSDragOperation mw_url_drag_entered(NSWindow *window, SEL selector, id<NS
     }
 
     if (!urls.count || (!containsRemoteURL && [board availableTypeFromArray:@[@"NSFilenamesPboardType"]])) {
-        NSDragOperation (*original)(id, SEL, id) = (void *)class_getMethodImplementation(libraryURLDropSuperclass, selector);
-        return original(window, selector, sender);
+        return originalDragEntered(window, selector, sender);
     }
 
     NSDragOperation allowed = sender.draggingSourceOperationMask;
@@ -115,8 +119,7 @@ static NSDragOperation mw_url_drag_updated(NSWindow *window, SEL selector, id<NS
         NSPoint point = mw_url_drop_position(window, sender);
         return drop.handler(1, point.x, point.y, NULL, 0) ? drop.operation : NSDragOperationNone;
     }
-    NSDragOperation (*original)(id, SEL, id) = (void *)class_getMethodImplementation(libraryURLDropSuperclass, selector);
-    return original(window, selector, sender);
+    return originalDragUpdated(window, selector, sender);
 }
 
 static BOOL mw_url_drag_submitted(NSWindow *window, SEL selector, id<NSDraggingInfo> sender) {
@@ -127,8 +130,7 @@ static BOOL mw_url_drag_submitted(NSWindow *window, SEL selector, id<NSDraggingI
         drop.handler(3, 0, 0, NULL, 0);
         return handled;
     }
-    BOOL (*original)(id, SEL, id) = (void *)class_getMethodImplementation(libraryURLDropSuperclass, selector);
-    return original(window, selector, sender);
+    return originalDragSubmitted(window, selector, sender);
 }
 
 static void mw_url_drag_ended(NSWindow *window, SEL selector, id<NSDraggingInfo> sender) {
@@ -138,7 +140,7 @@ static void mw_url_drag_ended(NSWindow *window, SEL selector, id<NSDraggingInfo>
         drop.handler(3, 0, 0, NULL, 0);
         return;
     }
-    void (*original)(id, SEL, id) = (void *)class_getMethodImplementation(libraryURLDropSuperclass, selector);
+    void (*original)(id, SEL, id) = selector == @selector(draggingExited:) ? originalDragExited : originalDragConcluded;
     original(window, selector, sender);
 }
 
@@ -146,37 +148,43 @@ void mw_accept_library_url_drops(void *nativeView, MWLibraryURLDropHandler handl
     NSWindow *window = [(__bridge NSView *)nativeView window];
     if (!window || objc_getAssociatedObject(window, &libraryURLDropKey)) return;
 
-    static Class dropClass;
-    if (!dropClass) {
-        libraryURLDropSuperclass = object_getClass(window);
-        dropClass = objc_allocateClassPair(libraryURLDropSuperclass, "MWLibraryURLDropWindow", 0);
-        if (!dropClass) return;
+    Class windowClass = NSClassFromString(@"GPUIWindow");
+    if (!windowClass || ![window isKindOfClass:windowClass]) return;
 
+    static BOOL installed;
+    if (!installed) {
         SEL selectors[] = {@selector(draggingEntered:), @selector(draggingUpdated:), @selector(performDragOperation:),
                            @selector(draggingExited:), @selector(concludeDragOperation:)};
-        IMP methods[] = {(IMP)mw_url_drag_entered, (IMP)mw_url_drag_updated, (IMP)mw_url_drag_submitted,
-                         (IMP)mw_url_drag_ended, (IMP)mw_url_drag_ended};
+        IMP replacements[] = {(IMP)mw_url_drag_entered, (IMP)mw_url_drag_updated, (IMP)mw_url_drag_submitted,
+                              (IMP)mw_url_drag_ended, (IMP)mw_url_drag_ended};
+        Method originals[sizeof(selectors) / sizeof(selectors[0])];
         for (size_t index = 0; index < sizeof(selectors) / sizeof(selectors[0]); index++) {
-            Method method = class_getInstanceMethod(libraryURLDropSuperclass, selectors[index]);
-            if (!method || !class_addMethod(dropClass, selectors[index], methods[index], method_getTypeEncoding(method))) {
-                objc_disposeClassPair(dropClass);
-                dropClass = Nil;
-                return;
-            }
+            originals[index] = class_getInstanceMethod(windowClass, selectors[index]);
+            if (!originals[index]) return;
         }
-        objc_registerClassPair(dropClass);
+        originalDragEntered = (void *)method_getImplementation(originals[0]);
+        originalDragUpdated = (void *)method_getImplementation(originals[1]);
+        originalDragSubmitted = (void *)method_getImplementation(originals[2]);
+        originalDragExited = (void *)method_getImplementation(originals[3]);
+        originalDragConcluded = (void *)method_getImplementation(originals[4]);
+
+        for (size_t index = 0; index < sizeof(selectors) / sizeof(selectors[0]); index++) {
+            class_replaceMethod(windowClass, selectors[index], replacements[index], method_getTypeEncoding(originals[index]));
+        }
+        installed = YES;
     }
 
     MWLibraryURLDrop *drop = [MWLibraryURLDrop new];
     drop.handler = handler;
     objc_setAssociatedObject(window, &libraryURLDropKey, drop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    object_setClass(window, dropClass);
     [window registerForDraggedTypes:@[@"NSFilenamesPboardType", NSPasteboardTypeURL, NSPasteboardTypeFileURL]];
 }
 
 void mw_set_backend_pid(pid_t pid) {
     backendPID = pid;
 }
+
+static char settingsWindowDelegateKey;
 
 @interface MWSettingsWindowDelegate : NSObject <NSWindowDelegate>
 @property (nonatomic, weak) id<NSWindowDelegate> gpuiDelegate;
@@ -214,9 +222,31 @@ static BOOL mw_forwards_window_method(id delegate, SEL selector) {
 }
 
 - (void)keyChanged:(NSNotification *)notification {
-    [self updateLevel:notification.object];
+    NSWindow *window = notification.object;
+    if (window.delegate == self && window.isVisible) {
+        [self updateLevel:window];
+    }
+}
+
+- (void)detachFromWindow:(NSWindow *)window {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:nil object:window];
+    if (window.delegate == self) {
+        window.delegate = self.gpuiDelegate;
+    }
+    objc_setAssociatedObject(window, &settingsWindowDelegateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (void)windowClosing:(NSNotification *)notification {
+    [self detachFromWindow:notification.object];
 }
 @end
+
+void mw_prepare_settings_windows_for_shutdown(void) {
+    for (NSWindow *window in NSApp.windows) {
+        MWSettingsWindowDelegate *delegate = objc_getAssociatedObject(window, &settingsWindowDelegateKey);
+        [delegate detachFromWindow:window];
+    }
+}
 
 void mw_configure_settings_window(void *nativeView) {
     NSWindow *window = [(__bridge NSView *)nativeView window];
@@ -228,16 +258,16 @@ void mw_configure_settings_window(void *nativeView) {
                                 NSWindowCollectionBehaviorFullScreenDisallowsTiling;
     window.maxSize = NSMakeSize(1100.0, window.maxSize.height);
 
-    static char delegateKey;
-    if (objc_getAssociatedObject(window, &delegateKey)) return;
+    if (objc_getAssociatedObject(window, &settingsWindowDelegateKey)) return;
     MWSettingsWindowDelegate *delegate = [[MWSettingsWindowDelegate alloc] init];
     delegate.gpuiDelegate = window.delegate;
     delegate.normalLevel = window.level;
-    objc_setAssociatedObject(window, &delegateKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(window, &settingsWindowDelegateKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     window.delegate = delegate;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:delegate selector:@selector(keyChanged:) name:NSWindowDidBecomeKeyNotification object:window];
     [center addObserver:delegate selector:@selector(keyChanged:) name:NSWindowDidResignKeyNotification object:window];
+    [center addObserver:delegate selector:@selector(windowClosing:) name:NSWindowWillCloseNotification object:window];
     [delegate updateLevel:window];
 }
 

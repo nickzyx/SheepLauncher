@@ -95,8 +95,8 @@ pub(in crate::workspace::preferences) static LAUNCHER_PAGE: PageSpec = PageSpec 
                 ),
                 Field::Toggle(
                     "DownloadGameFilesDuringInstanceCreation",
-                    "Download game files when creating an instance",
-                    false,
+                    "Disable game file downloads when creating an instance",
+                    true,
                 ),
                 Field::Choice(
                     "ModUpdateReleaseTypes",

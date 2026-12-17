@@ -398,7 +398,6 @@ impl Preferences {
                         }),
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         window_min_size: Some(size(px(685.), px(510.))),
-                        is_minimizable: false,
                         ..Default::default()
                     },
                     move |window, app| {

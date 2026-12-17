@@ -13,12 +13,13 @@ DISABLED = {
     "DownloadsDirWatchRecursive": ("Check subfolders for blocked mods", True),
     "MoveModsFromDownloadsDir": ("Move blocked mods instead of copying them", False),
 }
+CREATION_DOWNLOADS = "DownloadGameFilesDuringInstanceCreation"
 ENABLED = {
     "ModMetadataDisabled": "Disable mod metadata",
     "ModDependenciesDisabled": "Disable automatic mod dependencies",
     "ShowModIncompat": "Show incompatible mods",
     "SkipModpackUpdatePrompt": "Skip modpack update prompts",
-    "DownloadGameFilesDuringInstanceCreation": "Download game files when creating an instance",
+    CREATION_DOWNLOADS: "Disable game file downloads when creating an instance",
 }
 
 
@@ -77,7 +78,7 @@ def exercise(ui, app):
     """)
     try:
         initial = {key: on for key, (_, on) in DISABLED.items()}
-        initial.update(dict.fromkeys(ENABLED, False))
+        initial.update(dict.fromkeys(ENABLED.keys() - {CREATION_DOWNLOADS}, False))
         values = "\\n".join(f"{key}={str(on).lower()}" for key, on in initial.items())
         guest(ui, base + f"""
             sed -E -i '' "/$keys/d" "$cfg"
@@ -122,11 +123,12 @@ def exercise(ui, app):
             item = switch(ax, key, name).wait_until_actionable()
             if not {"AXCheckBox", "id", "AXPress"}.issubset(item.inspect()):
                 raise AssertionError(f"{key} is missing an accessible switch action")
+            inverted = key == CREATION_DOWNLOADS
             checked(item, False)
             item.click()
             checked(item, True)
-            persisted(ui, base, key, True)
-            print(f"{key}: enabled and saved through AX", flush=True)
+            persisted(ui, base, key, not inverted)
+            print(f"{key}: checked and saved through AX", flush=True)
 
         ui.stop(app, menu=False)
         ax = open_toggles(ui, app)
@@ -136,11 +138,12 @@ def exercise(ui, app):
             checked(item, expected)
         for key, name in ENABLED.items():
             item = switch(ax, key, name)
+            inverted = key == CREATION_DOWNLOADS
             checked(item, True)
             item.click()
             checked(item, False)
-            persisted(ui, base, key, False)
-            print(f"{key}: reopened enabled, then disabled and saved through AX", flush=True)
+            persisted(ui, base, key, inverted)
+            print(f"{key}: reopened checked, then unchecked and saved through AX", flush=True)
     finally:
         if ui.process and ui.process.poll() is None:
             ui.stop(app, menu=False)

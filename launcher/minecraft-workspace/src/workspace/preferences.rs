@@ -198,7 +198,10 @@ impl Workspace {
         self.opening_preferences = true;
         let bounds = Bounds::centered(None, size(px(900.), px(620.)), cx);
         let pending = cx.open_window(
-            shell::options("Launcher Settings", bounds, size(px(640.), px(420.))),
+            gpui::WindowOptions {
+                is_minimizable: true,
+                ..shell::options("Launcher Settings", bounds, size(px(640.), px(420.)))
+            },
             move |window, app| {
                 macos::configure_settings_window(window);
                 app.new(|cx| {
@@ -832,9 +835,10 @@ impl Preferences {
             }
             Field::Toggle(key, _, _) => {
                 let value = self.get(key, cx);
-                let on = value.eq_ignore_ascii_case("true") || value == "1";
+                let stored_on = value.eq_ignore_ascii_case("true") || value == "1";
+                let on = stored_on ^ (key == "DownloadGameFilesDuringInstanceCreation");
                 let toggle = move |this: &mut Self, cx: &mut Context<Self>| {
-                    this.set(key, if on { "false" } else { "true" }, cx);
+                    this.set(key, if stored_on { "false" } else { "true" }, cx);
                 };
                 if matches!(
                     key,
