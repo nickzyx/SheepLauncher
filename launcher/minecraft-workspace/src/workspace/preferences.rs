@@ -883,13 +883,13 @@ impl Render for Preferences {
                         }),
                     ))
                 }));
+        let background =
+            super::theme::preset_color("settings.background", "window.settingsBackground");
         let body = super::scrollbar::with_scrollbar(
             "launcher-preferences-scrollbar",
             &self.scroll.handle,
-            body,
+            shell::with_header_fade(body, background),
         );
-        let background =
-            super::theme::preset_color("settings.background", "window.settingsBackground");
         shell::shortcuts(
             shell::root(&self.focus).bg(background),
             cx,
@@ -1000,7 +1000,6 @@ impl Render for Preferences {
                     0.,
                 ),
                 body,
-                background,
             )
             .when_some(
                 self.save_error.clone().or_else(|| self.notice.clone()),

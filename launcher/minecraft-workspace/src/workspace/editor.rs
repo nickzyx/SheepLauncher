@@ -698,18 +698,26 @@ impl Render for Editor {
                 color("window.settingsBackground"),
                 0.,
             ),
-            match self.page {
-                Page::Overview => self.overview(cx),
-                Page::Notes => self.notes_panel(cx),
-                Page::Version => self.version_panel(cx),
-                Page::Settings(tab) => self.settings_panel(tab, cx),
-                Page::Downloads => self.download_panel(cx),
-                Page::Files(section) => {
-                    self.content_panel(section, f32::from(window.viewport_size().width) - 276., cx)
+            {
+                let body = match self.page {
+                    Page::Overview => self.overview(cx),
+                    Page::Notes => self.notes_panel(cx),
+                    Page::Version => self.version_panel(cx),
+                    Page::Settings(tab) => self.settings_panel(tab, cx),
+                    Page::Downloads => self.download_panel(cx),
+                    Page::Files(section) => self.content_panel(
+                        section,
+                        f32::from(window.viewport_size().width) - 276.,
+                        cx,
+                    ),
+                    Page::Logs => self.log_panel(window, cx),
+                };
+                if matches!(self.page, Page::Settings(_)) {
+                    body
+                } else {
+                    shell::with_header_fade(body, color("window.settingsBackground"))
                 }
-                Page::Logs => self.log_panel(window, cx),
             },
-            color("window.settingsBackground"),
         ))
     }
 }

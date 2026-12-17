@@ -1694,7 +1694,7 @@ impl Editor {
             .child(with_scrollbar(
                 "instance-settings-scrollbar",
                 &s.scroll.handle,
-                content,
+                super::shell::with_header_fade(content, color("window.settingsBackground")),
             ))
             .when_some(s.notice.as_ref(), |d, text| {
                 d.child(

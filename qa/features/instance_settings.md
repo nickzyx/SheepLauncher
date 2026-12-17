@@ -2,7 +2,7 @@
 
 | ID | Behavior | Prism | Sheep | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
-| instance_settings.settings | Open an instance’s Settings page | `ui/pages/instance/InstanceSettingsPage.h` | `gpui/workspace/editor.rs`, `gpui/workspace/editor/settings.rs` | Present | Passed 2026-12-13 |
+| instance_settings.settings | Open an instance’s Settings page | `ui/pages/instance/InstanceSettingsPage.h` | `gpui/workspace/editor.rs`, `gpui/workspace/editor/settings.rs` | Present | Not run |
 | instance_settings.general_tab | Open the instance’s general game settings | `ui/widgets/MinecraftSettingsWidget.ui` | `gpui/workspace/editor/settings.rs` | Present | Not run |
 | instance_settings.tweaks_tab | Open per-instance tweaks for legacy, native libraries, commands and environment | `ui/widgets/MinecraftSettingsWidget.ui` | `gpui/workspace/editor/settings.rs` Sheep puts these groups within Minecraft settings. | Different | Not run |
 | instance_settings.help | Open context-sensitive instance settings help | `ui/pages/instance/InstanceSettingsPage.h`, `ui/widgets/PageContainer.cpp`, `ui/pages/global/MinecraftPage.h`, `ui/pages/global/JavaPage.h` | `gpui/workspace/editor/settings.rs`, `sheep/InstanceSettings.cpp` Sheep opens the corresponding Minecraft or Java help page because the generic instance settings link returns 404. | Different | Passed 2026-12-13 |
@@ -29,7 +29,7 @@
 | instance_settings.playtime_show | Show this instance’s playtime | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/editor/settings.rs` | Present | Not run |
 | instance_settings.playtime_record | Record this instance’s playtime | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/editor/settings.rs` | Present | Not run |
 | instance_settings.playtime_include_in_total | Include this instance’s playtime in the launcher total | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/editor/settings.rs` | Present | Not run |
-| instance_settings.nested_scroll | Scroll the Quick Play destination list independently | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/editor/settings.rs`, `gpui/workspace/scrollbar.rs` Sheep uses an inline list. | Different | Passed 2026-12-15 |
+| instance_settings.nested_scroll | Scroll the Quick Play destination list independently | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/editor/settings.rs`, `gpui/workspace/scrollbar.rs` Sheep uses an inline list. | Different | Not run |
 | instance_settings.quick_play_enable | Enable a quick-play destination for instance launches | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/editor/settings.rs`, `sheep/InstanceSettings.cpp` | Present | Passed 2026-12-15 |
 | instance_settings.quick_play_destination | Choose the server or world destination type | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/editor/settings.rs`, `sheep/InstanceSettings.cpp` | Present | Passed 2026-12-15 |
 | instance_settings.quick_play_server | Set a multiplayer server address for quick play | `ui/widgets/MinecraftSettingsWidget.cpp` | `gpui/workspace/editor/settings.rs`, `sheep/InstanceSettings.cpp` | Present | Passed 2026-12-15 |
