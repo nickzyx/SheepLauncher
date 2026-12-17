@@ -16,10 +16,9 @@ from ..instance_management.copy import fixture
 from ..modpacks.archives import checked
 
 LINE_LIMIT = "ConsoleMaxLines", "Console line limit"
-FONT = "ConsoleFont", "Font family"
+FONT = "ConsoleFont", "Font style"
 SIZE = "ConsoleFontSize", "Font size"
 STOP = "ConsoleOverflowStop", "Stop capturing when the console is full"
-PICKER = "Choose Font…"
 PREVIEW = "Minecraft started"
 STOP_NOTICE = "The console limit was reached."
 FIRST = "Sheep fixture first marker"
@@ -85,10 +84,9 @@ def console_open(ui, app):
     with saved_console_preferences(ui, app):
         ui.launch(app)
         ax = open_console(ui, app)
-        for key, label in (FONT, SIZE):
-            ax.get_by_id(key, name=label).wait_until_visible()
+        ax.get_by_id(FONT[0]).wait_until_actionable()
+        ax.get_by_id(SIZE[0], name=SIZE[1]).wait_until_visible()
         ax.get_by_id(f"preferences-toggle/{STOP[0]}", name=STOP[1]).wait_until_actionable()
-        ax.get_by_role("AXButton", PICKER).wait_until_visible()
         ax.get_by_id("console-preview", name="[INFO] Minecraft started.").wait_until_visible()
 
 
@@ -113,12 +111,28 @@ def assert_disk(ui, base, field, value, *, mirror=False):
     raise AssertionError(f"Console setting {key} did not persist as {value}")
 
 
-def verify_numeric(ui, app, base, field, minimum, maximum, error, *, mirror=False):
+def verify_numeric(ui, app, base, field, minimum, maximum, error, *, step=1, mirror=False):
     ui.launch(app)
     ax = open_console(ui, app)
-    for value in (minimum, maximum):
-        set_field(ui, ax, field, str(value))
-        assert_disk(ui, base, field, value, mirror=mirror)
+    key, label = field
+    decrement = ax.get_by_id(f"{key}/Decrease", name=f"Decrease {label}")
+    increment = ax.get_by_id(f"{key}/Increase", name=f"Increase {label}")
+    set_field(ui, ax, field, str(minimum))
+    assert_disk(ui, base, field, minimum, mirror=mirror)
+    decrement.expect_disabled()
+    increment.click()
+    assert_disk(ui, base, field, minimum + step, mirror=mirror)
+    decrement.click()
+    assert_disk(ui, base, field, minimum, mirror=mirror)
+    if field == SIZE:
+        increment.focus()
+        ui.key("space")
+        ax.get_by_id(key, name=label).run("value", value=str(minimum + step))
+        assert_disk(ui, base, field, minimum + step)
+        print("One focused Space increased the font size by one.", flush=True)
+    set_field(ui, ax, field, str(maximum))
+    assert_disk(ui, base, field, maximum, mirror=mirror)
+    increment.expect_disabled()
     status = ax.get_by_id("preferences-status", name=error)
     for invalid in (minimum - 1, maximum + 1):
         set_field(ui, ax, field, str(invalid))
@@ -139,7 +153,7 @@ def verify_numeric(ui, app, base, field, minimum, maximum, error, *, mirror=Fals
 def history_limit(ui, app):
     with saved_console_preferences(ui, app) as base:
         verify_numeric(ui, app, base, LINE_LIMIT, 10_000, 1_000_000,
-                       "Console line limit must be between 10000 and 1000000.", mirror=True)
+                       "Console line limit must be between 10000 and 1000000.", step=10_000, mirror=True)
 
 
 def font_size(ui, app):
@@ -147,34 +161,39 @@ def font_size(ui, app):
         verify_numeric(ui, app, base, SIZE, 5, 16, "Console font size must be between 5 and 16.")
 
 
+def choose_font(ui, ax, family):
+    ax.get_by_id(FONT[0]).click()
+    menu = ax.within("ConsoleFont-options")
+    # Type to the matching region of the long system font list before selecting.
+    ui.key(family[0].lower())
+    menu.get_by_id(f"ConsoleFont/{family}", name=family).click()
+
+
 def font_family(ui, app):
     with saved_console_preferences(ui, app) as base:
         ui.launch(app)
         ax = open_console(ui, app)
-        set_field(ui, ax, FONT, "Arial")
-        assert_disk(ui, base, FONT, "Arial")
-        set_field(ui, ax, FONT, "Menlo")
+        choose_font(ui, ax, "Arial")
+        choose_font(ui, ax, "Menlo")
         assert_disk(ui, base, FONT, "Menlo")
-        set_field(ui, ax, FONT, "SheepQAMissingFont")
-        ax.get_by_id("preferences-status", name="Enter the name of a font installed on this Mac.").wait_until_visible()
+        ax.get_by_id(FONT[0], name="Font style · Menlo").click()
+        ax.get_by_id("ConsoleFont-options").wait_until_visible()
+        ui.key("esc")
+        ax.get_by_id("ConsoleFont-options").expect_absent()
         assert_disk(ui, base, FONT, "Menlo")
-        set_field(ui, ax, FONT, "Menlo")
-        ax.get_by_role("AXButton", PICKER).wait_until_visible()
-        set_field(ui, ax, FONT, "Arial")
+        choose_font(ui, ax, "Arial")
         assert_disk(ui, base, FONT, "Arial")
         ui.stop(app, menu=False)
         ui.launch(app)
         ax = open_console(ui, app)
-        ax.get_by_id(FONT[0], name=FONT[1]).run("value", value="Arial")
+        ax.get_by_id(FONT[0], name="Font style · Arial").wait_until_visible()
         assert_disk(ui, base, FONT, "Arial")
-        print("Font family: invalid family rejected and typed Arial reloaded", flush=True)
 
 
 def preview_ink(ui):
-    # Measure only the preview glyphs,
-    # using the control to its right and the aligned Font size label as anchors.
+    # Use the aligned settings label and the preview text itself as anchors.
     x, _ = ui.wait("Font size", exact=True)
-    _, y = ui.wait("Choose Font")
+    _, y = ui.wait(PREVIEW)
     with Image.open(BytesIO(ui.frame)) as raw:
         image = raw.convert("L").crop((x - 26, y - 10, x + 232, y + 11))
     histogram = image.histogram()
@@ -195,9 +214,9 @@ def preview(ui, app):
     with saved_console_preferences(ui, app) as base:
         ui.launch(app)
         ax = open_console(ui, app)
-        set_field(ui, ax, FONT, "Arial")
+        choose_font(ui, ax, "Arial")
         assert_disk(ui, base, FONT, "Arial")
-        set_field(ui, ax, FONT, "Menlo")
+        choose_font(ui, ax, "Menlo")
         set_field(ui, ax, SIZE, "8")
         assert_disk(ui, base, FONT, "Menlo")
         assert_disk(ui, base, SIZE, "8")
@@ -208,7 +227,7 @@ def preview(ui, app):
         large_width, large_height = preview_ink(ui)
         if large_width <= small_width * 1.5 or large_height <= small_height:
             raise AssertionError("The rendered preview did not grow with the font size")
-        set_field(ui, ax, FONT, "Arial")
+        choose_font(ui, ax, "Arial")
         assert_disk(ui, base, FONT, "Arial")
         ui.wait(PREVIEW)
         arial_width, _ = preview_ink(ui)

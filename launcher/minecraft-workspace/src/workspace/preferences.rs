@@ -8,8 +8,8 @@ mod shortcuts;
 use std::{collections::BTreeMap, sync::Arc};
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, Entity, FocusHandle, Render, ScrollHandle, WeakEntity,
-    Window, WindowBackgroundAppearance, div, prelude::*, px, size,
+    AnyElement, Bounds, Context, Div, Entity, FocusHandle, Render, ScrollHandle, SharedString,
+    WeakEntity, Window, WindowBackgroundAppearance, div, prelude::*, px, size,
 };
 
 use super::{
@@ -138,6 +138,7 @@ pub(super) struct Preferences {
     dock_icon_scroll: ScrollHandle,
     open_choice: Option<&'static str>,
     highlighted_choice: Option<usize>,
+    font_choice_scroll: ScrollHandle,
     shortcut_recording: Option<shortcuts::ShortcutRecording>,
     instance_folder_add: Option<general::InstanceFolderAdd>,
     closing_shortcut_rows: Vec<shortcuts::ShortcutRecording>,
@@ -388,6 +389,7 @@ impl Workspace {
                         dock_icon_scroll,
                         open_choice: None,
                         highlighted_choice: None,
+                        font_choice_scroll: ScrollHandle::new(),
                         shortcut_recording: None,
                         instance_folder_add: None,
                         closing_shortcut_rows: Vec::new(),
@@ -430,7 +432,6 @@ fn input(
                 | "NetworkRetryLimit"
                 | "RequestTimeout"
                 | "ConsoleMaxLines"
-                | "ConsoleFont"
                 | "ConsoleFontSize"
         ) {
             field.accessible_id(key)
@@ -438,6 +439,16 @@ fn input(
             field
         }
     })
+}
+
+fn numeric_bounds(key: &str) -> Option<(u32, u32)> {
+    match key {
+        "NumberOfConcurrentTasks" | "NumberOfConcurrentDownloads" => Some((1, 99)),
+        "NetworkRetryLimit" | "RequestTimeout" => Some((0, 99)),
+        "ConsoleMaxLines" => Some((10_000, 1_000_000)),
+        "ConsoleFontSize" => Some((5, 16)),
+        _ => None,
+    }
 }
 
 type Edits = BTreeMap<&'static str, String>;
@@ -720,6 +731,75 @@ impl Preferences {
         shell::preferences_sidebar(self.search.clone(), &self.navigation, navigation)
     }
 
+    fn choice_options(
+        key: &'static str,
+        options: &[(&'static str, &'static str)],
+        cx: &Context<Self>,
+    ) -> Vec<(SharedString, SharedString)> {
+        if key == "ConsoleFont" {
+            let mut fonts = cx.text_system().all_font_names();
+            fonts.sort_unstable();
+            fonts.dedup();
+            fonts
+                .into_iter()
+                .map(SharedString::from)
+                .map(|font| (font.clone(), font))
+                .collect()
+        } else {
+            options
+                .iter()
+                .map(|&(value, label)| (value.into(), translate(label)))
+                .collect()
+        }
+    }
+
+    fn number_stepper(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        minimum: u32,
+        maximum: u32,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let parse = |text: &str| {
+            text.trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|value| (minimum..=maximum).contains(value))
+        };
+        let typed = parse(&self.get(key, cx));
+        let value = typed
+            .or_else(|| self.initial.get(key).and_then(|value| parse(value)))
+            .unwrap_or(minimum);
+        let step = if key == "ConsoleMaxLines" { 10_000 } else { 1 };
+        let button = |action, symbol, next: u32| {
+            let id = format!("{key}/{action}");
+            let enabled = typed != Some(next);
+            let label = format!("{} {}", translate(action), translate(label));
+            let control = editor::button(id.clone(), symbol, enabled)
+                .aria_label(label)
+                .w(px(29.))
+                .px_0();
+            shell::action(control, id, enabled, cx, move |this, _, cx| {
+                this.set(key, &next.to_string(), cx);
+            })
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .w(px(168.))
+            .max_w(gpui::relative(0.60))
+            .child(button(
+                "Decrease",
+                "−",
+                value.saturating_sub(step).max(minimum),
+            ))
+            .child(div().flex_1().min_w_0().child(self.inputs[key].clone()))
+            .child(button("Increase", "+", (value + step).min(maximum)))
+            .into_any_element()
+    }
+
     fn control(&mut self, field: Field, window: &Window, cx: &Context<Self>) -> AnyElement {
         let label = field.label();
         if let Some(row) = self
@@ -797,6 +877,9 @@ impl Preferences {
                     control.into_any_element()
                 }
             }
+            Field::Number(key, _, _) if let Some((minimum, maximum)) = numeric_bounds(key) => {
+                self.number_stepper(key, label, minimum, maximum, cx)
+            }
             Field::Secret(key, _, _) | Field::Text(key, _, _) | Field::Number(key, _, _) => div()
                 .w(gpui::relative(0.60))
                 .min_w_0()
@@ -809,13 +892,18 @@ impl Preferences {
                     key
                 };
                 let value = self.get(key, cx);
-                let title = options
+                let choices = Self::choice_options(key, options, cx);
+                let title = choices
                     .iter()
-                    .find(|(v, _)| *v == value)
-                    .map(|(_, label)| *label)
-                    .unwrap_or(&value)
-                    .to_owned();
-                let title = translate(&title);
+                    .find(|(option, _)| option.as_str() == value)
+                    .map(|(_, label)| label.clone())
+                    .unwrap_or_else(|| {
+                        if key == "ConsoleFont" {
+                            value.clone().into()
+                        } else {
+                            translate(&value)
+                        }
+                    });
                 let open = self.open_choice == Some(key);
                 let trigger = super::view::add::dropdown_trigger(
                     id,
@@ -824,19 +912,54 @@ impl Preferences {
                     open,
                 )
                 .w(px(225.));
-                let trigger =
-                    shell::dropdown_action(trigger, id, true, open, cx, move |this, _, cx| {
-                        if this.open_choice == Some(key) {
-                            this.open_choice = None;
-                            this.highlighted_choice = None;
-                        } else {
-                            let current = this.get(key, cx);
-                            this.open_choice = Some(key);
-                            this.highlighted_choice =
-                                options.iter().position(|(v, _)| *v == current);
+                let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    if this.open_choice == Some(key) {
+                        this.open_choice = None;
+                        this.highlighted_choice = None;
+                    } else {
+                        let current = this.get(key, cx);
+                        this.open_choice = Some(key);
+                        this.highlighted_choice = Self::choice_options(key, options, cx)
+                            .iter()
+                            .position(|(value, _)| value.as_str() == current);
+                        if key == "ConsoleFont" {
+                            this.font_choice_scroll
+                                .scroll_to_item(this.highlighted_choice.unwrap_or(0));
                         }
-                        cx.notify();
-                    });
+                    }
+                    cx.notify();
+                };
+                let trigger = if key != "ConsoleFont" {
+                    shell::dropdown_action(trigger, id, !choices.is_empty(), open, cx, toggle)
+                } else if choices.is_empty() {
+                    super::view::disabled_control(trigger)
+                } else {
+                    let owner = cx.weak_entity();
+                    trigger
+                        .focusable()
+                        .tab_stop(true)
+                        .cursor_pointer()
+                        .focus_visible(|control| control.bg(color("controls.controlHover")))
+                        .on_click(
+                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                                if matches!(event, gpui::ClickEvent::Keyboard(_))
+                                    && this.open_choice == Some(key)
+                                    && let Some(index) = this.highlighted_choice
+                                    && let Some((value, _)) =
+                                        Self::choice_options(key, options, cx).get(index)
+                                {
+                                    this.open_choice = None;
+                                    this.highlighted_choice = None;
+                                    this.set(key, value, cx);
+                                } else {
+                                    toggle(this, window, cx);
+                                }
+                            }),
+                        )
+                        .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                            let _ = owner.update(cx, |this, cx| toggle(this, window, cx));
+                        })
+                };
                 let menu = open.then(|| {
                     div().child(
                         div()
@@ -847,14 +970,19 @@ impl Preferences {
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .children(options.iter().enumerate().map(
-                                |(idx, &(option_value, option_label))| {
-                                    let selected = option_value == value;
+                            .when(key == "ConsoleFont", |menu| {
+                                menu.max_h(px(220.))
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.font_choice_scroll)
+                            })
+                            .children(choices.into_iter().enumerate().map(
+                                |(idx, (option_value, option_label))| {
+                                    let selected = option_value.as_str() == value;
                                     let highlighted = self.highlighted_choice == Some(idx);
                                     let row_id = format!("{id}/{option_value}");
                                     let row = super::view::add::menu_choice(
                                         row_id.clone(),
-                                        translate(option_label),
+                                        option_label,
                                         selected,
                                     )
                                     .h(px(30.))
@@ -865,7 +993,7 @@ impl Preferences {
                                     shell::action(row, row_id, true, cx, move |this, _, cx| {
                                         this.open_choice = None;
                                         this.highlighted_choice = None;
-                                        this.set(key, option_value, cx);
+                                        this.set(key, &option_value, cx);
                                     })
                                 },
                             )),
@@ -969,6 +1097,7 @@ impl Render for Preferences {
             }) else {
                 return;
             };
+            let options = Self::choice_options(key, options, cx);
             if options.is_empty() {
                 return;
             }
@@ -997,7 +1126,7 @@ impl Render for Preferences {
                     cx.notify();
                     cx.stop_propagation();
                 }
-                "enter" | "return" | "space" => {
+                "enter" | "return" | "space" if key != "ConsoleFont" => {
                     if let Some((value, _)) = this.highlighted_choice.and_then(|i| options.get(i)) {
                         this.open_choice = None;
                         this.highlighted_choice = None;
@@ -1016,7 +1145,7 @@ impl Render for Preferences {
                     if let Some(ch) = typed.chars().next()
                         && typed.chars().count() == 1
                         && let Some(idx) = options.iter().position(|(_, label)| {
-                            translate(label)
+                            label
                                 .chars()
                                 .next()
                                 .is_some_and(|c| c.eq_ignore_ascii_case(&ch))
@@ -1028,6 +1157,11 @@ impl Render for Preferences {
                     }
                 }
                 _ => {}
+            }
+            if key == "ConsoleFont"
+                && let Some(index) = this.highlighted_choice
+            {
+                this.font_choice_scroll.scroll_to_item(index);
             }
         }))
         .on_action(cx.listener(|this, _: &super::CloseTab, w, cx| this.close(w, cx)))

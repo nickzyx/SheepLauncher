@@ -40,7 +40,7 @@ const CONSOLE_SETTINGS: Group = Group {
             "Stop capturing when the console is full",
             true,
         ),
-        Field::Text("ConsoleFont", "Font family", "Menlo"),
+        Field::Choice("ConsoleFont", "Font style", "Menlo", &[]),
         Field::Number("ConsoleFontSize", "Font size", "12"),
         Field::Custom("console-preview"),
     ],
@@ -125,10 +125,11 @@ use crate::workspace::theme::DEFAULT_ACCENT_COLOR;
 
 pub(super) fn validate(values: &BTreeMap<&'static str, String>) -> Result<(), String> {
     general::validate(values)?;
-    for (key, minimum, maximum, label) in [
-        ("ConsoleMaxLines", 10_000, 1_000_000, "Console line limit"),
-        ("ConsoleFontSize", 5, 16, "Console font size"),
+    for (key, label) in [
+        ("ConsoleMaxLines", "Console line limit"),
+        ("ConsoleFontSize", "Console font size"),
     ] {
+        let (minimum, maximum) = super::numeric_bounds(key).expect("Console numeric bounds");
         if let Some(value) = values.get(key)
             && !value
                 .trim()
@@ -172,35 +173,6 @@ impl Preferences {
                     .font_family(font)
                     .text_size(px(size))
                     .child("[INFO] Minecraft started."),
-            )
-            .child(
-                super::editor::button(
-                    "console-font",
-                    translate("Choose Font…"),
-                    !installed.is_empty(),
-                )
-                .on_click(cx.listener(
-                    move |_, event: &gpui::ClickEvent, window, cx| {
-                        let items = installed
-                            .iter()
-                            .map(|name| (name.as_str(), true))
-                            .collect::<Vec<_>>();
-                        if let Some(reply) =
-                            macos::show_context_menu(window, event.position(), &items)
-                        {
-                            let names = installed.clone();
-                            cx.spawn(async move |weak, cx| {
-                                if let Ok(index) = reply.recv().await
-                                    && let Some(name) = names.get(index)
-                                {
-                                    let _ = weak
-                                        .update(cx, |this, cx| this.set("ConsoleFont", name, cx));
-                                }
-                            })
-                            .detach();
-                        }
-                    },
-                )),
             )
             .into_any_element()
     }
