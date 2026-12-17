@@ -803,8 +803,7 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
         m_settings->registerSetting("ModDependenciesDisabled", false);
         m_settings->registerSetting("SkipModpackUpdatePrompt", false);
         m_settings->registerSetting("ShowModIncompat", false);
-        // Keep Sheep's existing prepare-on-launch behavior unless explicitly enabled.
-        m_settings->registerSetting("DownloadGameFilesDuringInstanceCreation", !backend);
+        m_settings->registerSetting("DownloadGameFilesDuringInstanceCreation", true);
         m_settings->registerSetting("ModUpdateReleaseTypes", "[]");
 
         // Minecraft offline player name
