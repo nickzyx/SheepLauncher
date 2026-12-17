@@ -186,8 +186,19 @@ void mw_set_backend_pid(pid_t pid) {
 
 static char settingsWindowDelegateKey;
 
+static void mw_anchor_settings_drawable(CALayer* layer, BOOL bottom) {
+    CALayerContentsGravity gravity = bottom == layer.contentsAreFlipped ? kCAGravityTopLeft : kCAGravityBottomLeft;
+    if (!layer || [layer.contentsGravity isEqualToString:gravity])
+        return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    layer.contentsGravity = gravity;
+    [CATransaction commit];
+}
+
 @interface MWSettingsWindowDelegate : NSObject <NSWindowDelegate>
 @property (nonatomic, weak) id<NSWindowDelegate> gpuiDelegate;
+@property(nonatomic, weak) CALayer* settingsDrawable;
 @property (nonatomic) NSWindowLevel normalLevel;
 @end
 
@@ -228,7 +239,18 @@ static BOOL mw_forwards_window_method(id delegate, SEL selector) {
     }
 }
 
+- (void)liveResizeStarted:(NSNotification*)notification {
+    NSWindow* window = notification.object;
+    CGFloat topDistance = NSHeight(window.frame) - window.mouseLocationOutsideOfEventStream.y;
+    mw_anchor_settings_drawable(self.settingsDrawable, topDistance <= 14.0);
+}
+
+- (void)liveResizeEnded:(NSNotification*)notification {
+    mw_anchor_settings_drawable(self.settingsDrawable, NO);
+}
+
 - (void)detachFromWindow:(NSWindow *)window {
+    mw_anchor_settings_drawable(self.settingsDrawable, NO);
     [NSNotificationCenter.defaultCenter removeObserver:self name:nil object:window];
     if (window.delegate == self) {
         window.delegate = self.gpuiDelegate;
@@ -248,8 +270,27 @@ void mw_prepare_settings_windows_for_shutdown(void) {
     }
 }
 
-void mw_configure_settings_window(void *nativeView) {
-    NSWindow *window = [(__bridge NSView *)nativeView window];
+static void mw_place_settings_titlebar_buttons(NSWindow* window) {
+    NSButton* close = [window standardWindowButton:NSWindowCloseButton];
+    NSView* frame = window.contentView.superview;
+    SEL setHeight = NSSelectorFromString(@"setCustomTitlebarHeight:");
+    SEL getOffset = NSSelectorFromString(@"standardWindowButtonGroupOffset");
+    SEL setOffset = NSSelectorFromString(@"setStandardWindowButtonGroupOffset:");
+    if (!close || ![frame respondsToSelector:setHeight] || ![window respondsToSelector:getOffset] || ![window respondsToSelector:setOffset])
+        return;
+
+    void (*setTitlebarHeight)(id, SEL, CGFloat) = (void*)[frame methodForSelector:setHeight];
+    CGSize (*buttonGroupOffset)(id, SEL) = (void*)[window methodForSelector:getOffset];
+    void (*setButtonGroupOffset)(id, SEL, CGSize) = (void*)[window methodForSelector:setOffset];
+    NSRect buttonFrame = [close convertRect:close.bounds toView:nil];
+    CGSize offset = buttonGroupOffset(window, getOffset);
+    setTitlebarHeight(frame, setHeight, NSHeight(buttonFrame) + 38.0);
+    setButtonGroupOffset(window, setOffset, CGSizeMake(offset.width + 20.0 - NSMinX(buttonFrame), 0.0));
+}
+
+void mw_configure_settings_window(void* nativeView, bool positionTitlebarButtons) {
+    NSView* view = (__bridge NSView*)nativeView;
+    NSWindow* window = view.window;
     if (!window) return;
     NSWindowCollectionBehavior behavior = window.collectionBehavior;
     behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenNone |
@@ -268,6 +309,16 @@ void mw_configure_settings_window(void *nativeView) {
     [center addObserver:delegate selector:@selector(keyChanged:) name:NSWindowDidBecomeKeyNotification object:window];
     [center addObserver:delegate selector:@selector(keyChanged:) name:NSWindowDidResignKeyNotification object:window];
     [center addObserver:delegate selector:@selector(windowClosing:) name:NSWindowWillCloseNotification object:window];
+    if (positionTitlebarButtons) {
+        CALayer* layer = view.layer;
+        if ([layer isKindOfClass:CAMetalLayer.class]) {
+            delegate.settingsDrawable = layer;
+            mw_anchor_settings_drawable(layer, NO);
+            [center addObserver:delegate selector:@selector(liveResizeStarted:) name:NSWindowWillStartLiveResizeNotification object:window];
+            [center addObserver:delegate selector:@selector(liveResizeEnded:) name:NSWindowDidEndLiveResizeNotification object:window];
+        }
+        mw_place_settings_titlebar_buttons(window);
+    }
     [delegate updateLevel:window];
 }
 
