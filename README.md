@@ -208,28 +208,16 @@ If you use a separate build directory, set `SHEEP_BUILD_DIR` to that directory w
 
 ## GitHub Actions
 
-**CI passed** summarizes the checks selected for each ready PR. For branch protection, replace the four previous required checks with this single check. If a selected job fails or unexpectedly skips, the summary identifies the job to inspect.
+**CI passed** is the required PR check. New revisions cancel superseded PR runs.
 
-Open a draft for source checks only. Mark it ready to run the [checks selected from the entire PR diff](.github/scripts/build_risk.py), including deleted and renamed files. Add the `full-build` label to run the macOS build and both linters even on a draft. Removing it restores automatic selection. Unrelated labels leave running checks alone. New PR revisions cancel superseded runs.
+| Trigger | Checks |
+| --- | --- |
+| Every PR, including drafts | Source diff and formatting, QA syntax and checklist validation, CI decision tests, macOS Cargo check, Clippy and console unit tests |
+| Cargo manifest, lockfile, Rust toolchain, Cargo config or CI workflow changes on `main` | Run the PR checks and warm the shared Rust dependency cache |
+| Every four hours at 17 minutes past the hour UTC | Build and verify the macOS app bundle, run backend and Rust tests (excluding theme tests), and run Clang-Tidy |
+| Manual dispatch | Force the full build and test jobs |
 
-| Change on a ready PR | Clippy | Clang-Tidy | macOS bundle |
-| --- | --- | --- | --- |
-| Documentation or Python tests under `qa/scenarios/` only | — | — | — |
-| Rust UI or workspace assets | Linux | — | — |
-| Rust native integration | macOS | — | Yes |
-| C++ backend | — | macOS | Yes |
-| Build configuration or unknown inputs | macOS | macOS | Yes |
-| CI, Cargo or Clang-Tidy configuration | Both platforms | Both platforms | Yes |
-
-Mixed changes combine the applicable checks. Every run checks the source diff for local identifiers, whitespace errors, conflict markers, workspace comments and formatting. Clippy checks the GPUI client with locked dependencies. Linux uses the `linux-lint` feature and verifies module inclusion. Clang-Tidy checks the Sheep backend and headers plus changed lines elsewhere in C++. Both linters treat warnings as errors.
-
-The Linux source job also compiles Python scenarios and validates the QA checklist. Changes to the QA runner, build scripts and unknown files still trigger the full macOS checks. Shared C++ changes run up to three clang-tidy processes at a time.
-
-Pushes to `main` select relevant macOS linters and verify the app bundle for application changes. For a single merge commit or squash, CI can reuse the macOS bundle, Clippy and clang-tidy independently. A squash must map to exactly one merged PR from this repository targeting `main`. Each reused job must have succeeded on the same macOS runner label in a successful PR run with the exact PR head, previous main commit and resulting Git tree. The CI summary identifies the reused runs. A missing match, failed lookup, direct push or multi-commit update runs the required checks again.
-
-For stacked work, let the dependency land before marking a dependent draft ready for its full checks. If `main` advances after a PR run, the new combination needs fresh verification. Local integration testing can continue throughout.
-
-CI caches Cargo downloads, compiled Rust dependencies and C/C++ compiler outputs. Rust dependency caches are separate by job, platform, architecture, compiler and SDK, Cargo inputs and workflow. The local launcher crate and native bridge rebuild on every selected Rust job. Manual dispatch runs all macOS checks. Every Saturday at 05:17 UTC, CI runs them without restoring caches.
+PRs read the shared Rust cache. Only `main` saves it. Scheduled builds skip commits that already passed the last successful scheduled run and retry failures. Clang-Tidy checks Sheep backend sources and headers plus changed lines in other C++ code since the previous successful scheduled run. The full build also caches C and C++ compiler outputs.
 
 Each fresh macOS bundle job runs the shared C++ backend tests before building the GPUI client. To run just those tests locally, configure the Sheep build with `-DBUILD_TESTING=ON`, then run
 
@@ -240,7 +228,7 @@ ctest --test-dir build/sheep -L '^backend$' --no-tests=error --output-on-failure
 
 **CodeQL** scans Actions, C/C++, Java, Python and Rust on Mondays at 06:23 UTC and on manual dispatch. Keep GitHub's CodeQL default setup disabled to avoid conflicting uploads.
 
-Review sensitive material before pushing because Actions runs after commits reach GitHub. Rust and [signed-in VM tests](qa/README.md) stay local. The [feature checklist](qa/FEATURES.md) tracks desktop coverage. Release packaging, signing and publishing remain disabled in CI. Inherited workflows are archived in `.github/disabled-workflows`.
+Review sensitive material before pushing because Actions runs after commits reach GitHub. The [signed-in VM tests](qa/README.md) stay local. The [feature checklist](qa/FEATURES.md) tracks desktop coverage. Release packaging, signing and publishing remain disabled in CI. Inherited workflows are archived in `.github/disabled-workflows`.
 
 ## How it works
 
