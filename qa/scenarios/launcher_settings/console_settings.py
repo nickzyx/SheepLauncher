@@ -7,7 +7,6 @@ import shlex
 import time
 import uuid
 
-from PIL import Image
 from ax import AXError
 
 from . import open_page
@@ -191,6 +190,8 @@ def font_family(ui, app):
 
 
 def preview_ink(ui, points):
+    from PIL import Image
+
     # Use the aligned settings label and the preview text itself as anchors.
     x, _ = ui.wait("Font size", exact=True)
     _, y = ui.wait(PREVIEW)
