@@ -177,7 +177,7 @@ impl Editor {
                 _ => false,
             };
             let select = move |editor: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                if editor.applying_resource_updates() {
+                if editor.page == page || editor.applying_resource_updates() {
                     return;
                 }
                 window.focus(&editor.focus, cx);

@@ -3,9 +3,9 @@ mod managed;
 use std::{cell::Cell, collections::BTreeMap, ops::Range, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{
-    AccessibleAction, Context, Div, Entity, FontWeight, KeyDownEvent, PathPromptOptions,
-    PromptLevel, Role, ScrollHandle, SharedString, Toggled, UniformListScrollHandle, Window,
-    canvas, div, point, prelude::*, px, uniform_list,
+    AccessibleAction, Context, CursorStyle, Div, Entity, FontWeight, KeyDownEvent,
+    PathPromptOptions, Pixels, Point, PromptLevel, Render, Role, ScrollHandle, SharedString,
+    Toggled, UniformListScrollHandle, Window, canvas, div, point, prelude::*, px, uniform_list,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,6 +15,45 @@ use crate::workspace::notification::{self, Notification, Position};
 use crate::workspace::{
     account_window::hint_below, input::TextInput, preferences::shell, scrollbar, table,
 };
+
+#[derive(Clone)]
+struct ComponentDrag {
+    instance: String,
+    uid: String,
+    name: String,
+    group: usize,
+}
+
+impl ComponentDrag {
+    fn can_drop_on(&self, target: &Self) -> bool {
+        self.instance == target.instance && self.group == target.group && self.uid != target.uid
+    }
+}
+
+struct ComponentDragPreview {
+    name: String,
+    offset: Point<Pixels>,
+}
+
+impl Render for ComponentDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::anchored()
+            .anchor(gpui::Anchor::BottomRight)
+            .offset(self.offset)
+            .snap_to_window()
+            .child(
+                div()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(color("controls.divider"))
+                    .bg(color("window.surface"))
+                    .text_color(color("window.text"))
+                    .px_3()
+                    .py_1()
+                    .child(self.name.clone()),
+            )
+    }
+}
 
 fn component_table_row(
     name: impl Into<SharedString>,
@@ -36,7 +75,7 @@ fn component_table_row(
     } else {
         table::row(columns)
     };
-    row.child(actions.w(px(80.)).flex_none())
+    row.child(actions.w(px(24.)).flex_none())
 }
 
 fn catalog_columns(version: Div, released: SharedString, kind: SharedString) -> [Div; 3] {
@@ -810,16 +849,17 @@ impl Editor {
     ) -> gpui::Stateful<Div> {
         if !enabled {
             return super::super::view::disabled_control(
-                control.when(self.version_refresh_in_progress(), |button| {
-                    button.opacity(1.)
-                }),
+                control.when(self.version_controls_pending(), |button| button.opacity(1.)),
             );
         }
         let click = action.clone();
         let keyboard = action.clone();
         let editor = cx.weak_entity();
         control
-            .on_click(cx.listener(move |editor, _, _, cx| click(editor, cx)))
+            .on_click(cx.listener(move |editor, _, _, cx| {
+                cx.stop_propagation();
+                click(editor, cx);
+            }))
             .on_key_down(
                 cx.listener(move |editor, event: &KeyDownEvent, window, cx| {
                     if matches!(event.keystroke.key.as_str(), "space" | "enter")
@@ -1234,11 +1274,14 @@ impl Editor {
         params["instanceId"] = json!(self.instance.id);
         let uid = params["uid"].as_str().map(str::to_owned);
         let installed_loader = params["action"] == "set" && params["resolutions"].is_object();
+        let reorder = matches!(params["action"].as_str(), Some("up" | "down" | "move"));
         let origin = self.page;
-        self.versions.reload_state = None;
-        self.versions.download = None;
+        if !reorder {
+            self.versions.reload_state = None;
+            self.versions.download = None;
+            self.versions.notice = None;
+        }
         self.versions.busy = true;
-        self.versions.notice = None;
         cx.notify();
         cx.spawn(async move |editor, cx| {
             let result = backend
@@ -1251,13 +1294,19 @@ impl Editor {
                 editor.versions.busy = false;
                 match result {
                     Ok(profile) => {
-                        editor.versions.selected = uid;
-                        editor.versions.picker = None;
-                        editor.versions.conflict_prompt = None;
-                        editor.versions.empty_form = false;
-                        editor.versions.notice = profile.warning.clone();
+                        if !reorder {
+                            editor.versions.selected = uid;
+                            editor.versions.picker = None;
+                            editor.versions.conflict_prompt = None;
+                            editor.versions.empty_form = false;
+                            editor.versions.notice = profile.warning.clone();
+                        } else if let Some(warning) = &profile.warning {
+                            editor.versions.notice = Some(warning.clone());
+                        }
                         editor.versions.set_profile(profile);
-                        editor.rediscover(cx);
+                        if !reorder {
+                            editor.rediscover(cx);
+                        }
                         if let Page::InstallLoader(id) = origin {
                             editor.versions.loader_pages.remove(&id);
                             editor.back.retain(|page| *page != origin);
@@ -1677,11 +1726,11 @@ impl Editor {
             .child(body)
     }
 
-    fn version_refresh_in_progress(&self) -> bool {
+    fn version_controls_pending(&self) -> bool {
         self.page == Page::Version
             && self.editable()
             && self.versions.profile.is_some()
-            && matches!(self.versions.reload_state, Some(ReloadState::Running))
+            && self.versions.busy
     }
 
     fn reload_components_button(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
@@ -1697,9 +1746,10 @@ impl Editor {
             cx,
             |editor, cx| editor.fetch_version_profile(ProfileRequest::Reload, cx),
         )
-        .when(self.version_refresh_in_progress(), |button| {
-            button.opacity(super::theme::DISABLED_OPACITY)
-        })
+        .when(
+            matches!(self.versions.reload_state, Some(ReloadState::Running)),
+            |button| button.opacity(super::theme::DISABLED_OPACITY),
+        )
     }
 
     fn version_file_actions(&self, cx: &Context<Self>) -> Div {
@@ -2136,76 +2186,94 @@ impl Editor {
         let components = profile
             .components
             .iter()
-            .filter(|component| component.matches(&self.versions.component_query))
+            .enumerate()
+            .scan(0, |group, (index, component)| {
+                if !component.move_up {
+                    *group = index;
+                }
+                Some((*group, component))
+            })
+            .filter(|(_, component)| component.matches(&self.versions.component_query))
             .collect::<Vec<_>>();
         let selected = components
             .iter()
-            .copied()
+            .map(|(_, component)| *component)
             .find(|component| Some(&component.uid) == self.versions.selected.as_ref());
         let editable = self.editable() && !self.versions.busy;
-        let rows = components.iter().enumerate().map(|(index, component)| {
-            let id: SharedString = format!("instance-version-component/{}", component.uid).into();
-            let selected = self.versions.selected.as_ref() == Some(&component.uid);
-            let mut label = format!(
-                "{}, {}, {}",
-                component.name, component.uid, component.version
-            );
-            let status = component.status();
-            if !status.is_empty() {
-                label.push_str(", ");
-                label.push_str(status);
-            }
-            let uid = component.uid.clone();
-            let select = move |editor: &mut Editor, cx: &mut Context<Editor>| {
-                editor.versions.selected = Some(uid.clone());
-                cx.notify();
-            };
-            let select_with_click = select.clone();
-            let editor = cx.weak_entity();
-            let row = div()
-                .id(id.clone())
-                .accessibility_id(id.clone())
-                .role(Role::ListBoxOption)
-                .aria_label(label)
-                .when_some(component.severity(), |row, severity| {
-                    row.aria_description(severity.label())
-                })
-                .aria_selected(selected)
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .flex_none()
-                .rounded(px(5.))
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .when(selected, |row| row.bg(color("controls.button")))
-                .focus_visible(|row| row.border_color(color("controls.focus")))
-                .child(component_table_row(
-                    component.name.clone(),
-                    component.version.clone(),
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_color(color("controls.secondary"))
-                        .when_some(component.severity(), |status, severity| {
-                            status.child(
-                                div()
-                                    .size(px(7.))
-                                    .rounded_full()
-                                    .bg(color(severity.color_role())),
-                            )
-                        })
-                        .child(status),
-                    self.component_row_actions(component, editable, cx),
-                    false,
-                ))
-                .on_click(cx.listener(move |editor, _, _, cx| select_with_click(editor, cx)))
-                .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                    let _ = editor.update(cx, |editor, cx| select(editor, cx));
-                });
-            table::entry(id, index > 0, row)
-        });
+        let rows = components
+            .iter()
+            .enumerate()
+            .map(|(index, &(group, component))| {
+                let id: SharedString =
+                    format!("instance-version-component/{}", component.uid).into();
+                let selected = self.versions.selected.as_ref() == Some(&component.uid);
+                let mut label = format!(
+                    "{}, {}, {}",
+                    component.name, component.uid, component.version
+                );
+                let status = component.status();
+                if !status.is_empty() {
+                    label.push_str(", ");
+                    label.push_str(status);
+                }
+                let uid = component.uid.clone();
+                let select = move |editor: &mut Editor, cx: &mut Context<Editor>| {
+                    editor.versions.selected = Some(uid.clone());
+                    cx.notify();
+                };
+                let select_with_click = select.clone();
+                let editor = cx.weak_entity();
+                let row = div()
+                    .id(id.clone())
+                    .accessibility_id(id.clone())
+                    .role(Role::ListBoxOption)
+                    .aria_label(label)
+                    .when_some(component.severity(), |row, severity| {
+                        row.aria_description(severity.label())
+                    })
+                    .aria_selected(selected)
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .flex_none()
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .when(selected, |row| row.bg(color("controls.button")))
+                    .focus_visible(|row| row.border_color(color("controls.focus")))
+                    .child(component_table_row(
+                        component.name.clone(),
+                        component.version.clone(),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_color(color("controls.secondary"))
+                            .when_some(component.severity(), |status, severity| {
+                                status.child(
+                                    div()
+                                        .size(px(7.))
+                                        .rounded_full()
+                                        .bg(color(severity.color_role())),
+                                )
+                            })
+                            .child(status),
+                        div()
+                            .flex()
+                            .justify_end()
+                            .child(self.component_more(component, editable, cx)),
+                        false,
+                    ))
+                    .on_click(cx.listener(move |editor, _, _, cx| select_with_click(editor, cx)))
+                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                        let _ = editor.update(cx, |editor, cx| select(editor, cx));
+                    });
+                let row = row.when(
+                    editable && (component.move_up || component.move_down),
+                    |row| self.draggable_component(row, component, group, cx),
+                );
+                table::entry(id, index > 0, row)
+            });
         let list = div()
             .id("instance-version-components")
             .flex_1()
@@ -2286,45 +2354,63 @@ impl Editor {
             )
     }
 
-    fn component_row_actions(
+    fn draggable_component(
         &self,
+        row: gpui::Stateful<Div>,
         component: &Component,
-        editable: bool,
+        group: usize,
         cx: &Context<Self>,
-    ) -> Div {
-        let action_button = |action, label, icon, enabled| {
-            let uid = component.uid.clone();
-            self.component_row_button(
-                format!("{action}-component/{}", component.uid),
-                label,
-                icon,
-                editable && enabled,
-                cx,
-                move |editor, cx| {
-                    editor.change_component(json!({ "action": action, "uid": uid }), cx)
-                },
-            )
+    ) -> gpui::Stateful<Div> {
+        let item = ComponentDrag {
+            instance: self.instance.id.clone(),
+            uid: component.uid.clone(),
+            name: component.name.clone(),
+            group,
         };
-        div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap_1()
-            .when(component.move_up || component.move_down, |bar| {
-                bar.child(action_button(
-                    "up",
-                    "Move Up",
-                    "chevron-up",
-                    component.move_up,
-                ))
-                .child(action_button(
-                    "down",
-                    "Move Down",
-                    "chevron-down",
-                    component.move_down,
-                ))
+        let hover_target = item.clone();
+        let drop_target = item.clone();
+        let keyboard_uid = component.uid.clone();
+        let (move_up, move_down) = (component.move_up, component.move_down);
+        row.cursor(CursorStyle::OpenHand)
+            .aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown")
+            .on_drag(item, |drag, cursor_offset, _, cx| {
+                cx.new(|_| ComponentDragPreview {
+                    name: drag.name.clone(),
+                    offset: cursor_offset + point(px(-4.), px(10.)),
+                })
             })
-            .child(self.component_more(component, editable, cx))
+            .drag_over::<ComponentDrag>(move |style, drag, _, _| {
+                if drag.can_drop_on(&hover_target) {
+                    style
+                        .border_color(color("controls.focus"))
+                        .bg(color("window.hover"))
+                } else {
+                    style
+                }
+            })
+            .on_drop(cx.listener(move |this, drag: &ComponentDrag, _, cx| {
+                if drag.can_drop_on(&drop_target) {
+                    cx.stop_propagation();
+                    this.change_component(
+                        json!({ "action": "move", "uid": drag.uid, "targetUid": drop_target.uid }),
+                        cx,
+                    );
+                }
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if !modifiers.alt || modifiers.platform || modifiers.control || modifiers.shift {
+                    return;
+                }
+                let action = match event.keystroke.key.as_str() {
+                    "up" if move_up => "up",
+                    "down" if move_down => "down",
+                    _ => return,
+                };
+                window.prevent_default();
+                cx.stop_propagation();
+                this.change_component(json!({ "action": action, "uid": keyboard_uid }), cx);
+            }))
     }
 
     fn component_more(
@@ -2429,6 +2515,7 @@ impl Editor {
             );
         let control =
             shell::dropdown_action(control, id, enabled, false, cx, move |_, window, cx| {
+                cx.stop_propagation();
                 let labels = entries
                     .iter()
                     .map(|(_, label, _)| super::translate(label))
@@ -2458,49 +2545,12 @@ impl Editor {
         hint_below(control, label)
     }
 
-    fn component_row_button(
-        &self,
-        id: String,
-        label: &'static str,
-        icon: &'static str,
-        enabled: bool,
-        cx: &Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + Clone + 'static,
-    ) -> gpui::Stateful<Div> {
-        let label = super::translate(label);
-        let control = div()
-            .id(SharedString::from(id.clone()))
-            .accessibility_id(id)
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .flex_none()
-            .size(px(24.))
-            .rounded(px(5.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .when(enabled, |button| {
-                button
-                    .focusable()
-                    .tab_stop(true)
-                    .cursor_pointer()
-                    .hover(|button| button.bg(color("controls.buttonHover")))
-                    .focus_visible(|button| button.border_color(color("controls.focus")))
-            })
-            .child(crate::icons::inherited_glyph(icon).size(px(14.)));
-        hint_below(self.version_action(control, enabled, cx, action), label)
-    }
-
     fn import_component_button(&self, enabled: bool, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let id = "local-version-component";
         let editor = cx.weak_entity();
         button(id, "Import Components", enabled)
             .accessibility_id(id)
-            .when(self.version_refresh_in_progress(), |button| {
-                button.opacity(1.)
-            })
+            .when(self.version_controls_pending(), |button| button.opacity(1.))
             .when(!enabled, super::super::view::disabled_control)
             .on_click(cx.listener(|editor, event: &gpui::ClickEvent, window, cx| {
                 editor.choose_local_component(event.position(), window, cx);

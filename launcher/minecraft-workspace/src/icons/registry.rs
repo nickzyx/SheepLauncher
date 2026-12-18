@@ -117,7 +117,6 @@ registry! {
         "chevron-left" => "Back", "chevron-left";
         "chevron-right" => "Forward", "chevron-right";
         "chevron-down" => "Expand", "chevron-down";
-        "chevron-up" => "Move up", "chevron-up";
         "more" => "More", "ellipsis";
         "check" => "Check", "check";
         "star" => "Recommended", "star";
