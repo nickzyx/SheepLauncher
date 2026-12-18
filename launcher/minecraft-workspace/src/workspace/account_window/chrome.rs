@@ -1,4 +1,8 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     Anchor, AnyView, App, Bounds, Context, Div, FontWeight, Pixels, Render, Role, SharedString,
@@ -13,13 +17,44 @@ use crate::{
     },
 };
 
+const HINT_FADE: Duration = Duration::from_millis(110);
+
+struct HintMotion {
+    progress: f32,
+    hovered: bool,
+    updated: Instant,
+}
+
+impl HintMotion {
+    fn opacity(&mut self, hovered: bool, window: &Window, cx: &App) -> f32 {
+        let now = Instant::now();
+        let step = now.duration_since(self.updated).as_secs_f32() / HINT_FADE.as_secs_f32();
+        self.updated = now;
+        if cx.reduce_motion() {
+            self.progress = if hovered { 1. } else { 0. };
+        } else {
+            self.progress = if self.hovered {
+                (self.progress + step).min(1.)
+            } else {
+                (self.progress - step).max(0.)
+            };
+            if (hovered && self.progress < 1.) || (!hovered && self.progress > 0.) {
+                window.request_animation_frame();
+            }
+        }
+        self.hovered = hovered;
+        let t = self.progress;
+        t * t * (3. - 2. * t)
+    }
+}
+
 struct Hint {
     label: SharedString,
-    target: Option<Rc<Cell<Bounds<Pixels>>>>,
+    target: Option<(Rc<Cell<Bounds<Pixels>>>, HintMotion)>,
 }
 
 impl Render for Hint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bubble = div()
             .max_w(px(380.))
             .px_2()
@@ -32,14 +67,23 @@ impl Render for Hint {
             .text_size(px(11.))
             .text_color(color("controls.text"))
             .child(self.label.clone());
-        match &self.target {
-            Some(target) => anchored()
-                .attach(target.get(), Anchor::BottomCenter)
-                .anchor(Anchor::TopCenter)
-                .offset(point(px(0.), px(5.)))
-                .snap_to_window_with_margin(px(6.))
-                .child(bubble)
-                .into_any_element(),
+        match &mut self.target {
+            Some((target, motion)) => {
+                let bounds = target.get();
+                let opacity = motion.opacity(bounds.contains(&window.mouse_position()), window, cx);
+                anchored()
+                    .attach(bounds, Anchor::BottomCenter)
+                    .anchor(Anchor::TopCenter)
+                    .offset(point(px(0.), px(5.)))
+                    .snap_to_window_with_margin(px(6.))
+                    .child(
+                        bubble
+                            .relative()
+                            .top(px(-3.) * (1. - opacity))
+                            .opacity(opacity),
+                    )
+                    .into_any_element()
+            }
             None => bubble.into_any_element(),
         }
     }
@@ -68,10 +112,19 @@ pub(in crate::workspace) fn hint_below(
                 .absolute()
                 .inset_0(),
         )
-        .tooltip(move |_, app| {
+        .on_hover(|_, window, _| window.refresh())
+        // Keep the view alive after pointer exit so it can finish fading out.
+        .hoverable_tooltip(move |_, app| {
             app.new(|_| Hint {
                 label: label.clone(),
-                target: Some(bounds.clone()),
+                target: Some((
+                    bounds.clone(),
+                    HintMotion {
+                        progress: 0.,
+                        hovered: true,
+                        updated: Instant::now(),
+                    },
+                )),
             })
             .into()
         })
