@@ -33,7 +33,7 @@ JSON
             ax.get_by_id("sidebar-overview").click()
             ax.get_by_id("editor-nav-Version", name="Version").click()
             ax.get_by_id(f"instance-version-component/{component}").click()
-            change = ax.get_by_id("change-component-version", name="Change Version…")
+            change = ax.get_by_id(f"change-component-version/{component}", name="Change Version…")
             ax.get_by_id(f"instance-version-component/{component}").expect_selected()
             change.wait_until_actionable()
             if not {"AXButton", "id", "AXPress"}.issubset(change.inspect()):
@@ -110,7 +110,7 @@ JSON
                     ax.get_by_id("sidebar-overview").click()
                     ax.get_by_id("editor-nav-Version", name="Version").click()
                     ax.get_by_id("instance-version-component/org.lwjgl3").click()
-                    ax.get_by_id("change-component-version").click()
+                    ax.get_by_id("change-component-version/org.lwjgl3").click()
                     ax.get_by_id("cancel-component-version").wait_until_actionable(45)
                     ax.get_by_id("instance-version-catalog-search").fill(recommended)
                     pick = ax.get_by_id(row + recommended)

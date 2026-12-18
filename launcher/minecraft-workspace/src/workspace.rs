@@ -23,6 +23,7 @@ mod scrollbar;
 mod sheep;
 mod shortcut;
 mod tab_icons;
+mod table;
 pub use preferences::OpenLauncherSettings;
 mod tabs;
 mod theme;

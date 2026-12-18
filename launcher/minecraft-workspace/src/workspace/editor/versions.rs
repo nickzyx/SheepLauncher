@@ -11,37 +11,29 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Editor, button, color, primary, with_scrollbar};
-use crate::workspace::{input::TextInput, preferences::shell};
+use crate::workspace::{account_window::hint_below, input::TextInput, preferences::shell, table};
 
 fn component_table_row(
     name: impl Into<SharedString>,
-    id: impl Into<SharedString>,
     version: impl Into<SharedString>,
     status: Div,
+    actions: Div,
+    header: bool,
 ) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_2()
-        .min_h(px(29.))
-        .child(div().flex_1().min_w_0().truncate().child(name.into()))
-        .child(
-            div()
-                .w(gpui::relative(0.3))
-                .flex_none()
-                .truncate()
-                .child(id.into()),
-        )
-        .child(
-            div()
-                .w(px(78.))
-                .flex_none()
-                .truncate()
-                .child(version.into()),
-        )
-        .child(status.w(px(64.)).flex_none().truncate())
+    let columns = [
+        div().flex_1().min_w_0().truncate().child(name.into()),
+        div()
+            .w(px(78.))
+            .flex_none()
+            .child(div().truncate().child(version.into())),
+        status.w(px(64.)).flex_none(),
+    ];
+    let row = if header {
+        table::header(columns)
+    } else {
+        table::row(columns)
+    };
+    row.child(actions.w(px(108.)).flex_none())
 }
 
 #[derive(Deserialize)]
@@ -1678,7 +1670,7 @@ impl Editor {
             .copied()
             .find(|component| Some(&component.uid) == self.versions.selected.as_ref());
         let editable = self.editable() && !self.versions.busy;
-        let rows = components.iter().map(|component| {
+        let rows = components.iter().enumerate().map(|(index, component)| {
             let id: SharedString = format!("instance-version-component/{}", component.uid).into();
             let selected = self.versions.selected.as_ref() == Some(&component.uid);
             let mut label = format!(
@@ -1697,9 +1689,9 @@ impl Editor {
             };
             let select_with_click = select.clone();
             let editor = cx.weak_entity();
-            div()
+            let row = div()
                 .id(id.clone())
-                .accessibility_id(id)
+                .accessibility_id(id.clone())
                 .role(Role::ListBoxOption)
                 .aria_label(label)
                 .when_some(component.severity(), |row, severity| {
@@ -1714,11 +1706,9 @@ impl Editor {
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .when(selected, |row| row.bg(color("controls.button")))
-                .hover(|row| row.bg(color("controls.button")))
                 .focus_visible(|row| row.border_color(color("controls.focus")))
                 .child(component_table_row(
                     component.name.clone(),
-                    component.uid.clone(),
                     component.version.clone(),
                     div()
                         .flex()
@@ -1734,11 +1724,14 @@ impl Editor {
                             )
                         })
                         .child(status),
+                    self.component_row_actions(component, editable, cx),
+                    false,
                 ))
                 .on_click(cx.listener(move |editor, _, _, cx| select_with_click(editor, cx)))
                 .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
                     let _ = editor.update(cx, |editor, cx| select(editor, cx));
-                })
+                });
+            table::entry(id, index > 0, row)
         });
         let list = div()
             .id("instance-version-components")
@@ -1777,6 +1770,66 @@ impl Editor {
             .iter()
             .map(|loader| (loader.uid.clone(), loader.name.clone()))
             .collect();
+        let toolbar = table::toolbar()
+            .child(
+                shell::search_field(self.versions.component_search.clone())
+                    .flex_1()
+                    .min_w(px(120.)),
+            )
+            .child(self.import_component_button(editable, cx))
+            .when(!loaders.is_empty(), |bar| {
+                let install = primary("install-component-loader", "Install Loader…", editable)
+                    .accessibility_id("install-component-loader");
+                if !editable {
+                    return bar.child(super::super::view::disabled_control(install));
+                }
+                let open =
+                    move |editor: &mut Editor, at, window: &Window, cx: &mut Context<Editor>| {
+                        if !editor.editable() || editor.versions.busy {
+                            return;
+                        }
+                        let entries = loaders
+                            .iter()
+                            .map(|(_, name)| (name.as_str(), true))
+                            .collect::<Vec<_>>();
+                        let Some(menu) = crate::macos::show_context_menu(window, at, &entries)
+                        else {
+                            return;
+                        };
+                        let loaders = loaders.clone();
+                        cx.spawn(async move |editor, cx| {
+                            if let Ok(index) = menu.recv().await
+                                && let Some((uid, name)) = loaders.get(index)
+                            {
+                                let _ = editor.update(cx, |editor, cx| {
+                                    editor.open_version_picker(uid.clone(), name.clone(), true, cx)
+                                });
+                            }
+                        })
+                        .detach();
+                    };
+                let click = open.clone();
+                let editor = cx.weak_entity();
+                bar.child(
+                    install
+                        .on_click(cx.listener(
+                            move |editor, event: &gpui::ClickEvent, window, cx| {
+                                click(editor, event.position(), window, cx);
+                            },
+                        ))
+                        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                            let _ = editor.update(cx, |editor, cx| {
+                                let size = window.viewport_size();
+                                open(
+                                    editor,
+                                    point(size.width * 0.5, size.height * 0.5),
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }),
+                )
+            });
         div()
             .min_h_0()
             .flex_1()
@@ -1786,19 +1839,15 @@ impl Editor {
             .px_5()
             .py_3()
             .child(super::section_title("Installed Components"))
-            .child(shell::search_field(self.versions.component_search.clone()))
             .child(
-                shell::preferences_card()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
+                table::card()
+                    .child(toolbar)
                     .child(component_table_row(
                         "Component",
-                        "ID",
                         "Version",
                         div().child("Status"),
+                        div(),
+                        true,
                     ))
                     .child(
                         with_scrollbar("version-components-scrollbar", &self.versions.scroll, list)
@@ -1816,97 +1865,13 @@ impl Editor {
                     .items_center()
                     .flex_wrap()
                     .gap_2()
-                    .child(
-                        button("local-version-component", "Add Local Component…", editable)
-                            .on_click(cx.listener(
-                                |editor, event: &gpui::ClickEvent, window, cx| {
-                                    editor.choose_local_component(event.position(), window, cx);
-                                },
-                            )),
-                    )
-                    .when(!loaders.is_empty(), |bar| {
-                        let install =
-                            primary("install-component-loader", "Install Loader…", editable)
-                                .accessibility_id("install-component-loader");
-                        if !editable {
-                            return bar.child(super::super::view::disabled_control(install));
-                        }
-                        let open =
-                            move |editor: &mut Editor,
-                                  at,
-                                  window: &Window,
-                                  cx: &mut Context<Editor>| {
-                                if !editor.editable() || editor.versions.busy {
-                                    return;
-                                }
-                                let entries = loaders
-                                    .iter()
-                                    .map(|(_, name)| (name.as_str(), true))
-                                    .collect::<Vec<_>>();
-                                let Some(menu) =
-                                    crate::macos::show_context_menu(window, at, &entries)
-                                else {
-                                    return;
-                                };
-                                let loaders = loaders.clone();
-                                cx.spawn(async move |editor, cx| {
-                                    if let Ok(index) = menu.recv().await
-                                        && let Some((uid, name)) = loaders.get(index)
-                                    {
-                                        let _ = editor.update(cx, |editor, cx| {
-                                            editor.open_version_picker(
-                                                uid.clone(),
-                                                name.clone(),
-                                                true,
-                                                cx,
-                                            )
-                                        });
-                                    }
-                                })
-                                .detach();
-                            };
-                        let click = open.clone();
-                        let editor = cx.weak_entity();
-                        bar.child(
-                            install
-                                .on_click(cx.listener(
-                                    move |editor, event: &gpui::ClickEvent, window, cx| {
-                                        click(editor, event.position(), window, cx);
-                                    },
-                                ))
-                                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                                    let _ = editor.update(cx, |editor, cx| {
-                                        let size = window.viewport_size();
-                                        open(
-                                            editor,
-                                            point(size.width * 0.5, size.height * 0.5),
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                }),
-                        )
-                    })
                     .when_some(profile.pack.as_ref(), |bar, pack| {
                         bar.child(self.managed_pack_actions(pack, cx))
                     })
                     .when_some(selected, |bar, component| {
                         let uid = component.uid.clone();
                         let name = component.name.clone();
-                        bar.when(component.changeable && !component.custom, |bar| {
-                            let uid = uid.clone();
-                            let name = name.clone();
-                            bar.child(self.version_action_button(
-                                "change-component-version",
-                                "Change Version…",
-                                editable,
-                                cx,
-                                move |editor, cx| {
-                                    editor.open_version_picker(uid.clone(), name.clone(), false, cx)
-                                },
-                            ))
-                        })
-                        .when(component.toggleable, |bar| {
+                        bar.when(component.toggleable, |bar| {
                             bar.child(self.component_button(
                                 if component.enabled {
                                     "Disable"
@@ -1918,31 +1883,6 @@ impl Editor {
                                 } else {
                                     "enable"
                                 },
-                                &uid,
-                                editable,
-                                cx,
-                            ))
-                        })
-                        .when(component.move_up || component.move_down, |bar| {
-                            bar.child(self.component_button(
-                                "Move Up",
-                                "up",
-                                &uid,
-                                editable && component.move_up,
-                                cx,
-                            ))
-                            .child(self.component_button(
-                                "Move Down",
-                                "down",
-                                &uid,
-                                editable && component.move_down,
-                                cx,
-                            ))
-                        })
-                        .when(component.customizable, |bar| {
-                            bar.child(self.component_button(
-                                "Customize",
-                                "customize",
                                 &uid,
                                 editable,
                                 cx,
@@ -1979,6 +1919,119 @@ impl Editor {
                         })
                     }),
             )
+    }
+
+    fn component_row_actions(
+        &self,
+        component: &Component,
+        editable: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let action_button = |action, label, icon, enabled| {
+            let uid = component.uid.clone();
+            self.component_row_button(
+                format!("{action}-component/{}", component.uid),
+                label,
+                icon,
+                editable && enabled,
+                cx,
+                move |editor, cx| {
+                    editor.change_component(json!({ "action": action, "uid": uid }), cx)
+                },
+            )
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_1()
+            .when(component.changeable && !component.custom, |bar| {
+                let uid = component.uid.clone();
+                let name = component.name.clone();
+                bar.child(self.component_row_button(
+                    format!("change-component-version/{uid}"),
+                    "Change Version…",
+                    "refresh",
+                    editable,
+                    cx,
+                    move |editor, cx| {
+                        editor.versions.selected = Some(uid.clone());
+                        editor.open_version_picker(uid.clone(), name.clone(), false, cx);
+                    },
+                ))
+            })
+            .when(component.move_up || component.move_down, |bar| {
+                bar.child(action_button(
+                    "up",
+                    "Move Up",
+                    "chevron-up",
+                    component.move_up,
+                ))
+                .child(action_button(
+                    "down",
+                    "Move Down",
+                    "chevron-down",
+                    component.move_down,
+                ))
+            })
+            .when(component.customizable, |bar| {
+                bar.child(action_button("customize", "Customize", "workarounds", true))
+            })
+    }
+
+    fn component_row_button(
+        &self,
+        id: String,
+        label: &'static str,
+        icon: &'static str,
+        enabled: bool,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + Clone + 'static,
+    ) -> gpui::Stateful<Div> {
+        let label = super::translate(label);
+        let control = div()
+            .id(SharedString::from(id.clone()))
+            .accessibility_id(id)
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .flex_none()
+            .size(px(24.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(enabled, |button| {
+                button
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .hover(|button| button.bg(color("controls.buttonHover")))
+                    .focus_visible(|button| button.border_color(color("controls.focus")))
+            })
+            .child(crate::icons::inherited_glyph(icon).size(px(14.)));
+        hint_below(self.version_action(control, enabled, cx, action), label)
+    }
+
+    fn import_component_button(&self, enabled: bool, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let id = "local-version-component";
+        let editor = cx.weak_entity();
+        button(id, "Import Components", enabled)
+            .accessibility_id(id)
+            .on_click(cx.listener(|editor, event: &gpui::ClickEvent, window, cx| {
+                editor.choose_local_component(event.position(), window, cx);
+            }))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                let center = window.viewport_size();
+                let _ = editor.update(cx, |editor, cx| {
+                    editor.choose_local_component(
+                        point(center.width * 0.5, center.height * 0.5),
+                        window,
+                        cx,
+                    );
+                });
+            })
     }
 
     fn component_problem_details(&self, component: &Component) -> gpui::Stateful<Div> {
