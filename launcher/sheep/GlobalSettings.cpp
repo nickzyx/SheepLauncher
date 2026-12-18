@@ -159,15 +159,15 @@ QJsonObject globalSettings(bool checkPinnedJava)
         }
     }
     values.insert("JavaPath", settings->get("JavaPath").toString());
+    const QJsonObject inputDefaults{
+        { "UserAgentOverride", BuildConfig.USER_AGENT },
+        { "MetaURLOverride", BuildConfig.META_URL },
+        { "ResourceURLOverride", BuildConfig.DEFAULT_RESOURCE_BASE },
+        { "LegacyFMLLibsURLOverride", BuildConfig.LEGACY_FMLLIBS_BASE_URL },
+    };
     QJsonObject snapshot{
         { "values", values },
-        { "inputDefaults",
-          QJsonObject{
-              { "UserAgentOverride", BuildConfig.USER_AGENT },
-              { "MetaURLOverride", BuildConfig.META_URL },
-              { "ResourceURLOverride", BuildConfig.DEFAULT_RESOURCE_BASE },
-              { "LegacyFMLLibsURLOverride", BuildConfig.LEGACY_FMLLIBS_BASE_URL },
-          } },
+        { "inputDefaults", inputDefaults },
         { "javaDownloader", BuildConfig.JAVA_DOWNLOADER_ENABLED },
         { "systemMemoryMiB", static_cast<double>(HardwareInfo::totalRamMiB()) },
     };
