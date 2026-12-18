@@ -1312,7 +1312,7 @@ impl Editor {
             .px_3()
             .border_b_1()
             .border_color(color("controls.divider"))
-            .children(c.shown_columns().map(|(_, column)| {
+            .children(c.shown_columns().enumerate().map(|(index, (_, column))| {
                 let sort = c
                     .listing
                     .column_preferences
@@ -1330,18 +1330,31 @@ impl Editor {
                     None => column.label.clone(),
                 };
                 let key = column.key.clone();
-                div().w(column.width()).flex_none().pr_2().child(
-                    self.resource_button(
-                        column.control_id("installed-resource-sort"),
-                        label,
-                        enabled,
-                        cx,
-                        move |e, _, cx| e.sort_resources(key.clone(), cx),
+                div()
+                    .relative()
+                    .w(column.width())
+                    .flex_none()
+                    .pr_2()
+                    .when(index > 0, |cell| {
+                        cell.child(
+                            super::super::table::header_divider()
+                                .absolute()
+                                .left(px(-4.))
+                                .top(px(8.)),
+                        )
+                    })
+                    .child(
+                        self.resource_button(
+                            column.control_id("installed-resource-sort"),
+                            label,
+                            enabled,
+                            cx,
+                            move |e, _, cx| e.sort_resources(key.clone(), cx),
+                        )
+                        .aria_label(accessible_label)
+                        .w_full()
+                        .justify_start(),
                     )
-                    .aria_label(accessible_label)
-                    .w_full()
-                    .justify_start(),
-                )
             }))
     }
 

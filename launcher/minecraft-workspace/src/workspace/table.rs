@@ -27,23 +27,31 @@ pub(super) fn toolbar() -> Div {
 }
 
 pub(super) fn header(columns: impl IntoIterator<Item = Div>) -> Div {
-    row(columns.into_iter().enumerate().map(|(index, column)| {
-        column.relative().when(index > 0, |column| {
-            column.child(
-                div()
-                    .absolute()
-                    .left(px(-9.))
-                    .top_0()
-                    .bottom_0()
-                    .w(px(1.))
-                    .bg(color("controls.divider")),
-            )
-        })
+    row(columns.into_iter().enumerate().flat_map(|(index, column)| {
+        let separator = (index > 0).then(|| {
+            div()
+                .w_3()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(header_divider())
+        });
+        separator.into_iter().chain(std::iter::once(column))
     }))
+    .gap_0()
     .border_1()
     .border_color(gpui::transparent_black())
     .font_weight(FontWeight::SEMIBOLD)
     .text_color(color("controls.secondary"))
+}
+
+pub(super) fn header_divider() -> Div {
+    div()
+        .w(px(1.))
+        .h(px(14.))
+        .flex_none()
+        .bg(color("controls.divider"))
 }
 
 pub(super) fn row(columns: impl IntoIterator<Item = Div>) -> Div {

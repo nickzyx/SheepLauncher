@@ -301,6 +301,7 @@ pub(in crate::workspace) fn history_buttons<V: 'static>(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
     Overview,
+    PackVersions,
     Notes,
     Files(Section),
     Downloads,
@@ -649,7 +650,6 @@ impl Editor {
             self.downloads.resume_after_loader = false;
         }
         if changed {
-            self.close_managed_pack_version_dropdown(cx);
             self.switch_catalog_page(previous, page, cx);
             self.cancel_upload_confirmation(cx);
             self.log.cancel_pending_upload();
@@ -659,7 +659,7 @@ impl Editor {
             self.reveal_page(cx);
         }
         match page {
-            Page::Overview => self.load_overview_pack(cx),
+            Page::Overview | Page::PackVersions => self.load_overview_pack(cx),
             Page::Notes => self.refresh_details(cx),
             Page::Version if previous.catalog_id().is_none() => self.open_version_profile(cx),
             Page::Settings(_) => {
@@ -700,10 +700,6 @@ impl Render for Editor {
         .on_key_down(
             cx.listener(|editor, event: &gpui::KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                if key.key == "escape" && editor.close_managed_pack_version_dropdown(cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
                 if editor.page == Page::Logs && key.modifiers.platform && key.key == "g" {
                     editor.find_log(key.modifiers.shift, cx);
                     window.prevent_default();
@@ -737,6 +733,7 @@ impl Render for Editor {
             {
                 let body = match self.page {
                     Page::Overview => self.overview(cx),
+                    Page::PackVersions => self.pack_versions_page(cx),
                     Page::Notes => self.notes_panel(cx),
                     Page::Version => self.version_panel(cx),
                     Page::InstallLoader(_) | Page::ChangeVersion(_) => self.catalog_page(cx),

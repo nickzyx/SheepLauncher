@@ -329,6 +329,10 @@ void modrinthUpdates(const BaseInstance& instance, const QJsonObject& params, bo
                              choices.append(QJsonObject{
                                  { "id", id },
                                  { "name", version.getVersionDisplayString() },
+                                 { "title", version.version },
+                                 { "version", version.versionNumber },
+                                 { "releaseTime", version.date },
+                                 { "type", version.versionType.isValid() ? version.versionType.toString() : QString{} },
                                  { "current", current },
                                  { "hash", version.hash },
                                  { "changelog", version.changelog },

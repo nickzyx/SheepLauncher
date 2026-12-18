@@ -6,6 +6,7 @@ impl Page {
     fn info(self) -> (&'static str, &'static str) {
         match self {
             Self::Overview => ("Overview", "instances"),
+            Self::PackVersions => ("Update Modpack", "version"),
             Self::Version => ("Version", "version"),
             Self::InstallLoader(_) => ("Install Loader", "loadermods"),
             Self::ChangeVersion(_) => ("Change Version", "version"),
@@ -126,6 +127,7 @@ impl Editor {
             Page::Files(s) if s.is_mod() => Page::MODS,
             Page::Downloads => Page::Files(self.downloads.section()),
             Page::InstallLoader(_) | Page::ChangeVersion(_) => Page::Version,
+            Page::PackVersions => Page::Overview,
             page => page,
         }
     }
@@ -189,7 +191,7 @@ impl Editor {
                 }
             };
             let artwork = if page == Page::Overview {
-                self.instance_artwork(cx).size(px(40.)).into_any_element()
+                self.instance_artwork(cx).size(px(32.)).into_any_element()
             } else {
                 crate::icons::settings_icon(icon).into_any_element()
             };
@@ -374,13 +376,11 @@ impl Editor {
                     .version
                     .clone()
                     .unwrap_or_else(|| "Choose version".into()),
-                Some(Page::Version),
             ),
-            ("Java memory", memory, Some(Page::JAVA)),
+            ("Java memory", memory),
             (
                 "Group",
                 instance.group.clone().unwrap_or_else(|| "Ungrouped".into()),
-                None,
             ),
             (
                 "Time played",
@@ -389,16 +389,14 @@ impl Editor {
                 } else {
                     "Hidden".into()
                 },
-                None,
             ),
             (
                 "Last played",
                 last_launch_label(instance.last_launch).unwrap_or_else(|| "Never".into()),
-                None,
             ),
         ];
         let mut summary = shell::card().flex_none();
-        for (index, (label, v, page)) in rows.into_iter().enumerate() {
+        for (index, (label, v)) in rows.into_iter().enumerate() {
             let row = shell::setting_row()
                 .id(("overview-row", index))
                 .when(label == "Time played", |row| {
@@ -414,15 +412,7 @@ impl Editor {
                         .truncate()
                         .text_color(color("window.mutedText"))
                         .child(v),
-                )
-                .when_some(page, |r, p| {
-                    r.cursor_pointer()
-                        .hover(|s| s.bg(color("controls.rowHover")))
-                        .child(
-                            glyph("chevron-right", color("window.mutedText").into()).size(px(14.)),
-                        )
-                        .on_click(cx.listener(move |e, _, _, cx| e.select(p, cx)))
-                });
+                );
             summary = summary.child(shell::card_row(index > 0).child(row));
         }
         with_scrollbar(
@@ -445,22 +435,12 @@ impl Editor {
                                 .child(self.instance_artwork(cx).size(px(42.)))
                                 .child(
                                     div()
-                                        .flex()
-                                        .flex_col()
                                         .flex_1()
                                         .min_w_0()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .text_size(px(18.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(instance.name.clone()),
-                                        )
-                                        .child(
-                                            muted(instance.game_root.display().to_string())
-                                                .truncate(),
-                                        ),
+                                        .truncate()
+                                        .text_size(px(18.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(instance.name.clone()),
                                 ),
                         ),
                     ),
