@@ -43,7 +43,7 @@
 | mod_loaders.edit_component | Open a component override for editing | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |
 | mod_loaders.revert_component | Revert a component to its default metadata | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.import_component | Import local component JSON | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
-| mod_loaders.add_empty_component | Create an empty custom component | `ui/pages/instance/VersionPage.cpp`, `ui/dialogs/NewComponentDialog.ui` | `sheep/InstanceVersions.cpp` | Present | Not run |
+| mod_loaders.add_empty_component | Create an empty custom component | `ui/pages/instance/VersionPage.cpp`, `ui/dialogs/NewComponentDialog.cpp` | `gpui/workspace/editor/versions.rs`, `sheep/InstanceVersions.cpp` The dialog keeps Version visible and supports an optional ID. | Present | Not run |
 | mod_loaders.add_jar_mod | Add a local JAR mod to Minecraft.jar | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.replace_minecraft_jar | Replace the Minecraft JAR | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.add_java_agent | Add a local Java agent JAR | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |

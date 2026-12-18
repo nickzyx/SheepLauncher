@@ -55,6 +55,7 @@ fn styled_button(
     style: super::theme::ButtonStyle,
 ) -> Stateful<Div> {
     let label = super::preferences::translate(&label.into());
+    let primary = matches!(style, super::theme::ButtonStyle::Primary);
     div()
         .id(id)
         .role(Role::Button)
@@ -70,12 +71,19 @@ fn styled_button(
         .when_some(super::theme::role_color("ButtonText"), |b, color| {
             b.text_color(color)
         })
-        .border_1()
-        .border_color(color("controls.divider"))
+        .when(!primary, |b| {
+            b.border_1().border_color(color("controls.divider"))
+        })
         .when(enabled, |b| {
             style
                 .interactive(b.focusable().tab_stop(true).cursor_pointer())
-                .focus_visible(|s| s.border_color(color("controls.focus")))
+                .focus_visible(move |s| {
+                    if primary {
+                        s.underline()
+                    } else {
+                        s.border_color(color("controls.focus"))
+                    }
+                })
         })
         .when(!enabled, |b| {
             b.opacity(crate::workspace::theme::DISABLED_OPACITY)
@@ -738,5 +746,6 @@ impl Render for Editor {
             },
         ))
         .children(self.component_reload_popup(cx).map(gpui::deferred))
+        .children(self.empty_component_popup(cx).map(gpui::deferred))
     }
 }

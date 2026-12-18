@@ -48,6 +48,10 @@ impl Render for ComponentDragPreview {
                     .border_color(color("controls.divider"))
                     .bg(color("window.surface"))
                     .text_color(color("window.text"))
+                    .text_size(px(13.))
+                    .when_some(super::theme::font_family(), |preview, family| {
+                        preview.font_family(family)
+                    })
                     .px_3()
                     .py_1()
                     .child(self.name.clone()),
@@ -476,10 +480,17 @@ impl Versions {
             cx.notify();
         })
         .detach();
-        let empty_name = cx
-            .new(|cx| TextInput::new("", "Component name", cx).accessible_label("Component name"));
+        let empty_name = cx.new(|cx| {
+            TextInput::new("", "Component name", cx)
+                .inset()
+                .accessible_id("empty-component-name")
+                .accessible_label("Component name")
+        });
         let empty_uid = cx.new(|cx| {
-            TextInput::new("", "Component ID (optional)", cx).accessible_label("Component ID")
+            TextInput::new("", "Component ID (optional)", cx)
+                .inset()
+                .accessible_id("empty-component-uid")
+                .accessible_label("Component ID")
         });
         cx.observe(&empty_name, |_, _, cx| cx.notify()).detach();
         cx.observe(&empty_uid, |_, _, cx| cx.notify()).detach();
@@ -1487,7 +1498,7 @@ impl Editor {
         } else {
             typed_uid.to_owned()
         };
-        if name.is_empty() {
+        if !self.versions.empty_form || name.is_empty() {
             return;
         }
         self.change_component(
@@ -1496,16 +1507,75 @@ impl Editor {
         );
     }
 
-    fn empty_component_panel(&self, cx: &Context<Self>) -> Div {
+    fn cancel_empty_component(&mut self, cx: &mut Context<Self>) {
+        if !self.versions.busy {
+            self.versions.empty_form = false;
+            self.versions.notice = None;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn empty_component_popup(&self, cx: &Context<Self>) -> Option<Div> {
+        if self.page != Page::Version || !self.versions.empty_form {
+            return None;
+        }
         let ready = self.editable() && !self.versions.busy;
         let filled = !self.versions.empty_name.read(cx).value().trim().is_empty();
-        div()
-            .flex_1()
-            .min_h_0()
+        let can_submit = ready && filled;
+        let can_cancel = !self.versions.busy;
+        let dialog = div()
+            .id("empty-component-dialog")
+            .accessibility_id("empty-component-dialog")
+            .role(Role::Dialog)
+            .aria_label("Add Empty Component")
+            .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
+            .tab_group()
+            .on_key_down(cx.listener(|editor, event: &KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                match event.keystroke.key.as_str() {
+                    "tab"
+                        if !(modifiers.platform
+                            || modifiers.control
+                            || modifiers.alt
+                            || modifiers.function) =>
+                    {
+                        if modifiers.shift {
+                            window.focus_prev(cx);
+                        } else {
+                            window.focus_next(cx);
+                        }
+                    }
+                    "f" | "[" | "]" if modifiers.platform => {}
+                    "escape" if !modifiers.modified() => {
+                        editor.cancel_empty_component(cx);
+                        if !editor.versions.empty_form {
+                            window.focus(&editor.focus, cx);
+                        }
+                    }
+                    "enter" if !event.is_held && !modifiers.modified() => {
+                        editor.submit_empty_component(cx)
+                    }
+                    _ => return,
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            }))
+            .w_full()
+            .max_w(px(420.))
+            .rounded_md()
+            .border_1()
+            .border_color(color("window.border"))
+            .bg(color("window.surface"))
+            .text_color(color("window.text"))
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .when_some(super::theme::font_family(), |dialog, family| {
+                dialog.font_family(family)
+            })
             .flex()
             .flex_col()
             .gap_3()
-            .p_3()
+            .p_4()
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1533,28 +1603,61 @@ impl Editor {
                     .text_color(color("window.mutedText"))
                     .child("Leave the component ID empty to generate one from the name."),
             )
+            .when_some(self.versions.notice.clone(), |dialog, error| {
+                dialog.child(
+                    div()
+                        .id("instance-version-notice")
+                        .accessibility_id("instance-version-notice")
+                        .role(Role::Alert)
+                        .aria_label(error.clone())
+                        .text_color(color("window.warning"))
+                        .child(error),
+                )
+            })
+            .when(self.versions.busy, |dialog| {
+                dialog.child(
+                    div()
+                        .id("empty-component-saving")
+                        .accessibility_id("empty-component-saving")
+                        .role(Role::Status)
+                        .aria_label("Adding component…")
+                        .child("Adding component…"),
+                )
+            })
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap_2()
+                    .child(self.version_action_button(
+                        "cancel-empty-component",
+                        "Cancel",
+                        can_cancel,
+                        cx,
+                        Self::cancel_empty_component,
+                    ))
                     .child(
-                        button("cancel-empty-component", "Back", !self.versions.busy).on_click(
-                            cx.listener(|editor, _, _, cx| {
-                                if !editor.versions.busy {
-                                    editor.versions.empty_form = false;
-                                    editor.versions.notice = None;
-                                    cx.notify();
-                                }
-                            }),
-                        ),
-                    )
-                    .child(
-                        primary("add-empty-component", "Add Component", ready && filled).on_click(
-                            cx.listener(|editor, _, _, cx| editor.submit_empty_component(cx)),
+                        self.version_action(
+                            primary("add-empty-component", "Add Component", can_submit)
+                                .accessibility_id("add-empty-component"),
+                            can_submit,
+                            cx,
+                            Self::submit_empty_component,
                         ),
                     ),
-            )
+            );
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(gpui::rgba(0x00000066))
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .child(dialog),
+        )
     }
 
     pub(super) fn component_reload_popup(&self, cx: &Context<Self>) -> Option<Div> {
@@ -1597,9 +1700,7 @@ impl Editor {
     }
 
     pub(super) fn version_panel(&self, cx: &Context<Self>) -> Div {
-        let body = if self.versions.empty_form {
-            self.empty_component_panel(cx)
-        } else if let (Some(prompt), Some(picker)) =
+        let body = if let (Some(prompt), Some(picker)) =
             (&self.versions.conflict_prompt, &self.versions.picker)
         {
             self.loader_conflict_panel(prompt, picker, cx)
@@ -1635,14 +1736,11 @@ impl Editor {
             .flex_col()
             .gap_2()
             .pt(px(11.))
-            .when(
-                self.versions.picker.is_none() && !self.versions.empty_form,
-                |panel| {
-                    panel
-                        .child(div().mx_5().child(super::section_title("Files")))
-                        .child(self.version_file_actions(cx))
-                },
-            )
+            .when(self.versions.picker.is_none(), |panel| {
+                panel
+                    .child(div().mx_5().child(super::section_title("Files")))
+                    .child(self.version_file_actions(cx))
+            })
             .when(self.versions.folder_opening, |panel| {
                 panel.child(
                     div()
@@ -1711,18 +1809,24 @@ impl Editor {
                         }),
                 )
             })
-            .when_some(self.versions.notice.clone(), |panel, error| {
-                panel.child(
-                    div()
-                        .id("instance-version-notice")
-                        .accessibility_id("instance-version-notice")
-                        .role(Role::Status)
-                        .aria_label(error.clone())
-                        .px_3()
-                        .text_color(color("window.warning"))
-                        .child(error),
-                )
-            })
+            .when_some(
+                self.versions
+                    .notice
+                    .clone()
+                    .filter(|_| !self.versions.empty_form),
+                |panel, error| {
+                    panel.child(
+                        div()
+                            .id("instance-version-notice")
+                            .accessibility_id("instance-version-notice")
+                            .role(Role::Status)
+                            .aria_label(error.clone())
+                            .px_3()
+                            .text_color(color("window.warning"))
+                            .child(error),
+                    )
+                },
+            )
             .child(body)
     }
 
