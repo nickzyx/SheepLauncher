@@ -341,6 +341,7 @@ pub(super) struct Editor {
     settings: settings::Settings,
     search: Entity<TextInput>,
     navigation: ScrollHandle,
+    overview_scroll: ScrollHandle,
     back: Vec<Page>,
     forward: Vec<Page>,
     home: gpui::WindowHandle<Workspace>,
@@ -545,6 +546,7 @@ impl Workspace {
                         downloads: downloads::Downloads::new(cx),
                         search: navigation_search,
                         navigation: ScrollHandle::new(),
+                        overview_scroll: ScrollHandle::new(),
                         back: Vec::new(),
                         forward: Vec::new(),
                         home,
@@ -647,6 +649,7 @@ impl Editor {
             self.downloads.resume_after_loader = false;
         }
         if changed {
+            self.close_managed_pack_version_dropdown(cx);
             self.switch_catalog_page(previous, page, cx);
             self.cancel_upload_confirmation(cx);
             self.log.cancel_pending_upload();
@@ -697,6 +700,10 @@ impl Render for Editor {
         .on_key_down(
             cx.listener(|editor, event: &gpui::KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
+                if key.key == "escape" && editor.close_managed_pack_version_dropdown(cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
                 if editor.page == Page::Logs && key.modifiers.platform && key.key == "g" {
                     editor.find_log(key.modifiers.shift, cx);
                     window.prevent_default();
@@ -729,9 +736,7 @@ impl Render for Editor {
             ),
             {
                 let body = match self.page {
-                    Page::Overview => self
-                        .overview_pack_update(cx)
-                        .unwrap_or_else(|| self.overview(cx)),
+                    Page::Overview => self.overview(cx),
                     Page::Notes => self.notes_panel(cx),
                     Page::Version => self.version_panel(cx),
                     Page::InstallLoader(_) | Page::ChangeVersion(_) => self.catalog_page(cx),

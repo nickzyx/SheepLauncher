@@ -334,17 +334,10 @@ impl Editor {
         .when(page == Page::MINECRAFT, |bar| {
             bar.child(self.section_menu(Tab::Minecraft, cx))
         })
-        .when(matches!(page, Page::Files(_) | Page::Overview), |row| {
+        .when(matches!(page, Page::Files(_)), |row| {
             row.child(
-                button("editor-refresh", "Refresh", self.available && !applying).on_click(
-                    cx.listener(move |e, _, _, cx| {
-                        if page == Page::Overview {
-                            e.rediscover(cx);
-                        } else {
-                            e.select(page, cx);
-                        }
-                    }),
-                ),
+                button("editor-refresh", "Refresh", self.available && !applying)
+                    .on_click(cx.listener(move |editor, _, _, cx| editor.select(page, cx))),
             )
         })
         .when(self.running, |bar| {
@@ -404,22 +397,14 @@ impl Editor {
                 None,
             ),
         ];
-        let mut summary = card();
+        let mut summary = shell::card().flex_none();
         for (index, (label, v, page)) in rows.into_iter().enumerate() {
-            let row = div()
+            let row = shell::setting_row()
                 .id(("overview-row", index))
                 .when(label == "Time played", |row| {
                     row.accessibility_id("overview-playtime")
                         .role(Role::Status)
                         .aria_label(format!("{} {v}", translate(label)))
-                })
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_4()
-                .h(px(43.))
-                .when(index > 0, |r| {
-                    r.border_t_1().border_color(color("controls.divider"))
                 })
                 .child(translate(label))
                 .child(
@@ -438,70 +423,59 @@ impl Editor {
                         )
                         .on_click(cx.listener(move |e, _, _, cx| e.select(p, cx)))
                 });
-            summary = summary.child(row);
+            summary = summary.child(shell::card_row(index > 0).child(row));
         }
-        div().flex_1().min_h_0().child(
+        with_scrollbar(
+            "overview-scrollbar",
+            &self.overview_scroll,
             div()
                 .id("overview-scroll")
                 .size_full()
                 .overflow_y_scroll()
+                .track_scroll(&self.overview_scroll)
                 .px_5()
                 .py_3()
                 .flex()
                 .flex_col()
                 .gap_4()
                 .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_4()
-                        .child(self.instance_artwork(cx).size(px(60.)))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
+                    shell::card().flex_none().child(
+                        shell::card_row(false).child(
+                            shell::setting_row()
+                                .child(self.instance_artwork(cx).size(px(42.)))
                                 .child(
                                     div()
-                                        .truncate()
-                                        .text_size(px(18.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(instance.name.clone()),
-                                )
-                                .child(muted(instance.game_root.display().to_string()).truncate()),
-                        )
-                        .children(self.overview_pack_action(cx))
-                        .child(button("game-folder", "Game Folder", true).on_click(
-                            cx.listener(|e, _, _, cx| cx.open_with_system(&e.instance.game_root)),
-                        )),
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(18.))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(instance.name.clone()),
+                                        )
+                                        .child(
+                                            muted(instance.game_root.display().to_string())
+                                                .truncate(),
+                                        ),
+                                ),
+                        ),
+                    ),
                 )
                 .children(self.overview_pack_notice())
-                .child(summary)
-                .child(div().flex_none().flex().gap_2().children(
-                    [Page::MODS, Page::Files(Section::Worlds), Page::Logs].map(|page| {
-                        let (name, icon) = page.info();
-                        card()
-                            .id(SharedString::from(format!("shortcut-{name}")))
-                            .flex_1()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .p_4()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(color("controls.rowHover")))
-                            .child(glyph(icon, color("window.accent").into()).size(px(17.)))
-                            .child(translate(name))
-                            .child(
-                                glyph("chevron-right", color("window.mutedText").into())
-                                    .ml_auto()
-                                    .size(px(13.)),
-                            )
-                            .on_click(cx.listener(move |e, _, _, cx| e.select(page, cx)))
-                    }),
-                )),
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(section_title("Instance Information"))
+                        .child(summary),
+                )
+                .children(self.overview_pack_section(cx)),
         )
     }
 }

@@ -12,9 +12,7 @@ use serde_json::{Value, json};
 
 use super::{Editor, Page, button, color, primary, with_scrollbar};
 use crate::workspace::notification::{self, Notification, Position};
-use crate::workspace::{
-    account_window::hint_below, input::TextInput, preferences::shell, scrollbar, table,
-};
+use crate::workspace::{input::TextInput, preferences::shell, scrollbar, table};
 
 #[derive(Clone)]
 struct ComponentDrag {
@@ -173,10 +171,12 @@ struct Loader {
     name: String,
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 struct ManagedPack {
     #[serde(rename = "type")]
     platform: String,
+    name: String,
+    version: String,
     homepage: Option<String>,
 }
 #[derive(Deserialize, PartialEq, Eq)]
@@ -532,7 +532,10 @@ impl Versions {
     }
 
     fn set_profile(&mut self, profile: Profile) {
-        self.pack_picker = None;
+        if self.overview_pack != profile.pack {
+            self.pack_picker = None;
+        }
+        self.overview_pack = profile.pack.clone();
         if self.selected.as_ref().is_some_and(|uid| {
             !profile
                 .components
@@ -2083,6 +2086,10 @@ impl Editor {
     }
 
     pub(super) fn load_overview_pack(&mut self, cx: &mut Context<Self>) {
+        if self.managed_pack().is_some() {
+            self.open_pack_updates(cx);
+            return;
+        }
         if self.versions.profile.is_some() || self.versions.pack_metadata_requested {
             return;
         }
@@ -2102,6 +2109,9 @@ impl Editor {
             let _ = editor.update(cx, |editor, cx| {
                 editor.versions.pack_metadata_requested = result.is_ok();
                 editor.versions.overview_pack = result.ok().flatten();
+                if editor.page == Page::Overview {
+                    editor.open_pack_updates(cx);
+                }
                 cx.notify();
             });
         })
@@ -2113,12 +2123,6 @@ impl Editor {
             Some(profile) => profile.pack.as_ref(),
             None => self.versions.overview_pack.as_ref(),
         }
-    }
-
-    pub(super) fn overview_pack_action(&self, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
-        let pack = self.managed_pack()?;
-        (pack.homepage.is_some() || pack.platform == "modrinth")
-            .then(|| self.managed_pack_actions(pack, cx))
     }
 
     pub(super) fn overview_pack_notice(&self) -> Option<gpui::Stateful<Div>> {
@@ -2134,57 +2138,12 @@ impl Editor {
         )
     }
 
-    pub(super) fn overview_pack_update(&self, cx: &Context<Self>) -> Option<Div> {
-        let picker = self.versions.pack_picker.as_ref()?;
-        Some(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .pt(px(11.))
-                .when_some(self.overview_pack_notice(), |page, notice| {
-                    page.child(notice.px_5())
-                })
-                .child(self.pack_update_panel(picker, cx)),
-        )
-    }
-
-    fn managed_pack_actions(&self, pack: &ManagedPack, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let editable = self.editable() && !self.versions.busy;
-        let homepage = pack.homepage.clone();
-        let entries = [
-            homepage
-                .as_ref()
-                .map(|_| ("homepage", "Project Page", true)),
-            (pack.platform == "modrinth").then_some(("updates", "Check for Updates", editable)),
-            (pack.platform == "modrinth").then_some(("import", "Use Local File…", editable)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let label = super::translate("Modpack actions");
-        let control = self.version_more(
-            "instance-overview-pack-actions".into(),
-            label.clone(),
-            entries,
-            cx,
-            move |editor, action, window, cx| match action {
-                "homepage" => {
-                    if let Some(homepage) = homepage.as_ref() {
-                        cx.open_url(homepage);
-                    }
-                }
-                "updates" => editor.open_pack_updates(cx),
-                "import" => editor.choose_managed_pack(window, cx),
-                _ => {}
-            },
-        );
-        hint_below(control, label)
-    }
-
-    fn choose_managed_pack(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn choose_managed_pack(
+        &mut self,
+        url: Option<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.editable() || self.versions.busy {
             return;
         }
@@ -2193,11 +2152,13 @@ impl Editor {
         };
         let instance_id = self.instance.id.clone();
         let group = self.instance.group.clone();
-        let selection = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
+        let selection = url.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: None,
+            })
         });
         self.versions.busy = true;
         self.versions.pack_notice = None;
@@ -2205,10 +2166,31 @@ impl Editor {
         cx.spawn_in(window, async move |editor, cx| {
             let parent = Some(cx.window_handle());
             let operation = async {
-                let path = match selection.await {
-                    Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                    Ok(Err(error)) => return Err(error.to_string()),
-                    _ => None,
+                let downloaded;
+                let path = if let Some(url) = url {
+                    let _ = cx.update(|_, app| editor.update(app, |editor, cx| {
+                        editor.versions.pack_notice = Some("Downloading the modpack…".into());
+                        cx.notify();
+                    }));
+                    downloaded = cx.background_executor().spawn(async move {
+                        let directory = crate::workspace::remote_pack::download(
+                            &url,
+                            &std::sync::atomic::AtomicBool::new(false),
+                        )?;
+                        let archive = directory.path().join("update.mrpack");
+                        std::fs::rename(directory.path().join("archive.zip"), &archive)
+                            .map_err(|error| error.to_string())?;
+                        Ok::<_, String>((directory, archive))
+                    }).await?;
+                    Some(downloaded.1.clone())
+                } else if let Some(selection) = selection {
+                    match selection.await {
+                        Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                        Ok(Err(error)) => return Err(error.to_string()),
+                        _ => None,
+                    }
+                } else {
+                    None
                 };
                 let Some(path) = path else { return Ok(None) };
                 let Some(path_string) = path.to_str() else {
@@ -2302,6 +2284,9 @@ impl Editor {
                 editor.versions.busy = false;
                 if let Some(profile) = profile {
                     editor.versions.set_profile(profile);
+                    if editor.page == Page::Overview {
+                        editor.open_pack_updates(cx);
+                    }
                 }
                 editor.versions.pack_notice = match operation {
                     Ok(Some((updated, result))) => {
