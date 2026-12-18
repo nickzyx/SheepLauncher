@@ -87,17 +87,15 @@ def exercise(ui, app):
         card.click()
         card.expect_selected()
         rendered(ui, (0, 255, 85))
-        press(ax, "icon-theme-more", "More")
-        time.sleep(.5)
-        ui.key("esc")
-        press(ax, "import-icon-theme", "Import Theme…")
+        header = ax.within("launcher-settings-page")
+        press(header, "icon-theme-more", "More")
+        ui.click("Import Theme…", exact=True)
         cancel_native_import(ax)
         card.expect_selected()
-        press(ax, "cancel-icon-theme", "Cancel")
-        ax.get_by_id("apply-icon-theme").expect_disabled()
+        ax.get_by_id("import-icon-theme").expect_absent()
         ui.stop(app, menu=False)
-        guest(ui, base + 'if grep -qx IconTheme=WoolPack "$localcfg"; then exit 72; fi')
-        print("Custom SVG preview verified in memory, icon dialog and selection canceled", flush=True)
+        guest(ui, base + 'grep -qx IconTheme=WoolPack "$localcfg" || exit 72')
+        print("Custom SVG preview verified in memory and canceled import preserved the active icon theme", flush=True)
 
 
 def settings_page(ax, label):

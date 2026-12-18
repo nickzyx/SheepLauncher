@@ -6,7 +6,6 @@ use super::{
 use crate::{
     icons::{self, IconLayer},
     workspace::{
-        editor,
         input::TextInput,
         palette,
         preferences::shell,
@@ -27,7 +26,6 @@ pub(in crate::workspace::preferences) struct IconGallery {
     search: Entity<TextInput>,
     list: ScrollHandle,
     grid: ScrollHandle,
-    selected: Option<String>,
     light: Option<bool>,
     packs: Vec<Pack>,
 }
@@ -49,7 +47,6 @@ impl IconGallery {
             search,
             list: ScrollHandle::new(),
             grid: ScrollHandle::new(),
-            selected: None,
             light: None,
             packs: Vec::new(),
         }
@@ -57,8 +54,9 @@ impl IconGallery {
     pub(in crate::workspace::preferences) fn invalidate(&mut self) {
         self.packs.clear();
     }
-    pub(in crate::workspace::preferences) fn reset_selection(&mut self) {
-        self.selected = None;
+
+    pub(in crate::workspace::preferences) fn is_custom(&self, id: &str) -> bool {
+        self.packs.iter().any(|pack| pack.id == id && pack.custom)
     }
 
     fn load(&mut self, root: &std::path::Path) {
@@ -106,75 +104,24 @@ impl Preferences {
             .load(&self.launcher.data.join(Kind::Icons.directory()));
         let gallery = &self.icon_gallery;
         let active = self.get(Kind::Icons.key(), cx);
-        let selected = gallery.selected.as_deref().unwrap_or(&active);
         let pack = gallery
             .packs
             .iter()
-            .find(|p| p.id == selected)
-            .or_else(|| gallery.packs.iter().find(|p| p.id == active))
+            .find(|pack| pack.id == active)
             .unwrap_or(&gallery.packs[0]);
 
-        let applied = active == pack.id;
-        let custom = applied && pack.custom;
-        let left = self.icon_pack_list(pack, &active, compact, custom, cx);
+        let left = self.icon_pack_list(pack, &active, cx);
         let panel = self.icon_preview_panel(pack, compact, cx);
-        let id = pack.id.clone();
-        let actions = div()
-            .flex()
-            .flex_wrap()
-            .justify_between()
-            .gap_2()
-            .items_center()
-            .child(shell::action(
-                editor::primary("apply-icon-theme", "Apply Theme", !applied),
-                "apply-icon-theme",
-                !applied,
-                cx,
-                move |this, _, cx| this.set("IconTheme", &id, cx),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .when(!compact, |d| d.child(self.icon_actions(custom, cx)))
-                    .child(shell::action(
-                        editor::button("cancel-icon-theme", "Cancel", !applied),
-                        "cancel-icon-theme",
-                        !applied,
-                        cx,
-                        |this, _, cx| {
-                            this.icon_gallery.reset_selection();
-                            cx.notify()
-                        },
-                    )),
-            );
         div()
             .flex_none()
             .h((viewport.height - px(108.)).clamp(px(300.), px(550.)))
             .flex()
             .gap_1()
             .child(left)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(panel)
-                    .child(actions),
-            )
+            .child(div().flex_1().min_w_0().flex().flex_col().child(panel))
     }
 
-    fn icon_pack_list(
-        &self,
-        pack: &Pack,
-        active: &str,
-        compact: bool,
-        custom: bool,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn icon_pack_list(&self, pack: &Pack, active: &str, cx: &Context<Self>) -> Div {
         let gallery = &self.icon_gallery;
         let query = gallery.search.read(cx).value().trim().to_lowercase();
         let matched = gallery
@@ -225,7 +172,6 @@ impl Preferences {
                 scrollbar::with_scrollbar("icon-pack-scroll", &gallery.list, list)
                     .on_scroll(scrollbar::Axis::Vertical.contain_scroll(&gallery.list)),
             )
-            .when(compact, |d| d.child(self.icon_actions(custom, cx)))
     }
 
     fn icon_pack_card(
@@ -315,8 +261,9 @@ impl Preferences {
             true,
             cx,
             move |this, _, cx| {
-                this.icon_gallery.selected = Some(id.clone());
-                cx.notify();
+                if this.get(Kind::Icons.key(), cx) != id {
+                    this.set(Kind::Icons.key(), &id, cx);
+                }
             },
         )
     }

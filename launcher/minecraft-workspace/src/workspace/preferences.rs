@@ -530,9 +530,6 @@ impl Preferences {
         if key == "ProxyType" {
             self.prepare_proxy_type(value, cx);
         }
-        if key == "IconTheme" {
-            self.icon_gallery.reset_selection();
-        }
         if key == "Theme" {
             self.use_color_theme(value, cx);
             return;
@@ -1277,6 +1274,9 @@ impl Render for Preferences {
                         Self::navigate_history,
                     ),
                 )
+                .when(self.page.label == launcher::ICON_THEMES_PAGE, |header| {
+                    header.child(self.icon_theme_menu(cx))
+                })
                 .id("launcher-settings-page")
                 .accessibility_id("launcher-settings-page")
                 .role(gpui::Role::Group)

@@ -113,7 +113,7 @@ def launcher(ui, app):
                     raise AssertionError("Expected an identified icon preview group")
                 contained(ui, (x, y), (x+320, y+110))
                 selected.expect_selected()
-                ax.get_by_id("apply-icon-theme").expect_disabled()
+                ax.get_by_id("apply-icon-theme").expect_absent()
                 ax.get_by_id("icon-theme-search").fill("Wool")
                 ax.get_by_id("icon-theme/workspace").expect_absent()
         ui.stop(app, menu=False)

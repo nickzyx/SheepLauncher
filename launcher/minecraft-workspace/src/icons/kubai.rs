@@ -46,7 +46,7 @@ kubai_icons! {
     "command-palette" => "command",
     "new" => "plus" (line),
     "new-tab" => "plus" ("plus-square"),
-    "close-tab" | "pane-close" => "x" (line),
+    "close-tab" | "pane-close" => "x" ("square-x"),
     "undo-2" => "undo-2" ("undo"),
     "save" => "save",
     "theme-auto" => "monitor",

@@ -133,18 +133,11 @@ def exercise(ui, app, *, icons):
             for icon_id, label in (("java", "Java"), ("add-account", "Add account")):
                 icon = preview.get_by_id(f"icon-preview/{icon_id}", name=label)
                 icon.run("visible", role="AXImage")
-            apply = ax.get_by_id("apply-icon-theme", name="Apply Theme")
-            cancel = ax.get_by_id("cancel-icon-theme", name="Cancel")
-            for button in (apply, cancel):
-                if not {"AXButton", "id", "AXPress"}.issubset(button.wait_until_actionable().inspect()):
-                    raise AssertionError("Expected actionable icon selection button")
-            cancel.click()
-            cancel.expect_disabled()
-            ax.get_by_id("apply-icon-theme", name="Apply Theme").expect_disabled()
-            guest(ui, base + 'if grep -qx IconTheme=WoolPack "$localcfg"; then exit 73; fi')
-            card.click()
-            apply.wait_until_actionable().click()
-            ax.get_by_id("apply-icon-theme", name="Apply Theme").expect_disabled()
+            ax.get_by_id("apply-icon-theme").expect_absent()
+            ax.get_by_id("cancel-icon-theme").expect_absent()
+            ax.within("launcher-settings-page").get_by_id("icon-theme-more", name="More").wait_until_actionable()
+            ax.get_by_id("import-icon-theme").expect_absent()
+            guest(ui, base + 'grep -qx IconTheme=WoolPack "$localcfg" || exit 73')
         time.sleep(1)
         ui.stop(app, menu=False)
         key = "IconTheme" if icons else "DarkTheme"
@@ -152,7 +145,6 @@ def exercise(ui, app, *, icons):
         ax, card = gallery(ui, app, icons)
         card.expect_selected()
         if icons:
-            ax.get_by_id("apply-icon-theme", name="Apply Theme").expect_disabled()
             for pack_id, label in (
                 ("kubai-two-tone", "Kubai Two-tone"),
                 ("kubai-line-solid", "Kubai Line Solid"),
@@ -164,8 +156,7 @@ def exercise(ui, app, *, icons):
                 ax.within("icon-theme-preview-grid").get_by_id(
                     "icon-preview/screenshots", name="Screenshots"
                 ).run("visible", role="AXImage")
-                ax.get_by_id("apply-icon-theme", name="Apply Theme").click()
-                ax.get_by_id("apply-icon-theme", name="Apply Theme").expect_disabled()
+                guest(ui, base + f'grep -qx IconTheme={pack_id} "$localcfg" || exit 78')
                 ui.stop(app, menu=False)
                 guest(ui, base + f'grep -qx IconTheme={pack_id} "$localcfg" || exit 78')
                 ax, _ = gallery(ui, app, icons=True)
