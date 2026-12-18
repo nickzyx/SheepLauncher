@@ -98,7 +98,7 @@ impl Editor {
         ) else {
             return;
         };
-        let query = catalog.query(provider, major, refresh);
+        let query = catalog.query(provider, major, refresh, false);
         let instance = self.instance.id.clone();
         self.settings.java_download.request = Some(cx.spawn(async move |view, cx| {
             let result = java_catalog::load_catalog(&backend, query, Some(&instance)).await;

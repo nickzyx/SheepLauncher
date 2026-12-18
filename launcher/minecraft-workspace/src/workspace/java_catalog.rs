@@ -123,6 +123,9 @@ impl CatalogView {
             .iter()
             .enumerate()
             .filter(|(_, release)| {
+                if catalog.data.error.is_some() {
+                    return false;
+                }
                 [
                     &release.version,
                     &release.name,
@@ -181,6 +184,7 @@ impl CatalogView {
                             activate,
                             cx,
                         )
+                        .when(catalog.loading, |button| button.opacity(1.))
                     }),
             ))
             .child(translate("Major Version"))
@@ -199,6 +203,9 @@ impl CatalogView {
                         activate,
                         cx,
                     )
+                    .w(px(76.))
+                    .justify_center()
+                    .when(catalog.loading, |button| button.opacity(1.))
                 }),
             ))
             .child(
@@ -237,6 +244,9 @@ impl CatalogView {
             )
             .child(
                 shell::preferences_card()
+                    .relative()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
@@ -246,22 +256,39 @@ impl CatalogView {
                         translate("Released"),
                         translate("Type"),
                     ))
+                    .when(!catalog.loading && releases.is_empty(), |table| {
+                        let notice = match catalog.data.error.as_ref() {
+                            Some(error) => {
+                                catalog_notice("java-catalog-error", error.clone().into(), true)
+                            }
+                            None => catalog_notice(
+                                "java-catalog-empty-builds",
+                                translate("No Results"),
+                                false,
+                            ),
+                        };
+                        table.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(notice),
+                        )
+                    })
                     .child(
                         div()
                             .id("java-catalog-releases")
                             .flex_1()
                             .min_h_0()
+                            .flex()
+                            .flex_col()
                             .overflow_y_scroll()
-                            .when(usable && releases.is_empty(), |list| {
+                            .when_some(catalog.install_notice, |list, message| {
                                 list.child(catalog_notice(
-                                    "java-catalog-empty-builds",
-                                    translate(if catalog.major.is_none() {
-                                        "Select a major version."
-                                    } else if catalog.data.downloads.is_empty() {
-                                        "No builds are available for this Mac."
-                                    } else {
-                                        "No releases match your search."
-                                    }),
+                                    "java-catalog-operation-result",
+                                    translate(message),
                                     false,
                                 ))
                             })
@@ -283,6 +310,7 @@ impl CatalogView {
                                         .role(Role::Button)
                                         .aria_label(label)
                                         .aria_selected(current)
+                                        .flex_none()
                                         .focusable()
                                         .tab_stop(true)
                                         .cursor_pointer()
@@ -308,28 +336,7 @@ impl CatalogView {
                             })),
                     ),
             )
-            .when(catalog.loading, |view| {
-                view.child(catalog_notice(
-                    "java-catalog-loading",
-                    translate("Loading Java releases…"),
-                    false,
-                ))
-            })
-            .when_some(catalog.data.error.as_ref(), |view, error| {
-                view.child(catalog_notice(
-                    "java-catalog-error",
-                    error.clone().into(),
-                    true,
-                ))
-            })
-            .when_some(catalog.install_notice, |view, message| {
-                view.child(catalog_notice(
-                    "java-catalog-operation-result",
-                    translate(message),
-                    false,
-                ))
-            })
-            .child(div().flex().justify_end().child(action_button(
+            .child(div().flex().flex_none().justify_end().child(action_button(
                 "java-catalog-download",
                 "Download",
                 usable && selected.is_some(),
@@ -354,6 +361,8 @@ fn catalog_strip(
         .role(Role::Group)
         .aria_label(translate(label))
         .flex()
+        .items_center()
+        .h(px(29.))
         .min_w_0()
         .gap_2()
         .children(items);
@@ -380,7 +389,11 @@ fn catalog_choice<T: 'static>(
         .strip_prefix("java-catalog-provider/")
         .map(|key| format!("java/{key}.svg"));
     action_button(id, "", enabled && !selected, action, activate, cx)
-        .aria_label(translate(label))
+        .aria_label(if selected {
+            format!("{}, {}", translate(label), translate("selected")).into()
+        } else {
+            translate(label)
+        })
         .aria_selected(selected)
         .justify_start()
         .gap_2()
@@ -452,15 +465,18 @@ impl Catalog {
         provider: Option<String>,
         major: Option<u32>,
         refresh: bool,
+        keep_lists_while_loading: bool,
     ) -> CatalogQuery {
-        if provider != self.data.provider {
-            self.data.provider = provider.clone();
-            self.data.majors.clear();
-            self.data.recommended = None;
-            self.data.downloads.clear();
-        } else if major != self.major {
-            self.data.downloads.clear();
+        if !keep_lists_while_loading {
+            if provider != self.data.provider {
+                self.data.majors.clear();
+                self.data.recommended = None;
+                self.data.downloads.clear();
+            } else if major != self.major {
+                self.data.downloads.clear();
+            }
         }
+        self.data.provider.clone_from(&provider);
         self.major = major;
         self.loading = true;
         self.data.error = None;
@@ -759,7 +775,7 @@ mod tests {
     #[test]
     fn provider_switch_keeps_available_major_even_if_not_recommended() {
         let mut catalog = Catalog::default();
-        catalog.query(Some("first".into()), Some(17), false);
+        catalog.query(Some("first".into()), Some(17), false, true);
         catalog.complete(
             Ok(CatalogData {
                 majors: vec![17, 21],
@@ -771,7 +787,9 @@ mod tests {
         assert_eq!(catalog.major, Some(17));
         assert!(catalog.recommended_only);
 
-        catalog.query(Some("second".into()), catalog.major, false);
+        catalog.query(Some("second".into()), catalog.major, false, true);
+        assert_eq!(catalog.data.majors, vec![17, 21]);
+        assert!(catalog.loading);
         catalog.complete(
             Ok(CatalogData {
                 majors: vec![21],

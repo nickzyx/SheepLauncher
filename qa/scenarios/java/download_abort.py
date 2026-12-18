@@ -45,7 +45,11 @@ def exercise(ui, app, *, instance):
             if not instance:
                 panel.get_by_id("java-catalog-provider/adoptium").click()
             panel.get_by_id("java-catalog-major/21").click(90)
-            build = panel.get_by_id("java-catalog-install/0")
+            if instance:
+                build = panel.get_by_id("java-catalog-install/0")
+            else:
+                panel.get_by_id("java-catalog-release/0").click(90)
+                build = panel.get_by_id("java-catalog-download")
             build.wait_until_actionable(90)
             if not instance:
                 position = editor_close_position(ui, preferences=True)
@@ -68,7 +72,10 @@ def exercise(ui, app, *, instance):
                 print("Java download preferences native close blocked.", flush=True)
             if not {"AXButton", "id", "AXPress"}.issubset(abort.inspect()):
                 raise AssertionError("The active Java download has no accessibility cancel action.")
-            panel.get_by_id("java-catalog-close").expect_disabled()
+            if instance:
+                panel.get_by_id("java-catalog-close").expect_disabled()
+            else:
+                panel.get_by_id("java-catalog-download").expect_disabled()
             ax.get_by_id("java-catalog-transfer-status", name="Downloading and installing Java…").wait_until_visible()
             if instance:
                 ax.get_by_id("test-java", name="Test Java").expect_disabled()
@@ -93,7 +100,10 @@ def exercise(ui, app, *, instance):
             if instance:
                 ax.get_by_id("instance-java-executable").run("value", value="")
                 ax.get_by_id("save-settings").expect_disabled()
-            panel.get_by_id("java-catalog-close").click()
+            if instance:
+                panel.get_by_id("java-catalog-close").click()
+            else:
+                ax.get_by_id("history-back", name="Back").click()
             ax.get_by_id("java-download-catalog").expect_absent()
             if instance:
                 test = ax.get_by_id("test-java", name="Test Java")

@@ -1391,10 +1391,7 @@ impl Preferences {
         else {
             return;
         };
-        let query = catalog.query(provider, major, refresh);
-        if let Some(view) = self.runtime.catalog_view.as_mut() {
-            view.select(None);
-        }
+        let query = catalog.query(provider, major, refresh, true);
         self.runtime.catalog_generation = self.runtime.catalog_generation.wrapping_add(1);
         let generation = self.runtime.catalog_generation;
         self.runtime.busy = true;
@@ -1418,6 +1415,9 @@ impl Preferences {
                     && let Some(majors) = &data.pinnable
                 {
                     this.runtime.pinnable.clone_from(majors);
+                }
+                if let Some(view) = this.runtime.catalog_view.as_mut() {
+                    view.select(None);
                 }
                 if let Some(catalog) = this.runtime.catalog.as_mut() {
                     catalog.complete(result, true);
