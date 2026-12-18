@@ -6,8 +6,9 @@ use gpui::{
 };
 
 use crate::{
-    icons::settings_icon,
+    icons::{glyph, settings_icon},
     workspace::{
+        account_window::hint_below,
         input::TextInput,
         palette, scrollbar,
         theme::{self, color, preset_color},
@@ -400,20 +401,7 @@ fn sidebar_content(
                 .flex_none()
                 .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
         )
-        .child(
-            div()
-                .mx(px(10.))
-                .h(px(28.))
-                .flex_none()
-                .px(px(10.))
-                .rounded_full()
-                .bg(search_fill)
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(palette::search_icon())
-                .child(search),
-        )
+        .child(search_field(search).mx(px(10.)).bg(search_fill))
         .child(scrollbar::with_scrollbar(
             "preferences-navigation-scrollbar",
             scroll,
@@ -421,15 +409,19 @@ fn sidebar_content(
         ))
 }
 
+const NAV_ROW_HEIGHT: f32 = 32.;
+
 pub(in crate::workspace) fn row(
     id: impl Into<ElementId>,
     label: SharedString,
-    icon: &'static str,
+    subtitle: Option<SharedString>,
+    icon: impl IntoElement,
     active: bool,
 ) -> Stateful<Div> {
     nav_row(
         id,
         label,
+        subtitle,
         icon,
         active,
         color(if active {
@@ -453,7 +445,8 @@ pub(super) fn preferences_row(
     nav_row(
         id,
         label,
-        icon,
+        None,
+        settings_icon(icon),
         active,
         if active {
             preset_color("settings.navText", "sidebar.text")
@@ -467,7 +460,8 @@ pub(super) fn preferences_row(
 fn nav_row(
     id: impl Into<ElementId>,
     label: SharedString,
-    icon: &'static str,
+    subtitle: Option<SharedString>,
+    icon: impl IntoElement,
     active: bool,
     text: gpui::Rgba,
     selected_fill: gpui::Rgba,
@@ -481,7 +475,7 @@ fn nav_row(
         .text_color(text)
         .border_1()
         .border_color(gpui::transparent_black())
-        .h(px(32.))
+        .h(px(NAV_ROW_HEIGHT))
         .px_2()
         .rounded(px(theme::number("sidebar.rowRadius")))
         .flex()
@@ -490,8 +484,24 @@ fn nav_row(
         .when(active, |d| {
             d.bg(selected_fill).font_weight(FontWeight::SEMIBOLD)
         })
-        .child(settings_icon(icon))
-        .child(label)
+        .child(icon)
+        .map(|row| match subtitle {
+            Some(subtitle) => row.aria_description(subtitle.clone()).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .line_height(px(16.))
+                    .child(label)
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(color("window.mutedText"))
+                            .child(subtitle),
+                    ),
+            ),
+            None => row.child(label),
+        })
 }
 
 pub(in crate::workspace) fn header(
@@ -582,10 +592,11 @@ pub(in crate::workspace) fn card() -> Div {
 
 pub(in crate::workspace) fn search_field(input: Entity<TextInput>) -> Div {
     div()
-        .h(px(30.))
-        .px_2()
-        .rounded(px(7.))
-        .bg(color("controls.search"))
+        .h(px(28.))
+        .flex_none()
+        .px(px(10.))
+        .rounded_full()
+        .bg(preset_color("settings.search", "controls.search"))
         .flex()
         .items_center()
         .gap_2()
@@ -683,6 +694,42 @@ pub(in crate::workspace) fn card_row(divided: bool) -> Div {
     div().py(px(5.)).when(divided, |row| {
         row.border_t_1().border_color(color("controls.divider"))
     })
+}
+
+pub(super) const FOLDER_ROW_HEIGHT: f32 = 30.;
+
+pub(in crate::workspace) fn folder_path(
+    id: impl Into<SharedString>,
+    displayed: &str,
+    name: &str,
+) -> Stateful<Div> {
+    let id = id.into();
+    hint_below(
+        div()
+            .id(id.clone())
+            .accessibility_id(id)
+            .role(Role::Group)
+            .aria_label(name.to_owned())
+            .aria_description(displayed.to_owned())
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h(px(FOLDER_ROW_HEIGHT))
+            .px_2()
+            .items_center()
+            .gap_2()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(color("controls.insetBorder"))
+            .bg(color("controls.insetInput"))
+            .child(
+                glyph("folder", color("window.mutedText").into())
+                    .size(px(16.))
+                    .flex_none(),
+            )
+            .child(div().min_w_0().truncate().child(name.to_owned())),
+        displayed.to_owned().into(),
+    )
 }
 
 pub(in crate::workspace) fn setting_row() -> Div {

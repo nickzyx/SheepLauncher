@@ -1,3 +1,4 @@
+use super::table;
 use gpui::{
     AccessibleAction, Context, Div, Entity, Role, ScrollHandle, SharedString, Stateful, div,
     prelude::*, px,
@@ -165,7 +166,7 @@ impl CatalogView {
             .min_h_0()
             .gap_3()
             .child(translate("Provider"))
-            .child(catalog_strip(
+            .child(table::choice_strip(
                 "java-catalog-providers",
                 "java-catalog-providers-scrollbar",
                 "Providers",
@@ -188,7 +189,7 @@ impl CatalogView {
                     }),
             ))
             .child(translate("Major Version"))
-            .child(catalog_strip(
+            .child(table::choice_strip(
                 "java-catalog-majors",
                 "java-catalog-majors-scrollbar",
                 "Major Versions",
@@ -209,74 +210,44 @@ impl CatalogView {
                 }),
             ))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                table::card()
                     .child(
-                        shell::search_field(self.release_search.clone())
-                            .flex_1()
-                            .min_w_0(),
-                    )
-                    .child(action_button(
-                        "java-catalog-refresh",
-                        "Refresh",
-                        ready,
-                        CatalogAction::Refresh,
-                        activate,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_2()
-                            .child(bind_action(
-                                recommended,
+                        table::toolbar()
+                            .child(
+                                shell::search_field(self.release_search.clone())
+                                    .flex_1()
+                                    .min_w(px(120.)),
+                            )
+                            .child(action_button(
+                                "java-catalog-refresh",
+                                "Refresh",
                                 ready,
-                                CatalogAction::Recommended,
+                                CatalogAction::Refresh,
                                 activate,
                                 cx,
                             ))
-                            .child(translate("Recommended")),
-                    ),
-            )
-            .child(
-                shell::preferences_card()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(release_row(
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(bind_action(
+                                        recommended,
+                                        ready,
+                                        CatalogAction::Recommended,
+                                        activate,
+                                        cx,
+                                    ))
+                                    .child(translate("Recommended")),
+                            ),
+                    )
+                    .child(table::header(release_columns(
                         translate("Version"),
                         translate("Java Name"),
                         translate("Released"),
                         translate("Type"),
-                    ))
-                    .when(!catalog.loading && releases.is_empty(), |table| {
-                        let notice = match catalog.data.error.as_ref() {
-                            Some(error) => {
-                                catalog_notice("java-catalog-error", error.clone().into(), true)
-                            }
-                            None => catalog_notice(
-                                "java-catalog-empty-builds",
-                                translate("No Results"),
-                                false,
-                            ),
-                        };
-                        table.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(notice),
-                        )
-                    })
+                    )))
                     .child(
                         div()
                             .id("java-catalog-releases")
@@ -292,48 +263,72 @@ impl CatalogView {
                                     false,
                                 ))
                             })
-                            .children(releases.into_iter().map(|(index, release)| {
-                                let current = Some(&release.id) == selected.as_ref();
-                                let id: SharedString =
-                                    format!("java-catalog-release/{index}").into();
-                                let label = format!(
-                                    "{} · {} · {} · {}",
-                                    release.version,
-                                    release.name,
-                                    release.released,
-                                    release.package_type
-                                );
-                                bind_action(
+                            .when(!catalog.loading && releases.is_empty(), |list| {
+                                let notice = match catalog.data.error.as_ref() {
+                                    Some(error) => catalog_notice(
+                                        "java-catalog-error",
+                                        error.clone().into(),
+                                        true,
+                                    ),
+                                    None => catalog_notice(
+                                        "java-catalog-empty-builds",
+                                        translate("No Results"),
+                                        false,
+                                    ),
+                                };
+                                list.child(
                                     div()
-                                        .id(id.clone())
-                                        .accessibility_id(id)
-                                        .role(Role::Button)
-                                        .aria_label(label)
-                                        .aria_selected(current)
-                                        .flex_none()
-                                        .focusable()
-                                        .tab_stop(true)
-                                        .cursor_pointer()
-                                        .rounded(px(5.))
-                                        .when(current, |row| row.bg(color("controls.button")))
-                                        .hover(|row| row.bg(color("controls.button")))
-                                        .focus_visible(|row| {
-                                            row.border_color(color("controls.focus"))
-                                        })
-                                        .border_1()
-                                        .border_color(gpui::transparent_black())
-                                        .child(release_row(
-                                            release.version.clone(),
-                                            release.name.clone(),
-                                            release.released.clone(),
-                                            release.package_type.clone(),
-                                        )),
-                                    usable,
-                                    CatalogAction::Select(release.id.clone()),
-                                    activate,
-                                    cx,
+                                        .flex_1()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(notice),
                                 )
-                            })),
+                            })
+                            .children(releases.into_iter().enumerate().map(
+                                |(position, (index, release))| {
+                                    let current = Some(&release.id) == selected.as_ref();
+                                    let id: SharedString =
+                                        format!("java-catalog-release/{index}").into();
+                                    let label = format!(
+                                        "{} · {} · {} · {}",
+                                        release.version,
+                                        release.name,
+                                        release.released,
+                                        release.package_type
+                                    );
+                                    let row = bind_action(
+                                        div()
+                                            .id(id.clone())
+                                            .accessibility_id(id.clone())
+                                            .role(Role::Button)
+                                            .aria_label(label)
+                                            .aria_selected(current)
+                                            .flex_none()
+                                            .focusable()
+                                            .tab_stop(true)
+                                            .cursor_pointer()
+                                            .rounded(px(5.))
+                                            .when(current, |row| row.bg(color("controls.button")))
+                                            .focus_visible(|row| {
+                                                row.border_color(color("controls.focus"))
+                                            })
+                                            .border_1()
+                                            .border_color(gpui::transparent_black())
+                                            .child(table::row(release_columns(
+                                                release.version.clone(),
+                                                release.name.clone(),
+                                                release.released.clone(),
+                                                release.package_type.clone(),
+                                            ))),
+                                        usable,
+                                        CatalogAction::Select(release.id.clone()),
+                                        activate,
+                                        cx,
+                                    );
+                                    table::entry(id, position > 0, row)
+                                },
+                            )),
                     ),
             )
             .child(div().flex().flex_none().justify_end().child(action_button(
@@ -345,35 +340,6 @@ impl CatalogView {
                 cx,
             )))
     }
-}
-
-fn catalog_strip(
-    id: &'static str,
-    track_id: &'static str,
-    label: &'static str,
-    scroll: &ScrollHandle,
-    items: impl IntoIterator<Item = Stateful<Div>>,
-) -> Div {
-    use super::scrollbar;
-    let row = scrollbar::Axis::Horizontal
-        .region(id, scroll)
-        .accessibility_id(id)
-        .role(Role::Group)
-        .aria_label(translate(label))
-        .flex()
-        .items_center()
-        .h(px(29.))
-        .min_w_0()
-        .gap_2()
-        .children(items);
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .min_w_0()
-        .gap_1()
-        .child(scrollbar::horizontal_viewport(scroll, row))
-        .child(scrollbar::horizontal_track(track_id, scroll))
 }
 
 fn catalog_choice<T: 'static>(
@@ -407,40 +373,30 @@ fn catalog_choice<T: 'static>(
         })
 }
 
-fn release_row(
+fn release_columns(
     version: impl Into<SharedString>,
     name: impl Into<SharedString>,
     released: impl Into<SharedString>,
     package: impl Into<SharedString>,
-) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_2()
-        .min_h(px(29.))
-        .child(
-            div()
-                .w(gpui::relative(0.23))
-                .flex_none()
-                .truncate()
-                .child(version.into()),
-        )
-        .child(div().flex_1().min_w_0().truncate().child(name.into()))
-        .child(
-            div()
-                .w(px(78.))
-                .flex_none()
-                .truncate()
-                .child(released.into()),
-        )
-        .child(
-            div()
-                .w(px(32.))
-                .flex_none()
-                .truncate()
-                .child(package.into()),
-        )
+) -> [Div; 4] {
+    [
+        div()
+            .w(gpui::relative(0.23))
+            .flex_none()
+            .child(div().truncate().child(version.into())),
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(div().truncate().child(name.into())),
+        div()
+            .w(px(78.))
+            .flex_none()
+            .child(div().truncate().child(released.into())),
+        div()
+            .w(px(32.))
+            .flex_none()
+            .child(div().truncate().child(package.into())),
+    ]
 }
 
 impl Default for Catalog {

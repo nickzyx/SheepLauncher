@@ -33,24 +33,30 @@ JSON
             ax.get_by_id("sidebar-overview").click()
             ax.get_by_id("editor-nav-Version", name="Version").click()
             ax.get_by_id(f"instance-version-component/{component}").click()
-            change = ax.get_by_id("change-component-version", name="Change Version…")
+            actions = ax.get_by_id(f"instance-version-component-actions/{component}")
             ax.get_by_id(f"instance-version-component/{component}").expect_selected()
-            change.wait_until_actionable()
-            if not {"AXButton", "id", "AXPress"}.issubset(change.inspect()):
-                raise AssertionError("Expected an actionable Change Version control.")
-            change.click()
-            finish = ax.get_by_id("cancel-component-version", name="Back")
+            actions.wait_until_actionable()
+            if not {"AXButton", "id", "AXPress"}.issubset(actions.inspect()):
+                raise AssertionError("Expected an actionable component menu.")
+            actions.click()
+            ax.get_by_role("AXMenuItem", name="Change Version…").click()
+            full_page = component == "org.lwjgl3"
             refresh = ax.get_by_id("refresh-component-catalog", name="Refresh")
+            finish = ax.get_by_id(
+                "history-back" if full_page else "cancel-component-version", name="Back"
+            )
+            ready = refresh if full_page else finish
             try:
-                finish.run("actionable", timeout=0)
+                ready.run("actionable", timeout=0)
             except AXError as exc:
                 if exc.reason != "disabled":
                     raise
                 print("LWJGL catalog disabled while loading.", flush=True)
-            finish.wait_until_actionable(45)
-            for action in (finish, refresh):
-                if not {"AXButton", "id", "AXPress"}.issubset(action.inspect()):
-                    raise AssertionError("Expected an identified catalog action.")
+            ready.wait_until_actionable(45)
+            if full_page:
+                ax.get_by_id("cancel-component-version").expect_absent()
+            if not {"AXButton", "id", "AXPress"}.issubset(finish.inspect()):
+                raise AssertionError("Expected an identified catalog Back action.")
             catalog = ax.get_by_id("instance-version-catalog", name="Component versions")
             if "AXList" not in catalog.inspect():
                 raise AssertionError("Expected a component list.")
@@ -58,18 +64,28 @@ JSON
             if "AXTextField" not in search.inspect():
                 raise AssertionError("Expected a version search field.")
             search.fill("qa-no-such-release")
-            empty = ax.get_by_id("instance-version-catalog-status", name="No matching versions.")
+            empty = ax.get_by_id("instance-version-catalog-status", name="No Results")
             empty.wait_until_visible()
             apply = ax.get_by_id("apply-component-version", name="Change Version")
-            apply.expect_disabled()
+            if full_page:
+                apply.expect_absent()
+            else:
+                apply.expect_disabled()
             if "AXGroup" not in empty.inspect():
                 raise AssertionError("Expected a read-only no-results status.")
             search.fill(installed)
             row = "instance-version-catalog-choice/"
             ax.get_by_id(row + installed).expect_selected()
-            apply.wait_until_actionable()
-            if not {"AXButton", "id", "AXPress"}.issubset(apply.inspect()):
-                raise AssertionError("Expected a working version Apply button.")
+            if full_page:
+                apply.expect_absent()
+                if recommended == "3.3.2":
+                    refresh.click()
+                    refresh.wait_until_actionable(45)
+                    ax.get_by_id(row + installed).expect_selected()
+            else:
+                apply.wait_until_actionable()
+                if not {"AXButton", "id", "AXPress"}.issubset(apply.inspect()):
+                    raise AssertionError("Expected a working version Apply button.")
             print("LWJGL installed selection verified.", flush=True)
             if not recommended or recommended == "qa-missing-version":
                 for version in ("3.3.1", "3.3.2"):
@@ -83,20 +99,20 @@ JSON
                 print("LWJGL absent recommendation verified.", flush=True)
                 continue
             search.fill(recommended)
+            display = f"{recommended} (installed)" if recommended == installed else recommended
             option = ax.get_by_id(
-                row + recommended, name=f"{recommended}, Recommended for this Minecraft version"
+                row + recommended, name=f"{display}, Recommended for this Minecraft version"
             )
             option.wait_until_actionable()
             option.click()
             option.expect_selected()
+            if full_page and recommended != installed:
+                apply.wait_until_actionable()
+                if not {"AXButton", "id", "AXPress"}.issubset(apply.inspect()):
+                    raise AssertionError("Expected an actionable version change on the selected row.")
             if "AXStaticText" not in option.inspect():
                 raise AssertionError("The recommended version has an unexpected accessibility role.")
             print("LWJGL recommendation selected.", flush=True)
-            refresh.click()
-            finish.wait_until_actionable(45)
-            option.expect_selected()
-            search.run("value", value=recommended)
-            print("LWJGL refresh preserved choice.", flush=True)
             if required and required != suggested:
                 search.fill(suggested)
                 ax.get_by_id(row + suggested).wait_until_visible()
@@ -117,13 +133,14 @@ JSON
                     ax.get_by_id("sidebar-overview").click()
                     ax.get_by_id("editor-nav-Version", name="Version").click()
                     ax.get_by_id("instance-version-component/org.lwjgl3").click()
-                    ax.get_by_id("change-component-version").click()
-                    ax.get_by_id("cancel-component-version").wait_until_actionable(45)
+                    ax.get_by_id("instance-version-component-actions/org.lwjgl3").click()
+                    ax.get_by_role("AXMenuItem", name="Change Version…").click()
+                    ax.get_by_id("refresh-component-catalog").wait_until_actionable(45)
                     ax.get_by_id("instance-version-catalog-search").fill(recommended)
                     pick = ax.get_by_id(row + recommended)
                     if saved:
                         pick.expect_selected()
-                        ax.get_by_id("cancel-component-version").click()
+                        ax.get_by_id("history-back", name="Back").click()
                     else:
                         pick.click()
                         pick.expect_selected()

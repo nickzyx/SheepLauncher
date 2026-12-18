@@ -18,7 +18,7 @@ use crate::{
 
 pub(in crate::workspace::preferences) const EXTRA_INSTANCE_DIRS: &str = "AdditionalInstanceDirs";
 pub(in crate::workspace::preferences) const FOLDER_BUTTON_WIDTH: f32 = 88.;
-const FOLDER_ROW_HEIGHT: f32 = 30.;
+
 const FOLDER_ROW_GAP: f32 = 4.;
 const RELEASE: &str = r#"["release"]"#;
 const RELEASE_AND_BETA: &str = r#"["release", "beta"]"#;
@@ -402,14 +402,14 @@ impl Preferences {
                 group.child(
                     div()
                         .flex_none()
-                        .h(px((FOLDER_ROW_HEIGHT + FOLDER_ROW_GAP) * progress))
+                        .h(px((shell::FOLDER_ROW_HEIGHT + FOLDER_ROW_GAP) * progress))
                         .pt(px(FOLDER_ROW_GAP * progress))
                         .overflow_hidden()
                         .child(
                             div()
                                 .ml_auto()
                                 .w(gpui::relative(0.70))
-                                .h(px(FOLDER_ROW_HEIGHT))
+                                .h(px(shell::FOLDER_ROW_HEIGHT))
                                 .flex_none()
                                 .flex()
                                 .items_center()
@@ -455,41 +455,7 @@ impl Preferences {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or(&displayed);
-        Self::path_name(id, &displayed, name)
-    }
-
-    pub(in crate::workspace::preferences) fn path_name(
-        id: impl Into<gpui::SharedString>,
-        displayed: &str,
-        name: &str,
-    ) -> gpui::Stateful<Div> {
-        let id = id.into();
-        hint_below(
-            div()
-                .id(id.clone())
-                .accessibility_id(id)
-                .role(Role::Group)
-                .aria_label(name.to_owned())
-                .aria_description(displayed.to_owned())
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .h(px(FOLDER_ROW_HEIGHT))
-                .px_2()
-                .items_center()
-                .gap_2()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(color("controls.insetBorder"))
-                .bg(color("controls.insetInput"))
-                .child(
-                    glyph("folder", color("window.mutedText").into())
-                        .size(px(16.))
-                        .flex_none(),
-                )
-                .child(div().min_w_0().truncate().child(name.to_owned())),
-            displayed.to_owned().into(),
-        )
+        shell::folder_path(id, &displayed, name)
     }
 
     pub(in crate::workspace::preferences) fn dismiss_instance_folder_add(

@@ -69,7 +69,7 @@ impl Editor {
                         let file = e.content.log.get_or_insert_with(|| {
                             let search = cx.new(|cx| {
                                 TextInput::new("", "Filter log lines", cx)
-                                    .inset()
+                                    .inline()
                                     .accessible_label("Filter log lines")
                                     .accessible_id("archived-log-filter")
                             });
@@ -245,7 +245,11 @@ impl Editor {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(file.search.clone()))
+                    .child(
+                        crate::workspace::preferences::shell::search_field(file.search.clone())
+                            .flex_1()
+                            .min_w_0(),
+                    )
                     .children(
                         [
                             ("Wrap", file.wrap),

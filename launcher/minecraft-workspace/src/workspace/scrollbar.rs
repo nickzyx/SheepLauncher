@@ -10,7 +10,7 @@ use gpui::{
 
 use super::theme::color;
 
-const TRACK_WIDTH: f32 = 12.0;
+pub(super) const TRACK_WIDTH: f32 = 12.0;
 const TRACK_INSET: f32 = 3.0;
 const HORIZONTAL_TRACK_HEIGHT: f32 = 10.0;
 const MIN_THUMB: f32 = 20.0;

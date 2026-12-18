@@ -62,14 +62,8 @@ impl Editor {
         });
         self.versions.download = None;
         self.versions.reload_state = None;
-        self.versions.notice = None;
-        if self
-            .versions
-            .profile
-            .as_ref()
-            .and_then(|p| p.pack.as_ref())
-            .is_some_and(|p| p.homepage.is_some())
-        {
+        self.versions.pack_notice = None;
+        if self.managed_pack().is_some_and(|p| p.homepage.is_some()) {
             self.fetch_pack_updates(None, cx);
         } else {
             cx.notify();
@@ -92,7 +86,7 @@ impl Editor {
         picker.confirming = false;
         let params = picker.request(&self.instance.id);
         self.versions.busy = true;
-        self.versions.notice = Some("Loading Modrinth versions and changelogs…".into());
+        self.versions.pack_notice = Some("Loading Modrinth versions and changelogs…".into());
         cx.notify();
         cx.spawn(async move |editor, cx| {
             let result = backend
@@ -103,7 +97,7 @@ impl Editor {
                 });
             let _ = editor.update(cx, |editor, cx| {
                 editor.versions.busy = false;
-                editor.versions.notice = match result {
+                editor.versions.pack_notice = match result {
                     Ok(catalog) if catalog.versions.is_empty() => {
                         Some("No Modrinth versions are available.".into())
                     }
@@ -147,7 +141,7 @@ impl Editor {
         params["hash"] = json!(release.hash);
         picker.confirming = false;
         self.versions.busy = true;
-        self.versions.notice = Some("Verifying and installing the selected modpack…".into());
+        self.versions.pack_notice = Some("Verifying and installing the selected modpack…".into());
         cx.notify();
         let parent = cx.active_window();
         cx.spawn(async move |editor, cx| {
@@ -160,7 +154,7 @@ impl Editor {
             } else { None };
             let _ = editor.update(cx, |editor, cx| {
                 editor.versions.busy = false;
-                editor.versions.notice = match result {
+                editor.versions.pack_notice = match result {
                     Err(error) if error == "Aborted" => None,
                     Err(error) => Some(error),
                     Ok(result) => {
@@ -234,10 +228,7 @@ impl Editor {
                 );
         }
         let linked = self
-            .versions
-            .profile
-            .as_ref()
-            .and_then(|profile| profile.pack.as_ref())
+            .managed_pack()
             .is_some_and(|pack| pack.homepage.is_some());
         let link = picker.link.read(cx).value().trim().to_owned();
         let matches_source = picker.source.as_deref().unwrap_or_default() == link;
@@ -371,7 +362,7 @@ impl Editor {
                             changelog,
                         )),
                 );
-        } else if !linked && self.versions.notice.is_none() {
+        } else if !linked && self.versions.pack_notice.is_none() {
             body = body.child(div().text_sm().text_color(color("window.mutedText"))
                 .child("This local pack has no linked project. Check a direct Modrinth download link to review a matching update."));
         }
@@ -388,7 +379,7 @@ impl Editor {
                     cx,
                     |editor, cx| {
                         editor.versions.pack_picker = None;
-                        editor.versions.notice = None;
+                        editor.versions.pack_notice = None;
                         cx.notify();
                     },
                 ))

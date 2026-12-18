@@ -7,6 +7,8 @@ impl Page {
         match self {
             Self::Overview => ("Overview", "instances"),
             Self::Version => ("Version", "version"),
+            Self::InstallLoader(_) => ("Install Loader", "loadermods"),
+            Self::ChangeVersion(_) => ("Change Version", "version"),
             Self::Settings(tab) => (
                 tab.title(),
                 match tab {
@@ -16,16 +18,16 @@ impl Page {
             ),
             Self::Downloads => ("Download content", "download"),
             Self::Notes => ("Notes", "notes"),
-            Self::Logs => ("Console", "log"),
+            Self::Logs => ("Console", "external-tools"),
             Self::Files(section) => section.info(),
         }
     }
 }
 
 const PAGES: &[Page] = &[
+    Page::Overview,
     Page::MINECRAFT,
     Page::JAVA,
-    Page::Overview,
     Page::Version,
     Page::Notes,
     Page::MODS,
@@ -107,66 +109,23 @@ impl Editor {
         library_icon(store, &self.instance.icon_key)
     }
 
-    fn instance_summary(&self, cx: &Context<Self>) -> Div {
-        let (status, ink) = if !self.available {
-            ("Unavailable", "window.danger")
+    fn instance_status(&self) -> &'static str {
+        if !self.available {
+            "Unavailable"
         } else if self.running {
-            ("Running", "window.success")
+            "Running"
         } else if self.instance.locked {
-            ("Locked", "window.mutedText")
+            "Locked"
         } else {
-            ("Stopped", "window.mutedText")
-        };
-        div()
-            .flex_none()
-            .mx_3()
-            .h(px(56.))
-            .border_t_1()
-            .border_color(color("controls.divider"))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(self.instance_artwork(cx).size(px(28.)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.instance.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(div().size(px(6.)).rounded_full().bg(color(ink)))
-                            .child(muted(translate(status)).when(
-                                self.available && self.running,
-                                |label| {
-                                    label
-                                        .px_1()
-                                        .rounded_md()
-                                        .bg(color("controls.successBackground"))
-                                        .text_color(color(ink))
-                                },
-                            ))
-                            .when_some(self.instance.version.clone(), |r, version| {
-                                r.child(muted(format!("· {version}")).min_w_0().truncate())
-                            }),
-                    ),
-            )
+            "Stopped"
+        }
     }
 
     fn active_page(&self) -> Page {
         match self.page {
             Page::Files(s) if s.is_mod() => Page::MODS,
             Page::Downloads => Page::Files(self.downloads.section()),
+            Page::InstallLoader(_) | Page::ChangeVersion(_) => Page::Version,
             page => page,
         }
     }
@@ -219,7 +178,7 @@ impl Editor {
                 _ => false,
             };
             let select = move |editor: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                if editor.applying_resource_updates() {
+                if editor.page == page || editor.applying_resource_updates() {
                     return;
                 }
                 window.focus(&editor.focus, cx);
@@ -229,20 +188,32 @@ impl Editor {
                     editor.reveal_setting(tab, &query);
                 }
             };
+            let artwork = if page == Page::Overview {
+                self.instance_artwork(cx).size(px(40.)).into_any_element()
+            } else {
+                crate::icons::settings_icon(icon).into_any_element()
+            };
             rows = rows.child(
                 shell::row(
                     SharedString::from(format!("editor-nav-{label}")),
                     translate(label),
-                    icon,
+                    (page == Page::Overview).then(|| translate(self.instance_status())),
+                    artwork,
                     selected,
                 )
+                .when(page == Page::Overview, |row| row.h(px(48.)))
                 .when(page == Page::MINECRAFT, |row| {
                     row.accessibility_id("editor-nav-Minecraft")
                 })
                 .when(
                     matches!(
                         page,
-                        Page::Version | Page::JAVA | Page::Notes | Page::Logs | Page::Files(_)
+                        Page::Overview
+                            | Page::Version
+                            | Page::JAVA
+                            | Page::Notes
+                            | Page::Logs
+                            | Page::Files(_)
                     ),
                     |row| {
                         let editor = cx.weak_entity();
@@ -274,7 +245,7 @@ impl Editor {
                 })),
             );
         }
-        shell::sidebar(self.search.clone(), &self.navigation, rows).child(self.instance_summary(cx))
+        shell::sidebar(self.search.clone(), &self.navigation, rows)
     }
 
     fn session_button(&self, action: InstanceAction, cx: &Context<Self>) -> Stateful<Div> {
@@ -363,22 +334,19 @@ impl Editor {
         .when(page == Page::MINECRAFT, |bar| {
             bar.child(self.section_menu(Tab::Minecraft, cx))
         })
-        .when(
-            matches!(page, Page::Version | Page::Files(_) | Page::Overview),
-            |row| {
-                row.child(
-                    button("editor-refresh", "Refresh", self.available && !applying).on_click(
-                        cx.listener(move |e, _, _, cx| {
-                            if page == Page::Overview {
-                                e.rediscover(cx);
-                            } else {
-                                e.select(page, cx);
-                            }
-                        }),
-                    ),
-                )
-            },
-        )
+        .when(matches!(page, Page::Files(_) | Page::Overview), |row| {
+            row.child(
+                button("editor-refresh", "Refresh", self.available && !applying).on_click(
+                    cx.listener(move |e, _, _, cx| {
+                        if page == Page::Overview {
+                            e.rediscover(cx);
+                        } else {
+                            e.select(page, cx);
+                        }
+                    }),
+                ),
+            )
+        })
         .when(self.running, |bar| {
             bar.child(self.session_button(InstanceAction::Restart, cx))
                 .child(self.session_button(InstanceAction::Stop, cx))
@@ -505,10 +473,12 @@ impl Editor {
                                 )
                                 .child(muted(instance.game_root.display().to_string()).truncate()),
                         )
+                        .children(self.overview_pack_action(cx))
                         .child(button("game-folder", "Game Folder", true).on_click(
                             cx.listener(|e, _, _, cx| cx.open_with_system(&e.instance.game_root)),
                         )),
                 )
+                .children(self.overview_pack_notice())
                 .child(summary)
                 .child(div().flex_none().flex().gap_2().children(
                     [Page::MODS, Page::Files(Section::Worlds), Page::Logs].map(|page| {

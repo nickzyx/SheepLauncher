@@ -55,6 +55,7 @@ fn styled_button(
     style: super::theme::ButtonStyle,
 ) -> Stateful<Div> {
     let label = super::preferences::translate(&label.into());
+    let primary = matches!(style, super::theme::ButtonStyle::Primary);
     div()
         .id(id)
         .role(Role::Button)
@@ -70,12 +71,19 @@ fn styled_button(
         .when_some(super::theme::role_color("ButtonText"), |b, color| {
             b.text_color(color)
         })
-        .border_1()
-        .border_color(color("controls.divider"))
+        .when(!primary, |b| {
+            b.border_1().border_color(color("controls.divider"))
+        })
         .when(enabled, |b| {
             style
                 .interactive(b.focusable().tab_stop(true).cursor_pointer())
-                .focus_visible(|s| s.border_color(color("controls.focus")))
+                .focus_visible(move |s| {
+                    if primary {
+                        s.underline()
+                    } else {
+                        s.border_color(color("controls.focus"))
+                    }
+                })
         })
         .when(!enabled, |b| {
             b.opacity(crate::workspace::theme::DISABLED_OPACITY)
@@ -297,11 +305,20 @@ pub(super) enum Page {
     Files(Section),
     Downloads,
     Version,
+    InstallLoader(u64),
+    ChangeVersion(u64),
     Settings(settings::Tab),
     Logs,
 }
 
 impl Page {
+    fn catalog_id(self) -> Option<u64> {
+        match self {
+            Self::InstallLoader(id) | Self::ChangeVersion(id) => Some(id),
+            _ => None,
+        }
+    }
+
     const MINECRAFT: Self = Self::Settings(settings::Tab::Minecraft);
     const JAVA: Self = Self::Settings(settings::Tab::Java);
     pub(super) const MODS: Self = Self::Files(Section::Mods);
@@ -617,6 +634,7 @@ impl Editor {
                 self.back.retain(|p| *p != Page::Downloads);
             }
             self.back.push(self.page);
+            self.versions.discard_catalog_pages(&self.forward);
             self.forward.clear();
         }
         self.show_page(page, cx);
@@ -625,10 +643,11 @@ impl Editor {
     fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         let previous = self.page;
         let changed = previous != page;
-        if changed && previous == Page::Version {
+        if changed && previous == Page::Version && !matches!(page, Page::InstallLoader(_)) {
             self.downloads.resume_after_loader = false;
         }
         if changed {
+            self.switch_catalog_page(previous, page, cx);
             self.cancel_upload_confirmation(cx);
             self.log.cancel_pending_upload();
         }
@@ -637,8 +656,9 @@ impl Editor {
             self.reveal_page(cx);
         }
         match page {
+            Page::Overview => self.load_overview_pack(cx),
             Page::Notes => self.refresh_details(cx),
-            Page::Version => self.open_version_profile(cx),
+            Page::Version if previous.catalog_id().is_none() => self.open_version_profile(cx),
             Page::Settings(_) => {
                 if changed {
                     self.reset_settings_scroll();
@@ -655,7 +675,7 @@ impl Editor {
                     self.refresh_details(cx);
                 }
             }
-            Page::Overview | Page::Downloads => {}
+            Page::Downloads | Page::Version | Page::InstallLoader(_) | Page::ChangeVersion(_) => {}
         }
         cx.notify();
     }
@@ -665,7 +685,7 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::sync_background(window, &mut self.background);
         shell::shortcuts(
-            shell::root(&self.focus),
+            shell::root(&self.focus).relative(),
             cx,
             if self.page == Page::Logs {
                 self.log.search.clone()
@@ -709,9 +729,12 @@ impl Render for Editor {
             ),
             {
                 let body = match self.page {
-                    Page::Overview => self.overview(cx),
+                    Page::Overview => self
+                        .overview_pack_update(cx)
+                        .unwrap_or_else(|| self.overview(cx)),
                     Page::Notes => self.notes_panel(cx),
                     Page::Version => self.version_panel(cx),
+                    Page::InstallLoader(_) | Page::ChangeVersion(_) => self.catalog_page(cx),
                     Page::Settings(tab) => self.settings_panel(tab, cx),
                     Page::Downloads => self.download_panel(cx),
                     Page::Files(section) => self.content_panel(
@@ -728,5 +751,7 @@ impl Render for Editor {
                 }
             },
         ))
+        .children(self.version_notification_popup(cx).map(gpui::deferred))
+        .children(self.empty_component_popup(cx).map(gpui::deferred))
     }
 }

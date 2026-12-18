@@ -38,7 +38,7 @@ JSON
                               name="Cached Component, qa.cached, 1.0, Disabled")
         external = ax.get_by_id("instance-version-component/qa.external",
                                 name="External Component, qa.external, 2.0, Disabled")
-        reload_button = ax.get_by_id("instance-version-reload", name="Reload Components")
+        reload_button = ax.get_by_id("instance-version-reload", name="Refresh")
         status = ax.get_by_id("instance-version-reload-status",
                               name="Could not reload the instance’s component profile.")
         version_page.click()

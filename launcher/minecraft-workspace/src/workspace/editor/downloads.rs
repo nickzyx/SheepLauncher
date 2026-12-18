@@ -1096,7 +1096,11 @@ impl Editor {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(state.search.clone()))
+                    .child(
+                        crate::workspace::preferences::shell::search_field(state.search.clone())
+                            .flex_1()
+                            .min_w_0(),
+                    )
                     .child(download_control(
                         primary("download-search", "Search", can_search),
                         "download-search",

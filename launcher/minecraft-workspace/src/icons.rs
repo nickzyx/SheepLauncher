@@ -154,6 +154,7 @@ fn workspace_glyph(key: &'static str, tint: Option<Hsla>, light: bool) -> AnyEle
     let colors = match key {
         "loaders/fabric" => Some((0x8a7b71, 0xdbb69b)),
         "loaders/forge" => Some((0x5b6197, 0x959eef)),
+        "loaders/liteloader" => Some((0x4c90de, 0x7ab0ee)),
         "loaders/neoforge" => Some((0xdc895c, 0xf99e6b)),
         "loaders/quilt" => Some((0x8b61b4, 0xc796f9)),
         "providers/modrinth" => Some((0x1bd96a, 0x1bd96a)),
@@ -209,6 +210,7 @@ pub(crate) fn loader_icon(loader: &str) -> Option<Div> {
     let key = match loader {
         "fabric" | "net.fabricmc.fabric-loader" => "loaders/fabric",
         "forge" | "net.minecraftforge" => "loaders/forge",
+        "liteloader" | "com.mumfrey.liteloader" => "loaders/liteloader",
         "neoforge" | "net.neoforged" => "loaders/neoforge",
         "quilt" | "org.quiltmc.quilt-loader" => "loaders/quilt",
         _ => return None,

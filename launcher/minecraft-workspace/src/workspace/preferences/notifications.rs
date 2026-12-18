@@ -6,7 +6,7 @@ use crate::{
     workspace::{notification::Position, theme::color},
 };
 
-pub(super) const POSITION_KEY: &str = "NotificationPosition";
+pub(super) use crate::workspace::notification::POSITION_KEY;
 
 pub(super) static PAGE: PageSpec = PageSpec {
     label: "Notifications",

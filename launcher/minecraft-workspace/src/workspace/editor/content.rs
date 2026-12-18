@@ -2046,18 +2046,9 @@ impl Editor {
             .items_center()
             .gap_2()
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                crate::workspace::preferences::shell::search_field(c.query.clone())
                     .flex_1()
-                    .min_w_0()
-                    .px_3()
-                    .h(px(30.))
-                    .rounded_md()
-                    .bg(color("controls.search"))
-                    .gap_2()
-                    .child(glyph("search", color("controls.searchIcon").into()).size(px(14.)))
-                    .child(c.query.clone()),
+                    .min_w_0(),
             )
             .when(matches!(section, Worlds | Servers), |r| {
                 let enabled = self.can_refresh_content(section);

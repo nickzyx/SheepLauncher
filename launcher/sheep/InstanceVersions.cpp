@@ -438,7 +438,7 @@ QJsonObject snapshot(const MinecraftInstance* instance, PackProfile* profile)
     QJsonArray loaders;
     const auto base = profile->storedComponentVersion(g_minecraft);
     for (const auto loader : ModLoaderType::all()) {
-        if (const auto uid = loader.componentId(); uid && !profile->getComponent(*uid) && loaderSupported(*uid, base)) {
+        if (const auto uid = loader.componentId(); uid && (profile->getComponent(*uid) || loaderSupported(*uid, base))) {
             loaders.append(QJsonObject{ { "uid", *uid }, { "name", loader.displayName() } });
         }
     }
@@ -806,6 +806,27 @@ QJsonObject instanceVersions(MinecraftInstance* instance, const QJsonObject& par
             }
             const bool enabled = action == "enable";
             success = component->isEnabled() == enabled || component->setEnabled(enabled);
+        } else if (action == "move") {
+            const auto targetUid = params.value("targetUid").toString();
+            int target = 0;
+            while (target < profile->rowCount() && profile->getComponent(target)->getID() != targetUid) {
+                ++target;
+            }
+            if (!safeUid(targetUid) || target == profile->rowCount() || target == row) {
+                error = QObject::tr("Choose a different installed component as the drop target.");
+                return {};
+            }
+            for (int position = std::min(row, target); position <= std::max(row, target); ++position) {
+                if (!profile->getComponent(position)->isMoveable()) {
+                    error = QObject::tr("Components cannot be moved past a fixed component.");
+                    return {};
+                }
+            }
+            const int step = target < row ? -1 : 1;
+            for (int position = row; position != target; position += step) {
+                profile->move(position, step < 0 ? PackProfile::MoveUp : PackProfile::MoveDown);
+            }
+            success = true;
         } else if (action == "up" || action == "down") {
             const auto peer = row + (action == "up" ? -1 : 1);
             if (const auto adjacent = peer >= 0 ? profile->getComponent(peer) : nullptr;

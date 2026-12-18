@@ -544,10 +544,9 @@ impl Editor {
                     .gap_2()
                     .flex_wrap()
                     .child(
-                        div()
+                        crate::workspace::preferences::shell::search_field(self.log.search.clone())
                             .flex_1()
                             .min_w(px(125.))
-                            .child(self.log.search.clone())
                             .on_key_down(cx.listener(
                                 |editor, event: &KeyDownEvent, window, cx| {
                                     if event.keystroke.key == "enter"
