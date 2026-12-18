@@ -333,22 +333,19 @@ impl Editor {
         .when(page == Page::MINECRAFT, |bar| {
             bar.child(self.section_menu(Tab::Minecraft, cx))
         })
-        .when(
-            matches!(page, Page::Version | Page::Files(_) | Page::Overview),
-            |row| {
-                row.child(
-                    button("editor-refresh", "Refresh", self.available && !applying).on_click(
-                        cx.listener(move |e, _, _, cx| {
-                            if page == Page::Overview {
-                                e.rediscover(cx);
-                            } else {
-                                e.select(page, cx);
-                            }
-                        }),
-                    ),
-                )
-            },
-        )
+        .when(matches!(page, Page::Files(_) | Page::Overview), |row| {
+            row.child(
+                button("editor-refresh", "Refresh", self.available && !applying).on_click(
+                    cx.listener(move |e, _, _, cx| {
+                        if page == Page::Overview {
+                            e.rediscover(cx);
+                        } else {
+                            e.select(page, cx);
+                        }
+                    }),
+                ),
+            )
+        })
         .when(self.running, |bar| {
             bar.child(self.session_button(InstanceAction::Restart, cx))
                 .child(self.session_button(InstanceAction::Stop, cx))
@@ -475,10 +472,12 @@ impl Editor {
                                 )
                                 .child(muted(instance.game_root.display().to_string()).truncate()),
                         )
+                        .children(self.overview_pack_action(cx))
                         .child(button("game-folder", "Game Folder", true).on_click(
                             cx.listener(|e, _, _, cx| cx.open_with_system(&e.instance.game_root)),
                         )),
                 )
+                .children(self.overview_pack_notice())
                 .child(summary)
                 .child(div().flex_none().flex().gap_2().children(
                     [Page::MODS, Page::Files(Section::Worlds), Page::Logs].map(|page| {

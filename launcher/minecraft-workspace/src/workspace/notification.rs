@@ -2,6 +2,8 @@ use gpui::{Div, Role, SharedString, Stateful, div, prelude::*, px};
 
 use super::{preferences::translate, theme::color};
 
+pub(super) const POSITION_KEY: &str = "NotificationPosition";
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Position {
     TopLeft,

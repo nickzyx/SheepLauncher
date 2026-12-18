@@ -34,7 +34,7 @@ def exercise(ui, app):
         ax.get_by_id("install-component-loader").click()
         ax.get_by_id("instance-loader-choice/net.fabricmc.fabric-loader").click(45)
         ax.get_by_id("instance-version-catalog").wait_until_visible(45)
-        ax.get_by_id("cancel-component-version", name="Back").click(45)
+        ax.get_by_id("history-back", name="Back").click(45)
         ax.get_by_id("instance-version-catalog").expect_absent()
         ax.get_by_id("editor-nav-Mods").click()
         ax.get_by_id("instance-content-browse-downloads").click()

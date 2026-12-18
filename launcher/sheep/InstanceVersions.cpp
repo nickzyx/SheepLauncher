@@ -438,7 +438,7 @@ QJsonObject snapshot(const MinecraftInstance* instance, PackProfile* profile)
     QJsonArray loaders;
     const auto base = profile->storedComponentVersion(g_minecraft);
     for (const auto loader : ModLoaderType::all()) {
-        if (const auto uid = loader.componentId(); uid && !profile->getComponent(*uid) && loaderSupported(*uid, base)) {
+        if (const auto uid = loader.componentId(); uid && (profile->getComponent(*uid) || loaderSupported(*uid, base))) {
             loaders.append(QJsonObject{ { "uid", *uid }, { "name", loader.displayName() } });
         }
     }

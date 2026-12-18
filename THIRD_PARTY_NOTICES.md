@@ -189,7 +189,7 @@
 
     The [preference schemes](launcher/minecraft-workspace/src/workspace/preferences/schemes.rs) are licensed under GPL-3.0-only. The bundled Lucide SVGs and embedded project glyphs come from lucide-static v1.90.0 under the ISC license. See the [Lucide and Feather license notices](launcher/minecraft-workspace/src/icons/lucide/LICENSE).
 
-    The Fabric, Forge, NeoForge and Quilt loader icons and their light and dark colors come from [Modrinth Discover](https://modrinth.com/discover/modpacks). The [Modrinth loader SVGs](https://github.com/modrinth/code/tree/79803eef022c420211b00ae4963432a72df56b91/packages/assets/icons/tags/loaders) are distributed under the [GNU General Public License v3](https://github.com/modrinth/code/blob/79803eef022c420211b00ae4963432a72df56b91/packages/assets/LICENSE). See [LICENSE](LICENSE) for the full text.
+    The Fabric, Forge, LiteLoader, NeoForge and Quilt loader icons and their light and dark colors come from [Modrinth Discover](https://modrinth.com/discover/modpacks). The [Modrinth loader SVGs](https://github.com/modrinth/code/tree/79803eef022c420211b00ae4963432a72df56b91/packages/assets/icons/tags/loaders) are distributed under the [GNU General Public License v3](https://github.com/modrinth/code/blob/79803eef022c420211b00ae4963432a72df56b91/packages/assets/LICENSE). See [LICENSE](LICENSE) for the full text.
 
 ## Kubai Icons
 

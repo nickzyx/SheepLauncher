@@ -38,7 +38,7 @@ JSON
                 install.wait_until_actionable(45)
                 search = ax.get_by_id("instance-version-catalog-search", name="Search versions")
                 search.fill("qa-no-such-loader-version")
-                empty = ax.get_by_id("instance-version-catalog-status", name="No matching versions.")
+                empty = ax.get_by_id("instance-version-catalog-status", name="No Results")
                 empty.wait_until_visible()
                 ax.get_by_id("history-back", name="Back").click()
                 ax.get_by_id("instance-version-component/net.minecraft").wait_until_visible()
@@ -66,7 +66,7 @@ JSON
                 if action == "cancel":
                     prompt.get_by_id("instance-loader-conflict-cancel", name="Cancel").click()
                     ax.get_by_id(panel).expect_absent()
-                    ax.get_by_id("cancel-component-version", name="Back").click()
+                    ax.get_by_id("history-back", name="Back").click()
                     ax.get_by_id(fabric).wait_until_visible()
                     ax.get_by_id(forge).expect_absent()
                     ui.stop(app, menu=False)
@@ -89,7 +89,7 @@ JSON
                     apply.click()
                     ax.get_by_id("instance-version-notice", name=problem).wait_until_visible(20)
                     prompt.get_by_id("instance-loader-conflict-cancel", name="Cancel").click()
-                    ax.get_by_id("cancel-component-version", name="Back").click()
+                    ax.get_by_id("history-back", name="Back").click()
                     ui.stop(app, menu=False)
                     ui.shell(source + "cmp -s mmc-pack.json external.json")
                     if action in ("override", "custom"):

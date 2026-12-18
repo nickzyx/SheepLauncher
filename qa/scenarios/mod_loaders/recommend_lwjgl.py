@@ -57,7 +57,7 @@ JSON
             if "AXTextField" not in search.inspect():
                 raise AssertionError("Expected a version search field.")
             search.fill("qa-no-such-release")
-            empty = ax.get_by_id("instance-version-catalog-status", name="No matching versions.")
+            empty = ax.get_by_id("instance-version-catalog-status", name="No Results")
             empty.wait_until_visible()
             apply = ax.get_by_id("apply-component-version", name="Change Version")
             apply.expect_disabled()
@@ -82,8 +82,9 @@ JSON
                 print("LWJGL absent recommendation verified.", flush=True)
                 continue
             search.fill(recommended)
+            display = f"{recommended} (installed)" if recommended == installed else recommended
             option = ax.get_by_id(
-                row + recommended, name=f"{recommended}, Recommended for this Minecraft version"
+                row + recommended, name=f"{display}, Recommended for this Minecraft version"
             )
             option.wait_until_actionable()
             option.click()

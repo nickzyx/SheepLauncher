@@ -120,11 +120,13 @@ registry! {
         "chevron-up" => "Move up", "chevron-up";
         "more" => "More", "ellipsis";
         "check" => "Check", "check";
+        "star" => "Recommended", "star";
         "save" => "Save", "save";
     }
     "Mod loaders" {
         "loaders/fabric" => "Fabric", "fabric" in "loaders", ["fabricmc"];
         "loaders/forge" => "Forge", "forge" in "loaders", ["forge"];
+        "loaders/liteloader" => "LiteLoader", "liteloader" in "loaders", ["liteloader"];
         "loaders/neoforge" => "NeoForge", "neoforge" in "loaders", ["neoforged"];
         "loaders/quilt" => "Quilt", "quilt" in "loaders", ["quiltmc"];
     }

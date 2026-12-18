@@ -640,6 +640,7 @@ impl Editor {
             self.reveal_page(cx);
         }
         match page {
+            Page::Overview => self.load_overview_pack(cx),
             Page::Notes => self.refresh_details(cx),
             Page::Version if !matches!(previous, Page::InstallLoader(_)) => {
                 self.open_version_profile(cx)
@@ -660,7 +661,7 @@ impl Editor {
                     self.refresh_details(cx);
                 }
             }
-            Page::Overview | Page::Downloads | Page::Version | Page::InstallLoader(_) => {}
+            Page::Downloads | Page::Version | Page::InstallLoader(_) => {}
         }
         cx.notify();
     }
@@ -670,7 +671,7 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::sync_background(window, &mut self.background);
         shell::shortcuts(
-            shell::root(&self.focus),
+            shell::root(&self.focus).relative(),
             cx,
             if self.page == Page::Logs {
                 self.log.search.clone()
@@ -714,7 +715,9 @@ impl Render for Editor {
             ),
             {
                 let body = match self.page {
-                    Page::Overview => self.overview(cx),
+                    Page::Overview => self
+                        .overview_pack_update(cx)
+                        .unwrap_or_else(|| self.overview(cx)),
                     Page::Notes => self.notes_panel(cx),
                     Page::Version => self.version_panel(cx),
                     Page::InstallLoader(_) => self.loader_page(cx),
@@ -734,5 +737,6 @@ impl Render for Editor {
                 }
             },
         ))
+        .children(self.component_reload_popup(cx).map(gpui::deferred))
     }
 }

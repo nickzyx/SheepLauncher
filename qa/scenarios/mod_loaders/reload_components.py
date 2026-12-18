@@ -52,17 +52,15 @@ JSON
             if exc.reason != "disabled":
                 raise
             print("Reload disabled during update.", flush=True)
-            try:
-                ax.get_by_id(status, name="Reloading components…").wait_until_visible(0)
-                print("Reload in-progress status visible.", flush=True)
-            except AXError as exc:
-                if exc.reason != "missing":
-                    raise
         updated = ax.get_by_id(row, name="Reload Patch, qa.reload, 2.0, Disabled")
         updated.wait_until_visible(90)
-        ax.get_by_id(status, name="Components reloaded.").wait_until_visible(90)
-        if "AXGroup" not in ax.get_by_id(status).inspect():
+        dialog = ax.within("instance-version-reload-dialog")
+        success = dialog.get_by_id(status, name="Components reloaded.")
+        success.wait_until_visible(90)
+        if "AXGroup" not in success.inspect():
             raise AssertionError("Reload result must expose a status.")
+        dialog.get_by_id("instance-version-reload-close", name="Dismiss status").click()
+        ax.get_by_id(status, name="Components reloaded.").expect_absent()
         updated.expect_selected()
         warning.wait_until_visible()
         print("Reload external change and warning verified.", flush=True)

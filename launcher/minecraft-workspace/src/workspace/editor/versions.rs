@@ -11,7 +11,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Editor, Page, button, color, primary, with_scrollbar};
-use crate::workspace::{account_window::hint_below, input::TextInput, preferences::shell, table};
+use crate::workspace::notification::{self, Notification, Position};
+use crate::workspace::{
+    account_window::hint_below, input::TextInput, preferences::shell, scrollbar, table,
+};
 
 fn component_table_row(
     name: impl Into<SharedString>,
@@ -36,28 +39,21 @@ fn component_table_row(
     row.child(actions.w(px(80.)).flex_none())
 }
 
-fn catalog_columns(
-    version: SharedString,
-    kind: SharedString,
-    recommendation: SharedString,
-) -> [Div; 3] {
+fn catalog_columns(version: Div, released: SharedString, kind: SharedString) -> [Div; 3] {
     [
+        version.flex_1().min_w_0(),
         div()
-            .w(gpui::relative(0.28))
+            .w(px(106.))
             .flex_none()
-            .child(div().truncate().child(version)),
+            .child(div().truncate().child(released)),
         div()
-            .w(px(82.))
+            .w(px(92.))
             .flex_none()
             .child(div().truncate().child(kind)),
-        div()
-            .flex_1()
-            .min_w_0()
-            .child(div().truncate().child(recommendation)),
     ]
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Component {
     uid: String,
@@ -77,7 +73,7 @@ struct Component {
     problems: Vec<ComponentProblem>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct ComponentProblem {
     severity: ProblemSeverity,
     description: String,
@@ -133,19 +129,19 @@ impl Component {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct Loader {
     uid: String,
     name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct ManagedPack {
     #[serde(rename = "type")]
     platform: String,
     homepage: Option<String>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct Profile {
     warning: Option<String>,
     components: Vec<Component>,
@@ -158,13 +154,32 @@ struct Choice {
     version: String,
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default, rename = "releaseTime")]
+    release_time: String,
     recommended: bool,
 }
 
 impl Choice {
+    fn kind_label(&self) -> SharedString {
+        if self.kind.trim().is_empty() {
+            super::translate("Unspecified")
+        } else {
+            super::translate(&self.kind)
+        }
+    }
+
+    fn release_date(&self) -> &str {
+        self.release_time
+            .split('T')
+            .next()
+            .filter(|date| !date.is_empty())
+            .unwrap_or("—")
+    }
+
     fn matches(&self, query: &str) -> bool {
         self.version.to_ascii_lowercase().contains(query)
-            || self.kind.to_ascii_lowercase().contains(query)
+            || self.kind_label().to_lowercase().contains(query)
+            || self.release_date().contains(query)
     }
 }
 
@@ -182,6 +197,7 @@ struct Picker {
     choices: Vec<Choice>,
     selected: Option<String>,
     recommended_for_minecraft: Option<String>,
+    catalog_request: Option<u64>,
 }
 
 impl Picker {
@@ -207,7 +223,7 @@ impl Picker {
             .map(|choice| choice.version.clone());
         self.recommended_for_minecraft = catalog.recommended_for_minecraft;
         self.choices = catalog.choices;
-        if lwjgl { index } else { 0 }
+        if lwjgl || self.install { index } else { 0 }
     }
 }
 
@@ -355,9 +371,14 @@ impl LocalVersionAction {
 pub(super) struct Versions {
     profile: Option<Profile>,
     pack_picker: Option<managed::PackPicker>,
+    overview_pack: Option<ManagedPack>,
+    pack_metadata_requested: bool,
+    pack_notice: Option<String>,
     selected: Option<String>,
     picker: Option<Picker>,
+    previous_catalog: Option<Picker>,
     next_loader_page: u64,
+    next_catalog_request: u64,
     loader_pages: BTreeMap<u64, LoaderPage>,
     conflict_prompt: Option<LoaderConflictPrompt>,
     component_search: Entity<TextInput>,
@@ -426,9 +447,14 @@ impl Versions {
         Self {
             profile: None,
             pack_picker: None,
+            overview_pack: None,
+            pack_metadata_requested: false,
+            pack_notice: None,
             selected: None,
             picker: None,
+            previous_catalog: None,
             next_loader_page: 0,
+            next_catalog_request: 0,
             loader_pages: BTreeMap::new(),
             conflict_prompt: None,
             component_search,
@@ -460,18 +486,13 @@ impl Versions {
 
     fn set_profile(&mut self, profile: Profile) {
         self.pack_picker = None;
-        if !self.selected.as_ref().is_some_and(|uid| {
-            profile
+        if self.selected.as_ref().is_some_and(|uid| {
+            !profile
                 .components
                 .iter()
                 .any(|component| &component.uid == uid)
         }) {
-            self.selected = profile
-                .components
-                .iter()
-                .find(|component| component.uid == "net.minecraft")
-                .or_else(|| profile.components.first())
-                .map(|component| component.uid.clone());
+            self.selected = None;
         }
         self.profile = Some(profile);
     }
@@ -484,6 +505,7 @@ impl Editor {
         next: Page,
         cx: &mut Context<Self>,
     ) {
+        self.versions.previous_catalog = None;
         if let Page::InstallLoader(id) = previous
             && let Some(picker) = self.versions.picker.take()
         {
@@ -552,17 +574,19 @@ impl Editor {
                             let uid = loader.uid.clone();
                             let name = loader.name.clone();
                             self.version_action(
-                                button(id.clone(), "", enabled)
+                                button(id.clone(), super::translate(&loader.name), enabled)
                                     .accessibility_id(id)
-                                    .aria_label(loader.name.clone())
                                     .aria_selected(selected)
-                                    .justify_start()
+                                    .flex_row_reverse()
                                     .gap_2()
-                                    .children(
-                                        crate::icons::loader_icon(&loader.uid)
-                                            .map(|icon| icon.size(px(18.)).flex_none()),
-                                    )
-                                    .child(div().min_w_0().truncate().child(loader.name.clone()))
+                                    .children(crate::icons::loader_icon(&loader.uid).map(|icon| {
+                                        let size = if loader.uid == "com.mumfrey.liteloader" {
+                                            14.
+                                        } else {
+                                            18.
+                                        };
+                                        icon.size(px(size)).flex_none()
+                                    }))
                                     .when(selected, |choice| {
                                         choice.border_color(color("controls.focus")).opacity(1.)
                                     }),
@@ -785,7 +809,11 @@ impl Editor {
         action: impl Fn(&mut Self, &mut Context<Self>) + Clone + 'static,
     ) -> gpui::Stateful<Div> {
         if !enabled {
-            return super::super::view::disabled_control(control);
+            return super::super::view::disabled_control(
+                control.when(self.version_refresh_in_progress(), |button| {
+                    button.opacity(1.)
+                }),
+            );
         }
         let click = action.clone();
         let keyboard = action.clone();
@@ -830,7 +858,10 @@ impl Editor {
             return;
         }
         let mut params = json!({ "instanceId": self.instance.id });
-        self.versions.download = None;
+        if request != ProfileRequest::Reload {
+            self.versions.download = None;
+            self.versions.notice = None;
+        }
         let method = if resolve {
             self.versions.reload_state = Some(ReloadState::Running);
             params["action"] = json!(if request == ProfileRequest::Open {
@@ -844,7 +875,6 @@ impl Editor {
             "instances.versions"
         };
         self.versions.busy = true;
-        self.versions.notice = None;
         cx.notify();
         cx.spawn(async move |editor, cx| {
             let result = backend.request(method, params).await.and_then(|value| {
@@ -864,9 +894,11 @@ impl Editor {
                                         .then_some(ReloadState::Complete)
                                 });
                         }
-                        editor.versions.set_profile(profile);
-                        if resolve {
-                            editor.rediscover(cx);
+                        if editor.versions.profile.as_ref() != Some(&profile) {
+                            editor.versions.set_profile(profile);
+                            if resolve {
+                                editor.rediscover(cx);
+                            }
                         }
                     }
                     Err(error) if resolve => {
@@ -912,6 +944,7 @@ impl Editor {
             choices: Vec::new(),
             selected,
             recommended_for_minecraft: None,
+            catalog_request: None,
         };
         self.versions
             .search
@@ -921,9 +954,6 @@ impl Editor {
     }
 
     fn open_loader_page(&mut self, cx: &mut Context<Self>) {
-        if !self.editable() || self.versions.busy {
-            return;
-        }
         let Some(loader) = self
             .versions
             .profile
@@ -932,7 +962,14 @@ impl Editor {
         else {
             return;
         };
-        let picker = Self::loader_picker(loader.uid.clone(), loader.name.clone());
+        self.show_loader_catalog(loader.uid.clone(), loader.name.clone(), cx);
+    }
+
+    fn show_loader_catalog(&mut self, uid: String, name: String, cx: &mut Context<Self>) {
+        if !self.editable() || self.versions.busy {
+            return;
+        }
+        let picker = self.loader_picker(uid, name);
         let id = self.versions.next_loader_page;
         self.versions.next_loader_page += 1;
         self.versions.loader_scroll = ScrollHandle::new();
@@ -953,33 +990,51 @@ impl Editor {
         if !self.editable() || self.versions.busy || self.versions.conflict_prompt.is_some() {
             return;
         }
-        self.versions.picker = Some(Self::loader_picker(uid, name));
+        let previous = self.versions.picker.replace(self.loader_picker(uid, name));
+        if let Some(previous) = previous.filter(|picker| !picker.choices.is_empty()) {
+            self.versions.previous_catalog = Some(previous);
+        }
         self.fetch_version_catalog(false, cx);
     }
 
-    fn loader_picker(uid: String, name: String) -> Picker {
+    fn installed_component(&self, uid: &str) -> Option<&Component> {
+        self.versions
+            .profile
+            .as_ref()?
+            .components
+            .iter()
+            .find(|component| component.uid == uid)
+    }
+
+    fn loader_picker(&self, uid: String, name: String) -> Picker {
+        let selected = self
+            .installed_component(&uid)
+            .map(|component| component.version.clone());
         Picker {
             uid,
             name,
             install: true,
             choices: Vec::new(),
-            selected: None,
+            selected,
             recommended_for_minecraft: None,
+            catalog_request: None,
         }
     }
 
     fn fetch_version_catalog(&mut self, refresh: bool, cx: &mut Context<Self>) {
-        let (Some(backend), Some(picker)) = (self.backend.clone(), self.versions.picker.as_ref())
+        let (Some(backend), Some(picker)) = (self.backend.clone(), self.versions.picker.as_mut())
         else {
             return;
         };
-        if self.versions.busy {
+        if self.versions.busy || picker.catalog_request.is_some() {
             return;
         }
         let page = self.page;
         let id = self.instance.id.clone();
         let uid = picker.uid.clone();
-        self.versions.busy = true;
+        let request = self.versions.next_catalog_request;
+        self.versions.next_catalog_request += 1;
+        picker.catalog_request = Some(request);
         self.versions.notice = None;
         cx.notify();
         cx.spawn(async move |editor, cx| {
@@ -993,23 +1048,49 @@ impl Editor {
                     serde_json::from_value::<Catalog>(value).map_err(|error| error.to_string())
                 });
             let _ = editor.update(cx, |editor, cx| {
-                editor.versions.busy = false;
                 if editor.page == page {
-                    match result {
-                        Ok(catalog) => {
-                            if let Some(picker) = &mut editor.versions.picker {
+                    if let Some(picker) = &mut editor.versions.picker
+                        && picker.catalog_request == Some(request)
+                    {
+                        picker.catalog_request = None;
+                        editor.versions.previous_catalog = None;
+                        match result {
+                            Ok(catalog) => {
                                 let index = picker.apply_catalog(catalog);
-                                editor
-                                    .versions
-                                    .catalog_scroll
-                                    .scroll_to_item(index, gpui::ScrollStrategy::Top);
+                                if !refresh {
+                                    let query = editor
+                                        .versions
+                                        .search
+                                        .read(cx)
+                                        .value()
+                                        .trim()
+                                        .to_ascii_lowercase();
+                                    let visible_index = if query.is_empty() {
+                                        index
+                                    } else {
+                                        picker
+                                            .choices
+                                            .iter()
+                                            .filter(|choice| choice.matches(&query))
+                                            .position(|choice| {
+                                                Some(&choice.version) == picker.selected.as_ref()
+                                            })
+                                            .unwrap_or(0)
+                                    };
+                                    editor.versions.catalog_scroll.scroll_to_item(
+                                        visible_index,
+                                        gpui::ScrollStrategy::Nearest,
+                                    );
+                                }
                             }
+                            Err(error) => editor.versions.notice = Some(error),
                         }
-                        Err(error) => editor.versions.notice = Some(error),
                     }
                 } else if let Page::InstallLoader(id) = page
                     && let Some(detail) = editor.versions.loader_pages.get_mut(&id)
+                    && detail.picker.catalog_request == Some(request)
                 {
+                    detail.picker.catalog_request = None;
                     match result {
                         Ok(catalog) => {
                             detail.picker.apply_catalog(catalog);
@@ -1038,6 +1119,7 @@ impl Editor {
             .trim()
             .to_ascii_lowercase();
         if self.versions.busy
+            || picker.catalog_request.is_some()
             || !self.editable()
             || !picker
                 .choices
@@ -1046,12 +1128,19 @@ impl Editor {
         {
             return;
         }
+        let installed = self.installed_component(&picker.uid);
         if picker.install {
-            self.preview_loader_install(picker.uid.clone(), version.clone(), cx);
-        } else {
-            let params = json!({ "action": "set", "uid": picker.uid, "version": version });
-            self.change_component(params, cx);
+            match installed {
+                Some(component) if component.version == *version => return,
+                None => {
+                    self.preview_loader_install(picker.uid.clone(), version.clone(), cx);
+                    return;
+                }
+                Some(_) => {}
+            }
         }
+        let params = json!({ "action": "set", "uid": picker.uid, "version": version });
+        self.change_component(params, cx);
     }
 
     fn preview_loader_install(&mut self, uid: String, version: String, cx: &mut Context<Self>) {
@@ -1169,16 +1258,16 @@ impl Editor {
                         editor.versions.notice = profile.warning.clone();
                         editor.versions.set_profile(profile);
                         editor.rediscover(cx);
-                        if installed_loader {
-                            if let Page::InstallLoader(id) = origin {
-                                editor.versions.loader_pages.remove(&id);
-                                editor.back.retain(|page| *page != origin);
-                                editor.forward.retain(|page| *page != origin);
-                                if editor.page == origin {
-                                    let parent = editor.back.pop().unwrap_or(Page::Version);
-                                    editor.show_page(parent, cx);
-                                }
+                        if let Page::InstallLoader(id) = origin {
+                            editor.versions.loader_pages.remove(&id);
+                            editor.back.retain(|page| *page != origin);
+                            editor.forward.retain(|page| *page != origin);
+                            if editor.page == origin {
+                                let parent = editor.back.pop().unwrap_or(Page::Version);
+                                editor.show_page(parent, cx);
                             }
+                        }
+                        if installed_loader {
                             editor.resume_mod_downloads_after_loader(cx);
                         }
                     }
@@ -1419,10 +1508,47 @@ impl Editor {
             )
     }
 
+    pub(super) fn component_reload_popup(&self, cx: &Context<Self>) -> Option<Div> {
+        let id = "instance-version-reload-status";
+        let (label, message) = match self.versions.reload_state.as_ref()? {
+            ReloadState::Running => return None,
+            ReloadState::Complete => (
+                "Settings notification",
+                Notification::status(id, super::translate("Components reloaded.")),
+            ),
+            ReloadState::Failed(message) => {
+                ("Settings error", Notification::new(id, message.clone()))
+            }
+        };
+        let position = self
+            .home
+            .read(cx)
+            .ok()
+            .and_then(|workspace| workspace.launcher.as_ref())
+            .and_then(|launcher| launcher.read_preferences().ok())
+            .and_then(|config| crate::client::setting(&config, notification::POSITION_KEY))
+            .map_or_else(Position::default, |value| Position::from_key(&value));
+        let dismiss_id = "instance-version-reload-close";
+        Some(notification::popup(
+            "instance-version-reload-dialog",
+            super::translate(label),
+            position,
+            vec![message],
+            self.version_action_button(dismiss_id, "Close", true, cx, |editor, cx| {
+                if matches!(
+                    editor.versions.reload_state,
+                    Some(ReloadState::Complete | ReloadState::Failed(_))
+                ) {
+                    editor.versions.reload_state = None;
+                    cx.notify();
+                }
+            })
+            .aria_label(super::translate("Dismiss status")),
+        ))
+    }
+
     pub(super) fn version_panel(&self, cx: &Context<Self>) -> Div {
-        let body = if let Some(picker) = &self.versions.pack_picker {
-            self.pack_update_panel(picker, cx)
-        } else if self.versions.empty_form {
+        let body = if self.versions.empty_form {
             self.empty_component_panel(cx)
         } else if let (Some(prompt), Some(picker)) =
             (&self.versions.conflict_prompt, &self.versions.picker)
@@ -1461,9 +1587,7 @@ impl Editor {
             .gap_2()
             .pt(px(11.))
             .when(
-                self.versions.picker.is_none()
-                    && self.versions.pack_picker.is_none()
-                    && !self.versions.empty_form,
+                self.versions.picker.is_none() && !self.versions.empty_form,
                 |panel| {
                     panel
                         .child(div().mx_5().child(super::section_title("Files")))
@@ -1538,27 +1662,6 @@ impl Editor {
                         }),
                 )
             })
-            .when_some(self.versions.reload_state.as_ref(), |panel, state| {
-                let (role, message) = match state {
-                    ReloadState::Running => (Role::Status, "Reloading components…"),
-                    ReloadState::Complete => (Role::Status, "Components reloaded."),
-                    ReloadState::Failed(message) => (Role::Alert, message.as_str()),
-                };
-                panel.child(
-                    div()
-                        .id("instance-version-reload-status")
-                        .accessibility_id("instance-version-reload-status")
-                        .role(role)
-                        .aria_label(message.to_owned())
-                        .px_5()
-                        .text_color(color(if matches!(state, ReloadState::Failed(_)) {
-                            "window.danger"
-                        } else {
-                            "window.mutedText"
-                        }))
-                        .child(message.to_owned()),
-                )
-            })
             .when_some(self.versions.notice.clone(), |panel, error| {
                 panel.child(
                     div()
@@ -1574,6 +1677,13 @@ impl Editor {
             .child(body)
     }
 
+    fn version_refresh_in_progress(&self) -> bool {
+        self.page == Page::Version
+            && self.editable()
+            && self.versions.profile.is_some()
+            && matches!(self.versions.reload_state, Some(ReloadState::Running))
+    }
+
     fn reload_components_button(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let id = "instance-version-reload";
         let enabled = self.editable() && !self.versions.busy;
@@ -1587,6 +1697,9 @@ impl Editor {
             cx,
             |editor, cx| editor.fetch_version_profile(ProfileRequest::Reload, cx),
         )
+        .when(self.version_refresh_in_progress(), |button| {
+            button.opacity(super::theme::DISABLED_OPACITY)
+        })
     }
 
     fn version_file_actions(&self, cx: &Context<Self>) -> Div {
@@ -1782,6 +1895,75 @@ impl Editor {
             )
     }
 
+    pub(super) fn load_overview_pack(&mut self, cx: &mut Context<Self>) {
+        if self.versions.profile.is_some() || self.versions.pack_metadata_requested {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let id = self.instance.id.clone();
+        self.versions.pack_metadata_requested = true;
+        cx.spawn(async move |editor, cx| {
+            let result = backend
+                .request("instances.versions", json!({ "instanceId": id }))
+                .await
+                .and_then(|mut data| {
+                    serde_json::from_value::<Option<ManagedPack>>(data["pack"].take())
+                        .map_err(|error| error.to_string())
+                });
+            let _ = editor.update(cx, |editor, cx| {
+                editor.versions.pack_metadata_requested = result.is_ok();
+                editor.versions.overview_pack = result.ok().flatten();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn managed_pack(&self) -> Option<&ManagedPack> {
+        match &self.versions.profile {
+            Some(profile) => profile.pack.as_ref(),
+            None => self.versions.overview_pack.as_ref(),
+        }
+    }
+
+    pub(super) fn overview_pack_action(&self, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
+        let pack = self.managed_pack()?;
+        (pack.homepage.is_some() || pack.platform == "modrinth")
+            .then(|| self.managed_pack_actions(pack, cx))
+    }
+
+    pub(super) fn overview_pack_notice(&self) -> Option<gpui::Stateful<Div>> {
+        let notice = self.versions.pack_notice.as_ref()?;
+        Some(
+            div()
+                .id("instance-overview-pack-notice")
+                .accessibility_id("instance-overview-pack-notice")
+                .role(Role::Status)
+                .aria_label(notice.clone())
+                .text_color(color("window.mutedText"))
+                .child(notice.clone()),
+        )
+    }
+
+    pub(super) fn overview_pack_update(&self, cx: &Context<Self>) -> Option<Div> {
+        let picker = self.versions.pack_picker.as_ref()?;
+        Some(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .pt(px(11.))
+                .when_some(self.overview_pack_notice(), |page, notice| {
+                    page.child(notice.px_5())
+                })
+                .child(self.pack_update_panel(picker, cx)),
+        )
+    }
+
     fn managed_pack_actions(&self, pack: &ManagedPack, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let editable = self.editable() && !self.versions.busy;
         let homepage = pack.homepage.clone();
@@ -1796,7 +1978,7 @@ impl Editor {
         .flatten()
         .collect();
         self.version_more(
-            "instance-version-pack-actions".into(),
+            "instance-overview-pack-actions".into(),
             super::translate("Modpack actions"),
             entries,
             cx,
@@ -1829,7 +2011,7 @@ impl Editor {
             prompt: None,
         });
         self.versions.busy = true;
-        self.versions.notice = None;
+        self.versions.pack_notice = None;
         cx.notify();
         cx.spawn_in(window, async move |editor, cx| {
             let parent = Some(cx.window_handle());
@@ -1883,7 +2065,7 @@ impl Editor {
                             params["group"] = json!(group);
                         }
                         cx.update(|_, app| editor.update(app, |editor, cx| {
-                            editor.versions.notice = Some("Importing a separate copy of the pack…".into());
+                            editor.versions.pack_notice = Some("Importing a separate copy of the pack…".into());
                             cx.notify();
                         })).map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
                         (false, crate::workspace::pack_prompt::run(
@@ -1906,7 +2088,7 @@ impl Editor {
                             return Ok(None);
                         }
                         cx.update(|_, app| editor.update(app, |editor, cx| {
-                            editor.versions.notice = Some("Updating the modpack…".into());
+                            editor.versions.pack_notice = Some("Updating the modpack…".into());
                             cx.notify();
                         })).map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
                         let mut params = params;
@@ -1932,7 +2114,7 @@ impl Editor {
                 if let Some(profile) = profile {
                     editor.versions.set_profile(profile);
                 }
-                editor.versions.notice = match operation {
+                editor.versions.pack_notice = match operation {
                     Ok(Some((updated, result))) => {
                         editor.rediscover(cx);
                         Some(result["warning"].as_str().unwrap_or(if updated {
@@ -2072,14 +2254,7 @@ impl Editor {
                     cx,
                     Self::open_loader_page,
                 ))
-            })
-            .when_some(
-                profile
-                    .pack
-                    .as_ref()
-                    .filter(|pack| pack.homepage.is_some() || pack.platform == "modrinth"),
-                |bar, pack| bar.child(self.managed_pack_actions(pack, cx)),
-            );
+            });
         div()
             .min_h_0()
             .flex_1()
@@ -2160,6 +2335,13 @@ impl Editor {
     ) -> gpui::Stateful<Div> {
         let uid = component.uid.clone();
         let name = component.name.clone();
+        let loader_name = self.versions.profile.as_ref().and_then(|profile| {
+            profile
+                .loaders
+                .iter()
+                .find(|loader| loader.uid == uid)
+                .map(|loader| loader.name.clone())
+        });
         let entries = [
             (component.changeable && !component.custom).then_some(("version", "Change Version…")),
             component.customizable.then_some(("customize", "Customize")),
@@ -2190,7 +2372,13 @@ impl Editor {
                 }
                 editor.versions.selected = Some(uid.clone());
                 match action {
-                    "version" => editor.open_version_picker(uid.clone(), name.clone(), cx),
+                    "version" => {
+                        if let Some(loader_name) = &loader_name {
+                            editor.show_loader_catalog(uid.clone(), loader_name.clone(), cx);
+                        } else {
+                            editor.open_version_picker(uid.clone(), name.clone(), cx);
+                        }
+                    }
                     "remove" | "revert" => editor.confirm_component_change(
                         action,
                         uid.clone(),
@@ -2310,6 +2498,10 @@ impl Editor {
         let editor = cx.weak_entity();
         button(id, "Import Components", enabled)
             .accessibility_id(id)
+            .when(self.version_refresh_in_progress(), |button| {
+                button.opacity(1.)
+            })
+            .when(!enabled, super::super::view::disabled_control)
             .on_click(cx.listener(|editor, event: &gpui::ClickEvent, window, cx| {
                 editor.choose_local_component(event.position(), window, cx);
             }))
@@ -2372,7 +2564,8 @@ impl Editor {
             .value()
             .trim()
             .to_ascii_lowercase();
-        let choices = picker
+        let displayed = self.versions.previous_catalog.as_ref().unwrap_or(picker);
+        let choices = displayed
             .choices
             .iter()
             .enumerate()
@@ -2382,14 +2575,25 @@ impl Editor {
         let visible_selection = picker.selected.as_ref().is_some_and(|selected| {
             choices
                 .iter()
-                .any(|&index| &picker.choices[index].version == selected)
+                .any(|&index| &displayed.choices[index].version == selected)
         });
-        let can_apply = self.editable() && !self.versions.busy && visible_selection;
+        let installed = self.installed_component(&picker.uid);
+        let install_page = picker.install;
+        let loading = picker.catalog_request.is_some();
+        let apply_available = self.editable()
+            && !self.versions.busy
+            && visible_selection
+            && installed.is_none_or(|component| component.changeable && !component.custom);
         let rows = uniform_list(
             "component-catalog-rows",
             count,
             cx.processor(move |editor, range: Range<usize>, _, cx| {
-                let Some(picker) = &editor.versions.picker else {
+                let Some(picker) = editor
+                    .versions
+                    .previous_catalog
+                    .as_ref()
+                    .or(editor.versions.picker.as_ref())
+                else {
                     return Vec::new();
                 };
                 range
@@ -2405,21 +2609,33 @@ impl Editor {
                             } else {
                                 choice.recommended.then_some("Recommended")
                             };
-                        let label = recommendation.map_or_else(
-                            || version.clone(),
-                            |recommendation| format!("{version}, {recommendation}"),
+                        let is_installed = editor
+                            .installed_component(&picker.uid)
+                            .is_some_and(|component| component.version == version);
+                        let name = if is_installed {
+                            format!("{version} ({})", super::translate("installed"))
+                        } else {
+                            version.clone()
+                        };
+                        let label = recommendation.as_ref().map_or_else(
+                            || name.clone(),
+                            |recommendation| format!("{name}, {recommendation}"),
                         );
                         let select_version = version.clone();
                         let select = move |editor: &mut Editor, cx: &mut Context<Editor>| {
                             if editor.versions.busy || editor.versions.conflict_prompt.is_some() {
                                 return;
                             }
-                            if let Some(picker) = &mut editor.versions.picker {
+                            if let Some(picker) = &mut editor.versions.picker
+                                && picker.catalog_request.is_none()
+                            {
                                 picker.selected = Some(select_version.clone());
                                 cx.notify();
                             }
                         };
                         let click = select.clone();
+                        let apply = (install_page && selected && !is_installed)
+                            .then(|| editor.loader_apply_button(apply_available, loading, cx));
                         let editor = cx.weak_entity();
                         Some(
                             table::entry(
@@ -2430,7 +2646,11 @@ impl Editor {
                                     .accessibility_id(id.clone())
                                     .role(Role::ListBoxOption)
                                     .aria_label(label)
-                                    .aria_description(choice.kind.clone())
+                                    .aria_description(format!(
+                                        "{} · {}",
+                                        choice.kind_label(),
+                                        choice.release_date()
+                                    ))
                                     .aria_selected(selected)
                                     .focusable()
                                     .tab_stop(true)
@@ -2445,14 +2665,39 @@ impl Editor {
                                     .when(selected, |row| row.bg(color("controls.button")))
                                     .child(
                                         table::row(catalog_columns(
-                                            version.clone().into(),
-                                            choice.kind.clone().into(),
-                                            recommendation
-                                                .map(super::translate)
-                                                .unwrap_or_default(),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(div().flex_none().size(px(13.)).when(
+                                                    recommendation.is_some(),
+                                                    |icon| {
+                                                        icon.child(
+                                                            crate::icons::glyph(
+                                                                "star",
+                                                                color("window.warning").into(),
+                                                            )
+                                                            .size_full(),
+                                                        )
+                                                    },
+                                                ))
+                                                .child(div().min_w_0().truncate().child(name)),
+                                            choice.release_date().to_owned().into(),
+                                            choice.kind_label(),
                                         ))
                                         .flex_1(),
                                     )
+                                    .when(install_page, |row| {
+                                        row.child(
+                                            div()
+                                                .w(px(126.))
+                                                .flex_none()
+                                                .px_2()
+                                                .flex()
+                                                .justify_end()
+                                                .children(apply),
+                                        )
+                                    })
                                     .on_click(
                                         cx.listener(move |editor, _, _, cx| click(editor, cx)),
                                     )
@@ -2490,10 +2735,10 @@ impl Editor {
                             )
                             .when(picker.install, |bar| {
                                 let id = "refresh-component-catalog";
-                                let enabled = !self.versions.busy && self.editable();
+                                let available = !self.versions.busy && self.editable();
                                 bar.child(
                                     self.version_action(
-                                        button(id, "Refresh", enabled)
+                                        button(id, "Refresh", available)
                                             .accessibility_id(id)
                                             .flex_row_reverse()
                                             .gap_1()
@@ -2501,96 +2746,120 @@ impl Editor {
                                                 crate::icons::inherited_glyph("refresh")
                                                     .size(px(14.)),
                                             ),
-                                        enabled,
+                                        available && !loading,
                                         cx,
                                         |editor, cx| editor.fetch_version_catalog(true, cx),
                                     ),
                                 )
                             }),
                     )
-                    .child(table::header(catalog_columns(
-                        super::translate("Version"),
-                        super::translate("Type"),
-                        super::translate("Recommendation"),
-                    )))
+                    .child(
+                        div().pr(px(scrollbar::TRACK_WIDTH)).child(
+                            table::header(catalog_columns(
+                                div()
+                                    .pl(px(17.))
+                                    .truncate()
+                                    .child(super::translate("Version")),
+                                super::translate("Released"),
+                                super::translate("Type"),
+                            ))
+                            .when(install_page, |header| {
+                                header.child(div().w(px(126.)).flex_none())
+                            }),
+                        ),
+                    )
                     .child(
                         div()
                             .id("instance-version-catalog")
                             .accessibility_id("instance-version-catalog")
                             .role(Role::ListBox)
                             .aria_label("Component versions")
+                            .flex()
+                            .flex_col()
                             .flex_1()
                             .min_h_0()
                             .overflow_hidden()
-                            .when(count > 0, |panel| {
-                                panel.child(with_scrollbar(
+                            .relative()
+                            .child(
+                                with_scrollbar(
                                     "component-catalog-scrollbar",
                                     &self.versions.catalog_scroll.0.borrow().base_handle,
                                     rows,
-                                ))
-                            })
-                            .when(count == 0, |panel| {
-                                let status = if self.versions.busy {
-                                    "Loading versions…"
-                                } else {
-                                    "No matching versions."
-                                };
+                                )
+                                .pr(px(scrollbar::TRACK_WIDTH)),
+                            )
+                            .when(count == 0 && !loading, |panel| {
+                                let status = super::translate("No Results");
                                 panel.child(
                                     div()
+                                        .absolute()
+                                        .inset_0()
+                                        .right(px(scrollbar::TRACK_WIDTH))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .id("instance-version-catalog-status")
                                         .accessibility_id("instance-version-catalog-status")
                                         .role(Role::Status)
-                                        .aria_label(status)
+                                        .aria_label(status.clone())
                                         .p_3()
                                         .child(status),
                                 )
                             }),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(if picker.install {
-                        let id = "cancel-component-version";
-                        shell::action(
-                            button(id, "Back", !self.back.is_empty()),
-                            id,
-                            !self.back.is_empty(),
-                            cx,
-                            |editor, window, cx| editor.navigate_history(false, window, cx),
-                        )
-                    } else {
-                        self.version_action_button(
+            .when(!install_page, |page| {
+                page.child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(self.version_action_button(
                             "cancel-component-version",
                             "Back",
-                            !self.versions.busy,
+                            !loading && !self.versions.busy,
                             cx,
                             |editor, cx| {
                                 editor.versions.picker = None;
                                 editor.versions.notice = None;
                                 cx.notify();
                             },
-                        )
-                    })
-                    .child(
-                        self.version_action(
-                            primary(
-                                "apply-component-version",
-                                if picker.install {
-                                    "Install"
-                                } else {
-                                    "Change Version"
-                                },
-                                can_apply,
-                            )
-                            .accessibility_id("apply-component-version"),
-                            can_apply,
-                            cx,
-                            |editor, cx| editor.submit_version_choice(cx),
+                        ))
+                        .child(
+                            self.version_action(
+                                primary(
+                                    "apply-component-version",
+                                    "Change Version",
+                                    apply_available,
+                                )
+                                .accessibility_id("apply-component-version"),
+                                apply_available && !loading,
+                                cx,
+                                |editor, cx| editor.submit_version_choice(cx),
+                            ),
                         ),
-                    ),
-            )
+                )
+            })
+    }
+
+    fn loader_apply_button(
+        &self,
+        available: bool,
+        loading: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let id = "apply-component-version";
+        self.version_action(
+            primary(id, "Install", available)
+                .accessibility_id(id)
+                .h(px(25.))
+                .px_2()
+                .flex_row_reverse()
+                .gap_1()
+                .child(crate::icons::inherited_glyph("download").size(px(14.))),
+            available && !loading,
+            cx,
+            |editor, cx| editor.submit_version_choice(cx),
+        )
     }
 }

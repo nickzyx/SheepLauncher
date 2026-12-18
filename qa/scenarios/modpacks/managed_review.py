@@ -29,8 +29,7 @@ def exercise(ui, app):
             printf %s "$tag" > "$game/saves/Fixture/marker"
         """, "Could not tag the disposable world")
         ax.get_by_id("sidebar-overview").click()
-        ax.get_by_id("editor-nav-Version", name="Version").click()
-        actions = ax.get_by_id("instance-version-pack-actions", name="Modpack actions")
+        actions = ax.get_by_id("instance-overview-pack-actions", name="Modpack actions")
         native_choose = ax.get_by_role("AXButton", name="Open")
         for accept in (False, True):
             actions.wait_until_actionable(30).click()
@@ -50,7 +49,7 @@ def exercise(ui, app):
                     test ! -e "$game/mods/updated.jar"
                     test "$(cat "$game/saves/Fixture/marker")" = "$tag"
                 """, "Declined managed update modified the original")
-        ax.get_by_id("instance-version-notice", name="Updated the modpack.").wait_until_visible(60)
+        ax.get_by_id("instance-overview-pack-notice", name="Updated the modpack.").wait_until_visible(60)
         ui.stop(app, menu=False)
         ui.launch(app)
         ax.get_by_id("instance/" + key).wait_until_visible(45)
