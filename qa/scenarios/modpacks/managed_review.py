@@ -29,11 +29,10 @@ def exercise(ui, app):
             printf %s "$tag" > "$game/saves/Fixture/marker"
         """, "Could not tag the disposable world")
         ax.get_by_id("sidebar-overview").click()
-        actions = ax.get_by_id("instance-overview-pack-actions", name="Modpack actions")
+        actions = ax.get_by_id("managed-pack-update-file", name="Update From File…")
         native_choose = ax.get_by_role("AXButton", name="Open")
         for accept in (False, True):
             actions.wait_until_actionable(30).click()
-            ax.get_by_role("AXMenuItem", name="Use Local File…").click()
             native(ui, f"/tmp/{key}/update.mrpack", chooser=native_choose)
             ax.get_by_role("AXButton", name="Update This Instance").click()
             ax.get_by_role("AXButton", name="Update Modpack").click()

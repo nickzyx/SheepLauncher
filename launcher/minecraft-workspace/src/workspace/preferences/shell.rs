@@ -68,7 +68,16 @@ pub(in crate::workspace) fn environment_table(
         .px_3()
         .child(
             card_row(false).child(environment_row(
-                div().truncate().child(super::translate("Name")),
+                div()
+                    .relative()
+                    .w_full()
+                    .child(div().truncate().child(super::translate("Name")))
+                    .child(
+                        crate::workspace::table::header_divider()
+                            .absolute()
+                            .right(px(-4.))
+                            .top(px(2.)),
+                    ),
                 div()
                     .flex()
                     .flex_1()
