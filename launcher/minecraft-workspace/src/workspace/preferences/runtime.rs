@@ -3,8 +3,8 @@ mod java_detection;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use gpui::{
-    AccessibleAction, AnyElement, Context, Div, Entity, Role, SharedString, Stateful, Window, div,
-    prelude::*, px,
+    AccessibleAction, AnyElement, ClipboardItem, Context, Div, Entity, Role, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -15,7 +15,7 @@ use crate::{
     workspace::account_window::hint_below,
 };
 
-use crate::workspace::java_catalog::{self, Catalog, CatalogAction, InstallOperation};
+use crate::workspace::java_catalog::{self, Catalog, CatalogAction, CatalogView, InstallOperation};
 
 use super::{
     Edits, Field, Group, PageSpec, Preferences, SettingsStatus, TextInput, color, editor, shell,
@@ -193,6 +193,12 @@ pub(super) static JAVA_PAGE: PageSpec = PageSpec {
     ],
 };
 
+pub(super) static JAVA_DOWNLOAD_PAGE: PageSpec = PageSpec {
+    label: "Download Java",
+    icon: "download",
+    sections: &[],
+};
+
 type StringMap = BTreeMap<String, String>;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -218,6 +224,7 @@ pub(super) struct RuntimePreferences {
     detection_opening: bool,
     managed: Option<Vec<JavaInstallation>>,
     catalog: Option<Catalog>,
+    catalog_view: Option<CatalogView>,
     catalog_generation: u64,
     java_install: Option<InstallOperation>,
     busy: bool,
@@ -258,6 +265,7 @@ impl RuntimePreferences {
             detection_opening: false,
             managed: None,
             catalog: None,
+            catalog_view: None,
             catalog_generation: 0,
             java_install: None,
             busy: false,
@@ -684,12 +692,7 @@ impl Preferences {
                     "launcher-env-add",
                     "Add Variable",
                     actions_ready,
-                    |this, window, cx| {
-                        this.clear_variable_editor(cx);
-                        this.runtime.variable_adding = true;
-                        window.focus(&this.runtime.variable_name.read(cx).focus_handle(), cx);
-                        cx.notify();
-                    },
+                    Self::add_environment_variable,
                     cx,
                 )
                 .flex_none(),
@@ -707,25 +710,42 @@ impl Preferences {
                 )
                 .flex_none(),
             );
+        let empty = (variables.is_empty() && !editing).then(|| {
+            shell::empty_environment_row(
+                "launcher-env-edit-empty",
+                actions_ready,
+                cx,
+                Self::add_environment_variable,
+            )
+        });
         shell::environment_table(
+            "Value",
             actions,
             status,
-            rows.chain(self.runtime.variable_adding.then(|| {
-                let remove_id = SharedString::from("launcher-env-remove-new");
-                let remove = shell::action(
-                    shell::environment_icon(remove_id.clone(), Remove, ready),
-                    remove_id,
-                    ready,
-                    cx,
-                    |this, _, cx| {
-                        this.clear_variable_editor(cx);
-                        this.operation_error = None;
-                    },
-                );
-                row_editor("launcher-env-save-new".into(), remove)
-            })),
+            rows.chain(empty)
+                .chain(self.runtime.variable_adding.then(|| {
+                    let remove_id = SharedString::from("launcher-env-remove-new");
+                    let remove = shell::action(
+                        shell::environment_icon(remove_id.clone(), Remove, ready),
+                        remove_id,
+                        ready,
+                        cx,
+                        |this, _, cx| {
+                            this.clear_variable_editor(cx);
+                            this.operation_error = None;
+                        },
+                    );
+                    row_editor("launcher-env-save-new".into(), remove)
+                })),
         )
         .py_2()
+    }
+
+    fn add_environment_variable(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.clear_variable_editor(cx);
+        self.runtime.variable_adding = true;
+        window.focus(&self.runtime.variable_name.read(cx).focus_handle(), cx);
+        cx.notify();
     }
 
     fn clear_variable_editor(&mut self, cx: &mut Context<Self>) {
@@ -1137,47 +1157,119 @@ impl Preferences {
                 div()
                     .flex()
                     .gap_2()
-                    .child(
-                        editor::button("manage-java-refresh", "Refresh Installations", ready)
-                            .on_click(cx.listener(|this, _, _, cx| this.reload_managed_java(cx))),
-                    )
+                    .child(shell::action(
+                        editor::button("manage-java-refresh", "Refresh Installations", ready),
+                        "manage-java-refresh",
+                        ready,
+                        cx,
+                        |this, _, cx| this.reload_managed_java(cx),
+                    ))
                     .child(java_catalog::action_button(
                         "manage-java-download",
                         "Download…",
-                        ready && self.runtime.catalog.is_none(),
+                        ready || self.runtime.catalog.is_some(),
                         CatalogAction::Open,
                         Self::catalog_action,
                         cx,
                     )),
             )
-            .when_some(self.runtime.managed.as_deref(), |panel, installed| {
-                panel
-                    .when(installed.is_empty(), |panel| {
-                        panel.child(runtime_notice("No managed Java versions are installed."))
-                    })
-                    .children(installed.iter().cloned().enumerate().map(|(index, java)| {
-                        shell::setting_row()
-                            .child(java_installation_label(&java))
-                            .child(
-                                editor::button(
-                                    ("remove-managed-java", index),
-                                    "Remove…",
-                                    ready && java.removable,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.confirm_remove_java(&java, window, cx)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .px_3()
+                    .child(shell::card_row(false).child(managed_java_row(
+                        translate("Version"),
+                        translate("Architecture"),
+                        translate("Path"),
+                    )))
+                    .when_some(self.runtime.managed.as_deref(), |table, installed| {
+                        table
+                            .when(installed.is_empty(), |table| {
+                                table.child(shell::card_row(true).child(runtime_notice(translate(
+                                    "No managed Java versions are installed.",
+                                ))))
+                            })
+                            .children(installed.iter().cloned().enumerate().map(|(index, java)| {
+                                let enabled = ready && java.removable;
+                                let remove_id: SharedString =
+                                    format!("remove-managed-java/{index}").into();
+                                let name = Path::new(&java.path)
+                                    .file_name()
+                                    .and_then(|name| name.to_str())
+                                    .unwrap_or(&java.path);
+                                let path = Self::path_name(
+                                    format!("managed-java-path/{index}"),
+                                    &java.path,
+                                    name,
+                                );
+                                let copy_id: SharedString =
+                                    format!("copy-managed-java-path/{index}").into();
+                                let copy_label = translate("Copy Path");
+                                let clipboard_path = java.path.clone();
+                                let copy = shell::action(
+                                    editor::button(copy_id.clone(), "", true)
+                                        .size(px(30.))
+                                        .px_0()
+                                        .aria_label(copy_label.clone())
+                                        .child(
+                                            glyph("copy", color("window.mutedText").into())
+                                                .size(px(14.)),
+                                        ),
+                                    copy_id,
+                                    true,
+                                    cx,
+                                    move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            clipboard_path.clone(),
+                                        ));
                                     },
-                                )),
-                            )
-                    }))
-            })
-            .when_some(self.runtime.java_install.as_ref(), |panel, operation| {
-                panel.child(operation.render(Self::catalog_action, cx))
-            })
-            .when_some(self.runtime.catalog.as_ref(), |panel, catalog| {
-                panel.child(catalog.render(ready, Self::catalog_action, cx))
-            })
+                                );
+                                shell::card_row(true).child(managed_java_row(
+                                    shell::environment_cell(java.version.clone()),
+                                    shell::environment_cell(java.architecture.clone()),
+                                    div()
+                                        .flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(path)
+                                        .child(hint_below(copy, copy_label))
+                                        .child(shell::action(
+                                            editor::button(remove_id.clone(), "Remove…", enabled),
+                                            remove_id,
+                                            enabled,
+                                            cx,
+                                            move |this, window, cx| {
+                                                this.confirm_remove_java(&java, window, cx)
+                                            },
+                                        )),
+                                ))
+                            }))
+                    }),
+            )
+    }
+
+    pub(super) fn java_download_view(&self, cx: &Context<Self>) -> Option<Div> {
+        if self.page.label != JAVA_DOWNLOAD_PAGE.label {
+            return None;
+        }
+        let catalog = self.runtime.catalog.as_ref()?;
+        let view = self.runtime.catalog_view.as_ref()?;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .gap_2()
+                .p_4()
+                .child(view.render(catalog, self.runtime_ready(), Self::catalog_action, cx))
+                .when_some(self.runtime.java_install.as_ref(), |panel, operation| {
+                    panel.child(operation.render(Self::catalog_action, cx))
+                }),
+        )
     }
 
     fn catalog_action(&mut self, action: CatalogAction, cx: &mut Context<Self>) {
@@ -1185,12 +1277,18 @@ impl Preferences {
             self.abort_managed_download(cx);
             return;
         }
-        if !self.runtime_ready() {
+        if matches!(action, CatalogAction::Open)
+            && (self.runtime_ready() || self.runtime.catalog.is_some())
+        {
+            self.select(&JAVA_DOWNLOAD_PAGE, None, cx);
+            if self.runtime.catalog.is_none() {
+                self.runtime.catalog = Some(Catalog::default());
+                self.runtime.catalog_view = Some(CatalogView::new(cx));
+                self.load_download_catalog(None, None, false, cx);
+            }
             return;
         }
-        if matches!(action, CatalogAction::Open) && self.runtime.catalog.is_none() {
-            self.runtime.catalog = Some(Catalog::default());
-            self.load_download_catalog(None, None, false, cx);
+        if !self.runtime_ready() {
             return;
         }
         let Some(catalog) = self.runtime.catalog.as_mut() else {
@@ -1198,9 +1296,9 @@ impl Preferences {
         };
         let (provider, major) = (catalog.provider(), catalog.major);
         match action {
-            CatalogAction::Open | CatalogAction::Abort => {}
+            CatalogAction::Open | CatalogAction::Abort | CatalogAction::Close => {}
             CatalogAction::Provider(provider) => {
-                self.load_download_catalog(Some(provider), None, false, cx)
+                self.load_download_catalog(Some(provider), major, false, cx)
             }
             CatalogAction::Major(major) => {
                 self.load_download_catalog(provider, Some(major), false, cx)
@@ -1208,16 +1306,23 @@ impl Preferences {
             CatalogAction::Refresh => self.load_download_catalog(provider, major, true, cx),
             CatalogAction::Recommended => {
                 catalog.toggle_recommended();
+                if catalog.major != major
+                    && let Some(view) = self.runtime.catalog_view.as_mut()
+                {
+                    view.select(None);
+                }
                 cx.notify();
+            }
+            CatalogAction::Select(id) => {
+                if let Some(view) = self.runtime.catalog_view.as_mut() {
+                    view.select(Some(id));
+                    cx.notify();
+                }
             }
             CatalogAction::Install(id) => {
                 if let (Some(provider), Some(major)) = (provider, major) {
                     self.install_managed_java(provider, major, &id, cx);
                 }
-            }
-            CatalogAction::Close => {
-                self.runtime.catalog = None;
-                cx.notify();
             }
         }
     }
@@ -1286,7 +1391,7 @@ impl Preferences {
         else {
             return;
         };
-        let query = catalog.query(provider, major, refresh);
+        let query = catalog.query(provider, major, refresh, true);
         self.runtime.catalog_generation = self.runtime.catalog_generation.wrapping_add(1);
         let generation = self.runtime.catalog_generation;
         self.runtime.busy = true;
@@ -1311,8 +1416,11 @@ impl Preferences {
                 {
                     this.runtime.pinnable.clone_from(majors);
                 }
+                if let Some(view) = this.runtime.catalog_view.as_mut() {
+                    view.select(None);
+                }
                 if let Some(catalog) = this.runtime.catalog.as_mut() {
-                    catalog.complete(result);
+                    catalog.complete(result, true);
                 }
                 cx.notify();
             });
@@ -1371,7 +1479,12 @@ impl Preferences {
                         }
                         this.runtime.managed =
                             Some(decode::<JavaInstallations>(data)?.installations);
-                        this.runtime.catalog = None;
+                        if let Some(view) = this.runtime.catalog_view.as_mut() {
+                            view.select(None);
+                        }
+                        if this.page.label == JAVA_DOWNLOAD_PAGE.label {
+                            this.select(&JAVA_PAGE, None, cx);
+                        }
                         this.java_runtimes = None;
                         Ok(())
                     })
@@ -1766,6 +1879,19 @@ fn runtime_notice(message: impl Into<gpui::SharedString>) -> Div {
         .text_size(px(12.))
         .text_color(color("controls.secondary"))
         .child(message.into())
+}
+
+fn managed_java_row(
+    version: impl IntoElement,
+    architecture: impl IntoElement,
+    path: impl IntoElement,
+) -> Div {
+    let column = || div().w(gpui::relative(0.21)).flex_none().min_w_0();
+    shell::setting_row()
+        .gap_2()
+        .child(column().truncate().child(version))
+        .child(column().truncate().child(architecture))
+        .child(div().flex().flex_1().min_w_0().child(path))
 }
 
 fn java_installation_label(installation: &JavaInstallation) -> Div {
