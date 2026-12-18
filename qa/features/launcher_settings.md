@@ -77,29 +77,29 @@
 | launcher_settings.cat_fill | Scale the library background image to fill the available area | `ui/widgets/AppearanceWidget.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
 | launcher_settings.cat_stretch | Stretch the library background image | `ui/widgets/AppearanceWidget.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
 | launcher_settings.cat_preview | Preview the selected cat, opacity and scaling | `ui/widgets/AppearanceWidget.cpp` | — Sheep does not include the Prism cat artwork or controls. | Unavailable | Not run |
-| launcher_settings.services_open | Open API and service preferences | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.paste_service_type | Choose the log paste service | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.paste_null_pointer | Use 0x0.st for log uploads | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.paste_hastebin | Use Hastebin for log uploads | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.paste_gg | Use paste.gg for log uploads | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.paste_mclogs | Use mclo.gs for log uploads | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.paste_base_url | Set the paste service base URL | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.paste_base_default | Restore the default paste service base URL | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
+| launcher_settings.services_open | Open API and service preferences | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Passed 2026-12-17 |
+| launcher_settings.paste_service_type | Choose the log paste service | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Sheep supports only mclo.gs. | Unavailable | Not run |
+| launcher_settings.paste_null_pointer | Use 0x0.st for log uploads | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Sheep supports only mclo.gs. | Unavailable | Not run |
+| launcher_settings.paste_hastebin | Use Hastebin for log uploads | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Sheep supports only mclo.gs. | Unavailable | Not run |
+| launcher_settings.paste_gg | Use paste.gg for log uploads | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Sheep supports only mclo.gs. | Unavailable | Not run |
+| launcher_settings.paste_mclogs | Use mclo.gs for log uploads | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Passed 2026-12-17 |
+| launcher_settings.paste_base_url | Set the paste service base URL | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Passed 2026-12-17 |
+| launcher_settings.paste_base_default | Restore the default paste service base URL | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Passed 2026-12-17 |
 | launcher_settings.metadata_url | Override the launcher metadata server URL | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.metadata_default | Restore the default metadata server | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
+| launcher_settings.metadata_default | Restore the default metadata server | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Passed 2026-12-17 |
 | launcher_settings.assets_url | Override the Minecraft assets server URL | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.assets_default | Restore the default assets server | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
+| launcher_settings.assets_default | Restore the default assets server | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Passed 2026-12-17 |
 | launcher_settings.legacy_fml_url | Override the legacy Forge Mod Loader library server URL | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.legacy_fml_default | Restore the default legacy Forge library server | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
+| launcher_settings.legacy_fml_default | Restore the default legacy Forge library server | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Passed 2026-12-17 |
 | launcher_settings.user_agent | Override the launcher user agent with launcher-version substitution | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.user_agent_default | Restore the default launcher user agent | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Clear the editable field. | Different | Not run |
+| launcher_settings.user_agent_default | Restore the default launcher user agent | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Clear the editable field. | Different | Passed 2026-12-17 |
 | launcher_settings.microsoft_client_id | Override the Microsoft authentication client ID | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
 | launcher_settings.microsoft_client_default | Restore the default Microsoft authentication client ID | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Clear the editable field. | Different | Not run |
 | launcher_settings.modrinth_token | Set the Modrinth API token | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
 | launcher_settings.modrinth_token_clear | Clear the Modrinth API token | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Clear the editable field. | Different | Not run |
-| launcher_settings.modrinth_token_docs | Open Modrinth API token documentation | `ui/pages/global/APIPage.ui` | `gpui/workspace/preferences/services.rs` | Present | Not run |
-| launcher_settings.curseforge_key | Set the CurseForge API key | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` The field is editable, but Sheep does not use it to access the provider. | Unavailable | Not run |
-| launcher_settings.curseforge_key_default | Restore the default CurseForge API key | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` The field is editable, but Sheep does not use it to access the provider. | Unavailable | Not run |
+| launcher_settings.modrinth_token_docs | Open Modrinth API token documentation | `ui/pages/global/APIPage.ui` | `gpui/workspace/preferences/services.rs` Sheep omits the documentation button. | Unavailable | Not run |
+| launcher_settings.curseforge_key | Set the CurseForge API key | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Sheep displays a disabled field with an unavailable placeholder. | Unavailable | Not run |
+| launcher_settings.curseforge_key_default | Restore the default CurseForge API key | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Sheep displays a disabled field with an unavailable placeholder. | Unavailable | Not run |
 | launcher_settings.curseforge_modrinth_fallback | Use Modrinth as a fallback for blocked CurseForge mods | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` The control exists, but blocked CurseForge downloads are unavailable. | Unavailable | Not run |
 | launcher_settings.technic_client_id | Set the Technic client ID | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` | Present | Not run |
 | launcher_settings.technic_client_default | Restore the default Technic client ID | `ui/pages/global/APIPage.cpp` | `gpui/workspace/preferences/services.rs` Clear the editable field. | Different | Not run |

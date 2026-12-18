@@ -76,8 +76,7 @@ def exercise(ui, app):
         ax.get_by_id("instance-upload-result", name="Upload finished. Copied hosted links.").wait_until_visible(20)
         guest_check(ui, base + f'''
             test "$(wc -l < upload-count | tr -d ' ')" = 2
-            test "$(/usr/bin/pbpaste)" = http://{host}/hosted-paste ||
-                test "$(/usr/bin/pbpaste)" = http://{host}/p/anonymous/hosted-paste
+            test "$(/usr/bin/pbpaste)" = http://{host}/hosted-paste
             cmp -s logs/fixture.log original-log
         ''', "The local paste link or unchanged archive check failed")
         guest_check(ui, base + "touch force-redirect", "Could not prepare loopback redirect")

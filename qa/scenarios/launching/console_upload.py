@@ -70,7 +70,7 @@ SCRIPT
             guest_check(ui, base + f'''
                 for attempt in {{1..50}}; do
                     link=$(/usr/bin/pbpaste)
-                    if test "$link" = http://{host}/hosted-paste || test "$link" = http://{host}/p/anonymous/hosted-paste; then
+                    if test "$link" = http://{host}/hosted-paste; then
                         test "$(grep -c '^paste$' upload-count)" = 2
                         exit 0
                     fi
@@ -78,14 +78,7 @@ SCRIPT
                 done
                 exit 73
             ''', "Expected two anonymized pastes and the local hosted link")
-            link = ui.shell(base + f'''
-                case "$(/usr/bin/pbpaste)" in
-                    http://{host}/hosted-paste) echo hosted-paste ;;
-                    http://{host}/p/anonymous/hosted-paste) echo p/anonymous/hosted-paste ;;
-                    *) exit 74 ;;
-                esac
-            ''')
-            ax.get_by_id("console-upload-status", name=f"Copied log link: http://{host}/{link}").wait_until_visible()
+            ax.get_by_id("console-upload-status", name=f"Copied log link: http://{host}/hosted-paste").wait_until_visible()
             upload.wait_until_actionable()
             print("Verified live marker, cancellation, failed paste, explicit retry and copied local link", flush=True)
         finally:

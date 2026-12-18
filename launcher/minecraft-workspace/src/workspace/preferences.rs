@@ -277,10 +277,16 @@ impl Workspace {
                             Field::Secret(key, label, ..) => Some((
                                 key,
                                 cx.new(|cx| {
-                                    TextInput::new("", "", cx)
-                                        .secret()
-                                        .inset()
-                                        .accessible_label(label)
+                                    let field =
+                                        TextInput::new("", services::input_placeholder(key), cx)
+                                            .secret()
+                                            .inset()
+                                            .accessible_label(label);
+                                    if key == services::MODRINTH_TOKEN_KEY {
+                                        field.accessible_id(key)
+                                    } else {
+                                        field
+                                    }
                                 }),
                             )),
                             Field::Text(key @ ("JProfilerPath" | "JVisualVMPath"), label, ..) => {
@@ -443,20 +449,29 @@ fn input(
     cx: &mut Context<Preferences>,
 ) -> Entity<TextInput> {
     cx.new(|cx| {
-        let field = TextInput::new(value, "", cx)
+        let field = TextInput::new(value, services::input_placeholder(key), cx)
             .inset()
             .accessible_label(label);
-        if matches!(
-            key,
-            "NumberOfConcurrentTasks"
-                | "NumberOfConcurrentDownloads"
-                | "NetworkRetryLimit"
-                | "RequestTimeout"
-                | "ConsoleMaxLines"
-                | "ConsoleFontSize"
-                | "MinecraftWinWidth"
-                | "MinecraftWinHeight"
-        ) {
+        if key == services::PASTE_BASE_KEY {
+            field.verbatim_placeholder().accessible_id(key)
+        } else if services::SERVER_KEYS
+            .iter()
+            .any(|&(server_key, _)| key == server_key)
+            || matches!(
+                key,
+                services::USER_AGENT_KEY
+                    | "MSAClientIDOverride"
+                    | "TechnicClientID"
+                    | "NumberOfConcurrentTasks"
+                    | "NumberOfConcurrentDownloads"
+                    | "NetworkRetryLimit"
+                    | "RequestTimeout"
+                    | "ConsoleMaxLines"
+                    | "ConsoleFontSize"
+                    | "MinecraftWinWidth"
+                    | "MinecraftWinHeight"
+            )
+        {
             field.accessible_id(key)
         } else {
             field

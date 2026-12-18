@@ -10,7 +10,7 @@ from .instance_management import copy_options, groups, library, creation_flow
 from .instance_management import delete_fallback, keyboard_navigation, creation_root, create_template, creation_icon, custom_icon, copy, group_icon, rename, restore_selection, shortcut, undo_trash
 from .launching import console_upload, console_lifecycle, runtime_arguments, legacy_live, real_game
 from . import settings_scroll
-from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls, mods_toggles, mod_behavior, network_settings, console_settings, runtime_parity
+from .launcher_settings import profilers, playtime, sorting, appearance_packs, theme_controls, mods_toggles, mod_behavior, network_settings, console_settings, runtime_parity, service_settings
 from .launching import profiler
 from .modpacks import archive_clients, archives, atl_options, external_packs, ftb_app_import, import_page, live_archives, platform_archives, real_archive_import
 from .accounts import avatar, offline, skins
@@ -199,6 +199,18 @@ CASES = (
              runtime_parity.environment, manages_app=True),
     Scenario("launcher_settings.minecraft_open_console", "Save and reload all three global console lifecycle switches",
              runtime_parity.console_switches, manages_app=True),
+    Scenario("launcher_settings.services_open", "Check Services API hints and the disabled CurseForge field", service_settings.services_open, manages_app=True),
+    Scenario("launcher_settings.user_agent_default", "Show the built-in user agent and persist or clear a custom value", service_settings.user_agent_default, manages_app=True),
+    Scenario("launcher_settings.paste_mclogs", "Use mclo.gs for retired paste providers and discard incompatible overrides", service_settings.provider, manages_app=True),
+    Scenario("launcher_settings.paste_base_url", "Reject an invalid paste URL and persist a valid override", service_settings.base_url, manages_app=True),
+    Scenario("launcher_settings.paste_base_default", "Restore the default paste URL and show it as a placeholder", service_settings.base_default, manages_app=True),
+    *(Scenario(f"launcher_settings.{mode}", f"Restore the default {label.lower()} and show it as a placeholder",
+               partial(service_settings.server_default, key=key, label=label, default=default), manages_app=True)
+      for mode, key, label, default in (
+          ("metadata_default", "MetaURLOverride", "Metadata server URL", "https://meta.prismlauncher.org/v1/"),
+          ("assets_default", "ResourceURLOverride", "Assets server URL", "https://resources.download.minecraft.net/"),
+          ("legacy_fml_default", "LegacyFMLLibsURLOverride", "Legacy FML libraries server URL", "https://files.prismlauncher.org/fmllibs/"),
+      )),
     Scenario("launcher_settings.console_open", "Find the Console controls and preview on General", console_settings.console_open, manages_app=True),
     Scenario("launcher_settings.console_history_limit", "Validate, save and reopen the console history line limit",
              console_settings.history_limit, manages_app=True),
