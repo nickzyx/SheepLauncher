@@ -1,8 +1,8 @@
 mod palette;
 mod registry;
+pub(super) use palette::{BuiltinPalette, button_state, contrasting_text, readable_text};
 use registry::{DefaultValue, Shade};
 pub(super) use registry::{FIELDS, Field, Kind};
-pub(super) use palette::{BuiltinPalette, button_state, contrasting_text, readable_text};
 pub(super) fn contrast(ink: Rgba, fill: Rgba) -> f32 {
     palette::contrast(u32::from(ink) >> 8, u32::from(fill) >> 8)
 }
