@@ -113,7 +113,6 @@ pub(in crate::workspace) fn hint_below(
                 .inset_0(),
         )
         .on_hover(|_, window, _| window.refresh())
-        // Keep the view alive after pointer exit so it can finish fading out.
         .hoverable_tooltip(move |_, app| {
             app.new(|_| Hint {
                 label: label.clone(),
