@@ -11,6 +11,10 @@ use gpui::{
     UTF16Selection, UnderlineStyle, Window, div, fill, point, prelude::*, px, relative,
 };
 
+fn word_character(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
 enum Presentation {
     Boxed,
     Inline,
@@ -182,6 +186,22 @@ impl TextInput {
             .next()
             .map_or(self.cursor, |character| self.cursor + character.len_utf8());
 
+        let word_left = || {
+            self.value[..self.cursor]
+                .char_indices()
+                .rev()
+                .skip_while(|(_, ch)| !word_character(*ch))
+                .find(|(_, ch)| !word_character(*ch))
+                .map_or(0, |(index, ch)| index + ch.len_utf8())
+        };
+        let word_right = || {
+            self.value[self.cursor..]
+                .char_indices()
+                .skip_while(|(_, ch)| !word_character(*ch))
+                .find(|(_, ch)| !word_character(*ch))
+                .map_or(self.value.len(), |(index, _)| self.cursor + index)
+        };
+
         match (stroke.key.as_str(), modifiers.platform) {
             ("a", true) => {
                 self.anchor = 0;
@@ -203,6 +223,8 @@ impl TextInput {
             ("left", _) => {
                 let offset = if modifiers.platform {
                     0
+                } else if modifiers.alt {
+                    word_left()
                 } else if modifiers.shift || range.is_empty() {
                     previous
                 } else {
@@ -213,6 +235,8 @@ impl TextInput {
             ("right", _) => {
                 let offset = if modifiers.platform {
                     self.value.len()
+                } else if modifiers.alt {
+                    word_right()
                 } else if modifiers.shift || range.is_empty() {
                     next
                 } else {
@@ -238,17 +262,25 @@ impl TextInput {
             ("home", _) => self.select(0, modifiers.shift, window, cx),
             ("end", _) => self.select(self.value.len(), modifiers.shift, window, cx),
             ("backspace" | "delete", _) => {
-                if range.is_empty() {
-                    self.anchor = if stroke.key == "backspace" {
-                        previous
-                    } else {
-                        next
+                if range.is_empty() && self.marked.is_none() {
+                    self.anchor = match (stroke.key.as_str(), modifiers.platform, modifiers.alt) {
+                        ("backspace", true, _) => self.value[..self.cursor]
+                            .rfind('\n')
+                            .map_or(0, |index| index + 1),
+                        ("delete", true, _) => self.value[self.cursor..]
+                            .find('\n')
+                            .map_or(self.value.len(), |index| self.cursor + index),
+                        ("backspace", _, true) => word_left(),
+                        ("delete", _, true) => word_right(),
+                        ("backspace", _, _) => previous,
+                        _ => next,
                     };
                 }
                 self.replace_text_in_range(None, "", window, cx);
             }
             _ => return,
         }
+        window.prevent_default();
         cx.stop_propagation();
     }
 
