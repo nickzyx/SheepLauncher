@@ -745,7 +745,7 @@ impl Render for Editor {
                 }
             },
         ))
-        .children(self.component_reload_popup(cx).map(gpui::deferred))
+        .children(self.version_notification_popup(cx).map(gpui::deferred))
         .children(self.empty_component_popup(cx).map(gpui::deferred))
     }
 }

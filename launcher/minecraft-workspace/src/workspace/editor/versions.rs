@@ -72,7 +72,7 @@ fn component_table_row(
             .w(px(78.))
             .flex_none()
             .child(div().truncate().child(version.into())),
-        status.w(px(64.)).flex_none(),
+        status.w(px(88.)).flex_none(),
     ];
     let row = if header {
         table::header(columns)
@@ -150,13 +150,7 @@ impl Component {
     }
 
     fn status(&self) -> &'static str {
-        if !self.enabled {
-            "Disabled"
-        } else if self.custom {
-            "Custom"
-        } else {
-            ""
-        }
+        if self.enabled { "Enabled" } else { "Disabled" }
     }
 
     fn matches(&self, query: &str) -> bool {
@@ -169,6 +163,7 @@ impl Component {
             ]
             .into_iter()
             .any(|field| field.to_lowercase().contains(query))
+            || (self.enabled && self.custom && "custom".contains(query))
     }
 }
 
@@ -1285,9 +1280,11 @@ impl Editor {
         params["instanceId"] = json!(self.instance.id);
         let uid = params["uid"].as_str().map(str::to_owned);
         let installed_loader = params["action"] == "set" && params["resolutions"].is_object();
+        let toggle = matches!(params["action"].as_str(), Some("enable" | "disable"));
         let reorder = matches!(params["action"].as_str(), Some("up" | "down" | "move"));
+        let preserve_view = toggle || reorder;
         let origin = self.page;
-        if !reorder {
+        if !preserve_view {
             self.versions.reload_state = None;
             self.versions.download = None;
             self.versions.notice = None;
@@ -1305,17 +1302,19 @@ impl Editor {
                 editor.versions.busy = false;
                 match result {
                     Ok(profile) => {
-                        if !reorder {
+                        if !preserve_view {
                             editor.versions.selected = uid;
                             editor.versions.picker = None;
                             editor.versions.conflict_prompt = None;
                             editor.versions.empty_form = false;
+                        }
+                        if !reorder {
                             editor.versions.notice = profile.warning.clone();
                         } else if let Some(warning) = &profile.warning {
                             editor.versions.notice = Some(warning.clone());
                         }
                         editor.versions.set_profile(profile);
-                        if !reorder {
+                        if !preserve_view {
                             editor.rediscover(cx);
                         }
                         if let Page::InstallLoader(id) = origin {
@@ -1660,18 +1659,116 @@ impl Editor {
         )
     }
 
-    pub(super) fn component_reload_popup(&self, cx: &Context<Self>) -> Option<Div> {
-        let id = "instance-version-reload-status";
-        let (label, message) = match self.versions.reload_state.as_ref()? {
-            ReloadState::Running => return None,
-            ReloadState::Complete => (
-                "Settings notification",
-                Notification::status(id, super::translate("Components reloaded.")),
-            ),
-            ReloadState::Failed(message) => {
-                ("Settings error", Notification::new(id, message.clone()))
-            }
+    pub(super) fn version_notification_popup(&self, cx: &Context<Self>) -> Option<Div> {
+        if self.page != Page::Version || self.versions.empty_form {
+            return None;
+        }
+        let mut messages = Vec::new();
+        let reload_message = match self.versions.reload_state.as_ref() {
+            Some(ReloadState::Complete) => Some(Notification::status(
+                "instance-version-reload-status",
+                super::translate("Components reloaded."),
+            )),
+            Some(ReloadState::Failed(message)) => Some(Notification::new(
+                "instance-version-reload-status",
+                message.clone(),
+            )),
+            _ => None,
         };
+        let has_reload = reload_message.is_some();
+        messages.extend(reload_message);
+
+        if self.versions.folder_opening {
+            messages.push(Notification::status(
+                "instance-version-folder-opening",
+                super::translate("Opening folder…"),
+            ));
+        }
+        if let Some(error) = &self.versions.folder_error {
+            messages.push(Notification::new(
+                "instance-version-folder-error",
+                error.clone(),
+            ));
+        }
+
+        let download_id = "instance-version-download-status";
+        let download = self.versions.download.as_ref();
+        let downloading = matches!(download, Some(DownloadState::Running { .. }));
+        if let Some(state) = download {
+            messages.push(match state {
+                DownloadState::Running { message, .. } => {
+                    Notification::status(download_id, message.clone())
+                }
+                DownloadState::Complete => Notification::status(
+                    download_id,
+                    super::translate("Minecraft files downloaded."),
+                ),
+                DownloadState::Cancelled => {
+                    Notification::status(download_id, super::translate("Download canceled."))
+                }
+                DownloadState::Failed(message) => Notification::new(download_id, message.clone()),
+            });
+        }
+        if let Some(notice) = &self.versions.notice {
+            messages.push(Notification::new("instance-version-notice", notice.clone()));
+        }
+        if messages.is_empty() {
+            return None;
+        }
+
+        let dismissible = has_reload
+            || self.versions.folder_error.is_some()
+            || (download.is_some() && !downloading)
+            || self.versions.notice.is_some();
+        let (dialog_id, dismiss_id) = if has_reload {
+            (
+                "instance-version-reload-dialog",
+                "instance-version-reload-close",
+            )
+        } else {
+            (
+                "instance-version-notification-dialog",
+                "instance-version-notification-close",
+            )
+        };
+        let actions = div()
+            .flex()
+            .gap_2()
+            .when(downloading, |actions| {
+                actions.child(self.version_action_button(
+                    "instance-version-download-cancel",
+                    "Cancel Download",
+                    matches!(
+                        download,
+                        Some(DownloadState::Running {
+                            cancelling: false,
+                            ..
+                        })
+                    ),
+                    cx,
+                    Self::cancel_version_download,
+                ))
+            })
+            .when(dismissible, |actions| {
+                actions.child(
+                    self.version_action_button(dismiss_id, "Close", true, cx, |editor, cx| {
+                        let versions = &mut editor.versions;
+                        if matches!(
+                            versions.reload_state,
+                            Some(ReloadState::Complete | ReloadState::Failed(_))
+                        ) {
+                            versions.reload_state = None;
+                        }
+                        if !matches!(versions.download, Some(DownloadState::Running { .. })) {
+                            versions.download = None;
+                        }
+                        versions.folder_error = None;
+                        versions.notice = None;
+                        cx.notify();
+                    })
+                    .aria_label(super::translate("Dismiss status")),
+                )
+            });
         let position = self
             .home
             .read(cx)
@@ -1680,22 +1777,17 @@ impl Editor {
             .and_then(|launcher| launcher.read_preferences().ok())
             .and_then(|config| crate::client::setting(&config, notification::POSITION_KEY))
             .map_or_else(Position::default, |value| Position::from_key(&value));
-        let dismiss_id = "instance-version-reload-close";
+        let label = if messages.iter().any(|message| message.error) {
+            "Settings error"
+        } else {
+            "Settings notification"
+        };
         Some(notification::popup(
-            "instance-version-reload-dialog",
+            dialog_id,
             super::translate(label),
             position,
-            vec![message],
-            self.version_action_button(dismiss_id, "Close", true, cx, |editor, cx| {
-                if matches!(
-                    editor.versions.reload_state,
-                    Some(ReloadState::Complete | ReloadState::Failed(_))
-                ) {
-                    editor.versions.reload_state = None;
-                    cx.notify();
-                }
-            })
-            .aria_label(super::translate("Dismiss status")),
+            messages,
+            actions,
         ))
     }
 
@@ -1741,92 +1833,6 @@ impl Editor {
                     .child(div().mx_5().child(super::section_title("Files")))
                     .child(self.version_file_actions(cx))
             })
-            .when(self.versions.folder_opening, |panel| {
-                panel.child(
-                    div()
-                        .id("instance-version-folder-opening")
-                        .accessibility_id("instance-version-folder-opening")
-                        .role(Role::Status)
-                        .aria_label("Opening folder…")
-                        .px_5()
-                        .text_color(color("window.mutedText"))
-                        .child("Opening folder…"),
-                )
-            })
-            .when_some(self.versions.folder_error.as_ref(), |panel, error| {
-                panel.child(
-                    div()
-                        .id("instance-version-folder-error")
-                        .accessibility_id("instance-version-folder-error")
-                        .role(Role::Alert)
-                        .aria_label(error.clone())
-                        .px_5()
-                        .text_color(color("window.warning"))
-                        .child(error.clone()),
-                )
-            })
-            .when_some(self.versions.download.as_ref(), |panel, state| {
-                let (role, message) = match state {
-                    DownloadState::Running { message, .. } => (Role::Status, message.as_str()),
-                    DownloadState::Complete => (Role::Status, "Minecraft files downloaded."),
-                    DownloadState::Cancelled => (Role::Status, "Download canceled."),
-                    DownloadState::Failed(message) => (Role::Alert, message.as_str()),
-                };
-                panel.child(
-                    div()
-                        .px_5()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("instance-version-download-status")
-                                .accessibility_id("instance-version-download-status")
-                                .role(role)
-                                .aria_label(message.to_owned())
-                                .text_color(color(if role == Role::Alert {
-                                    "window.danger"
-                                } else {
-                                    "window.mutedText"
-                                }))
-                                .child(message.to_owned()),
-                        )
-                        .when(matches!(state, DownloadState::Running { .. }), |status| {
-                            status.child(self.version_action_button(
-                                "instance-version-download-cancel",
-                                "Cancel Download",
-                                matches!(
-                                    state,
-                                    DownloadState::Running {
-                                        cancelling: false,
-                                        ..
-                                    }
-                                ),
-                                cx,
-                                |editor, cx| editor.cancel_version_download(cx),
-                            ))
-                        }),
-                )
-            })
-            .when_some(
-                self.versions
-                    .notice
-                    .clone()
-                    .filter(|_| !self.versions.empty_form),
-                |panel, error| {
-                    panel.child(
-                        div()
-                            .id("instance-version-notice")
-                            .accessibility_id("instance-version-notice")
-                            .role(Role::Status)
-                            .aria_label(error.clone())
-                            .px_3()
-                            .text_color(color("window.warning"))
-                            .child(error),
-                    )
-                },
-            )
             .child(body)
     }
 
@@ -2131,9 +2137,10 @@ impl Editor {
         .into_iter()
         .flatten()
         .collect();
-        self.version_more(
+        let label = super::translate("Modpack actions");
+        let control = self.version_more(
             "instance-overview-pack-actions".into(),
-            super::translate("Modpack actions"),
+            label.clone(),
             entries,
             cx,
             move |editor, action, window, cx| match action {
@@ -2146,7 +2153,8 @@ impl Editor {
                 "import" => editor.choose_managed_pack(window, cx),
                 _ => {}
             },
-        )
+        );
+        hint_below(control, label)
     }
 
     fn choose_managed_pack(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -2311,15 +2319,11 @@ impl Editor {
                 let id: SharedString =
                     format!("instance-version-component/{}", component.uid).into();
                 let selected = self.versions.selected.as_ref() == Some(&component.uid);
-                let mut label = format!(
-                    "{}, {}, {}",
+                let status = super::translate(component.status());
+                let label = format!(
+                    "{}, {}, {}, {status}",
                     component.name, component.uid, component.version
                 );
-                let status = component.status();
-                if !status.is_empty() {
-                    label.push_str(", ");
-                    label.push_str(status);
-                }
                 let uid = component.uid.clone();
                 let select = move |editor: &mut Editor, cx: &mut Context<Editor>| {
                     editor.versions.selected = Some(uid.clone());
@@ -2560,6 +2564,10 @@ impl Editor {
                 if !editor.editable() || editor.versions.busy {
                     return;
                 }
+                if matches!(action, "enable" | "disable") {
+                    editor.change_component(json!({ "action": action, "uid": uid }), cx);
+                    return;
+                }
                 editor.versions.selected = Some(uid.clone());
                 match action {
                     "version" => {
@@ -2598,7 +2606,7 @@ impl Editor {
             .id(id.clone())
             .relative()
             .role(Role::Button)
-            .aria_label(label.clone())
+            .aria_label(label)
             .flex_none()
             .size(px(24.))
             .rounded(px(5.))
@@ -2617,36 +2625,33 @@ impl Editor {
                 .absolute()
                 .inset_0(),
             );
-        let control =
-            shell::dropdown_action(control, id, enabled, false, cx, move |_, window, cx| {
-                cx.stop_propagation();
-                let labels = entries
-                    .iter()
-                    .map(|(_, label, _)| super::translate(label))
-                    .collect::<Vec<_>>();
-                let items = entries
-                    .iter()
-                    .zip(&labels)
-                    .map(|((_, _, enabled), label)| (label.as_ref(), *enabled))
-                    .collect::<Vec<_>>();
-                let Some(menu) = crate::macos::show_context_menu(window, anchor.get(), &items)
-                else {
-                    return;
-                };
-                let entries = entries.clone();
-                let action = action.clone();
-                cx.spawn_in(window, async move |editor, cx| {
-                    if let Ok(index) = menu.recv().await
-                        && let Some(&(key, _, true)) = entries.get(index)
-                    {
-                        let _ = cx.update(|window, app| {
-                            editor.update(app, |editor, cx| action(editor, key, window, cx))
-                        });
-                    }
-                })
-                .detach();
-            });
-        hint_below(control, label)
+        shell::dropdown_action(control, id, enabled, false, cx, move |_, window, cx| {
+            cx.stop_propagation();
+            let labels = entries
+                .iter()
+                .map(|(_, label, _)| super::translate(label))
+                .collect::<Vec<_>>();
+            let items = entries
+                .iter()
+                .zip(&labels)
+                .map(|((_, _, enabled), label)| (label.as_ref(), *enabled))
+                .collect::<Vec<_>>();
+            let Some(menu) = crate::macos::show_context_menu(window, anchor.get(), &items) else {
+                return;
+            };
+            let entries = entries.clone();
+            let action = action.clone();
+            cx.spawn_in(window, async move |editor, cx| {
+                if let Ok(index) = menu.recv().await
+                    && let Some(&(key, _, true)) = entries.get(index)
+                {
+                    let _ = cx.update(|window, app| {
+                        editor.update(app, |editor, cx| action(editor, key, window, cx))
+                    });
+                }
+            })
+            .detach();
+        })
     }
 
     fn import_component_button(&self, enabled: bool, cx: &Context<Self>) -> gpui::Stateful<Div> {

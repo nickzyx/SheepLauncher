@@ -34,8 +34,8 @@
 | mod_loaders.recommend_lwjgl | Recommend the LWJGL version required by the selected Minecraft version | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs`, `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.change_mappings_version | Change an installed intermediary mappings version | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.change_component_version | Choose a different version for an installed catalog component | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
-| mod_loaders.enable_component | Enable a disabled component | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
-| mod_loaders.disable_component | Disable a component | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
+| mod_loaders.enable_component | Enable a disabled component | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs`, `sheep/InstanceVersions.cpp` The Status column reports the persisted state without changing selection. | Present | Not run |
+| mod_loaders.disable_component | Disable a component | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs`, `sheep/InstanceVersions.cpp` The Status column reports the persisted state without changing selection. | Present | Not run |
 | mod_loaders.remove_component | Remove an installed component | `ui/pages/instance/VersionPage.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.move_component_up | Move a component earlier in the application order | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |
 | mod_loaders.move_component_down | Move a component later in the application order | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |

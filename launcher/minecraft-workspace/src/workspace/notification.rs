@@ -1,4 +1,4 @@
-use gpui::{Div, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{Div, Role, SharedString, div, prelude::*, px};
 
 use super::{preferences::translate, theme::color};
 
@@ -108,7 +108,7 @@ pub(super) fn popup(
     label: SharedString,
     position: Position,
     messages: Vec<Notification>,
-    dismiss: Stateful<Div>,
+    actions: impl IntoElement,
 ) -> Div {
     position.anchor().child(
         div()
@@ -157,6 +157,6 @@ pub(super) fn popup(
                             .child(message.text)
                     })),
             )
-            .child(div().flex().justify_end().child(dismiss)),
+            .child(div().flex().justify_end().child(actions)),
     )
 }
