@@ -17,6 +17,8 @@ pub(super) struct GlobalState {
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
     values: BTreeMap<String, String>,
+    #[serde(default)]
+    input_defaults: BTreeMap<String, String>,
     java_downloader: bool,
     pinned_java_resolved: Option<BTreeMap<String, bool>>,
     #[serde(rename = "systemMemoryMiB")]
@@ -127,6 +129,15 @@ impl Preferences {
             }
         } else if snapshot.values.get("PinnedJavaPaths") != self.initial.get("PinnedJavaPaths") {
             self.runtime.pin_results.clear();
+        }
+        for key in services::SERVER_KEYS
+            .map(|(key, _)| key)
+            .into_iter()
+            .chain([services::USER_AGENT_KEY])
+        {
+            if let Some(default) = snapshot.input_defaults.get(key) {
+                self.inputs[key].update(cx, |field, cx| field.set_hint(default.clone(), cx));
+            }
         }
         self.java_downloader = snapshot.java_downloader;
         self.system_memory_mib = snapshot.system_memory_mib;

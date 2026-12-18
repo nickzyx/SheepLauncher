@@ -85,7 +85,6 @@ const QSet<QString>& settingKeys()
         "MaxMemAlloc",
         "JvmArgs",
         "PinnedJavaPaths",
-        "PastebinType",
         "PastebinCustomAPIBase",
         "FallbackMRBlockedMods",
         "MetaURLOverride",
@@ -124,7 +123,7 @@ const QHash<QString, QPair<int, int>>& settingRanges()
         { "ConsoleMaxLines", { 10000, 1000000 } }, { "MinecraftWinWidth", { 1, 65536 } },
         { "MinecraftWinHeight", { 1, 65536 } },    { "MinMemAlloc", { 8, 1048576 } },
         { "MaxMemAlloc", { 8, 1048576 } },         { "ProxyPort", { 0, 65535 } },
-        { "JProfilerPort", { 1, 65535 } },         { "PastebinType", { 0, 3 } },
+        { "JProfilerPort", { 1, 65535 } },
     };
     return s_ranges;
 }
@@ -162,6 +161,13 @@ QJsonObject globalSettings(bool checkPinnedJava)
     values.insert("JavaPath", settings->get("JavaPath").toString());
     QJsonObject snapshot{
         { "values", values },
+        { "inputDefaults",
+          QJsonObject{
+              { "UserAgentOverride", BuildConfig.USER_AGENT },
+              { "MetaURLOverride", BuildConfig.META_URL },
+              { "ResourceURLOverride", BuildConfig.DEFAULT_RESOURCE_BASE },
+              { "LegacyFMLLibsURLOverride", BuildConfig.LEGACY_FMLLIBS_BASE_URL },
+          } },
         { "javaDownloader", BuildConfig.JAVA_DOWNLOADER_ENABLED },
         { "systemMemoryMiB", static_cast<double>(HardwareInfo::totalRamMiB()) },
     };

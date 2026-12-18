@@ -18,14 +18,18 @@
 namespace Sheep {
 namespace {
 
+constexpr PasteUpload::Type g_mclogs(PasteUpload::Type::Mclogs);
+
 struct Destination {
     QUrl base;
     QString clientId;
-    PasteUpload::Type paste;
     bool screenshots;
     bool loopback;
 
-    QUrl endpoint() const { return screenshots ? base.resolved(QUrl("image")) : paste.endpoint(base.toString(QUrl::StripTrailingSlash)); }
+    QUrl endpoint() const
+    {
+        return screenshots ? base.resolved(QUrl("image")) : g_mclogs.endpoint(base.toString(QUrl::StripTrailingSlash));
+    }
 };
 
 bool isLoopback(const QUrl& url)
@@ -51,10 +55,9 @@ bool validLink(const QString& text, const Destination& destination)
 Destination destination(bool screenshots)
 {
     auto* settings = APPLICATION->settings();
-    const PasteUpload::Type paste(settings->get("PastebinType").toInt());
     auto base = screenshots ? BuildConfig.IMGUR_BASE_URL : settings->get("PastebinCustomAPIBase").toString().trimmed();
-    if (!screenshots && base.isEmpty() && paste.toInt() != static_cast<int>(PasteUpload::Type::Invalid)) {
-        base = paste.defaultBase();
+    if (!screenshots && base.isEmpty()) {
+        base = g_mclogs.defaultBase();
     }
     auto url = QUrl(base, QUrl::StrictMode);
     const auto mock = QUrl(qEnvironmentVariable("SHEEP_UPLOAD_MOCK_BASE"), QUrl::StrictMode);
@@ -68,7 +71,6 @@ Destination destination(bool screenshots)
     return {
         .base = url,
         .clientId = screenshots && !loopback ? BuildConfig.IMGUR_CLIENT_ID : QString{},
-        .paste = paste,
         .screenshots = screenshots,
         .loopback = loopback,
     };
@@ -83,7 +85,7 @@ QString planRevision(const Destination& target, const QList<QPair<QString, QByte
     };
     add(target.base.toEncoded());
     add(target.endpoint().toEncoded());
-    add(target.screenshots ? "screenshots" : QByteArray::number(target.paste.toInt()));
+    add(target.screenshots ? "screenshots" : QByteArray::number(g_mclogs.toInt()));
     for (const auto& [name, bytes] : files) {
         add(name.toUtf8());
         add(bytes);
@@ -101,8 +103,7 @@ void instanceUpload(MinecraftInstance* instance,
 {
     const auto target = destination(params.value("section").toString() == "screenshots");
     if (!validDestination(target.base) || !validDestination(target.endpoint()) ||
-        (target.screenshots && !target.loopback && target.clientId.isEmpty()) ||
-        (!target.screenshots && target.paste.toInt() == static_cast<int>(PasteUpload::Type::Invalid))) {
+        (target.screenshots && !target.loopback && target.clientId.isEmpty())) {
         reply({}, QObject::tr("Configure a supported upload service before uploading."));
         return;
     }
@@ -112,7 +113,7 @@ void instanceUpload(MinecraftInstance* instance,
         reply({}, error.isEmpty() ? QObject::tr("No readable files were selected.") : error);
         return;
     }
-    if (!target.screenshots && target.paste.value() == PasteUpload::Type::Mclogs && files.front().second.count('\n') > 25000) {
+    if (!target.screenshots && files.front().second.count('\n') > 25000) {
         reply({}, QObject::tr("This log exceeds the configured paste service’s 25,000-line limit."));
         return;
     }
@@ -161,7 +162,7 @@ void instanceUpload(MinecraftInstance* instance,
         }
     } else {
         const auto [request, result] =
-            target.paste.make(QString::fromUtf8(files.front().second), target.base.toString(QUrl::StripTrailingSlash));
+            g_mclogs.make(QString::fromUtf8(files.front().second), target.base.toString(QUrl::StripTrailingSlash));
         urls.append(result);
         enqueue(request);
     }

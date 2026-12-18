@@ -1,18 +1,25 @@
 mod tools;
 
-use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Role, Window, div, prelude::*, px};
 use url::Url;
 
 use super::{Edits, Field, Group, PageSpec, Preferences, color, editor, shell, translate};
 
 pub(super) use tools::{ProfilerCheck, TOOLS_PAGE, WorldTools};
 
-const PASTE_SERVICES: &[(&str, &str)] = &[
-    ("3", "mclo.gs"),
-    ("0", "0x0.st"),
-    ("2", "paste.gg"),
-    ("1", "hastebin"),
-];
+pub(super) const PASTE_BASE_KEY: &str = "PastebinCustomAPIBase";
+pub(super) const PASTE_DEFAULT_URL: &str = "https://api.mclo.gs";
+pub(super) const USER_AGENT_KEY: &str = "UserAgentOverride";
+pub(super) const MODRINTH_TOKEN_KEY: &str = "ModrinthToken";
+const CURSEFORGE_KEY_LABEL: &str = "CurseForge API key";
+
+pub(super) fn input_placeholder(key: &str) -> &'static str {
+    match key {
+        PASTE_BASE_KEY => PASTE_DEFAULT_URL,
+        "MSAClientIDOverride" | MODRINTH_TOKEN_KEY | "TechnicClientID" => "Optional",
+        _ => "",
+    }
+}
 
 const PROXY_TYPES: &[(&str, &str)] = &[
     ("Default", "Use system settings"),
@@ -21,7 +28,7 @@ const PROXY_TYPES: &[(&str, &str)] = &[
     ("HTTP", "HTTP"),
 ];
 
-const SERVER_KEYS: [(&str, &str); 3] = [
+pub(super) const SERVER_KEYS: [(&str, &str); 3] = [
     ("MetaURLOverride", "Metadata server URL"),
     ("ResourceURLOverride", "Assets server URL"),
     (
@@ -36,10 +43,7 @@ pub(super) static SERVICES_PAGE: PageSpec = PageSpec {
     sections: &[
         Group {
             label: "Pastebin Service",
-            fields: &[
-                Field::Choice("PastebinType", "Paste service type", "3", PASTE_SERVICES),
-                Field::Text("PastebinCustomAPIBase", "Base URL", ""),
-            ],
+            fields: &[Field::Text(PASTE_BASE_KEY, "Base URL", "")],
         },
         Group {
             label: "Servers",
@@ -52,7 +56,7 @@ pub(super) static SERVICES_PAGE: PageSpec = PageSpec {
         Group {
             label: "User Agent",
             fields: &[
-                Field::Text("UserAgentOverride", "Custom user agent", ""),
+                Field::Text(USER_AGENT_KEY, "Custom user agent", ""),
                 Field::Custom("$LAUNCHER_VER is replaced with the launcher version."),
             ],
         },
@@ -65,10 +69,8 @@ pub(super) static SERVICES_PAGE: PageSpec = PageSpec {
                     "",
                 ),
                 Field::Custom("Restart SheepLauncher after changing the Microsoft client ID."),
-                Field::Secret("ModrinthToken", "Modrinth token", ""),
-                Field::Custom("Modrinth authentication documentation"),
-                Field::Custom(crate::workspace::creation::CURSEFORGE_NOTICE),
-                Field::Secret("FlameKeyOverride", "CurseForge API key", ""),
+                Field::Secret(MODRINTH_TOKEN_KEY, "Modrinth token", ""),
+                Field::Custom(CURSEFORGE_KEY_LABEL),
                 Field::Toggle(
                     "FallbackMRBlockedMods",
                     "Enable fallback to Modrinth for blocked mods",
@@ -153,7 +155,7 @@ pub(super) fn validate(group: &Edits, values: &Edits) -> Result<(), String> {
     }
     for (key, label) in SERVER_KEYS
         .into_iter()
-        .chain([("PastebinCustomAPIBase", "Base URL")])
+        .chain([(PASTE_BASE_KEY, "Base URL")])
     {
         if let Some(value) = group.get(key)
             && !value.is_empty()
@@ -231,43 +233,39 @@ impl Preferences {
             return self.tools_control(label, cx);
         }
         let control = match label {
-            crate::workspace::creation::CURSEFORGE_NOTICE
-            | "Proxy settings apply to the launcher only."
+            "Proxy settings apply to the launcher only."
             | "Proxy credentials are stored in plain text in the launcher configuration."
             | "Restart SheepLauncher after changing the Microsoft client ID."
             | "$LAUNCHER_VER is replaced with the launcher version." => {
                 detail(label).into_any_element()
             }
-            "Modrinth authentication documentation" => {
-                website(label, "https://docs.modrinth.com/api/#authentication", cx)
+            CURSEFORGE_KEY_LABEL => {
+                let notice = translate("Not supported yet");
+                shell::setting_row()
+                    .child(translate(label))
+                    .child(crate::workspace::view::disabled_control(
+                        div()
+                            .id("FlameKeyOverride")
+                            .accessibility_id("FlameKeyOverride")
+                            .role(Role::TextInput)
+                            .aria_label(translate(label))
+                            .aria_placeholder(notice.clone())
+                            .w(gpui::relative(0.60))
+                            .min_w_0()
+                            .rounded(px(5.))
+                            .border_1()
+                            .border_color(color("controls.insetBorder"))
+                            .bg(color("controls.insetInput"))
+                            .text_color(color("window.mutedText"))
+                            .px_2()
+                            .py_1()
+                            .child(notice),
+                    ))
                     .into_any_element()
             }
-            "Base URL" => {
-                let value = self.get("PastebinCustomAPIBase", cx);
-                let default = match self.values.get("PastebinType").map(String::as_str) {
-                    Some("0") => "https://0x0.st",
-                    Some("1") => "https://hst.sh",
-                    Some("2") => "https://paste.gg",
-                    _ => "https://api.mclo.gs",
-                };
-                div()
-                    .child(self.service_override("PastebinCustomAPIBase", label, cx))
-                    .when(value.is_empty(), |row| {
-                        row.child(
-                            detail("Default URL")
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(default),
-                        )
-                    })
-                    .when(!value.is_empty(), |row| {
-                        row.child(detail(
-                            "Check the base URL after changing the paste service type.",
-                        ))
-                    })
-                    .into_any_element()
-            }
+            "Base URL" => self
+                .service_override(PASTE_BASE_KEY, label, cx)
+                .into_any_element(),
             label if SERVER_KEYS.iter().any(|&(_, title)| title == label) => {
                 let &(key, _) = SERVER_KEYS.iter().find(|&&(_, title)| title == label)?;
                 self.service_override(key, label, cx).into_any_element()
@@ -294,6 +292,19 @@ impl Preferences {
 
     fn service_override(&self, key: &'static str, label: &'static str, cx: &Context<Self>) -> Div {
         let modified = !self.get(key, cx).is_empty();
+        let id: gpui::SharedString = if key == PASTE_BASE_KEY {
+            "paste-base-use-default".into()
+        } else {
+            format!("{key}/use-default").into()
+        };
+        let reset = shell::dropdown_action(
+            editor::button((key, 0u32), "Use Default", modified),
+            id,
+            modified,
+            false,
+            cx,
+            move |this: &mut Self, _, cx| this.set(key, "", cx),
+        );
         shell::setting_row().child(translate(label)).child(
             div()
                 .w(gpui::relative(0.65))
@@ -302,15 +313,7 @@ impl Preferences {
                 .items_center()
                 .gap_2()
                 .child(div().flex_1().min_w_0().child(self.inputs[key].clone()))
-                .child(
-                    editor::button((key, 0u32), "Use Default", modified).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if modified {
-                                this.set(key, "", cx);
-                            }
-                        },
-                    )),
-                ),
+                .child(reset),
         )
     }
 }

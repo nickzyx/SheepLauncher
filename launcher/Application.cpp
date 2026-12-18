@@ -851,25 +851,26 @@ Application::Application(int& argc, char** argv, Mode mode) : QApplication(argc,
         // in future, more pages may be added - so this name is chosen to avoid needing migration
         m_settings->registerSetting("WorldManagementGeometry", "");
 
-        // HACK: This code feels so stupid is there a less stupid way of doing this?
         {
-            m_settings->registerSetting("PastebinURL", "");
-            m_settings->registerSetting("PastebinType", static_cast<int>(PasteUpload::Type::Mclogs));
+            const auto mclogs = static_cast<int>(PasteUpload::Type::Mclogs);
+            m_settings->registerSetting("PastebinType", mclogs);
             m_settings->registerSetting("PastebinCustomAPIBase", "");
 
-            QString pastebinURL = m_settings->get("PastebinURL").toString();
+            if (!backend) {
+                m_settings->registerSetting("PastebinURL", "");
+                const auto pastebinURL = m_settings->get("PastebinURL").toString();
 
-            bool userHadDefaultPastebin = pastebinURL == "https://0x0.st";
-            if (!pastebinURL.isEmpty() && !userHadDefaultPastebin) {
-                m_settings->set("PastebinType", static_cast<int>(PasteUpload::Type::NullPointer));
-                m_settings->set("PastebinCustomAPIBase", pastebinURL);
-                m_settings->reset("PastebinURL");
+                if (!pastebinURL.isEmpty() && pastebinURL != "https://0x0.st") {
+                    m_settings->set("PastebinType", static_cast<int>(PasteUpload::Type::NullPointer));
+                    m_settings->set("PastebinCustomAPIBase", pastebinURL);
+                    m_settings->reset("PastebinURL");
+                }
             }
 
             bool ok = false;
-            int pasteType = m_settings->get("PastebinType").toInt(&ok);
-            // If PastebinType is invalid then reset the related settings.
-            if (!ok || !PasteUpload::Type(pasteType).isValid()) {
+            const auto pasteType = m_settings->get("PastebinType").toInt(&ok);
+            if (!ok || (backend ? pasteType != mclogs : !PasteUpload::Type(pasteType).isValid())) {
+                const SettingsObject::Lock lock(m_settings.get());
                 m_settings->reset("PastebinType");
                 m_settings->reset("PastebinCustomAPIBase");
             }

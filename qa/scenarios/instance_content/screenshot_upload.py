@@ -50,19 +50,11 @@ while (my $socket = $listener->accept()) {
         $kind = "album";
         $answer = encode_json({success => JSON::PP::true, data => {id => "MockAlbum", deletehash => "MockAlbumHash"}});
         $code = "200 OK";
-    } elsif (defined($path)) {
+    } elsif (($path // "") eq "/1/log" && $body =~ /^content=/) {
         $body =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
         if ($body =~ /Synthetic sky marker/ && $body !~ /SyntheticPrivateName/) {
             $kind = "paste";
-            if ($path eq "/documents") {
-                $answer = encode_json({key => "hosted-paste"});
-            } elsif ($path eq "/api/v1/pastes") {
-                $answer = encode_json({status => "success", result => {id => "hosted-paste"}});
-            } elsif ($path eq "/1/log") {
-                $answer = encode_json({success => JSON::PP::true, url => "$base/hosted-paste"});
-            } else {
-                $answer = "$base/hosted-paste";
-            }
+            $answer = encode_json({success => JSON::PP::true, url => "$base/hosted-paste"});
             $code = "200 OK";
         }
     }
