@@ -13,7 +13,10 @@ use crate::{
         theme::{self, color},
     },
 };
-use gpui::{Context, Div, Entity, FontWeight, Role, ScrollHandle, div, prelude::*, px};
+use gpui::{
+    Context, Div, Entity, FontWeight, Pixels, Role, ScrollHandle, TextRun, Window, div, prelude::*,
+    px,
+};
 
 struct Pack {
     id: String,
@@ -111,7 +114,7 @@ impl Preferences {
             .unwrap_or(&gallery.packs[0]);
 
         let left = self.icon_pack_list(pack, &active, cx);
-        let panel = self.icon_preview_panel(pack, compact, cx);
+        let panel = self.icon_preview_panel(pack, compact, window, cx);
         div()
             .flex_none()
             .h((viewport.height - px(108.)).clamp(px(300.), px(550.)))
@@ -301,11 +304,53 @@ impl Preferences {
             }))
     }
 
-    fn icon_preview_panel(&self, pack: &Pack, compact: bool, cx: &Context<Self>) -> Div {
+    fn icon_preview_panel(
+        &self,
+        pack: &Pack,
+        compact: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let gallery = &self.icon_gallery;
         let light = gallery.light.unwrap_or_else(theme::light_mode);
         let toggle = Self::icon_background_toggle(light, cx);
         let secondary = theme::mode_color(light, "controls.secondary");
+        let font_size = px(if compact { 10. } else { 11. });
+        let caption_padding = px(4.);
+        let mut font = window.text_style().font();
+        if let Some(family) = theme::font_family() {
+            font.family = family;
+        }
+        let text_system = window.text_system();
+        let mut cell_width = px(76.);
+        for (_, items) in icons::preview_groups() {
+            for &(_, label) in items {
+                for word in translate(label).split_whitespace() {
+                    let run = TextRun {
+                        len: word.len(),
+                        font: font.clone(),
+                        color: secondary.into(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let width = text_system
+                        .shape_line(word.to_owned().into(), font_size, &[run], None)
+                        .width;
+                    cell_width = cell_width.max(width.ceil() + caption_padding * 2.);
+                }
+            }
+        }
+        let grid_padding = px(12.);
+        let column_gap = px(4.);
+        let columns_for_width = move |width: Pixels| {
+            let content_width = width - grid_padding * 2.;
+            ((content_width + column_gap) / (cell_width + column_gap))
+                .floor()
+                .max(1.) as u16
+        };
+        let columns = columns_for_width(gallery.grid.bounds().size.width);
+        let measured_grid = gallery.grid.clone();
         let grid = scrollbar::Axis::Vertical
             .region("icon-group-grid", &gallery.grid)
             .accessibility_id("icon-theme-preview-grid")
@@ -316,7 +361,7 @@ impl Preferences {
             .flex()
             .flex_col()
             .gap_2()
-            .px_3()
+            .px(grid_padding)
             .py_2()
             .text_color(theme::mode_color(light, "window.text"))
             .children(icons::preview_groups().map(|(group, items)| {
@@ -333,11 +378,13 @@ impl Preferences {
                     .child(
                         div()
                             .grid()
-                            .grid_cols(if compact { 3 } else { 6 })
+                            .grid_cols(columns)
+                            .gap_x(column_gap)
                             .gap_y_2()
                             .children(items.iter().map(|&(key, label)| {
                                 let id = format!("icon-preview/{key}");
                                 let label = translate(label);
+                                let single_word = !label.chars().any(char::is_whitespace);
                                 div()
                                     .id(id.clone())
                                     .accessibility_id(id)
@@ -349,17 +396,18 @@ impl Preferences {
                                     .items_center()
                                     .gap(px(3.))
                                     .child(
-                                        icons::preview_icon(&pack.layers, key, light).size(px(48.)),
+                                        icons::preview_icon(&pack.layers, key, light).size(px(36.)),
                                     )
                                     .child(
                                         div()
                                             .max_w_full()
-                                            .px_1()
+                                            .px(caption_padding)
                                             .text_center()
-                                            .whitespace_normal()
-                                            .line_clamp(2)
+                                            .when(single_word, |caption| {
+                                                caption.whitespace_nowrap()
+                                            })
                                             .text_color(secondary)
-                                            .text_size(px(if compact { 10. } else { 11. }))
+                                            .text_size(font_size)
                                             .child(label),
                                     )
                             })),
@@ -398,6 +446,11 @@ impl Preferences {
             )
             .child(
                 scrollbar::with_scrollbar("icon-preview-scroll", &gallery.grid, grid)
+                    .on_children_prepainted(move |_, window, _| {
+                        if columns_for_width(measured_grid.bounds().size.width) != columns {
+                            window.request_animation_frame();
+                        }
+                    })
                     .on_scroll(scrollbar::Axis::Vertical.contain_scroll(&gallery.grid))
                     .rounded_b(px(9.))
                     .bg(theme::mode_color(light, "controls.card")),
