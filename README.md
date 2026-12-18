@@ -106,7 +106,7 @@ Sheep skips Prism widget themes and `index.theme` icon definitions. Existing fil
 | Destructive buttons | Danger surface and danger text |
 | Game logs | Terminal background, selection and log-level colors |
 
-To add a built-in theme, give it a stable ID and fill in one [palette](launcher/minecraft-workspace/src/workspace/preferences/schemes/presets.rs). To style a new component, reuse a [registered color](launcher/minecraft-workspace/src/workspace/theme/registry.rs) or add a role and [map it once](launcher/minecraft-workspace/src/workspace/theme/rex.rs) for all themes. The catalog tests check each role and its value in a saved copy. Native window buttons, illustration artwork and game assets keep their own colors.
+To add a built-in theme, give it a stable ID and fill in one [palette](launcher/minecraft-workspace/src/workspace/preferences/schemes/presets.rs). To style a new component, reuse a [registered color](launcher/minecraft-workspace/src/workspace/theme/registry.rs) or add a role and [map it once](launcher/minecraft-workspace/src/workspace/theme/palette.rs) for all themes. The catalog tests check each role and its value in a saved copy. Native window buttons, illustration artwork and game assets keep their own colors.
 
 </details>
 

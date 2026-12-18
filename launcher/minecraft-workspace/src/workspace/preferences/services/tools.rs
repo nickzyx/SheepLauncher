@@ -25,7 +25,7 @@ pub(in crate::workspace::preferences) static TOOLS_PAGE: PageSpec = PageSpec {
             label: "Editors",
             fields: &[
                 Field::Text("JsonEditor", EDITOR, ""),
-                Field::Custom("Used to edit component JSON files."),
+                Field::SectionNotice("editors", "Used to edit component JSON files."),
             ],
         },
         Group {
@@ -38,7 +38,13 @@ pub(in crate::workspace::preferences) static TOOLS_PAGE: PageSpec = PageSpec {
         },
         Group {
             label: WORLD_TOOLS,
-            fields: &[Field::Text("WorldTools", WORLD_TOOLS, "{}")],
+            fields: &[
+                Field::Text("WorldTools", WORLD_TOOLS, "{}"),
+                Field::SectionNotice(
+                    "world-tools",
+                    "Launch custom tools from the instance Worlds menu. Use ${WORLD_PATH} in the command to pass the world path.",
+                ),
+            ],
         },
     ],
 };
@@ -210,7 +216,6 @@ impl Preferences {
             EDITOR => self.tool_path_row(label, ToolPath::Editor, cx),
             JPROFILER => self.tool_path_row(label, ToolPath::JProfiler, cx),
             VISUAL_VM => self.tool_path_row(label, ToolPath::VisualVM, cx),
-            "Used to edit component JSON files." => detail(label),
             WORLD_TOOLS => self.world_tools_control(cx),
             _ => return None,
         };
@@ -393,7 +398,6 @@ impl Preferences {
             .when_some(self.world_tools.error(), |panel, problem| {
                 panel.child(detail(problem).text_color(color("controls.link")))
             })
-            .child(detail("Launch custom tools from the instance Worlds menu. Use ${WORLD_PATH} in the command to pass the world path."))
     }
 
     fn add_world_tool(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {

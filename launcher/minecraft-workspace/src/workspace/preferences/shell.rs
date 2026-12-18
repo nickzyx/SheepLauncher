@@ -439,6 +439,9 @@ pub(in crate::workspace) fn row(
         }),
         color("sidebar.selection"),
     )
+    .focusable()
+    .tab_stop(true)
+    .focus_visible(|row| row.border_color(color("controls.focus")))
 }
 
 pub(super) fn preferences_row(
@@ -474,13 +477,10 @@ fn nav_row(
         .role(Role::Button)
         .aria_label(label.clone())
         .aria_selected(active)
-        .focusable()
-        .tab_stop(true)
         .cursor_pointer()
         .text_color(text)
         .border_1()
         .border_color(gpui::transparent_black())
-        .focus_visible(|d| d.border_color(color("controls.focus")))
         .h(px(32.))
         .px_2()
         .rounded(px(theme::number("sidebar.rowRadius")))

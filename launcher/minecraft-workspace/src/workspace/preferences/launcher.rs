@@ -47,69 +47,69 @@ const CONSOLE_SETTINGS: Group = Group {
     ],
 };
 
-pub(super) const APPEARANCE_PAGES: &[PageSpec] = &[
-    PageSpec {
-        label: "Language",
-        icon: "language",
-        sections: &[Group {
-            label: "Interface Language",
-            fields: &[
-                Field::Custom("language-selector"),
-                Field::Toggle("UseSystemLocale", "Use system regional standards", false),
-            ],
-        }],
-    },
-    PageSpec {
-        label: APPEARANCE_PAGE,
-        icon: "appearance",
-        sections: &[
-            Group {
-                label: APPEARANCE_PAGE,
-                fields: &[Field::Appearance],
-            },
-            Group {
-                label: "Dock Icon",
-                fields: &[Field::DockIcon],
-            },
-            Group {
-                label: "Light Mode",
-                fields: &[Field::ThemeGallery(true)],
-            },
-            Group {
-                label: "Dark Mode",
-                fields: &[Field::ThemeGallery(false)],
-            },
-            Group {
-                label: "Import Theme",
-                fields: &[Field::ThemeTools],
-            },
-            Group {
-                label: "Accent",
-                fields: &[
-                    Field::Choice(
-                        "AccentSource",
-                        "Accent color",
-                        "theme",
-                        &[
-                            ("theme", "Theme"),
-                            ("system", "System"),
-                            ("custom", "Custom"),
-                        ],
-                    ),
-                    Field::Text("AccentColor", "Custom accent color", DEFAULT_ACCENT_COLOR),
-                ],
-            },
+pub(super) static LANGUAGE_SETTINGS: PageSpec = PageSpec {
+    label: "Language",
+    icon: "language",
+    sections: &[Group {
+        label: "Interface Language",
+        fields: &[
+            Field::Custom("language-selector"),
+            Field::Toggle("UseSystemLocale", "Use system regional standards", false),
         ],
-    },
-    PageSpec {
-        label: ICON_THEMES_PAGE,
-        icon: "icon-themes",
-        sections: &[Group {
-            label: "",
-            fields: &[Field::IconThemes],
-        }],
-    },
-];
+    }],
+};
+
+pub(super) static APPEARANCE_SETTINGS: PageSpec = PageSpec {
+    label: APPEARANCE_PAGE,
+    icon: "appearance",
+    sections: &[
+        Group {
+            label: APPEARANCE_PAGE,
+            fields: &[Field::Appearance],
+        },
+        Group {
+            label: "Dock Icon",
+            fields: &[Field::DockIcon],
+        },
+        Group {
+            label: "Light Mode",
+            fields: &[Field::ThemeGallery(true)],
+        },
+        Group {
+            label: "Dark Mode",
+            fields: &[Field::ThemeGallery(false)],
+        },
+        Group {
+            label: "Import Theme",
+            fields: &[Field::ThemeTools],
+        },
+        Group {
+            label: "Accent",
+            fields: &[
+                Field::Choice(
+                    "AccentSource",
+                    "Accent color",
+                    "theme",
+                    &[
+                        ("theme", "Theme"),
+                        ("system", "System"),
+                        ("custom", "Custom"),
+                    ],
+                ),
+                Field::Text("AccentColor", "Custom accent color", DEFAULT_ACCENT_COLOR),
+            ],
+        },
+    ],
+};
+
+pub(super) static ICON_THEME_SETTINGS: PageSpec = PageSpec {
+    label: ICON_THEMES_PAGE,
+    icon: "icon-themes",
+    sections: &[Group {
+        label: "",
+        fields: &[Field::IconThemes],
+    }],
+};
 
 #[path = "icon_themes.rs"]
 mod icon_themes;

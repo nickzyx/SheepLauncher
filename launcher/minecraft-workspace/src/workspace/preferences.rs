@@ -9,12 +9,14 @@ mod shortcuts;
 use std::{collections::BTreeMap, sync::Arc};
 
 use gpui::{
-    AnyElement, Context, Div, Entity, FocusHandle, Render, ScrollHandle, SharedString, WeakEntity,
-    Window, WindowBackgroundAppearance, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, FocusHandle, Render, Role, ScrollHandle, SharedString,
+    WeakEntity, Window, WindowBackgroundAppearance, div, prelude::*, px,
 };
 
 use super::{
-    Workspace, editor,
+    Workspace,
+    account_window::hint_below,
+    editor,
     input::TextInput,
     notification::{self, Notification},
     theme::{self, color},
@@ -55,6 +57,7 @@ enum Field {
     ),
     Action(&'static str, &'static str),
     Custom(&'static str),
+    SectionNotice(&'static str, &'static str),
     Appearance,
     DockIcon,
     ThemeGallery(bool),
@@ -88,6 +91,7 @@ impl Field {
             | Self::Number(_, label, _)
             | Self::Choice(_, label, _, _)
             | Self::Action(_, label)
+            | Self::SectionNotice(_, label)
             | Self::Custom(label) => label,
             Self::Appearance => "Color scheme, interface style, glass, theme tint",
             Self::DockIcon => "Dock icon",
@@ -99,18 +103,28 @@ impl Field {
     }
 }
 
+const PAGE_GROUPS: &[&[&PageSpec]] = &[
+    &[
+        &launcher::LAUNCHER_PAGE,
+        &runtime::MINECRAFT_PAGE,
+        &runtime::JAVA_PAGE,
+    ],
+    &[
+        &launcher::APPEARANCE_SETTINGS,
+        &launcher::ICON_THEME_SETTINGS,
+        &launcher::LANGUAGE_SETTINGS,
+    ],
+    &[
+        &shortcuts::SHORTCUTS_PAGE,
+        &notifications::PAGE,
+        &services::SERVICES_PAGE,
+        &services::TOOLS_PAGE,
+        &services::PROXY_PAGE,
+    ],
+];
+
 fn pages() -> impl Iterator<Item = &'static PageSpec> {
-    std::iter::once(&launcher::LAUNCHER_PAGE)
-        .chain(launcher::APPEARANCE_PAGES.iter())
-        .chain([
-            &shortcuts::SHORTCUTS_PAGE,
-            &notifications::PAGE,
-            &runtime::MINECRAFT_PAGE,
-            &runtime::JAVA_PAGE,
-            &services::SERVICES_PAGE,
-            &services::TOOLS_PAGE,
-            &services::PROXY_PAGE,
-        ])
+    PAGE_GROUPS.iter().flat_map(|group| group.iter().copied())
 }
 
 pub(super) struct Preferences {
@@ -722,7 +736,12 @@ impl Preferences {
         };
         let mut navigation = shell::navigation("preferences-navigation", &self.navigation);
         let mut count = 0;
-        for page in pages() {
+        let mut previous_group = None;
+        let grouped_pages = PAGE_GROUPS
+            .iter()
+            .enumerate()
+            .flat_map(|(group, pages)| pages.iter().map(move |&page| (group, page)));
+        for (group, page) in grouped_pages {
             let page_match = matches(page.label)
                 || (page.label == launcher::APPEARANCE_PAGE && matches("Themes"))
                 || (page.label == shortcuts::SHORTCUTS_PAGE.label && matches("Keyboard Shortcuts"));
@@ -747,8 +766,11 @@ impl Preferences {
             let label = translate(page.label);
             let index = count;
             count += 1;
+            let starts_group = previous_group.is_some_and(|previous| previous != group);
+            previous_group = Some(group);
             let row = shell::action(
                 shell::preferences_row(page.label, label, page.icon, active)
+                    .when(starts_group, |row| row.mt_4())
                     .when(active && page.label == launcher::ICON_THEMES_PAGE, |row| {
                         row.aria_description(translate("Current page"))
                     }),
@@ -836,7 +858,7 @@ impl Preferences {
             Field::IconThemes => return self.icon_themes(window, cx).into_any_element(),
             Field::Custom("console-preview") => return self.console_preview(cx),
             Field::Custom("sheep-java") => return self.sheep_java_control(cx).into_any_element(),
-            Field::Custom(_) => return div().into_any_element(),
+            Field::Custom(_) | Field::SectionNotice(..) => return div().into_any_element(),
             Field::Action("open-workspace", label) => return self.workspace_folder_row(label, cx),
             Field::Action(id, _) => {
                 return editor::button(id, translate(label), true)
@@ -1096,6 +1118,27 @@ impl Preferences {
     }
 }
 
+fn section_notice(id: &'static str, text: &'static str) -> gpui::Stateful<Div> {
+    let id: SharedString = format!("settings-section-info/{id}").into();
+    let text = translate(text);
+    hint_below(
+        div()
+            .id(id.clone())
+            .accessibility_id(id)
+            .role(Role::Image)
+            .aria_label(translate("Information"))
+            .aria_description(text.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(22.))
+            .text_color(color("controls.secondary"))
+            .hover(|icon| icon.text_color(color("controls.text")))
+            .child(crate::icons::inherited_glyph("info").size(px(14.))),
+        text,
+    )
+}
+
 impl Render for Preferences {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::sync_background(window, &mut self.background);
@@ -1127,7 +1170,26 @@ impl Render for Preferences {
                         .when(
                             !group.label.is_empty()
                                 && !matches!(group.fields, [Field::ThemeGallery(_)]),
-                            |section| section.child(editor::section_title(translate(group.label))),
+                            |section| {
+                                let title = editor::section_title(translate(group.label));
+                                let notice = group.fields.iter().find_map(|field| match field {
+                                    Field::SectionNotice(id, text) => {
+                                        Some(section_notice(id, text))
+                                    }
+                                    _ => None,
+                                });
+                                match notice {
+                                    Some(notice) => section.child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(title)
+                                            .child(notice),
+                                    ),
+                                    None => section.child(title),
+                                }
+                            },
                         );
                     if let [
                         field @ (Field::ThemeGallery(_)
@@ -1143,7 +1205,10 @@ impl Render for Preferences {
                         .fields
                         .iter()
                         .copied()
-                        .filter(|field| self.runtime_field_visible(*field, cx))
+                        .filter(|field| {
+                            !matches!(field, Field::SectionNotice(..))
+                                && self.runtime_field_visible(*field, cx)
+                        })
                         .collect();
                     if visible.is_empty() {
                         return div().id(("preference-group", i)).invisible().h(px(0.));

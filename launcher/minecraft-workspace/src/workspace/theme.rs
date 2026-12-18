@@ -1,10 +1,10 @@
+mod palette;
 mod registry;
-mod rex;
+pub(super) use palette::{BuiltinPalette, button_state, contrasting_text, readable_text};
 use registry::{DefaultValue, Shade};
 pub(super) use registry::{FIELDS, Field, Kind};
-pub(super) use rex::{BuiltinPalette, button_state, contrasting_text, readable_text};
 pub(super) fn contrast(ink: Rgba, fill: Rgba) -> f32 {
-    rex::contrast(u32::from(ink) >> 8, u32::from(fill) >> 8)
+    palette::contrast(u32::from(ink) >> 8, u32::from(fill) >> 8)
 }
 
 use gpui::{
@@ -261,7 +261,7 @@ fn resolve_palette(
                         return Some(result.fallback(shade));
                     }
                     stored_accent
-                        .and_then(|(rgb, canvas)| rex::accent_color(path, rgb, canvas))
+                        .and_then(|(rgb, canvas)| palette::accent_color(path, rgb, canvas))
                         .or(Some(color))
                 })?;
             Some((path, color))
@@ -359,7 +359,7 @@ fn resolve_palette(
             {
                 continue;
             }
-            if let Some(value) = rex::accent_color(role, fill, canvas) {
+            if let Some(value) = palette::accent_color(role, fill, canvas) {
                 result.colors.insert(role, value);
             }
         }
@@ -377,7 +377,7 @@ fn resolve_palette(
             let background = u32::from(result.color(fill)) >> 8;
             result
                 .colors
-                .insert(label, gpui::rgb(rex::contrasting_text(background)));
+                .insert(label, gpui::rgb(palette::contrasting_text(background)));
         }
     }
     result
@@ -477,7 +477,7 @@ impl Resolved {
             Focus(d, l) | Highlight(d, l) => highlight.unwrap_or_else(|| default(d, l)),
             OnHighlight(d, l) => self
                 .accent
-                .map(rex::contrasting_text)
+                .map(palette::contrasting_text)
                 .or_else(|| palette("HighlightedText"))
                 .unwrap_or_else(|| default(d, l)),
             Link(d, l) => self
