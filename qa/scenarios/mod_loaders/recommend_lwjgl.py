@@ -13,6 +13,7 @@ def recommend_lwjgl(ui, app):
         ("org.lwjgl3", "1.20.1", "3.3.1", "", ""),
     )
     for component, minecraft, installed, required, suggested in contexts:
+        print(f"Checking {component} recommendations for Minecraft {minecraft}.", flush=True)
         recommended = required or suggested
         requirement_uid = component if recommended else "qa.unrelated"
         with fixture(ui, app, "recommend-lwjgl", unique=True) as root:
@@ -32,6 +33,7 @@ JSON
             ax = select_instance(ui, app)
             ax.get_by_id("sidebar-overview").click()
             ax.get_by_id("editor-nav-Version", name="Version").click()
+            print("Opened Version.", flush=True)
             ax.get_by_id(f"instance-version-component/{component}").click()
             actions = ax.get_by_id(f"instance-version-component-actions/{component}")
             ax.get_by_id(f"instance-version-component/{component}").expect_selected()
@@ -40,12 +42,14 @@ JSON
                 raise AssertionError("Expected an actionable component menu.")
             actions.click()
             ax.get_by_role("AXMenuItem", name="Change Version…").click()
+            print("Opened the component catalog.", flush=True)
             full_page = component == "org.lwjgl3"
             refresh = ax.get_by_id("refresh-component-catalog", name="Refresh")
             finish = ax.get_by_id(
                 "history-back" if full_page else "cancel-component-version", name="Back"
             )
             ready = refresh if full_page else finish
+            ready.wait_until_visible(15)
             try:
                 ready.run("actionable", timeout=0)
             except AXError as exc:

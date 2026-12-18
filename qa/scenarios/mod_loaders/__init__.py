@@ -110,8 +110,8 @@ JSON
                     raise AssertionError("Installed components role")
                 ax.get_by_id("instance-version-components-empty").expect_absent()
             for index, (uid, label) in enumerate((
-                    ("net.minecraft", "Minecraft, net.minecraft, 1.20.1"),
-                    ("qa.first", "Silver Birch, qa.first, 2.51"),
+                    ("net.minecraft", "Minecraft, net.minecraft, 1.20.1, Enabled"),
+                    ("qa.first", "Silver Birch, qa.first, 2.51, Enabled"),
                     ("qa.second", "Red Maple, qa.second, 3.62, Disabled"))):
                 key = "instance-version-component/" + uid
                 if index in visible:

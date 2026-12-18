@@ -3,9 +3,9 @@ mod managed;
 use std::{cell::Cell, collections::BTreeMap, ops::Range, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{
-    AccessibleAction, Context, CursorStyle, Div, Entity, FontWeight, KeyDownEvent,
+    AccessibleAction, Context, CursorStyle, Div, Entity, FocusHandle, FontWeight, KeyDownEvent,
     PathPromptOptions, Pixels, Point, PromptLevel, Render, Role, ScrollHandle, SharedString,
-    Toggled, UniformListScrollHandle, Window, canvas, div, point, prelude::*, px, uniform_list,
+    UniformListScrollHandle, Window, canvas, div, point, prelude::*, px, uniform_list,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -55,6 +55,19 @@ impl Render for ComponentDragPreview {
                     .child(self.name.clone()),
             )
     }
+}
+
+fn version_modal(dialog: impl IntoElement) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(gpui::rgba(0x00000066))
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .child(dialog)
 }
 
 fn component_table_row(
@@ -346,9 +359,19 @@ impl ConflictAction {
 }
 
 struct LoaderConflictPrompt {
+    restore_focus: Option<FocusHandle>,
     revision: String,
     conflicts: Vec<LoaderConflict>,
     actions: BTreeMap<String, ConflictAction>,
+}
+
+impl LoaderConflictPrompt {
+    fn active_conflict(&self) -> Option<&LoaderConflict> {
+        self.conflicts
+            .iter()
+            .find(|conflict| !self.actions.contains_key(&conflict.uid))
+            .or_else(|| self.conflicts.last())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -421,6 +444,8 @@ pub(super) struct Versions {
     next_catalog_request: u64,
     catalog_pages: BTreeMap<u64, CatalogPage>,
     conflict_prompt: Option<LoaderConflictPrompt>,
+    conflict_focus: FocusHandle,
+    component_list_focus: FocusHandle,
     component_search: Entity<TextInput>,
     component_query: String,
     search: Entity<TextInput>,
@@ -504,6 +529,8 @@ impl Versions {
             next_catalog_request: 0,
             catalog_pages: BTreeMap::new(),
             conflict_prompt: None,
+            conflict_focus: cx.focus_handle(),
+            component_list_focus: cx.focus_handle(),
             component_search,
             component_query: String::new(),
             search,
@@ -585,10 +612,7 @@ impl Editor {
         let Some(picker) = &self.versions.picker else {
             return div();
         };
-        let body = match &self.versions.conflict_prompt {
-            Some(prompt) => self.loader_conflict_panel(prompt, picker, cx),
-            None => self.version_picker(picker, cx),
-        };
+        let body = self.version_picker(picker, cx);
         let loaders = self
             .versions
             .profile
@@ -619,7 +643,7 @@ impl Editor {
                             &self.versions.loader_scroll,
                             loaders.map(|loader| {
                                 let selected = loader.uid == picker.uid;
-                                let enabled = can_switch && !selected;
+                                let enabled = can_switch || selected;
                                 let id: SharedString =
                                     format!("instance-loader-choice/{}", loader.uid).into();
                                 let uid = loader.uid.clone();
@@ -627,6 +651,7 @@ impl Editor {
                                 self.version_action(
                                     button(id.clone(), super::translate(&loader.name), enabled)
                                         .accessibility_id(id)
+                                        .role(Role::ListBoxOption)
                                         .aria_selected(selected)
                                         .flex_row_reverse()
                                         .gap_2()
@@ -654,18 +679,24 @@ impl Editor {
                         )),
                 )
             })
-            .when_some(self.versions.notice.as_ref(), |page, notice| {
-                page.child(
-                    div()
-                        .id("instance-version-notice")
-                        .accessibility_id("instance-version-notice")
-                        .role(Role::Status)
-                        .aria_label(notice.clone())
-                        .px_5()
-                        .text_color(color("window.warning"))
-                        .child(notice.clone()),
-                )
-            })
+            .when_some(
+                self.versions
+                    .notice
+                    .as_ref()
+                    .filter(|_| self.versions.conflict_prompt.is_none()),
+                |page, notice| {
+                    page.child(
+                        div()
+                            .id("instance-version-notice")
+                            .accessibility_id("instance-version-notice")
+                            .role(Role::Status)
+                            .aria_label(notice.clone())
+                            .px_5()
+                            .text_color(color("window.warning"))
+                            .child(notice.clone()),
+                    )
+                },
+            )
             .child(body)
     }
 
@@ -914,8 +945,8 @@ impl Editor {
             return;
         }
         let mut params = json!({ "instanceId": self.instance.id });
+        self.versions.download = None;
         if request != ProfileRequest::Reload {
-            self.versions.download = None;
             self.versions.notice = None;
         }
         let method = if resolve {
@@ -1056,7 +1087,15 @@ impl Editor {
     }
 
     fn select_loader(&mut self, uid: String, name: String, cx: &mut Context<Self>) {
-        if !self.editable() || self.versions.busy || self.versions.conflict_prompt.is_some() {
+        if !self.editable()
+            || self.versions.busy
+            || self.versions.conflict_prompt.is_some()
+            || self
+                .versions
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.uid == uid)
+        {
             return;
         }
         let previous = self.versions.picker.replace(self.loader_picker(uid, name));
@@ -1095,7 +1134,10 @@ impl Editor {
         else {
             return;
         };
-        if self.versions.busy || picker.catalog_request.is_some() {
+        if self.versions.busy
+            || self.versions.conflict_prompt.is_some()
+            || picker.catalog_request.is_some()
+        {
             return;
         }
         let page = self.page;
@@ -1188,6 +1230,7 @@ impl Editor {
             .trim()
             .to_ascii_lowercase();
         if self.versions.busy
+            || self.versions.conflict_prompt.is_some()
             || picker.catalog_request.is_some()
             || !self.editable()
             || !picker
@@ -1207,7 +1250,7 @@ impl Editor {
         }
         if picker.install {
             match installed {
-                Some(component) if component.version == *version => return,
+                Some(component) if component.enabled && component.version == *version => return,
                 None => {
                     self.preview_loader_install(picker.uid.clone(), version.clone(), cx);
                     return;
@@ -1256,6 +1299,7 @@ impl Editor {
                     }
                     Ok(preview) => {
                         editor.versions.conflict_prompt = Some(LoaderConflictPrompt {
+                            restore_focus: None,
                             revision: preview.revision,
                             conflicts: preview.conflicts,
                             actions: BTreeMap::new(),
@@ -1675,18 +1719,7 @@ impl Editor {
                         ),
                     ),
             );
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(gpui::rgba(0x00000066))
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_4()
-                .child(dialog),
-        )
+        Some(version_modal(dialog))
     }
 
     pub(super) fn version_notification_popup(&self, cx: &Context<Self>) -> Option<Div> {
@@ -1822,11 +1855,7 @@ impl Editor {
     }
 
     pub(super) fn version_panel(&self, cx: &Context<Self>) -> Div {
-        let body = if let (Some(prompt), Some(picker)) =
-            (&self.versions.conflict_prompt, &self.versions.picker)
-        {
-            self.loader_conflict_panel(prompt, picker, cx)
-        } else if let Some(picker) = &self.versions.picker {
+        let body = if let Some(picker) = &self.versions.picker {
             self.version_picker(picker, cx)
         } else if let Some(profile) = &self.versions.profile {
             self.version_components(profile, cx)
@@ -1968,121 +1997,177 @@ impl Editor {
             }))
     }
 
-    fn loader_conflict_panel(
-        &self,
-        prompt: &LoaderConflictPrompt,
-        picker: &Picker,
-        cx: &Context<Self>,
-    ) -> Div {
+    pub(super) fn resolving_loader_conflicts(&self) -> bool {
+        matches!(self.page, Page::InstallLoader(_)) && self.versions.conflict_prompt.is_some()
+    }
+
+    pub(super) fn loader_conflict_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if !self.resolving_loader_conflicts() {
+            return None;
+        }
+        let picker = self.versions.picker.as_ref()?;
+        let prompt = self.versions.conflict_prompt.as_mut()?;
+        if prompt.restore_focus.is_none() {
+            prompt.restore_focus = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
+            window.focus(&self.versions.conflict_focus, cx);
+        }
         let ready = !self.versions.busy && self.editable();
-        let complete = ready && prompt.actions.len() == prompt.conflicts.len();
+        let prompt = self.versions.conflict_prompt.as_ref()?;
+        let conflict = prompt.active_conflict()?;
+        let conflict_label = format!("{} {}", conflict.name, conflict.version);
         let title = "Resolve loader conflicts";
-        div()
-            .flex_1()
-            .min_h_0()
-            .p_3()
+        let cancel_id = "instance-loader-conflict-cancel";
+        let cancel_enabled = !self.versions.busy;
+        let dialog = div()
+            .id("instance-loader-conflicts")
+            .accessibility_id("instance-loader-conflicts")
+            .role(Role::Dialog)
+            .aria_label(title)
+            .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
+            .track_focus(&self.versions.conflict_focus)
+            .tab_group()
+            .on_key_down(cx.listener(|editor, event: &KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                match event.keystroke.key.as_str() {
+                    "tab" if !(modifiers.platform || modifiers.control || modifiers.alt || modifiers.function) => {
+                        if modifiers.shift {
+                            window.focus_prev(cx);
+                        } else {
+                            window.focus_next(cx);
+                        }
+                        if !editor.versions.conflict_focus.contains_focused(window, cx) {
+                            window.focus(&editor.versions.conflict_focus, cx);
+                        }
+                    }
+                    "f" | "[" | "]" if modifiers.platform => {}
+                    "escape" if !modifiers.modified() => editor.cancel_loader_conflict(window, cx),
+                    _ => return,
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            }))
+            .w_full()
+            .max_w(px(480.))
+            .max_h((window.viewport_size().height - px(32.)).max(px(100.)))
+            .rounded_md()
+            .border_1()
+            .border_color(color("window.border"))
+            .bg(color("window.surface"))
+            .text_color(color("window.text"))
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .when_some(super::theme::font_family(), |dialog, family| dialog.font_family(family))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().child(format!(
+                "{} {} conflicts with installed components. Keeping them enabled may prevent Minecraft from launching.",
+                picker.name,
+                picker.selected.as_deref().unwrap_or_default(),
+            )))
             .child(
                 div()
-                    .id("instance-loader-conflicts")
-                    .accessibility_id("instance-loader-conflicts")
-                    .role(Role::Group)
-                    .aria_label(title)
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().child(format!(
-                        "{} {} conflicts with installed components. Keeping them enabled may prevent Minecraft from launching.",
-                        picker.name,
-                        picker.selected.as_deref().unwrap_or_default(),
-                    )))
-                    .child(
-                        div()
-                            .id("instance-loader-conflict-list")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .children(prompt.conflicts.iter().map(|conflict| {
-                                let label = format!("{} {}", conflict.name, conflict.version);
-                                let id: SharedString =
-                                    format!("instance-loader-conflict/{}", conflict.uid).into();
-                                div()
-                                    .id(id.clone())
-                                    .accessibility_id(id)
-                                    .role(Role::RadioGroup)
-                                    .aria_label(label.clone())
-                                    .flex_none()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(div().child(label))
-                                    .child(
-                                        div().flex().flex_wrap().gap_2().children(
-                                            ConflictAction::ALL.into_iter().filter_map(|action| {
-                                                if !action.allowed(conflict) {
-                                                    return None;
-                                                }
-                                                let uid = conflict.uid.clone();
-                                                let id = format!(
-                                                    "instance-loader-conflict/{uid}/{}",
-                                                    action.key()
-                                                );
-                                                let checked =
-                                                    prompt.actions.get(&uid) == Some(&action);
-                                                Some(
-                                                    self.version_action_button(
-                                                        id,
-                                                        action.label(),
-                                                        ready,
-                                                        cx,
-                                                        move |editor, cx| {
-                                                            if let Some(prompt) =
-                                                                &mut editor.versions.conflict_prompt
-                                                            {
-                                                                prompt.actions.insert(uid.clone(), action);
-                                                                cx.notify();
-                                                            }
-                                                        },
-                                                    )
-                                                    .role(Role::RadioButton)
-                                                    .aria_label(format!("{} {}", action.label(), conflict.name))
-                                                    .aria_toggled(if checked { Toggled::True } else { Toggled::False })
-                                                    .when(checked, |button| button.bg(color("window.selection"))),
-                                                )
-                                            }),
-                                        ),
-                                    )
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(self.version_action_button(
-                                "instance-loader-conflict-cancel",
-                                "Cancel",
-                                !self.versions.busy,
-                                cx,
-                                |editor, cx| {
-                                    editor.versions.conflict_prompt = None;
-                                    editor.versions.notice = None;
-                                    cx.notify();
-                                },
-                            ))
-                            .child(self.version_action(
-                                primary("instance-loader-conflict-submit", "Install Loader", complete)
-                                    .accessibility_id("instance-loader-conflict-submit"),
-                                complete,
-                                cx,
-                                |editor, cx| editor.confirm_loader_install(cx),
-                            )),
-                    ),
+                    .id("instance-loader-conflict-component")
+                    .accessibility_id("instance-loader-conflict-component")
+                    .role(Role::Label)
+                    .aria_label(conflict_label.clone())
+                    .child(conflict_label),
             )
+            .when_some(self.versions.notice.as_ref(), |dialog, notice| {
+                dialog.child(
+                    div()
+                        .id("instance-version-notice")
+                        .accessibility_id("instance-version-notice")
+                        .role(Role::Alert)
+                        .aria_label(notice.clone())
+                        .text_color(color("window.warning"))
+                        .child(notice.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(shell::dropdown_action(
+                        button(cancel_id, "Cancel", cancel_enabled),
+                        cancel_id,
+                        cancel_enabled,
+                        false,
+                        cx,
+                        Self::cancel_loader_conflict,
+                    ))
+                    .children(
+                        ConflictAction::ALL.into_iter().rev().filter(|action| action.allowed(conflict))
+                            .map(|action| {
+                                let uid = conflict.uid.clone();
+                                let id: SharedString = format!("instance-loader-conflict/{uid}/{}", action.key()).into();
+                                let label = action.label();
+                                let control = if action == ConflictAction::Keep {
+                                    primary(id.clone(), label, ready)
+                                } else {
+                                    button(id.clone(), label, ready)
+                                };
+                                shell::dropdown_action(
+                                    control.aria_label(format!("{label} {}", conflict.name)),
+                                    id, ready, false, cx,
+                                    move |editor, window, cx| editor.choose_loader_conflict(&uid, action, window, cx),
+                                )
+                            }),
+                    ),
+
+            );
+        Some(version_modal(dialog))
+    }
+
+    fn choose_loader_conflict(
+        &mut self,
+        uid: &str,
+        action: ConflictAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editable() || self.versions.busy {
+            return;
+        }
+        let Some(prompt) = &mut self.versions.conflict_prompt else {
+            return;
+        };
+        if !prompt
+            .active_conflict()
+            .is_some_and(|conflict| conflict.uid == uid && action.allowed(conflict))
+        {
+            return;
+        }
+        prompt.actions.insert(uid.to_owned(), action);
+        window.focus(&self.versions.conflict_focus, cx);
+        if prompt.actions.len() == prompt.conflicts.len() {
+            self.confirm_loader_install(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn cancel_loader_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.versions.busy {
+            return;
+        }
+        if let Some(prompt) = self.versions.conflict_prompt.take() {
+            self.versions.notice = None;
+            let focus = prompt
+                .restore_focus
+                .as_ref()
+                .filter(|handle| handle.is_rendered(window))
+                .unwrap_or(&self.focus);
+            window.focus(focus, cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn load_overview_pack(&mut self, cx: &mut Context<Self>) {
@@ -2337,10 +2422,12 @@ impl Editor {
                     component.name, component.uid, component.version
                 );
                 let uid = component.uid.clone();
-                let select = move |editor: &mut Editor, cx: &mut Context<Editor>| {
-                    editor.versions.selected = Some(uid.clone());
-                    cx.notify();
-                };
+                let select =
+                    move |editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>| {
+                        editor.versions.selected = Some(uid.clone());
+                        window.focus(&editor.versions.component_list_focus, cx);
+                        cx.notify();
+                    };
                 let select_with_click = select.clone();
                 let editor = cx.weak_entity();
                 let row = div()
@@ -2384,9 +2471,11 @@ impl Editor {
                             .child(self.component_more(component, editable, cx)),
                         false,
                     ))
-                    .on_click(cx.listener(move |editor, _, _, cx| select_with_click(editor, cx)))
-                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                        let _ = editor.update(cx, |editor, cx| select(editor, cx));
+                    .on_click(cx.listener(move |editor, _, window, cx| {
+                        select_with_click(editor, window, cx)
+                    }))
+                    .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                        let _ = editor.update(cx, |editor, cx| select(editor, window, cx));
                     });
                 let row = row.when(
                     editable && (component.move_up || component.move_down),
@@ -2396,6 +2485,14 @@ impl Editor {
             });
         let list = div()
             .id("instance-version-components")
+            .track_focus(&self.versions.component_list_focus)
+            .on_key_down(cx.listener(|editor, event: &KeyDownEvent, window, cx| {
+                if editor.versions.component_list_focus.is_focused(window)
+                    && let Some(uid) = editor.versions.selected.clone()
+                {
+                    editor.reorder_component(&uid, event, window, cx);
+                }
+            }))
             .flex_1()
             .min_h_0()
             .flex()
@@ -2490,7 +2587,6 @@ impl Editor {
         let hover_target = item.clone();
         let drop_target = item.clone();
         let keyboard_uid = component.uid.clone();
-        let (move_up, move_down) = (component.move_up, component.move_down);
         row.cursor(CursorStyle::OpenHand)
             .aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown")
             .on_drag(item, |drag, cursor_offset, _, cx| {
@@ -2517,20 +2613,36 @@ impl Editor {
                     );
                 }
             }))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                let modifiers = event.keystroke.modifiers;
-                if !modifiers.alt || modifiers.platform || modifiers.control || modifiers.shift {
-                    return;
-                }
-                let action = match event.keystroke.key.as_str() {
-                    "up" if move_up => "up",
-                    "down" if move_down => "down",
-                    _ => return,
-                };
-                window.prevent_default();
-                cx.stop_propagation();
-                this.change_component(json!({ "action": action, "uid": keyboard_uid }), cx);
-            }))
+            .on_key_down(
+                cx.listener(move |editor, event: &KeyDownEvent, window, cx| {
+                    editor.reorder_component(&keyboard_uid, event, window, cx);
+                }),
+            )
+    }
+
+    fn reorder_component(
+        &mut self,
+        uid: &str,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if !modifiers.alt || modifiers.platform || modifiers.control || modifiers.shift {
+            return;
+        }
+        let Some(component) = self.installed_component(uid) else {
+            return;
+        };
+        let action = match event.keystroke.key.as_str() {
+            "up" if component.move_up => "up",
+            "down" if component.move_down => "down",
+            _ => return,
+        };
+        window.prevent_default();
+        cx.stop_propagation();
+        self.versions.selected = Some(uid.to_owned());
+        self.change_component(json!({ "action": action, "uid": uid }), cx);
     }
 
     fn component_more(
@@ -2752,6 +2864,7 @@ impl Editor {
         let install_page = picker.install;
         let inline_actions = self.page.catalog_id().is_some();
         let loading = picker.catalog_request.is_some();
+        let modal_open = self.resolving_loader_conflicts();
         let apply_available = self.editable()
             && !self.versions.busy
             && visible_selection
@@ -2781,10 +2894,10 @@ impl Editor {
                             } else {
                                 choice.recommended.then_some("Recommended")
                             };
-                        let is_installed = editor
+                        let installed_version = editor
                             .installed_component(&picker.uid)
-                            .is_some_and(|component| component.version == version);
-                        let name = if is_installed {
+                            .filter(|component| component.version == version);
+                        let name = if installed_version.is_some() {
                             format!("{version} ({})", super::translate("installed"))
                         } else {
                             version.clone()
@@ -2806,8 +2919,16 @@ impl Editor {
                             }
                         };
                         let click = select.clone();
-                        let apply = (inline_actions && selected && !is_installed).then(|| {
-                            editor.catalog_apply_button(install_page, apply_available, loading, cx)
+                        let already_applied = installed_version
+                            .is_some_and(|component| !install_page || component.enabled);
+                        let apply = (inline_actions && selected && !already_applied).then(|| {
+                            editor.catalog_apply_button(
+                                install_page,
+                                installed_version.is_some(),
+                                apply_available,
+                                loading || modal_open,
+                                cx,
+                            )
                         });
                         let editor = cx.weak_entity();
                         Some(
@@ -2919,7 +3040,7 @@ impl Editor {
                                                 crate::icons::inherited_glyph("refresh")
                                                     .size(px(14.)),
                                             ),
-                                        available && !loading,
+                                        available && !loading && !modal_open,
                                         cx,
                                         |editor, cx| editor.fetch_version_catalog(true, cx),
                                     ),
@@ -3018,25 +3139,27 @@ impl Editor {
     fn catalog_apply_button(
         &self,
         install: bool,
+        already_installed: bool,
         available: bool,
         loading: bool,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let id = "apply-component-version";
+        let (label, icon) = match (install, already_installed) {
+            (true, true) => ("Enable", Some("check")),
+            (true, false) => ("Install", Some("download")),
+            (false, _) => ("Change Version", None),
+        };
         self.version_action(
-            primary(
-                id,
-                if install { "Install" } else { "Change Version" },
-                available,
-            )
-            .accessibility_id(id)
-            .h(px(25.))
-            .px_2()
-            .flex_row_reverse()
-            .gap_1()
-            .when(install, |button| {
-                button.child(crate::icons::inherited_glyph("download").size(px(14.)))
-            }),
+            primary(id, label, available)
+                .accessibility_id(id)
+                .h(px(25.))
+                .px_2()
+                .flex_row_reverse()
+                .gap_1()
+                .when_some(icon, |button, icon| {
+                    button.child(crate::icons::inherited_glyph(icon).size(px(14.)))
+                }),
             available && !loading,
             cx,
             |editor, cx| editor.submit_version_choice(cx),

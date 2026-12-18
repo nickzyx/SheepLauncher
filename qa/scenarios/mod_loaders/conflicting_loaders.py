@@ -50,20 +50,25 @@ JSON
             install.click(45)
             panel = "instance-loader-conflicts"
             if action != "clean":
-                ax.get_by_id(panel, name="Resolve loader conflicts").wait_until_visible(30)
+                dialog = ax.get_by_id(panel, name="Resolve loader conflicts")
+                dialog.wait_until_visible(30)
+                if not {"AXWindow", "id"}.issubset(dialog.inspect()):
+                    raise AssertionError("Loader conflicts must expose an accessible dialog.")
                 prompt = ax.within(panel)
-                apply = prompt.get_by_id("instance-loader-conflict-submit", name="Install Loader")
-                apply.expect_disabled()
+                prompt.get_by_id("instance-loader-conflict-submit").expect_absent()
                 choice_action = "disable" if action in ("cancel", "changed", "invalid", "override", "custom") else action
                 choice = prompt.get_by_id(f"instance-loader-conflict/net.fabricmc.fabric-loader/{choice_action}")
-                if not {"AXRadioButton", "AXPress"}.issubset(choice.inspect()):
-                    raise AssertionError("The loader conflict choice is inaccessible.")
-                choice.click()
-                choice.expect_checked()
-                apply.wait_until_actionable()
+                if not {"AXButton", "AXPress"}.issubset(choice.inspect()):
+                    raise AssertionError("The loader conflict action is inaccessible.")
                 ui.shell(source + "cmp -s mmc-pack.json original.json")
 
                 if action == "cancel":
+                    ui.key("tab")
+                    ui.key("esc")
+                    ax.get_by_id(panel).expect_absent()
+                    ax.get_by_id("instance-version-catalog").wait_until_visible()
+                    install.click()
+                    dialog.wait_until_visible(30)
                     prompt.get_by_id("instance-loader-conflict-cancel", name="Cancel").click()
                     ax.get_by_id(panel).expect_absent()
                     ax.get_by_id("history-back", name="Back").click()
@@ -86,7 +91,7 @@ JSON
                         if action == "custom":
                             problem = "The loader conflicts changed. Go back and review the installation again."
                     ui.shell(source + "cp mmc-pack.json external.json")
-                    apply.click()
+                    choice.click()
                     ax.get_by_id("instance-version-notice", name=problem).wait_until_visible(20)
                     prompt.get_by_id("instance-loader-conflict-cancel", name="Cancel").click()
                     ax.get_by_id("history-back", name="Back").click()
@@ -96,7 +101,7 @@ JSON
                         ui.shell(source + f"cmp -s patches/{uid}.json override.json")
                     continue
 
-                apply.click()
+                choice.click()
             ax.get_by_id(forge).wait_until_visible(150)
             ax.get_by_id(panel).expect_absent()
             if action in ("clean", "uninstall"):
