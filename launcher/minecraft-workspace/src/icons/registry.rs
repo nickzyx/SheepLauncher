@@ -43,6 +43,7 @@ registry! {
         "accounts" => "Accounts", "users", ["noaccount"];
         "settings" => "Settings", "settings";
         "notifications" => "Notifications", "bell";
+        "info" => "Information", "info";
         "add-account" => "Add account", "users";
         "noaccount" => "No account", "users", ["accounts"];
         "icon-themes" => "Icon themes", "images", ["appearance"];

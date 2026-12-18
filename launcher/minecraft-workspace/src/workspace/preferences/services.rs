@@ -57,7 +57,10 @@ pub(super) static SERVICES_PAGE: PageSpec = PageSpec {
             label: "User Agent",
             fields: &[
                 Field::Text(USER_AGENT_KEY, "Custom user agent", ""),
-                Field::Custom("$LAUNCHER_VER is replaced with the launcher version."),
+                Field::SectionNotice(
+                    "user-agent",
+                    "$LAUNCHER_VER is replaced with the launcher version.",
+                ),
             ],
         },
         Group {
@@ -68,7 +71,10 @@ pub(super) static SERVICES_PAGE: PageSpec = PageSpec {
                     "Microsoft Authentication client ID",
                     "",
                 ),
-                Field::Custom("Restart SheepLauncher after changing the Microsoft client ID."),
+                Field::SectionNotice(
+                    "api-keys",
+                    "Restart SheepLauncher after changing the Microsoft client ID.",
+                ),
                 Field::Secret(MODRINTH_TOKEN_KEY, "Modrinth token", ""),
                 Field::Custom(CURSEFORGE_KEY_LABEL),
                 Field::Toggle(
@@ -97,7 +103,7 @@ pub(super) static PROXY_PAGE: PageSpec = PageSpec {
             label: "Type",
             fields: &[
                 Field::Choice("ProxyType", "Proxy type", "None", PROXY_TYPES),
-                Field::Custom("Proxy settings apply to the launcher only."),
+                Field::SectionNotice("proxy-type", "Proxy settings apply to the launcher only."),
             ],
         },
         Group {
@@ -112,7 +118,8 @@ pub(super) static PROXY_PAGE: PageSpec = PageSpec {
             fields: &[
                 Field::Text(PROXY_FIELDS[2].0, PROXY_FIELDS[2].1, ""),
                 Field::Secret(PROXY_FIELDS[3].0, PROXY_FIELDS[3].1, ""),
-                Field::Custom(
+                Field::SectionNotice(
+                    "proxy-authentication",
                     "Proxy credentials are stored in plain text in the launcher configuration.",
                 ),
             ],
@@ -228,12 +235,6 @@ impl Preferences {
             return self.tools_control(label, cx);
         }
         let control = match label {
-            "Proxy settings apply to the launcher only."
-            | "Proxy credentials are stored in plain text in the launcher configuration."
-            | "Restart SheepLauncher after changing the Microsoft client ID."
-            | "$LAUNCHER_VER is replaced with the launcher version." => {
-                detail(label).into_any_element()
-            }
             CURSEFORGE_KEY_LABEL => {
                 let notice = translate("Not supported yet");
                 shell::setting_row()
