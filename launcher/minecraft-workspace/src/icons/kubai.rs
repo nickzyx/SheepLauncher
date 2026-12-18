@@ -87,6 +87,7 @@ kubai_icons! {
     "worlds" => "globe",
     "screenshots" => "camera",
     "settings" => "settings",
+    "notifications" => "bell",
     "appearance" => "palette" (line),
     "notes" => "notebook",
     "log-upload" => "file-up",
