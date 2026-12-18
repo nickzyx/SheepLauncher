@@ -537,6 +537,7 @@ void RuntimeCatalog::javaDownloads(const QJsonObject& params, Reply reply)
                     { "name", runtime->m_name },
                     { "version", runtime->version.toString() },
                     { "type", runtime->packageType },
+                    { "released", runtime->releaseTime.date().toString(Qt::ISODate) },
                 });
             }
         }

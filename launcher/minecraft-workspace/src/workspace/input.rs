@@ -23,7 +23,7 @@ pub(super) struct TextInput {
     placeholder: SharedString,
     translate_placeholder: bool,
     accessible_label: Option<SharedString>,
-    accessible_id: Option<&'static str>,
+    accessible_id: Option<SharedString>,
     anchor: usize,
     cursor: usize,
     caret: caret::CaretBlink,
@@ -116,8 +116,8 @@ impl TextInput {
         self
     }
 
-    pub(super) fn accessible_id(mut self, id: &'static str) -> Self {
-        self.accessible_id = Some(id);
+    pub(super) fn accessible_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.accessible_id = Some(id.into());
         self
     }
 
@@ -404,10 +404,13 @@ impl EntityInputHandler for TextInput {
 impl Render for TextInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .id(self.accessible_id.unwrap_or("text-input"))
+            .id(self
+                .accessible_id
+                .clone()
+                .unwrap_or_else(|| "text-input".into()))
             .track_focus(&self.focus)
             .key_context("TextInput")
-            .when_some(self.accessible_id, |field, id| {
+            .when_some(self.accessible_id.clone(), |field, id| {
                 let input = cx.weak_entity();
                 field.accessibility_id(id).when(!self.secret, |field| {
                     field.on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {

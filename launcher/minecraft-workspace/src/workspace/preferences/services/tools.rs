@@ -9,9 +9,7 @@ use gpui::{
     prelude::*,
 };
 
-use super::{
-    Field, Group, PageSpec, Preferences, color, detail, editor, shell, translate, website,
-};
+use super::{Field, Group, PageSpec, Preferences, color, detail, editor, shell, translate};
 use crate::workspace::input::TextInput;
 
 const EDITOR: &str = "Text Editor";
@@ -138,8 +136,8 @@ impl WorldTools {
         let id = self.next_id;
         self.next_id += 1;
         let complete = !name.trim().is_empty() && !command.trim().is_empty();
-        let name = world_tool_input(name, "Name", cx);
-        let command = world_tool_input(command, "Command", cx);
+        let name = world_tool_input(name, "Name", format!("world-tool-name/{id}"), cx);
+        let command = world_tool_input(command, "Command", format!("world-tool-command/{id}"), cx);
         for field in [&name, &command] {
             cx.observe(field, |preferences, field, cx| {
                 if !field.read(cx).is_composing() {
@@ -182,12 +180,14 @@ impl WorldTools {
 fn world_tool_input(
     value: &str,
     label: &'static str,
+    id: String,
     cx: &mut Context<Preferences>,
 ) -> Entity<TextInput> {
     cx.new(|cx| {
         TextInput::new(value, label, cx)
             .inset()
             .accessible_label(label)
+            .accessible_id(id)
     })
 }
 
@@ -207,22 +207,9 @@ impl Preferences {
             return None;
         }
         let control = match label {
-            EDITOR => self.tool_path_row(label, ToolPath::Editor, None, cx),
-            JPROFILER => self.tool_path_row(
-                label,
-                ToolPath::JProfiler,
-                Some((
-                    "JProfiler Website",
-                    "https://www.ej-technologies.com/products/jprofiler/overview.html",
-                )),
-                cx,
-            ),
-            VISUAL_VM => self.tool_path_row(
-                label,
-                ToolPath::VisualVM,
-                Some(("VisualVM Website", "https://visualvm.github.io/")),
-                cx,
-            ),
+            EDITOR => self.tool_path_row(label, ToolPath::Editor, cx),
+            JPROFILER => self.tool_path_row(label, ToolPath::JProfiler, cx),
+            VISUAL_VM => self.tool_path_row(label, ToolPath::VisualVM, cx),
             "Used to edit component JSON files." => detail(label),
             WORLD_TOOLS => self.world_tools_control(cx),
             _ => return None,
@@ -230,13 +217,7 @@ impl Preferences {
         Some(control.into_any_element())
     }
 
-    fn tool_path_row(
-        &self,
-        label: &'static str,
-        tool: ToolPath,
-        link: Option<(&'static str, &'static str)>,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn tool_path_row(&self, label: &'static str, tool: ToolPath, cx: &Context<Self>) -> Div {
         let key = tool.setting().unwrap();
         div()
             .flex()
@@ -312,9 +293,6 @@ impl Preferences {
                     )
                 })
             })
-            .when_some(link, |row, (label, url)| {
-                row.child(div().flex().justify_end().child(website(label, url, cx)))
-            })
     }
 
     fn check_profiler(
@@ -367,48 +345,64 @@ impl Preferences {
     }
 
     fn world_tools_control(&self, cx: &Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(detail("Launch custom tools from the instance Worlds menu. Use ${WORLD_PATH} in the command to pass the world path."))
-            .children(self.world_tools.rows.iter().map(|row| {
-                let id = row.id;
-                shell::card_row(true)
-                    .id(("world-tool", id))
+        let rows = self.world_tools.rows.iter().map(|row| {
+            let id = row.id;
+            let browse_id: gpui::SharedString = format!("world-tool-browse/{id}").into();
+            let remove_id: gpui::SharedString = format!("world-tool-remove/{id}").into();
+            shell::environment_row(
+                div().w_full().child(row.name.clone()),
+                div().w_full().child(row.command.clone()),
+                div()
                     .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(shell::setting_row().child(translate("Name")).child(
-                        div().w(gpui::relative(0.72)).min_w_0().child(row.name.clone()),
+                    .gap_1()
+                    .child(shell::action(
+                        editor::button(browse_id.clone(), "Browse", true),
+                        browse_id,
+                        true,
+                        cx,
+                        move |this, _, cx| this.browse_tool(ToolPath::WorldTool(id), cx),
                     ))
-                    .child(shell::setting_row().child(translate("Command")).child(
-                        div().w(gpui::relative(0.72)).min_w_0().child(row.command.clone()),
-                    ))
-                    .child(div().flex().justify_end().gap_2()
-                        .child(editor::button("browse-world-tool", "Browse", true).on_click(cx.listener(
-                            move |this, _, _, cx| this.browse_tool(ToolPath::WorldTool(id), cx),
-                        )))
-                        .child(editor::button("remove-world-tool", "Remove", true).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.world_tools.rows.retain(|row| row.id != id);
-                                this.update_world_tools(cx);
-                            },
-                        ))),
-                    )
-            }))
+                    .child(shell::action(
+                        shell::environment_icon(
+                            remove_id.clone(),
+                            shell::EnvironmentAction::Remove,
+                            true,
+                        ),
+                        remove_id,
+                        true,
+                        cx,
+                        move |this, _, cx| {
+                            this.world_tools.rows.retain(|row| row.id != id);
+                            this.update_world_tools(cx);
+                        },
+                    )),
+            )
+        });
+        let add = shell::action(
+            editor::button("add-world-tool", "Add Tool", true),
+            "add-world-tool",
+            true,
+            cx,
+            Self::add_world_tool,
+        );
+        let empty = self.world_tools.rows.is_empty().then(|| {
+            shell::empty_environment_row("world-tool-edit-empty", true, cx, Self::add_world_tool)
+        });
+        shell::environment_table("Command", add, None, rows.chain(empty))
+            .py_2()
             .when_some(self.world_tools.error(), |panel, problem| {
                 panel.child(detail(problem).text_color(color("controls.link")))
             })
-            .child(div().flex().justify_end().child(
-                editor::button("add-world-tool", "Add", true).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        let row = this.world_tools.add("", "", cx);
-                        window.focus(&row.name.read(cx).focus_handle(), cx);
-                        cx.notify();
-                    },
-                )),
-            ))
+            .child(detail("Launch custom tools from the instance Worlds menu. Use ${WORLD_PATH} in the command to pass the world path."))
+    }
+
+    fn add_world_tool(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let row = match self.world_tools.rows.as_slice() {
+            [row] if !row.complete => row,
+            _ => self.world_tools.add("", "", cx),
+        };
+        window.focus(&row.name.read(cx).focus_handle(), cx);
+        cx.notify();
     }
 
     fn browse_tool(&mut self, tool: ToolPath, cx: &mut Context<Self>) {

@@ -18,6 +18,8 @@ use crate::{
 
 pub(in crate::workspace::preferences) const EXTRA_INSTANCE_DIRS: &str = "AdditionalInstanceDirs";
 pub(in crate::workspace::preferences) const FOLDER_BUTTON_WIDTH: f32 = 88.;
+const FOLDER_ROW_HEIGHT: f32 = 30.;
+const FOLDER_ROW_GAP: f32 = 4.;
 const RELEASE: &str = r#"["release"]"#;
 const RELEASE_AND_BETA: &str = r#"["release", "beta"]"#;
 
@@ -362,7 +364,7 @@ impl Preferences {
             .children(folders.into_iter().enumerate().map(|(index, folder)| {
                 let id = format!("remove-instance-folder/{index}");
                 let displayed = display_folder_path(&folder, self.folder_base());
-                div().pt_1().flex().justify_end().child(
+                div().pt(px(FOLDER_ROW_GAP)).flex().justify_end().child(
                     div()
                         .w(gpui::relative(0.70))
                         .min_w_0()
@@ -399,17 +401,16 @@ impl Preferences {
             .when_some(expansion, |group, (progress, open)| {
                 group.child(
                     div()
-                        .pt_1()
-                        .flex()
-                        .justify_end()
-                        .when(progress < 1., |row| {
-                            row.h(px(34. * progress))
-                                .pt(px(4. * progress))
-                                .overflow_hidden()
-                        })
+                        .flex_none()
+                        .h(px((FOLDER_ROW_HEIGHT + FOLDER_ROW_GAP) * progress))
+                        .pt(px(FOLDER_ROW_GAP * progress))
+                        .overflow_hidden()
                         .child(
                             div()
+                                .ml_auto()
                                 .w(gpui::relative(0.70))
+                                .h(px(FOLDER_ROW_HEIGHT))
+                                .flex_none()
                                 .flex()
                                 .items_center()
                                 .justify_end()
@@ -473,7 +474,7 @@ impl Preferences {
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .h(px(30.))
+                .h(px(FOLDER_ROW_HEIGHT))
                 .px_2()
                 .items_center()
                 .gap_2()

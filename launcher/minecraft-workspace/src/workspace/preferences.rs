@@ -453,6 +453,7 @@ fn input(
                 services::USER_AGENT_KEY
                     | "MSAClientIDOverride"
                     | "TechnicClientID"
+                    | "JProfilerPort"
                     | "NumberOfConcurrentTasks"
                     | "NumberOfConcurrentDownloads"
                     | "NetworkRetryLimit"
@@ -740,7 +741,9 @@ impl Preferences {
                 };
                 Some(index)
             };
-            let active = self.page.label == page.label;
+            let active = self.page.label == page.label
+                || (self.page.label == runtime::JAVA_DOWNLOAD_PAGE.label
+                    && page.label == runtime::JAVA_PAGE.label);
             let label = translate(page.label);
             let index = count;
             count += 1;
@@ -892,6 +895,11 @@ impl Preferences {
                     control.into_any_element()
                 }
             }
+            Field::Number(key @ "JProfilerPort", _, _) => div()
+                .w(gpui::px(60.))
+                .flex_none()
+                .child(self.inputs[key].clone())
+                .into_any_element(),
             Field::Number(key, _, _) if let Some((minimum, maximum)) = numeric_bounds(key) => {
                 self.number_stepper(key, label, minimum, maximum, cx)
             }
@@ -1095,9 +1103,14 @@ impl Render for Preferences {
             self.load_theme_gallery();
         }
         let status = self.settings_status(cx);
-        let sections = self.page.sections;
-        let body =
-            editor::section_scroll("launcher-preference-sections", &self.scroll)
+        let download = self.java_download_view(cx);
+        let background =
+            super::theme::preset_color("settings.background", "window.settingsBackground");
+        let body = if let Some(download) = download {
+            download.into_any_element()
+        } else {
+            let sections = self.page.sections;
+            let body = editor::section_scroll("launcher-preference-sections", &self.scroll)
                 .when(self.page.label == launcher::APPEARANCE_PAGE, |page| {
                     page.restrict_scroll_to_axis()
                 })
@@ -1143,13 +1156,13 @@ impl Render for Preferences {
                         }),
                     ))
                 }));
-        let background =
-            super::theme::preset_color("settings.background", "window.settingsBackground");
-        let body = super::scrollbar::with_scrollbar(
-            "launcher-preferences-scrollbar",
-            &self.scroll.handle,
-            shell::with_header_fade(body, background),
-        );
+            super::scrollbar::with_scrollbar(
+                "launcher-preferences-scrollbar",
+                &self.scroll.handle,
+                shell::with_header_fade(body, background),
+            )
+            .into_any_element()
+        };
         shell::shortcuts(
             shell::root(&self.focus).relative().bg(background),
             cx,
@@ -1279,5 +1292,6 @@ impl Render for Preferences {
         .when(!status.is_empty(), |root| {
             root.child(self.status_popup(status, cx))
         })
+        .into_any_element()
     }
 }

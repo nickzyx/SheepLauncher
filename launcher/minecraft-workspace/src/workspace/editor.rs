@@ -246,7 +246,7 @@ pub(in crate::workspace) fn history_buttons<V: 'static>(
         .children([false, true].map(|forward| {
             let enabled = if forward { can_forward } else { can_back };
             let title = if forward { "Forward" } else { "Back" };
-            div()
+            let control = div()
                 .id(title)
                 .aria_label(title)
                 .role(Role::Button)
@@ -264,9 +264,6 @@ pub(in crate::workspace) fn history_buttons<V: 'static>(
                         .tab_stop(true)
                         .rounded_full()
                         .hover(|s| s.bg(color("controls.navHover")))
-                        .on_click(cx.listener(move |s, _, window, cx| {
-                            navigate(s, forward, window, cx);
-                        }))
                 })
                 .child(
                     glyph(
@@ -278,7 +275,18 @@ pub(in crate::workspace) fn history_buttons<V: 'static>(
                         color("controls.text").into(),
                     )
                     .size(px(14.)),
-                )
+                );
+            super::preferences::shell::action(
+                control,
+                if forward {
+                    "history-forward"
+                } else {
+                    "history-back"
+                },
+                enabled,
+                cx,
+                move |this, window, cx| navigate(this, forward, window, cx),
+            )
         }))
 }
 

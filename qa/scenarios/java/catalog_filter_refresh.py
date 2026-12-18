@@ -84,16 +84,22 @@ def exercise(ui, app, filter_only=False):
     recommended.click()
     recommended.expect_checked()
     other.expect_absent()
-    panel.get_by_id("java-catalog-install/0").expect_absent()
+    panel.get_by_id("java-catalog-release/0").expect_absent()
 
     print("Catalog filtered selection cleared.", flush=True)
     if filter_only:
-        panel.get_by_id("java-catalog-close").click()
+        ax.get_by_id("history-back", name="Back").click()
+        ax.get_by_id("java-download-catalog").expect_absent()
+        ax.get_by_id("history-forward", name="Forward").click()
+        refresh.wait_until_actionable(60)
+        recommended.expect_checked()
+        panel.get_by_id("java-catalog-provider/adoptium", name="Adoptium, selected").expect_disabled()
+        ax.get_by_id("history-back", name="Back").click()
         ax.get_by_id("java-download-catalog").expect_absent()
         return
     major = 17 if 17 in common else common[-1]
     selected = panel.get_by_id(f"java-catalog-major/{major}")
-    first_build = panel.get_by_id("java-catalog-install/0")
+    first_build = panel.get_by_id("java-catalog-release/0")
     selected.click()
     first_build.wait_until_actionable(60)
     print("Catalog build available.", flush=True)
@@ -117,7 +123,7 @@ def exercise(ui, app, filter_only=False):
     if not {"AXButton", "AXPress", "id"}.issubset(first_build.inspect()):
         raise AssertionError("Expected an actionable Java build.")
     recommended.expect_checked()
-    panel.get_by_id("java-catalog-close").click()
+    ax.get_by_id("history-back", name="Back").click()
     ax.get_by_id("java-download-catalog").expect_absent()
-    print("Java catalog recommendation filter, provider and build refresh, and cancellation verified.",
+    print("Java catalog recommendation filter, provider and build refresh, and back navigation verified.",
           flush=True)
