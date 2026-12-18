@@ -6,8 +6,9 @@ use gpui::{
 };
 
 use crate::{
-    icons::settings_icon,
+    icons::{glyph, settings_icon},
     workspace::{
+        account_window::hint_below,
         input::TextInput,
         palette, scrollbar,
         theme::{self, color, preset_color},
@@ -693,6 +694,42 @@ pub(in crate::workspace) fn card_row(divided: bool) -> Div {
     div().py(px(5.)).when(divided, |row| {
         row.border_t_1().border_color(color("controls.divider"))
     })
+}
+
+pub(super) const FOLDER_ROW_HEIGHT: f32 = 30.;
+
+pub(in crate::workspace) fn folder_path(
+    id: impl Into<SharedString>,
+    displayed: &str,
+    name: &str,
+) -> Stateful<Div> {
+    let id = id.into();
+    hint_below(
+        div()
+            .id(id.clone())
+            .accessibility_id(id)
+            .role(Role::Group)
+            .aria_label(name.to_owned())
+            .aria_description(displayed.to_owned())
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h(px(FOLDER_ROW_HEIGHT))
+            .px_2()
+            .items_center()
+            .gap_2()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(color("controls.insetBorder"))
+            .bg(color("controls.insetInput"))
+            .child(
+                glyph("folder", color("window.mutedText").into())
+                    .size(px(16.))
+                    .flex_none(),
+            )
+            .child(div().min_w_0().truncate().child(name.to_owned())),
+        displayed.to_owned().into(),
+    )
 }
 
 pub(in crate::workspace) fn setting_row() -> Div {

@@ -30,7 +30,7 @@ JSON
         ax = select_instance(ui, app)
         ax.get_by_id("sidebar-overview").click()
         ax.get_by_id("editor-nav-Version", name="Version").click()
-        download = ax.get_by_id("instance-version-download", name="Download All")
+        download = ax.get_by_id("instance-version-download", name="Download")
         download.wait_until_actionable(45)
         if not {"AXButton", "AXPress"}.issubset(download.inspect()):
             raise AssertionError("Download All lacks an accessible button action.")
@@ -78,7 +78,7 @@ JSON
         cancel.expect_absent()
         download.wait_until_actionable(30)
         print("Download completion confirmed.", flush=True)
-        ax.get_by_id("instance-version-reload", name="Reload Components").click(30)
+        ax.get_by_id("instance-version-reload", name="Refresh").click(30)
         ax.get_by_id("instance-version-reload-status", name="Components reloaded.").wait_until_visible(90)
         ax.get_by_id(status).expect_absent()
         print("Download status cleared on reload.", flush=True)

@@ -30,10 +30,11 @@ def exercise(ui, app):
         """, "Could not tag the disposable world")
         ax.get_by_id("sidebar-overview").click()
         ax.get_by_id("editor-nav-Version", name="Version").click()
-        choose = ax.get_by_id("managed-pack-import", name="Use Local File…")
+        actions = ax.get_by_id("instance-version-pack-actions", name="Modpack actions")
         native_choose = ax.get_by_role("AXButton", name="Open")
         for accept in (False, True):
-            choose.wait_until_actionable(30).click()
+            actions.wait_until_actionable(30).click()
+            ax.get_by_role("AXMenuItem", name="Use Local File…").click()
             native(ui, f"/tmp/{key}/update.mrpack", chooser=native_choose)
             ax.get_by_role("AXButton", name="Update This Instance").click()
             ax.get_by_role("AXButton", name="Update Modpack").click()
@@ -43,13 +44,13 @@ def exercise(ui, app):
                 approve(dialog)
             else:
                 action(dialog, "pack-prompt-cancel", "Cancel").click()
-                choose.wait_until_actionable(30)
+                actions.wait_until_actionable(30)
                 check(ui, installed + r"""
                     grep -q '"versionId":"wool1"' mrpack/modrinth.index.json
                     test ! -e "$game/mods/updated.jar"
                     test "$(cat "$game/saves/Fixture/marker")" = "$tag"
                 """, "Declined managed update modified the original")
-        choose.wait_until_actionable(60)
+        ax.get_by_id("instance-version-notice", name="Updated the modpack.").wait_until_visible(60)
         ui.stop(app, menu=False)
         ui.launch(app)
         ax.get_by_id("instance/" + key).wait_until_visible(45)

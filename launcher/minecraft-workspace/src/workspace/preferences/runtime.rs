@@ -1228,7 +1228,7 @@ impl Preferences {
                                     .file_name()
                                     .and_then(|name| name.to_str())
                                     .unwrap_or(&java.path);
-                                let path = Self::path_name(
+                                let path = shell::folder_path(
                                     format!("managed-java-path/{index}"),
                                     &java.path,
                                     name,
@@ -1611,7 +1611,7 @@ impl Preferences {
                             ))
                             .child(if active.is_empty() && self.java_busy {
                                 let loading = translate("Loading…");
-                                Self::path_name("java-executable-path", &loading, &loading)
+                                shell::folder_path("java-executable-path", &loading, &loading)
                             } else {
                                 self.java_path_name("java-executable-path", active)
                             })
@@ -1633,7 +1633,7 @@ impl Preferences {
     fn java_path_name(&self, id: impl Into<SharedString>, path: &str) -> Stateful<Div> {
         if path.is_empty() {
             let automatic = translate("Automatic");
-            return Self::path_name(id, &automatic, &automatic);
+            return shell::folder_path(id, &automatic, &automatic);
         }
         if path.contains('/') {
             return self.folder_name(id, path);
@@ -1645,7 +1645,7 @@ impl Preferences {
         }) {
             return self.folder_name(id, &executable);
         }
-        Self::path_name(id, path, path)
+        shell::folder_path(id, path, path)
     }
 
     fn java_reset_slot(

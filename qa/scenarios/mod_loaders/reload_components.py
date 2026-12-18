@@ -32,7 +32,7 @@ JSON
         ax = select_instance(ui, app)
         ax.get_by_id("sidebar-overview").click()
         ax.get_by_id("editor-nav-Version", name="Version").click()
-        reload_button = ax.get_by_id("instance-version-reload", name="Reload Components")
+        reload_button = ax.get_by_id("instance-version-reload", name="Refresh")
         reload_button.wait_until_actionable()
         if not {"AXButton", "AXPress"}.issubset(reload_button.inspect()):
             raise AssertionError("Reload Components is missing its button action.")

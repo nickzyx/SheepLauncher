@@ -33,12 +33,13 @@ JSON
             ax.get_by_id("sidebar-overview").click()
             ax.get_by_id("editor-nav-Version", name="Version").click()
             ax.get_by_id(f"instance-version-component/{component}").click()
-            change = ax.get_by_id(f"change-component-version/{component}", name="Change Version…")
+            actions = ax.get_by_id(f"instance-version-component-actions/{component}")
             ax.get_by_id(f"instance-version-component/{component}").expect_selected()
-            change.wait_until_actionable()
-            if not {"AXButton", "id", "AXPress"}.issubset(change.inspect()):
-                raise AssertionError("Expected an actionable Change Version control.")
-            change.click()
+            actions.wait_until_actionable()
+            if not {"AXButton", "id", "AXPress"}.issubset(actions.inspect()):
+                raise AssertionError("Expected an actionable component menu.")
+            actions.click()
+            ax.get_by_role("AXMenuItem", name="Change Version…").click()
             finish = ax.get_by_id("cancel-component-version", name="Back")
             try:
                 finish.run("actionable", timeout=0)
@@ -110,7 +111,8 @@ JSON
                     ax.get_by_id("sidebar-overview").click()
                     ax.get_by_id("editor-nav-Version", name="Version").click()
                     ax.get_by_id("instance-version-component/org.lwjgl3").click()
-                    ax.get_by_id("change-component-version/org.lwjgl3").click()
+                    ax.get_by_id("instance-version-component-actions/org.lwjgl3").click()
+                    ax.get_by_role("AXMenuItem", name="Change Version…").click()
                     ax.get_by_id("cancel-component-version").wait_until_actionable(45)
                     ax.get_by_id("instance-version-catalog-search").fill(recommended)
                     pick = ax.get_by_id(row + recommended)

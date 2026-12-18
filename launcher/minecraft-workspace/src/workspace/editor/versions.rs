@@ -1,11 +1,11 @@
 mod managed;
 
-use std::{collections::BTreeMap, ops::Range, path::PathBuf, time::Duration};
+use std::{cell::Cell, collections::BTreeMap, ops::Range, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{
     AccessibleAction, Context, Div, Entity, FontWeight, KeyDownEvent, PathPromptOptions,
-    PromptLevel, Role, ScrollHandle, SharedString, Toggled, UniformListScrollHandle, Window, div,
-    point, prelude::*, px, uniform_list,
+    PromptLevel, Role, ScrollHandle, SharedString, Toggled, UniformListScrollHandle, Window,
+    canvas, div, point, prelude::*, px, uniform_list,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,7 +33,7 @@ fn component_table_row(
     } else {
         table::row(columns)
     };
-    row.child(actions.w(px(108.)).flex_none())
+    row.child(actions.w(px(80.)).flex_none())
 }
 
 #[derive(Deserialize)]
@@ -1205,14 +1205,25 @@ impl Editor {
         } else if let Some(profile) = &self.versions.profile {
             self.version_components(profile, cx)
         } else {
-            div().p_3().child(if self.versions.busy {
-                "Loading components…"
-            } else {
-                "No component data available."
-            })
+            div()
+                .mx_5()
+                .child(
+                    table::card().child(
+                        table::toolbar()
+                            .child(
+                                shell::search_field(self.versions.component_search.clone())
+                                    .flex_1()
+                                    .min_w(px(120.)),
+                            )
+                            .child(self.reload_components_button(cx)),
+                    ),
+                )
+                .child(div().p_3().child(if self.versions.busy {
+                    "Loading components…"
+                } else {
+                    "No component data available."
+                }))
         };
-        let folders_enabled =
-            self.available && self.backend.is_some() && !self.versions.folder_opening;
         div()
             .flex_1()
             .min_h_0()
@@ -1225,60 +1236,23 @@ impl Editor {
                     && self.versions.pack_picker.is_none()
                     && !self.versions.empty_form,
                 |panel| {
-                    panel.child(
-                        shell::preferences_card()
-                            .mx_5()
-                            .py_2()
-                            .flex_none()
-                            .flex()
-                            .flex_wrap()
-                            .justify_end()
-                            .items_center()
-                            .gap_2()
-                            .when(self.versions.folder_opening, |bar| {
-                                bar.child(
-                                    div()
-                                        .id("instance-version-folder-opening")
-                                        .accessibility_id("instance-version-folder-opening")
-                                        .role(Role::Status)
-                                        .aria_label("Opening folder…")
-                                        .text_color(color("window.mutedText"))
-                                        .child("Opening folder…"),
-                                )
-                            })
-                            .child(self.version_action_button(
-                                "instance-version-reload",
-                                "Reload Components",
-                                self.editable() && !self.versions.busy,
-                                cx,
-                                |editor, cx| {
-                                    editor.fetch_version_profile(ProfileRequest::Reload, cx)
-                                },
-                            ))
-                            .child(self.version_action_button(
-                                "instance-version-download",
-                                "Download All",
-                                self.editable() && !self.versions.busy,
-                                cx,
-                                |editor, cx| editor.download_version_files(cx),
-                            ))
-                            .child(self.version_action_button(
-                                "instance-version-minecraft-folder",
-                                "Open Minecraft Folder",
-                                folders_enabled,
-                                cx,
-                                |editor, cx| editor.open_version_folder("minecraft", cx),
-                            ))
-                            .child(self.version_action_button(
-                                "instance-version-libraries-folder",
-                                "Open Local Libraries",
-                                folders_enabled,
-                                cx,
-                                |editor, cx| editor.open_version_folder("libraries", cx),
-                            )),
-                    )
+                    panel
+                        .child(div().mx_5().child(super::section_title("Files")))
+                        .child(self.version_file_actions(cx))
                 },
             )
+            .when(self.versions.folder_opening, |panel| {
+                panel.child(
+                    div()
+                        .id("instance-version-folder-opening")
+                        .accessibility_id("instance-version-folder-opening")
+                        .role(Role::Status)
+                        .aria_label("Opening folder…")
+                        .px_5()
+                        .text_color(color("window.mutedText"))
+                        .child("Opening folder…"),
+                )
+            })
             .when_some(self.versions.folder_error.as_ref(), |panel, error| {
                 panel.child(
                     div()
@@ -1369,6 +1343,97 @@ impl Editor {
                 )
             })
             .child(body)
+    }
+
+    fn reload_components_button(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let id = "instance-version-reload";
+        let enabled = self.editable() && !self.versions.busy;
+        self.version_action(
+            button(id, "Refresh", enabled)
+                .accessibility_id(id)
+                .flex_row_reverse()
+                .gap_1()
+                .child(crate::icons::inherited_glyph("refresh").size(px(14.))),
+            enabled,
+            cx,
+            |editor, cx| editor.fetch_version_profile(ProfileRequest::Reload, cx),
+        )
+    }
+
+    fn version_file_actions(&self, cx: &Context<Self>) -> Div {
+        let folders_enabled =
+            self.available && self.backend.is_some() && !self.versions.folder_opening;
+        let folders = [
+            (
+                "minecraft",
+                "Minecraft folder",
+                self.instance.game_root.clone(),
+            ),
+            (
+                "libraries",
+                "Local libraries",
+                self.instance.path.join("libraries"),
+            ),
+        ];
+        shell::preferences_card()
+            .mx_5()
+            .flex_none()
+            .child(
+                shell::card_row(false).child(
+                    shell::setting_row()
+                        .child(super::translate("Download all components"))
+                        .child(
+                            self.version_action_button(
+                                "instance-version-download",
+                                "Download",
+                                self.editable() && !self.versions.busy,
+                                cx,
+                                |editor, cx| editor.download_version_files(cx),
+                            )
+                            .w(px(88.)),
+                        ),
+                ),
+            )
+            .children(folders.into_iter().map(|(key, label, path)| {
+                let display = std::env::home_dir()
+                    .and_then(|home| path.strip_prefix(home).ok())
+                    .map_or_else(
+                        || path.to_string_lossy().into_owned(),
+                        |relative| format!("~/{}", relative.display()),
+                    );
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&display);
+                shell::card_row(true).child(
+                    shell::setting_row()
+                        .child(div().min_w_0().child(super::translate(label)))
+                        .child(
+                            div()
+                                .w(gpui::relative(0.70))
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(shell::folder_path(
+                                    format!("instance-version-{key}-path"),
+                                    &display,
+                                    name,
+                                ))
+                                .child(
+                                    self.version_action_button(
+                                        format!("instance-version-{key}-folder"),
+                                        "Open Folder",
+                                        folders_enabled,
+                                        cx,
+                                        move |editor, cx| editor.open_version_folder(key, cx),
+                                    )
+                                    .aria_description(super::translate(label))
+                                    .w(px(88.)),
+                                ),
+                        ),
+                )
+            }))
     }
 
     fn loader_conflict_panel(
@@ -1488,38 +1553,35 @@ impl Editor {
             )
     }
 
-    fn managed_pack_actions(&self, pack: &ManagedPack, cx: &Context<Self>) -> Div {
-        let enabled = self.editable() && !self.versions.busy;
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .when_some(pack.homepage.clone(), |row, homepage| {
-                row.child(self.version_action_button(
-                    "managed-pack-homepage",
-                    "Project Page",
-                    true,
-                    cx,
-                    move |_, cx| cx.open_url(&homepage),
-                ))
-            })
-            .when(pack.platform == "modrinth", |row| {
-                row.child(self.version_action_button(
-                    "managed-pack-updates",
-                    "Check for Updates",
-                    enabled,
-                    cx,
-                    |editor, cx| editor.open_pack_updates(cx),
-                ))
-                .child(super::downloads::download_control(
-                    button("managed-pack-import", "Use Local File…", enabled),
-                    "managed-pack-import",
-                    enabled,
-                    cx,
-                    |editor, window, cx| editor.choose_managed_pack(window, cx),
-                ))
-            })
+    fn managed_pack_actions(&self, pack: &ManagedPack, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let editable = self.editable() && !self.versions.busy;
+        let homepage = pack.homepage.clone();
+        let entries = [
+            homepage
+                .as_ref()
+                .map(|_| ("homepage", "Project Page", true)),
+            (pack.platform == "modrinth").then_some(("updates", "Check for Updates", editable)),
+            (pack.platform == "modrinth").then_some(("import", "Use Local File…", editable)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        self.version_more(
+            "instance-version-pack-actions".into(),
+            super::translate("Modpack actions"),
+            entries,
+            cx,
+            move |editor, action, window, cx| match action {
+                "homepage" => {
+                    if let Some(homepage) = homepage.as_ref() {
+                        cx.open_url(homepage);
+                    }
+                }
+                "updates" => editor.open_pack_updates(cx),
+                "import" => editor.choose_managed_pack(window, cx),
+                _ => {}
+            },
+        )
     }
 
     fn choose_managed_pack(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -1776,6 +1838,7 @@ impl Editor {
                     .flex_1()
                     .min_w(px(120.)),
             )
+            .child(self.reload_components_button(cx))
             .child(self.import_component_button(editable, cx))
             .when(!loaders.is_empty(), |bar| {
                 let install = primary("install-component-loader", "Install Loader…", editable)
@@ -1829,7 +1892,14 @@ impl Editor {
                             });
                         }),
                 )
-            });
+            })
+            .when_some(
+                profile
+                    .pack
+                    .as_ref()
+                    .filter(|pack| pack.homepage.is_some() || pack.platform == "modrinth"),
+                |bar, pack| bar.child(self.managed_pack_actions(pack, cx)),
+            );
         div()
             .min_h_0()
             .flex_1()
@@ -1859,66 +1929,6 @@ impl Editor {
                 selected.filter(|component| !component.problems.is_empty()),
                 |panel, component| panel.child(self.component_problem_details(component)),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_2()
-                    .when_some(profile.pack.as_ref(), |bar, pack| {
-                        bar.child(self.managed_pack_actions(pack, cx))
-                    })
-                    .when_some(selected, |bar, component| {
-                        let uid = component.uid.clone();
-                        let name = component.name.clone();
-                        bar.when(component.toggleable, |bar| {
-                            bar.child(self.component_button(
-                                if component.enabled {
-                                    "Disable"
-                                } else {
-                                    "Enable"
-                                },
-                                if component.enabled {
-                                    "disable"
-                                } else {
-                                    "enable"
-                                },
-                                &uid,
-                                editable,
-                                cx,
-                            ))
-                        })
-                        .when(component.override_path.is_some(), |bar| {
-                            bar.child(self.component_button(
-                                "Open Override",
-                                "open-override",
-                                &uid,
-                                editable,
-                                cx,
-                            ))
-                        })
-                        .when(component.revertible, |bar| {
-                            bar.child(self.destructive_component_button(
-                                "Revert…",
-                                "revert",
-                                &uid,
-                                &name,
-                                editable,
-                                cx,
-                            ))
-                        })
-                        .when(component.removable, |bar| {
-                            bar.child(self.destructive_component_button(
-                                "Remove…",
-                                "remove",
-                                &uid,
-                                &name,
-                                editable,
-                                cx,
-                            ))
-                        })
-                    }),
-            )
     }
 
     fn component_row_actions(
@@ -1945,21 +1955,6 @@ impl Editor {
             .items_center()
             .justify_end()
             .gap_1()
-            .when(component.changeable && !component.custom, |bar| {
-                let uid = component.uid.clone();
-                let name = component.name.clone();
-                bar.child(self.component_row_button(
-                    format!("change-component-version/{uid}"),
-                    "Change Version…",
-                    "refresh",
-                    editable,
-                    cx,
-                    move |editor, cx| {
-                        editor.versions.selected = Some(uid.clone());
-                        editor.open_version_picker(uid.clone(), name.clone(), false, cx);
-                    },
-                ))
-            })
             .when(component.move_up || component.move_down, |bar| {
                 bar.child(action_button(
                     "up",
@@ -1974,9 +1969,125 @@ impl Editor {
                     component.move_down,
                 ))
             })
-            .when(component.customizable, |bar| {
-                bar.child(action_button("customize", "Customize", "workarounds", true))
+            .child(self.component_more(component, editable, cx))
+    }
+
+    fn component_more(
+        &self,
+        component: &Component,
+        editable: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let uid = component.uid.clone();
+        let name = component.name.clone();
+        let entries = [
+            (component.changeable && !component.custom).then_some(("version", "Change Version…")),
+            component.customizable.then_some(("customize", "Customize")),
+            component.toggleable.then_some(if component.enabled {
+                ("disable", "Disable")
+            } else {
+                ("enable", "Enable")
+            }),
+            component
+                .override_path
+                .is_some()
+                .then_some(("open-override", "Open Override")),
+            component.revertible.then_some(("revert", "Revert…")),
+            component.removable.then_some(("remove", "Remove…")),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|(action, label)| (action, label, editable))
+        .collect();
+        self.version_more(
+            format!("instance-version-component-actions/{uid}").into(),
+            format!("{}: {name}", super::translate("Component actions")).into(),
+            entries,
+            cx,
+            move |editor, action, window, cx| {
+                if !editor.editable() || editor.versions.busy {
+                    return;
+                }
+                editor.versions.selected = Some(uid.clone());
+                match action {
+                    "version" => editor.open_version_picker(uid.clone(), name.clone(), false, cx),
+                    "remove" | "revert" => editor.confirm_component_change(
+                        action,
+                        uid.clone(),
+                        name.clone(),
+                        window,
+                        cx,
+                    ),
+                    _ => editor.change_component(json!({ "action": action, "uid": uid }), cx),
+                }
+                cx.notify();
+            },
+        )
+    }
+
+    fn version_more(
+        &self,
+        id: SharedString,
+        label: SharedString,
+        entries: Vec<(&'static str, &'static str, bool)>,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &'static str, &mut Window, &mut Context<Self>) + Clone + 'static,
+    ) -> gpui::Stateful<Div> {
+        let enabled = entries.iter().any(|(_, _, enabled)| *enabled);
+        let anchor = Rc::new(Cell::new(point(px(0.), px(0.))));
+        let target = anchor.clone();
+        let control = div()
+            .id(id.clone())
+            .relative()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .flex_none()
+            .size(px(24.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(enabled, |button| {
+                button.hover(|button| button.bg(color("controls.buttonHover")))
             })
+            .child(crate::icons::inherited_glyph("more").size(px(14.)))
+            .child(
+                canvas(
+                    move |bounds, _, _| target.set(bounds.bottom_left()),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        let control =
+            shell::dropdown_action(control, id, enabled, false, cx, move |_, window, cx| {
+                let labels = entries
+                    .iter()
+                    .map(|(_, label, _)| super::translate(label))
+                    .collect::<Vec<_>>();
+                let items = entries
+                    .iter()
+                    .zip(&labels)
+                    .map(|((_, _, enabled), label)| (label.as_ref(), *enabled))
+                    .collect::<Vec<_>>();
+                let Some(menu) = crate::macos::show_context_menu(window, anchor.get(), &items)
+                else {
+                    return;
+                };
+                let entries = entries.clone();
+                let action = action.clone();
+                cx.spawn_in(window, async move |editor, cx| {
+                    if let Ok(index) = menu.recv().await
+                        && let Some(&(key, _, true)) = entries.get(index)
+                    {
+                        let _ = cx.update(|window, app| {
+                            editor.update(app, |editor, cx| action(editor, key, window, cx))
+                        });
+                    }
+                })
+                .detach();
+            });
+        hint_below(control, label)
     }
 
     fn component_row_button(
@@ -2071,36 +2182,6 @@ impl Editor {
                             .child(detail)
                     }),
             )
-    }
-
-    fn component_button(
-        &self,
-        label: &'static str,
-        action: &'static str,
-        uid: &str,
-        enabled: bool,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let uid = uid.to_owned();
-        button(action, label, enabled).on_click(cx.listener(move |editor, _, _, cx| {
-            editor.change_component(json!({ "action": action, "uid": uid }), cx);
-        }))
-    }
-
-    fn destructive_component_button(
-        &self,
-        label: &'static str,
-        action: &'static str,
-        uid: &str,
-        name: &str,
-        enabled: bool,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let uid = uid.to_owned();
-        let name = name.to_owned();
-        button(action, label, enabled).on_click(cx.listener(move |editor, _, window, cx| {
-            editor.confirm_component_change(action, uid.clone(), name.clone(), window, cx)
-        }))
     }
 
     fn version_picker(&self, picker: &Picker, cx: &Context<Self>) -> Div {

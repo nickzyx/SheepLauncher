@@ -54,7 +54,7 @@ def open_minecraft_folder(ui, app):
             mv -- .minecraft fixture-content
             cp mmc-pack.json original.json
         ''')
-        _, button = folder_button(ui, app, "minecraft", "Open Minecraft Folder")
+        _, button = folder_button(ui, app, "minecraft", "Open Folder")
         button.click()
         verify_destination(ui, root, "minecraft")
         ui.stop(app, menu=False)
@@ -65,7 +65,7 @@ def open_minecraft_folder(ui, app):
             mv minecraft created-folder
             mv fixture-content .minecraft
         ''')
-        _, button = folder_button(ui, app, "minecraft", "Open Minecraft Folder")
+        _, button = folder_button(ui, app, "minecraft", "Open Folder")
         button.click()
         verify_destination(ui, root, ".minecraft")
         ui.stop(app, menu=False)
@@ -83,7 +83,7 @@ def open_libraries_folder(ui, app):
             test -f "$tag" && test ! -e libraries && test ! -L libraries
             cp mmc-pack.json original.json
         ''')
-        _, button = folder_button(ui, app, "libraries", "Open Local Libraries")
+        _, button = folder_button(ui, app, "libraries", "Open Folder")
         button.click()
         verify_destination(ui, root, "libraries")
         ui.stop(app, menu=False)
@@ -95,7 +95,7 @@ def open_libraries_folder(ui, app):
             mv -- WoolSource/libraries WoolSource/libraries-original
             ln -s ../wooltwin WoolSource/libraries
         ''')
-        ax, button = folder_button(ui, app, "libraries", "Open Local Libraries")
+        ax, button = folder_button(ui, app, "libraries", "Open Folder")
         button.click()
         error = ax.get_by_id(
             "instance-version-folder-error",
