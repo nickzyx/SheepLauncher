@@ -41,6 +41,7 @@ pub(super) fn local_only(key: &str) -> bool {
             | "Language"
             | "ConsoleFont"
             | "ConsoleFontSize"
+            | super::notifications::POSITION_KEY
     )
 }
 

@@ -42,6 +42,7 @@ registry! {
         "language" => "Language", "languages";
         "accounts" => "Accounts", "users", ["noaccount"];
         "settings" => "Settings", "settings";
+        "notifications" => "Notifications", "bell";
         "add-account" => "Add account", "users";
         "noaccount" => "No account", "users", ["accounts"];
         "icon-themes" => "Icon themes", "images", ["appearance"];

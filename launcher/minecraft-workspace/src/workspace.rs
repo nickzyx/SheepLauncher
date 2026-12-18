@@ -9,6 +9,7 @@ mod instance_actions;
 mod instance_icons;
 mod java_catalog;
 mod launch_account;
+mod notification;
 mod open_request;
 mod pack_drop;
 mod pack_prompt;

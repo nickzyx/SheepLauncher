@@ -18,7 +18,7 @@ use crate::{
 use crate::workspace::java_catalog::{self, Catalog, CatalogAction, CatalogView, InstallOperation};
 
 use super::{
-    Edits, Field, Group, PageSpec, Preferences, SettingsStatus, TextInput, color, editor, shell,
+    Edits, Field, Group, Notification, PageSpec, Preferences, TextInput, color, editor, shell,
     translate,
 };
 
@@ -218,7 +218,8 @@ pub(super) struct RuntimePreferences {
     pinnable: Vec<u32>,
     pub(super) pending_pin: Option<u32>,
     pin_feedback: Option<u32>,
-    java_test_result: Option<(Value, String)>,
+    java_test_result: Option<Value>,
+    java_testing: bool,
     pub(super) pin_results: BTreeMap<String, bool>,
     detection_window: Option<gpui::WindowHandle<java_detection::JavaDetectionWindow>>,
     detection_opening: bool,
@@ -260,6 +261,7 @@ impl RuntimePreferences {
             pending_pin: None,
             pin_feedback: None,
             java_test_result: None,
+            java_testing: false,
             pin_results: BTreeMap::new(),
             detection_window: None,
             detection_opening: false,
@@ -281,6 +283,7 @@ impl RuntimePreferences {
         self.pinned_editing = None;
         self.pin_feedback = None;
         self.java_test_result = None;
+        self.java_testing = false;
         self.confirm_clear = false;
         self.busy = false;
         self.managed = None;
@@ -386,27 +389,17 @@ impl Preferences {
             ENVIRONMENT => self.environment_control(cx),
             JAVA_EXECUTABLE => self.sheep_java_control(cx),
             PINNED_JAVA => self.pinned_java_control(cx),
-            "Test Java settings" => div()
-                .child(shell::setting_row().child(runtime_button(
-                    "test-prism-java",
-                    "Test Settings",
-                    self.runtime_ready() && !self.java_busy,
-                    |this, _, cx| this.test_java(cx),
-                    cx,
-                )))
-                .when_some(
-                    self.runtime
-                        .java_test_result
-                        .as_ref()
-                        .filter(|(tested, _)| {
-                            self.java_test_parameters(cx)
-                                .as_ref()
-                                .is_ok_and(|current| current == tested)
-                        }),
-                    |row, (_, result)| {
-                        row.child(runtime_status("java-test-result", result.clone(), false))
-                    },
-                ),
+            "Test Java settings" => {
+                shell::setting_row()
+                    .child(translate(label))
+                    .child(runtime_button(
+                        "test-prism-java",
+                        "Test",
+                        self.runtime_ready() && !self.java_busy && !self.runtime.java_testing,
+                        |this, _, cx| this.test_java(cx),
+                        cx,
+                    ))
+            }
             "Download, remove and refresh managed Java installations" => {
                 self.managed_java_control(cx)
             }
@@ -535,6 +528,29 @@ impl Preferences {
         shell::setting_row().child(translate(label)).child(field)
     }
 
+    fn environment_saving(&self, value: &str) -> bool {
+        value != self.initial["Env"] && (self.global.saving || self.pending_save.is_some())
+    }
+
+    pub(super) fn runtime_notifications(&self, cx: &Context<Self>) -> [Option<Notification>; 2] {
+        let saving = self.sheep.is_some() && self.environment_saving(&self.get("Env", cx));
+        let java_result = self.runtime.java_test_result.as_ref().filter(|tested| {
+            self.java_test_parameters(cx)
+                .as_ref()
+                .is_ok_and(|current| current == *tested)
+        });
+        [
+            saving.then(|| {
+                Notification::status(
+                    "launcher-env-saving",
+                    translate("Saving environment variables…"),
+                )
+            }),
+            java_result
+                .map(|_| Notification::status("java-test-result", translate("Java test passed!"))),
+        ]
+    }
+
     fn environment_control(&self, cx: &Context<Self>) -> Div {
         let text = self.get("Env", cx);
         let variables = match parse_map(&text) {
@@ -543,7 +559,7 @@ impl Preferences {
         };
         let editing = self.runtime.variable_editing.is_some() || self.runtime.variable_adding;
         let changed = text != self.initial["Env"];
-        let saving = changed && (self.global.saving || self.pending_save.is_some());
+        let saving = self.environment_saving(&text);
         let failed = changed && !saving && self.save_error.is_some();
         let ready = self.sheep.is_some() && !saving;
         let confirming = self.runtime.confirm_clear && !variables.is_empty();
@@ -551,8 +567,6 @@ impl Preferences {
             Some("Environment variables unavailable.")
         } else if failed {
             Some("Could not save environment variables.")
-        } else if saving {
-            Some("Saving environment variables…")
         } else if confirming {
             Some("Clear all custom environment variables?")
         } else {
@@ -933,11 +947,11 @@ impl Preferences {
             }))
     }
 
-    pub(super) fn java_pin_feedback(&self, cx: &Context<Self>) -> Option<SettingsStatus> {
+    pub(super) fn java_pin_feedback(&self, cx: &Context<Self>) -> Option<Notification> {
         let major = self.runtime.pin_feedback?;
         if self.runtime.pending_pin == Some(major) {
             return self.global.pin_save_failed.then(|| {
-                SettingsStatus::new(
+                Notification::new(
                     "java-pin-error",
                     format!("Could not confirm the Java {major} pin was saved. Retry saving."),
                 )
@@ -949,7 +963,7 @@ impl Preferences {
         let path = parse_map(&self.get("PinnedJavaPaths", cx))
             .ok()?
             .remove(&major.to_string())?;
-        Some(SettingsStatus::new(
+        Some(Notification::new(
             format!("java-pin-missing/{major}"),
             format!(
                 "Java {major} could not be found at {path}. The pin was saved. Instances can use automatic detection."
@@ -1119,7 +1133,15 @@ impl Preferences {
     }
 
     fn test_java(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.sheep.clone() else {
+            return;
+        };
+        if self.runtime.java_testing {
+            return;
+        }
         self.runtime.java_test_result = None;
+        self.dismissed_status
+            .retain(|status| status.id != "java-test-result");
         let parameters = match self.java_test_parameters(cx) {
             Ok(parameters) => parameters,
             Err(error) => {
@@ -1128,22 +1150,30 @@ impl Preferences {
                 return;
             }
         };
-        self.runtime_request(
-            "settings.java.test",
-            parameters.clone(),
-            move |this, data| {
-                let details = ["vendor", "version", "architecture", "warnings"]
-                    .iter()
-                    .filter_map(|key| data[key].as_str())
-                    .filter(|value| !value.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                this.runtime.java_test_result =
-                    Some((parameters, format!("Java test passed · {details}")));
-                Ok(())
-            },
-            cx,
-        );
+        self.runtime.java_testing = true;
+        self.operation_error = None;
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = backend
+                .request("settings.java.test", parameters.clone())
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                if !this
+                    .sheep
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &backend))
+                {
+                    return;
+                }
+                this.runtime.java_testing = false;
+                match result {
+                    Ok(_) => this.runtime.java_test_result = Some(parameters),
+                    Err(error) => this.operation_error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn managed_java_control(&self, cx: &Context<Self>) -> Div {

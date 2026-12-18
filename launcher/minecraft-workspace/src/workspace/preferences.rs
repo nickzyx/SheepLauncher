@@ -1,5 +1,6 @@
 mod global;
 mod launcher;
+mod notifications;
 mod runtime;
 mod services;
 pub(in crate::workspace) mod shell;
@@ -15,6 +16,7 @@ use gpui::{
 use super::{
     Workspace, editor,
     input::TextInput,
+    notification::{self, Notification},
     theme::{self, color},
 };
 use crate::{CloseAuxiliaryWindow, client::WorkspaceStore, macos};
@@ -58,6 +60,7 @@ enum Field {
     ThemeGallery(bool),
     ThemeTools,
     IconThemes,
+    NotificationPosition,
 }
 
 impl Field {
@@ -70,6 +73,7 @@ impl Field {
             | Self::Number(key, _, value)
             | Self::Choice(key, _, value, _) => Some((key, value)),
             Self::IconThemes => Some(("IconTheme", "workspace")),
+            Self::NotificationPosition => Some((notifications::POSITION_KEY, "bottom-right")),
             Self::DockIcon => Some(("DockIcon", macos::dock_icon::SYSTEM)),
             _ => None,
         }
@@ -88,6 +92,7 @@ impl Field {
             Self::Appearance => "Color scheme, interface style, glass, theme tint",
             Self::DockIcon => "Dock icon",
             Self::IconThemes => "Icons, icon themes",
+            Self::NotificationPosition => "Notification position, popup placement",
             Self::ThemeTools => "Import, edit and manage themes",
             Self::ThemeGallery(_) => "Color theme",
         }
@@ -99,27 +104,13 @@ fn pages() -> impl Iterator<Item = &'static PageSpec> {
         .chain(launcher::APPEARANCE_PAGES.iter())
         .chain([
             &shortcuts::SHORTCUTS_PAGE,
+            &notifications::PAGE,
             &runtime::MINECRAFT_PAGE,
             &runtime::JAVA_PAGE,
             &services::SERVICES_PAGE,
             &services::TOOLS_PAGE,
             &services::PROXY_PAGE,
         ])
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct SettingsStatus {
-    id: SharedString,
-    text: SharedString,
-}
-
-impl SettingsStatus {
-    fn new(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
-        Self {
-            id: id.into(),
-            text: text.into(),
-        }
-    }
 }
 
 pub(super) struct Preferences {
@@ -147,7 +138,7 @@ pub(super) struct Preferences {
     pending_save: Option<gpui::Task<()>>,
     save_error: Option<String>,
     operation_error: Option<String>,
-    dismissed_status: Vec<SettingsStatus>,
+    dismissed_status: Vec<Notification>,
     background: Option<WindowBackgroundAppearance>,
     color_themes: launcher::ColorThemeCache,
     icon_gallery: launcher::IconGallery,
@@ -550,6 +541,10 @@ impl Preferences {
             self.use_color_theme(value, cx);
             return;
         }
+        if key == "Env" {
+            self.dismissed_status
+                .retain(|status| status.id != "launcher-env-saving");
+        }
         self.update_value(key, value, cx);
         self.operation_error = None;
         self.autosave(cx);
@@ -828,6 +823,9 @@ impl Preferences {
             return row;
         }
         let control = match field {
+            Field::NotificationPosition => {
+                return self.notification_position_row(cx).into_any_element();
+            }
             Field::Folder("InstanceDir", ..) => return self.instance_folders(window, cx),
             Field::Folder(key, label, _) => return self.launcher_folder(key, label, cx),
             Field::Custom("language-selector") => return self.language_selector(cx),
@@ -1040,85 +1038,61 @@ impl Preferences {
 }
 
 impl Preferences {
-    fn settings_status(&mut self, cx: &Context<Self>) -> Vec<SettingsStatus> {
+    fn settings_status(&mut self, cx: &Context<Self>) -> Vec<Notification> {
         let preferences_status = self
             .save_error
             .as_ref()
             .or(self.operation_error.as_ref())
-            .map(|error| SettingsStatus::new("preferences-status", error.clone()));
+            .map(|error| Notification::new("preferences-status", error.clone()));
         let pin_status = self.java_pin_feedback(cx);
+        let runtime_statuses = self.runtime_notifications(cx);
         self.dismissed_status.retain(|status| {
-            preferences_status.as_ref() == Some(status) || pin_status.as_ref() == Some(status)
+            preferences_status.as_ref() == Some(status)
+                || pin_status.as_ref() == Some(status)
+                || runtime_statuses
+                    .iter()
+                    .flatten()
+                    .any(|current| current == status)
         });
         preferences_status
             .into_iter()
             .chain(pin_status.filter(|_| self.page.label == runtime::JAVA_PAGE.label))
+            .chain(runtime_statuses.into_iter().flatten())
             .filter(|status| !self.dismissed_status.contains(status))
             .collect()
     }
 
-    fn status_dialog(statuses: Vec<SettingsStatus>, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let dismiss = statuses.clone();
-        div()
-            .id("preferences-status-dialog")
-            .accessibility_id("preferences-status-dialog")
-            .role(gpui::Role::Dialog)
-            .aria_label(translate("Settings error"))
-            .occlude()
-            .absolute()
-            .bottom_4()
-            .right_4()
-            .w(gpui::relative(0.64))
-            .max_w(px(320.))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_2()
-            .rounded_md()
-            .border_1()
-            .border_color(color("controls.divider"))
-            .bg(color("window.surface"))
-            .shadow_md()
-            .child(
-                div()
-                    .id("preferences-status-messages")
-                    .max_h(px(108.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(statuses.into_iter().map(|status| {
-                        div()
-                            .id(status.id.clone())
-                            .accessibility_id(status.id)
-                            .role(gpui::Role::Alert)
-                            .aria_label(status.text.clone())
-                            .a11y_synthetic_children(|tree| {
-                                tree.parent_node().set_live(accesskit::Live::Assertive)
-                            })
-                            .child(status.text)
-                    })),
-            )
-            .child(
-                div().flex().justify_end().child(shell::dropdown_action(
-                    editor::button("preferences-status-close", "Close", true)
-                        .aria_label(translate("Dismiss status")),
-                    "preferences-status-close",
-                    true,
-                    false,
-                    cx,
-                    move |this, _, cx| {
-                        if dismiss.iter().any(|status| {
-                            status.id == "preferences-status"
-                                && this.operation_error.as_deref() == Some(status.text.as_ref())
-                        }) {
-                            this.operation_error = None;
-                        }
-                        this.dismissed_status.extend(dismiss.iter().cloned());
-                        cx.notify();
-                    },
-                )),
-            )
+    fn status_popup(&self, statuses: Vec<Notification>, cx: &Context<Self>) -> Div {
+        let dismissed = statuses.clone();
+        let label = if statuses.iter().any(|status| status.error) {
+            translate("Settings error")
+        } else {
+            translate("Settings notification")
+        };
+        notification::popup(
+            "preferences-status-dialog",
+            label,
+            self.notification_position(cx),
+            statuses,
+            shell::dropdown_action(
+                editor::button("preferences-status-close", "Close", true)
+                    .aria_label(translate("Dismiss status")),
+                "preferences-status-close",
+                true,
+                false,
+                cx,
+                move |this, _, cx| {
+                    if dismissed.iter().any(|status| {
+                        status.id == "preferences-status"
+                            && this.operation_error.as_deref() == Some(status.text.as_ref())
+                    }) {
+                        this.operation_error = None;
+                    }
+                    this.dismissed_status.extend(dismissed.iter().cloned());
+                    cx.notify();
+                },
+            ),
+        )
     }
 }
 
@@ -1316,7 +1290,7 @@ impl Render for Preferences {
             body,
         ))
         .when(!status.is_empty(), |root| {
-            root.child(Self::status_dialog(status, cx))
+            root.child(self.status_popup(status, cx))
         })
         .into_any_element()
     }

@@ -172,14 +172,18 @@ def browse(ui, app):
 
 
 def test_settings(ui, app):
-    _, runtime, vendor, version, architecture = trusted_runtime(ui)
+    _, runtime, *_ = trusted_runtime(ui)
     with isolated_installation(ui, app, JavaPath=runtime) as (base, _):
         ax = preferences(ui, app)
-        test = ax.get_by_id("test-prism-java", name="Test Settings")
+        test = ax.get_by_id("test-prism-java", name="Test")
         test.click()
-        ax.get_by_id(
-            "java-test-result", name=f"Java test passed · {vendor} · {version} · {architecture}",
-        ).wait_until_visible(30)
+        dialog = ax.within("preferences-status-dialog")
+        result = dialog.get_by_id("java-test-result", name="Java test passed!")
+        result.wait_until_visible(30)
+        dialog.get_by_id("preferences-status-close", name="Dismiss status").click()
+        result.expect_absent()
+        test.click()
+        result.wait_until_visible(30)
         persisted(ui, base, "JavaPath", runtime)
         ax.get_by_id("java-executable/reset", name="Reset to Automatic").click()
         ax.get_by_id("java-executable-path", name="Automatic").wait_until_visible(25)
