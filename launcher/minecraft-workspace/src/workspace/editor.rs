@@ -629,7 +629,7 @@ impl Editor {
     }
 
     fn select(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.applying_resource_updates() {
+        if self.applying_resource_updates() || self.resolving_loader_conflicts() {
             return;
         }
         if self.page != page {
@@ -687,6 +687,7 @@ impl Editor {
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::sync_background(window, &mut self.background);
+        let loader_conflicts = self.loader_conflict_popup(window, cx);
         shell::shortcuts(
             shell::root(&self.focus).relative(),
             cx,
@@ -755,5 +756,6 @@ impl Render for Editor {
         ))
         .children(self.version_notification_popup(cx).map(gpui::deferred))
         .children(self.empty_component_popup(cx).map(gpui::deferred))
+        .children(loader_conflicts.map(gpui::deferred))
     }
 }

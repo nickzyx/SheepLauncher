@@ -145,7 +145,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.applying_resource_updates() {
+        if self.applying_resource_updates() || self.resolving_loader_conflicts() {
             return;
         }
         let (from, to) = if forward {
@@ -180,7 +180,10 @@ impl Editor {
                 _ => false,
             };
             let select = move |editor: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                if editor.page == page || editor.applying_resource_updates() {
+                if editor.page == page
+                    || editor.applying_resource_updates()
+                    || editor.resolving_loader_conflicts()
+                {
                     return;
                 }
                 window.focus(&editor.focus, cx);
@@ -311,8 +314,8 @@ impl Editor {
         shell::header(
             translate(title),
             history_buttons(
-                !applying && !self.back.is_empty(),
-                !applying && !self.forward.is_empty(),
+                !applying && !self.resolving_loader_conflicts() && !self.back.is_empty(),
+                !applying && !self.resolving_loader_conflicts() && !self.forward.is_empty(),
                 cx,
                 Self::navigate_history,
             ),

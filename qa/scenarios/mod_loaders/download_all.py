@@ -52,7 +52,19 @@ JSON
         if "AXGroup" not in ax.get_by_id(status).inspect():
             raise AssertionError("Unexpected error role.")
         print("Download rejected malformed profile without changes.", flush=True)
-        write_profile("1.16.5")
+        # Use a cold client so repeated runs still have time to cancel.
+        cancellation_release = ui.shell(source + r"""
+            cd ../..
+            for release in 1.16.5 1.16.4 1.16.3 1.16.2 1.16.1 1.15.2; do
+                if [[ ! -s "libraries/com/mojang/minecraft/$release/minecraft-$release-client.jar" ]]; then
+                    printf '%s\n' "$release"
+                    exit
+                fi
+            done
+        """).strip()
+        if cancellation_release not in {"1.16.5", "1.16.4", "1.16.3", "1.16.2", "1.16.1", "1.15.2"}:
+            raise RuntimeError("No uncached release is available for the cancellation check.")
+        write_profile(cancellation_release)
         download.click()
         cancel = ax.get_by_id("instance-version-download-cancel", name="Cancel Download")
         cancel.wait_until_actionable(15)
@@ -60,10 +72,10 @@ JSON
         if not {"AXButton", "AXPress"}.issubset(cancel.inspect()):
             raise AssertionError("The cancel action is inaccessible.")
         print("Download busy and cancellation available.", flush=True)
-        ui.key("meta-w")
-        cancel.wait_until_actionable(5)
-        print("Download editor remained open.", flush=True)
+        # In Tart's VNC, Alt sends macOS Command.
+        ui.key("alt-w")
         cancel.click()
+        print("Download editor remained open and accepted cancellation.", flush=True)
         ax.get_by_id(status, name="Download canceled.").wait_until_visible(150)
         cancel.expect_absent()
         ui.shell(source + "test ! -e minecraft/logs/latest.log")

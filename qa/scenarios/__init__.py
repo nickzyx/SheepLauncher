@@ -20,6 +20,7 @@ from .instance_content import open_resource_target, resource_updates, resource_o
 from .instance_settings import help as instance_help
 from .instance_settings import hide_launcher, quick_play, window_maximized, window_layout_guards, window_concurrent, window_size, command_variables, open_global, environment_clear
 from .launching import progress
+from .mod_loaders import version_controls
 from .mod_loaders import download_all, conflicting_loaders, refresh_minecraft_catalog, version_folders, component_warnings, reload_components, recommend_lwjgl, version_open
 from .java import catalog_sources, global_installation, pins, download_abort, instance_download, catalog_filter_refresh, instance_detect, instance_memory_notice
 from .launching import account as launch_identity
@@ -358,6 +359,18 @@ CASES = (
     Scenario("mod_loaders.open_minecraft_folder", "Open the created and existing Minecraft directories in Finder", version_folders.open_minecraft_folder, manages_app=True),
     Scenario("mod_loaders.open_libraries_folder", "Open instance-local libraries in Finder and reject a linked folder", version_folders.open_libraries_folder, manages_app=True),
     Scenario("mod_loaders.component_warnings", "Inspect selected component warning and error details", component_warnings.component_warnings, manages_app=True),
+    Scenario("mod_loaders.move_component_down", "Reorder a component with Option+Down and Option+Up and verify the saved order", version_controls.move_component_down, manages_app=True),
+    Scenario("mod_loaders.reinstall_disabled_loader", "Reinstall a disabled loader at the same version and verify that it is enabled", version_controls.reinstall_disabled_loader, manages_app=True),
+    Scenario("mod_loaders.install_fabric", "Install Fabric from Version and verify both selection and persistence",
+             partial(version_controls.install_loader, uid="net.fabricmc.fabric-loader", minecraft="1.20.1"), manages_app=True),
+    Scenario("mod_loaders.install_quilt", "Install Quilt from Version and verify both selection and persistence",
+             partial(version_controls.install_loader, uid="org.quiltmc.quilt-loader", minecraft="1.20.1"), manages_app=True),
+    Scenario("mod_loaders.install_neoforge", "Install NeoForge from Version and verify both selection and persistence",
+             partial(version_controls.install_loader, uid="net.neoforged", minecraft="1.21.1"), manages_app=True),
+    Scenario("mod_loaders.install_liteloader", "Install LiteLoader from Version and verify both selection and persistence",
+             partial(version_controls.install_loader, uid="com.mumfrey.liteloader", minecraft="1.12.2"), manages_app=True),
+    Scenario("mod_loaders.change_loader_version", "Change the installed Fabric release and verify selection and persistence",
+             partial(version_controls.install_loader, uid="net.fabricmc.fabric-loader", minecraft="1.20.1", change_version=True), manages_app=True),
     Scenario("mod_loaders.reload_components", "Reload the installed profile and recover from a malformed file", reload_components.reload_components, manages_app=True),
     Scenario("mod_loaders.open_version_page", "Reopen Version after an external edit and recover from malformed JSON",
              version_open.exercise, manages_app=True),
