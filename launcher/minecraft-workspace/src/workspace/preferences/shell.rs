@@ -400,20 +400,7 @@ fn sidebar_content(
                 .flex_none()
                 .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
         )
-        .child(
-            div()
-                .mx(px(10.))
-                .h(px(28.))
-                .flex_none()
-                .px(px(10.))
-                .rounded_full()
-                .bg(search_fill)
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(palette::search_icon())
-                .child(search),
-        )
+        .child(search_field(search).mx(px(10.)).bg(search_fill))
         .child(scrollbar::with_scrollbar(
             "preferences-navigation-scrollbar",
             scroll,
@@ -604,10 +591,11 @@ pub(in crate::workspace) fn card() -> Div {
 
 pub(in crate::workspace) fn search_field(input: Entity<TextInput>) -> Div {
     div()
-        .h(px(30.))
-        .px_2()
-        .rounded(px(7.))
-        .bg(color("controls.search"))
+        .h(px(28.))
+        .flex_none()
+        .px(px(10.))
+        .rounded_full()
+        .bg(preset_color("settings.search", "controls.search"))
         .flex()
         .items_center()
         .gap_2()

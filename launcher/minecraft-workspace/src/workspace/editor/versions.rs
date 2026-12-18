@@ -11,7 +11,38 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Editor, button, color, primary, with_scrollbar};
-use crate::workspace::input::TextInput;
+use crate::workspace::{input::TextInput, preferences::shell};
+
+fn component_table_row(
+    name: impl Into<SharedString>,
+    id: impl Into<SharedString>,
+    version: impl Into<SharedString>,
+    status: Div,
+) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .min_h(px(29.))
+        .child(div().flex_1().min_w_0().truncate().child(name.into()))
+        .child(
+            div()
+                .w(gpui::relative(0.3))
+                .flex_none()
+                .truncate()
+                .child(id.into()),
+        )
+        .child(
+            div()
+                .w(px(78.))
+                .flex_none()
+                .truncate()
+                .child(version.into()),
+        )
+        .child(status.w(px(64.)).flex_none().truncate())
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,13 +128,10 @@ struct Loader {
 
 #[derive(Deserialize)]
 struct ManagedPack {
-    name: String,
-    version: String,
     #[serde(rename = "type")]
     platform: String,
     homepage: Option<String>,
 }
-
 #[derive(Deserialize)]
 struct Profile {
     warning: Option<String>,
@@ -304,6 +332,7 @@ impl Versions {
     pub(super) fn new(cx: &mut Context<Editor>) -> Self {
         let component_search = cx.new(|cx| {
             TextInput::new("", "Search installed components", cx)
+                .inline()
                 .accessible_label("Search installed components")
                 .accessible_id("instance-version-component-search")
         });
@@ -720,10 +749,10 @@ impl Editor {
             selected,
             recommended_for_minecraft: None,
         });
-        self.fetch_version_catalog(false, cx);
+        self.fetch_version_catalog(cx);
     }
 
-    fn fetch_version_catalog(&mut self, refresh: bool, cx: &mut Context<Self>) {
+    fn fetch_version_catalog(&mut self, cx: &mut Context<Self>) {
         let (Some(backend), Some(picker)) = (self.backend.clone(), self.versions.picker.as_ref())
         else {
             return;
@@ -740,7 +769,7 @@ impl Editor {
             let result = backend
                 .request(
                     "instances.versions.catalog",
-                    json!({ "instanceId": id, "uid": uid, "refresh": refresh }),
+                    json!({ "instanceId": id, "uid": uid }),
                 )
                 .await
                 .and_then(|value| {
@@ -1205,13 +1234,15 @@ impl Editor {
                     && !self.versions.empty_form,
                 |panel| {
                     panel.child(
-                        div()
+                        shell::preferences_card()
+                            .mx_5()
+                            .py_2()
+                            .flex_none()
                             .flex()
                             .flex_wrap()
                             .justify_end()
                             .items_center()
                             .gap_2()
-                            .px_5()
                             .when(self.versions.folder_opening, |bar| {
                                 bar.child(
                                     div()
@@ -1465,101 +1496,38 @@ impl Editor {
             )
     }
 
-    fn managed_pack_panel(&self, pack: &ManagedPack, cx: &Context<Self>) -> Div {
-        let provider = match pack.platform.as_str() {
-            "modrinth" => "Modrinth",
-            "flame" => "CurseForge",
-            value => value,
-        };
-        let metadata = [provider, pack.version.as_str()]
-            .into_iter()
-            .filter(|value| !value.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
+    fn managed_pack_actions(&self, pack: &ManagedPack, cx: &Context<Self>) -> Div {
         let enabled = self.editable() && !self.versions.busy;
         div()
-            .flex_none()
             .flex()
             .flex_wrap()
             .items_center()
-            .justify_between()
-            .gap_3()
-            .rounded_md()
-            .border_1()
-            .border_color(color("controls.divider"))
-            .bg(color("controls.card"))
-            .px_3()
-            .py_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(color("window.mutedText"))
-                            .child("Managed Pack"),
-                    )
-                    .child(
-                        div()
-                            .id("managed-pack-name")
-                            .accessibility_id("managed-pack-name")
-                            .role(Role::Label)
-                            .aria_label(format!("{} · {metadata}", pack.name))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(if pack.name.is_empty() {
-                                "Modpack".into()
-                            } else {
-                                pack.name.clone()
-                            }),
-                    )
-                    .when(!metadata.is_empty(), |column| {
-                        column.child(
-                            div()
-                                .text_xs()
-                                .text_color(color("window.mutedText"))
-                                .truncate()
-                                .child(metadata),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .when_some(pack.homepage.clone(), |row, homepage| {
-                        row.child(self.version_action_button(
-                            "managed-pack-homepage",
-                            "Project Page",
-                            true,
-                            cx,
-                            move |_, cx| cx.open_url(&homepage),
-                        ))
-                    })
-                    .when(pack.platform == "modrinth", |row| {
-                        row.child(self.version_action_button(
-                            "managed-pack-updates",
-                            "Check for Updates",
-                            enabled,
-                            cx,
-                            |editor, cx| editor.open_pack_updates(cx),
-                        ))
-                        .child(super::downloads::download_control(
-                            button("managed-pack-import", "Use Local File…", enabled),
-                            "managed-pack-import",
-                            enabled,
-                            cx,
-                            |editor, window, cx| editor.choose_managed_pack(window, cx),
-                        ))
-                    }),
-            )
+            .gap_2()
+            .when_some(pack.homepage.clone(), |row, homepage| {
+                row.child(self.version_action_button(
+                    "managed-pack-homepage",
+                    "Project Page",
+                    true,
+                    cx,
+                    move |_, cx| cx.open_url(&homepage),
+                ))
+            })
+            .when(pack.platform == "modrinth", |row| {
+                row.child(self.version_action_button(
+                    "managed-pack-updates",
+                    "Check for Updates",
+                    enabled,
+                    cx,
+                    |editor, cx| editor.open_pack_updates(cx),
+                ))
+                .child(super::downloads::download_control(
+                    button("managed-pack-import", "Use Local File…", enabled),
+                    "managed-pack-import",
+                    enabled,
+                    cx,
+                    |editor, window, cx| editor.choose_managed_pack(window, cx),
+                ))
+            })
     }
 
     fn choose_managed_pack(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -1742,50 +1710,21 @@ impl Editor {
                 .tab_stop(true)
                 .cursor_pointer()
                 .flex_none()
-                .flex()
-                .items_center()
-                .min_h(px(42.))
-                .px_3()
-                .border_b_1()
-                .border_color(color("controls.divider"))
-                .when(selected, |row| row.bg(color("window.selection")))
-                .when(!selected, |row| {
-                    row.hover(|row| row.bg(color("window.hover")))
-                })
-                .child(
+                .rounded(px(5.))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .when(selected, |row| row.bg(color("controls.button")))
+                .hover(|row| row.bg(color("controls.button")))
+                .focus_visible(|row| row.border_color(color("controls.focus")))
+                .child(component_table_row(
+                    component.name.clone(),
+                    component.uid.clone(),
+                    component.version.clone(),
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(component.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(11.))
-                                .text_color(color("window.mutedText"))
-                                .child(component.uid.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .w(px(128.))
-                        .truncate()
-                        .child(component.version.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(69.))
                         .flex()
                         .items_center()
                         .gap_1()
-                        .text_size(px(11.))
-                        .text_color(color("window.mutedText"))
+                        .text_color(color("controls.secondary"))
                         .when_some(component.severity(), |status, severity| {
                             status.child(
                                 div()
@@ -1795,7 +1734,7 @@ impl Editor {
                             )
                         })
                         .child(status),
-                )
+                ))
                 .on_click(cx.listener(move |editor, _, _, cx| select_with_click(editor, cx)))
                 .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
                     let _ = editor.update(cx, |editor, cx| select(editor, cx));
@@ -1803,7 +1742,10 @@ impl Editor {
         });
         let list = div()
             .id("instance-version-components")
-            .size_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.versions.scroll)
             .when(!components.is_empty(), |list| {
@@ -1843,41 +1785,21 @@ impl Editor {
             .gap_3()
             .px_5()
             .py_3()
-            .when_some(profile.pack.as_ref(), |panel, pack| {
-                panel.child(self.managed_pack_panel(pack, cx))
-            })
+            .child(super::section_title("Installed Components"))
+            .child(shell::search_field(self.versions.component_search.clone()))
             .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Installed Components"),
-            )
-            .child(self.versions.component_search.clone())
-            .child(
-                div()
+                shell::preferences_card()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(color("controls.divider"))
-                    .bg(color("controls.card"))
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .px_3()
-                            .py_2()
-                            .text_xs()
-                            .text_color(color("window.mutedText"))
-                            .border_b_1()
-                            .border_color(color("controls.divider"))
-                            .child(div().flex_1().child("Component"))
-                            .child(div().w(px(128.)).child("Version"))
-                            .child(div().w(px(69.)).child("Status")),
-                    )
+                    .child(component_table_row(
+                        "Component",
+                        "ID",
+                        "Version",
+                        div().child("Status"),
+                    ))
                     .child(
                         with_scrollbar("version-components-scrollbar", &self.versions.scroll, list)
                             .flex_1()
@@ -1964,6 +1886,9 @@ impl Editor {
                                     });
                                 }),
                         )
+                    })
+                    .when_some(profile.pack.as_ref(), |bar, pack| {
+                        bar.child(self.managed_pack_actions(pack, cx))
                     })
                     .when_some(selected, |bar, component| {
                         let uid = component.uid.clone();
@@ -2069,9 +1994,8 @@ impl Editor {
             .gap_1()
             .max_h(px(112.))
             .overflow_y_scroll()
-            .rounded_md()
-            .border_1()
-            .border_color(color("controls.divider"))
+            .rounded(px(10.))
+            .bg(color("controls.card"))
             .px_3()
             .py_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
@@ -2237,20 +2161,7 @@ impl Editor {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(picker.name.clone()),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(self.versions.search.clone()))
-                    .child(self.version_action_button(
-                        "refresh-component-catalog",
-                        "Refresh",
-                        !self.versions.busy,
-                        cx,
-                        |editor, cx| editor.fetch_version_catalog(true, cx),
-                    )),
-            )
+            .child(shell::search_field(self.versions.search.clone()))
             .child(
                 div()
                     .id("instance-version-catalog")

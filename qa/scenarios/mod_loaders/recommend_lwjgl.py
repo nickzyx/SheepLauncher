@@ -40,7 +40,6 @@ JSON
                 raise AssertionError("Expected an actionable Change Version control.")
             change.click()
             finish = ax.get_by_id("cancel-component-version", name="Back")
-            refresh = ax.get_by_id("refresh-component-catalog", name="Refresh")
             try:
                 finish.run("actionable", timeout=0)
             except AXError as exc:
@@ -48,9 +47,8 @@ JSON
                     raise
                 print("LWJGL catalog disabled while loading.", flush=True)
             finish.wait_until_actionable(45)
-            for action in (finish, refresh):
-                if not {"AXButton", "id", "AXPress"}.issubset(action.inspect()):
-                    raise AssertionError("Expected an identified catalog action.")
+            if not {"AXButton", "id", "AXPress"}.issubset(finish.inspect()):
+                raise AssertionError("Expected an identified catalog Back action.")
             catalog = ax.get_by_id("instance-version-catalog", name="Component versions")
             if "AXList" not in catalog.inspect():
                 raise AssertionError("Expected a component list.")
@@ -92,11 +90,6 @@ JSON
             if "AXStaticText" not in option.inspect():
                 raise AssertionError("The recommended version has an unexpected accessibility role.")
             print("LWJGL recommendation selected.", flush=True)
-            refresh.click()
-            finish.wait_until_actionable(45)
-            option.expect_selected()
-            search.run("value", value=recommended)
-            print("LWJGL refresh preserved choice.", flush=True)
             if required and required != suggested:
                 search.fill(suggested)
                 ax.get_by_id(row + suggested).wait_until_visible()

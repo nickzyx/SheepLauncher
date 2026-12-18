@@ -49,7 +49,7 @@ def exercise(ui, app):
                     test ! -e "$game/mods/updated.jar"
                     test "$(cat "$game/saves/Fixture/marker")" = "$tag"
                 """, "Declined managed update modified the original")
-        ax.get_by_id("managed-pack-name", name=f"{key} · Modrinth · wool2").wait_until_visible(60)
+        choose.wait_until_actionable(60)
         ui.stop(app, menu=False)
         ui.launch(app)
         ax.get_by_id("instance/" + key).wait_until_visible(45)
