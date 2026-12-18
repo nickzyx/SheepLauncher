@@ -96,7 +96,8 @@ def launcher(ui, app):
             ui.wait(title)
             # Use the content heading, including when the sidebar has the same title.
             x, y = max(((x, y) for label, x, y in ui.labels + ui.enlarged_words()
-                        if title.casefold() in label.casefold()), key=lambda item: item[0])
+                        if title.casefold() in label.casefold()
+                        and (title != "Icon Themes" or top - 20 <= y <= top + 100)), key=lambda item: item[0])
             print("Testing", title, "at", x, y, flush=True)
             if title == "Dark Mode":
                 selected = ax.within("dark-theme-options").get_by_id("theme-card/dark")
@@ -112,7 +113,7 @@ def launcher(ui, app):
                     raise AssertionError("Expected an identified icon preview group")
                 contained(ui, (x, y), (x+320, y+110))
                 selected.expect_selected()
-                ax.get_by_id("apply-icon-theme").expect_disabled()
+                ax.get_by_id("apply-icon-theme").expect_absent()
                 ax.get_by_id("icon-theme-search").fill("Wool")
                 ax.get_by_id("icon-theme/workspace").expect_absent()
         ui.stop(app, menu=False)

@@ -180,7 +180,7 @@ CASES = (
                partial(sorting.exercise, mode=mode), manages_app=True)
       for key, mode in (("name", "Name"), ("last_launch", "LastLaunch"), ("playtime", "Playtime"))),
     Scenario("launcher_settings.application_theme", "Select and reload Sheep colors and reject foreign definitions", partial(appearance_packs.exercise, icons=False), manages_app=True),
-    Scenario("launcher_settings.icon_theme", "Cancel, apply and reload Sheep icons and reject foreign packs", partial(appearance_packs.exercise, icons=True), manages_app=True),
+    Scenario("launcher_settings.icon_theme", "Apply Sheep icon themes on selection, verify restart and reject foreign packs", partial(appearance_packs.exercise, icons=True), manages_app=True),
     Scenario("launcher_settings.general", "Open sorting and rename preferences", launcher_settings.general),
     Scenario("launcher_settings.mods_and_modpacks_toggles", "Verify all seven Mods and Modpacks settings switches and preference persistence", mods_toggles.exercise, manages_app=True),
     *(Scenario(f"launcher_settings.{mode}", description, partial(network_settings.exercise, mode=mode),

@@ -10,8 +10,8 @@ mod view;
 mod wardrobe;
 
 use gpui::{
-    Bounds, Context, FocusHandle, Render, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowHandle, WindowOptions, div, point, prelude::*, px, size,
+    Context, FocusHandle, Render, TitlebarOptions, WeakEntity, Window, WindowHandle, WindowOptions,
+    div, point, prelude::*, px,
 };
 
 use super::{Workspace, theme};
@@ -45,7 +45,7 @@ impl Workspace {
         }
         self.opening_accounts = true;
         let owner = cx.weak_entity();
-        let bounds = Bounds::centered(None, size(px(1060.), px(665.)), cx);
+        let size_options = macos::settings_window_options(px(665.), px(552.), cx);
         let pending = cx.open_window(
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
@@ -53,11 +53,9 @@ impl Workspace {
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(20.), px(19.))),
                 }),
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(764.), px(552.))),
                 is_minimizable: false,
                 app_owns_titlebar_drag: true,
-                ..Default::default()
+                ..size_options
             },
             move |window, app| {
                 macos::configure_settings_window(window);

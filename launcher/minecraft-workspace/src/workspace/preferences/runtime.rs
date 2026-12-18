@@ -611,7 +611,7 @@ impl Preferences {
                     "enter" | "return" => this.save_variable(cx),
                     "escape" => {
                         this.clear_variable_editor(cx);
-                        this.notice = None;
+                        this.operation_error = None;
                     }
                     _ => return,
                 }
@@ -719,7 +719,7 @@ impl Preferences {
                     cx,
                     |this, _, cx| {
                         this.clear_variable_editor(cx);
-                        this.notice = None;
+                        this.operation_error = None;
                     },
                 );
                 row_editor("launcher-env-save-new".into(), remove)

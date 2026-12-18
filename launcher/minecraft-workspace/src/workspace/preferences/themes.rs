@@ -458,31 +458,25 @@ impl Preferences {
             .into_any_element()
     }
 
-    pub(super) fn icon_actions(&self, custom: bool, cx: &Context<Self>) -> Div {
+    pub(in crate::workspace::preferences) fn icon_theme_menu(
+        &self,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let kind = ThemeKind::Icons;
-        div()
-            .flex()
-            .gap_1()
-            .flex_wrap()
-            .child(
-                self.theme_button("import-icon-theme", kind, ThemeAction::Import, true, cx)
-                    .px_2(),
-            )
-            .child(
-                self.theme_menu(
-                    kind,
-                    vec![
-                        (ThemeAction::OpenFolder, true),
-                        (ThemeAction::OpenSelected, custom),
-                        (ThemeAction::Export, custom),
-                        (ThemeAction::Remove, custom),
-                        (ThemeAction::Reload, custom),
-                        (ThemeAction::ResetIcons, true),
-                    ],
-                    cx,
-                )
-                .px_2(),
-            )
+        let custom = self.icon_gallery.is_custom(&self.get(kind.key(), cx));
+        self.theme_menu(
+            kind,
+            vec![
+                (ThemeAction::Import, true),
+                (ThemeAction::OpenFolder, true),
+                (ThemeAction::OpenSelected, custom),
+                (ThemeAction::Export, custom),
+                (ThemeAction::Remove, custom),
+                (ThemeAction::Reload, custom),
+                (ThemeAction::ResetIcons, true),
+            ],
+            cx,
+        )
     }
 
     fn theme_button(
@@ -513,37 +507,39 @@ impl Preferences {
         } else {
             "icon-theme-more"
         };
-        shell::action(
-            editor::button(id, "More", true),
-            id,
-            true,
-            cx,
-            move |_, window, cx| {
-                let labels = actions
-                    .iter()
-                    .map(|(action, enabled)| (translate(action.label()), *enabled))
-                    .collect::<Vec<_>>();
-                let menu = labels
-                    .iter()
-                    .map(|(label, enabled)| (label.as_ref(), *enabled))
-                    .collect::<Vec<_>>();
-                if let Some(reply) =
-                    macos::show_context_menu(window, window.mouse_position(), &menu)
-                {
-                    let actions = actions.clone();
-                    cx.spawn_in(window, async move |weak, cx| {
-                        if let Ok(index) = reply.recv().await
-                            && let Some(&(action, true)) = actions.get(index)
-                        {
-                            let _ = weak.update_in(cx, |this, window, cx| {
-                                this.theme_action(kind, action, window, cx)
-                            });
-                        }
-                    })
-                    .detach();
-                }
-            },
-        )
+        let button = if kind == ThemeKind::Icons {
+            editor::button(id, "", true)
+                .aria_label(translate("More"))
+                .size(px(29.))
+                .px_0()
+                .rounded_full()
+                .child(crate::icons::inherited_glyph("more").size(px(16.)))
+        } else {
+            editor::button(id, "More", true)
+        };
+        shell::action(button, id, true, cx, move |_, window, cx| {
+            let labels = actions
+                .iter()
+                .map(|(action, enabled)| (translate(action.label()), *enabled))
+                .collect::<Vec<_>>();
+            let menu = labels
+                .iter()
+                .map(|(label, enabled)| (label.as_ref(), *enabled))
+                .collect::<Vec<_>>();
+            if let Some(reply) = macos::show_context_menu(window, window.mouse_position(), &menu) {
+                let actions = actions.clone();
+                cx.spawn_in(window, async move |weak, cx| {
+                    if let Ok(index) = reply.recv().await
+                        && let Some(&(action, true)) = actions.get(index)
+                    {
+                        let _ = weak.update_in(cx, |this, window, cx| {
+                            this.theme_action(kind, action, window, cx)
+                        });
+                    }
+                })
+                .detach();
+            }
+        })
     }
 
     pub(in crate::workspace::preferences) fn drop_theme(

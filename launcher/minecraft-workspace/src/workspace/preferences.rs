@@ -8,8 +8,8 @@ mod shortcuts;
 use std::{collections::BTreeMap, sync::Arc};
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, Entity, FocusHandle, Render, ScrollHandle, SharedString,
-    WeakEntity, Window, WindowBackgroundAppearance, div, prelude::*, px, size,
+    AnyElement, Context, Div, Entity, FocusHandle, Render, ScrollHandle, SharedString, WeakEntity,
+    Window, WindowBackgroundAppearance, div, prelude::*, px,
 };
 
 use super::{
@@ -85,7 +85,7 @@ impl Field {
             | Self::Choice(_, label, _, _)
             | Self::Action(_, label)
             | Self::Custom(label) => label,
-            Self::Appearance => "Color scheme, interface style, glass, tint with theme",
+            Self::Appearance => "Color scheme, interface style, glass, theme tint",
             Self::DockIcon => "Dock icon",
             Self::IconThemes => "Icons, icon themes",
             Self::ThemeTools => "Import, edit and manage themes",
@@ -152,6 +152,7 @@ pub(super) struct Preferences {
     color_themes: launcher::ColorThemeCache,
     icon_gallery: launcher::IconGallery,
     dock_icon_scroll: ScrollHandle,
+    appearance_slides: [Option<launcher::appearance::SelectionSlide>; 2],
     open_choice: Option<&'static str>,
     highlighted_choice: Option<usize>,
     font_choice_scroll: ScrollHandle,
@@ -212,9 +213,10 @@ impl Workspace {
         };
         let owner = cx.weak_entity();
         self.opening_preferences = true;
-        let bounds = Bounds::centered(None, size(px(900.), px(620.)), cx);
+        let options = shell::standard_settings_options("Launcher Settings", px(620.), px(420.), cx);
+        #[rustfmt::skip]
         let pending = cx.open_window(
-            shell::settings_options("Launcher Settings", bounds, size(px(640.), px(420.))),
+            options,
             move |window, app| {
                 macos::configure_positioned_settings_window(window);
                 app.new(|cx| {
@@ -405,6 +407,7 @@ impl Workspace {
                         color_themes: Default::default(),
                         icon_gallery: launcher::IconGallery::new(cx),
                         dock_icon_scroll,
+                        appearance_slides: [None; 2],
                         open_choice: None,
                         highlighted_choice: None,
                         font_choice_scroll: ScrollHandle::new(),
@@ -526,9 +529,6 @@ impl Preferences {
     fn set(&mut self, key: &'static str, value: &str, cx: &mut Context<Self>) {
         if key == "ProxyType" {
             self.prepare_proxy_type(value, cx);
-        }
-        if key == "IconTheme" {
-            self.icon_gallery.reset_selection();
         }
         if key == "Theme" {
             self.use_color_theme(value, cx);
@@ -801,7 +801,7 @@ impl Preferences {
         .into_any_element()
     }
 
-    fn control(&mut self, field: Field, window: &Window, cx: &Context<Self>) -> AnyElement {
+    fn control(&mut self, field: Field, window: &mut Window, cx: &Context<Self>) -> AnyElement {
         let label = field.label();
         if let Some(row) = self
             .services_control(label, window, cx)
@@ -814,7 +814,7 @@ impl Preferences {
             Field::Folder(key, label, _) => return self.launcher_folder(key, label, cx),
             Field::Custom("language-selector") => return self.language_selector(cx),
             Field::ThemeGallery(light) => return self.theme_gallery(light, cx),
-            Field::Appearance => return self.appearance_card(cx),
+            Field::Appearance => return self.appearance_card(window, cx),
             Field::DockIcon => return self.dock_icon_card(window, cx),
             Field::ThemeTools => return self.theme_tools(cx),
             Field::IconThemes => return self.icon_themes(window, cx).into_any_element(),
@@ -1274,6 +1274,9 @@ impl Render for Preferences {
                         Self::navigate_history,
                     ),
                 )
+                .when(self.page.label == launcher::ICON_THEMES_PAGE, |header| {
+                    header.child(self.icon_theme_menu(cx))
+                })
                 .id("launcher-settings-page")
                 .accessibility_id("launcher-settings-page")
                 .role(gpui::Role::Group)
