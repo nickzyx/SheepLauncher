@@ -580,7 +580,20 @@ pub(in crate::workspace) fn card() -> Div {
     div().rounded(px(10.)).bg(color("controls.card")).px_3()
 }
 
-pub(super) fn preferences_card() -> Div {
+pub(in crate::workspace) fn search_field(input: Entity<TextInput>) -> Div {
+    div()
+        .h(px(30.))
+        .px_2()
+        .rounded(px(7.))
+        .bg(color("controls.search"))
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(palette::search_icon())
+        .child(input)
+}
+
+pub(in crate::workspace) fn preferences_card() -> Div {
     card().bg(preset_color("settings.card", "controls.card"))
 }
 

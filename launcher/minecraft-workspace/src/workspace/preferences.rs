@@ -746,7 +746,9 @@ impl Preferences {
                 };
                 Some(index)
             };
-            let active = self.page.label == page.label;
+            let active = self.page.label == page.label
+                || (self.page.label == runtime::JAVA_DOWNLOAD_PAGE.label
+                    && page.label == runtime::JAVA_PAGE.label);
             let label = translate(page.label);
             let index = count;
             count += 1;
@@ -1127,9 +1129,14 @@ impl Render for Preferences {
             self.load_theme_gallery();
         }
         let status = self.settings_status(cx);
-        let sections = self.page.sections;
-        let body =
-            editor::section_scroll("launcher-preference-sections", &self.scroll)
+        let download = self.java_download_view(cx);
+        let background =
+            super::theme::preset_color("settings.background", "window.settingsBackground");
+        let body = if let Some(download) = download {
+            download.into_any_element()
+        } else {
+            let sections = self.page.sections;
+            let body = editor::section_scroll("launcher-preference-sections", &self.scroll)
                 .when(self.page.label == launcher::APPEARANCE_PAGE, |page| {
                     page.restrict_scroll_to_axis()
                 })
@@ -1175,13 +1182,13 @@ impl Render for Preferences {
                         }),
                     ))
                 }));
-        let background =
-            super::theme::preset_color("settings.background", "window.settingsBackground");
-        let body = super::scrollbar::with_scrollbar(
-            "launcher-preferences-scrollbar",
-            &self.scroll.handle,
-            shell::with_header_fade(body, background),
-        );
+            super::scrollbar::with_scrollbar(
+                "launcher-preferences-scrollbar",
+                &self.scroll.handle,
+                shell::with_header_fade(body, background),
+            )
+            .into_any_element()
+        };
         shell::shortcuts(
             shell::root(&self.focus).relative().bg(background),
             cx,
@@ -1311,5 +1318,6 @@ impl Render for Preferences {
         .when(!status.is_empty(), |root| {
             root.child(Self::status_dialog(status, cx))
         })
+        .into_any_element()
     }
 }

@@ -234,6 +234,16 @@ const INSTANCE_GRASS: &str = "instances/grass";
 
 impl AssetSource for LauncherIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        let java_provider: Option<&'static [u8]> = match path {
+            "java/mojang.svg" => Some(include_bytes!("icons/java/mojang.svg")),
+            "java/adoptium.svg" => Some(include_bytes!("icons/java/adoptium.svg")),
+            "java/azul.svg" => Some(include_bytes!("icons/java/azul.svg")),
+            "java/ibm.svg" => Some(include_bytes!("icons/java/openj9_hex_custom.svg")),
+            _ => None,
+        };
+        if let Some(svg) = java_provider {
+            return Ok(Some(Cow::Borrowed(svg)));
+        }
         if path.starts_with("providers/") {
             return Ok(Some(Cow::Borrowed(registry::lookup(path).svg)));
         }

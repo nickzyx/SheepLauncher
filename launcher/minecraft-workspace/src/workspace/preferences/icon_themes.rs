@@ -7,7 +7,6 @@ use crate::{
     icons::{self, IconLayer},
     workspace::{
         input::TextInput,
-        palette,
         preferences::shell,
         scrollbar,
         theme::{self, color},
@@ -155,18 +154,9 @@ impl Preferences {
             .max_w(px(260.))
             .gap_3()
             .child(
-                div()
+                shell::search_field(gallery.search.clone())
                     .mr_3()
-                    .h(px(30.))
-                    .flex_none()
-                    .px_2()
-                    .rounded(px(7.))
-                    .bg(color("controls.search"))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(palette::search_icon())
-                    .child(gallery.search.clone()),
+                    .flex_none(),
             )
             .child(
                 scrollbar::with_scrollbar("icon-pack-scroll", &gallery.list, list)

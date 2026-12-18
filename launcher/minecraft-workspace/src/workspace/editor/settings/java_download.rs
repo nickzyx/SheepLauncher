@@ -61,7 +61,7 @@ impl Editor {
         };
         let (provider, major) = (catalog.provider(), catalog.major);
         match action {
-            CatalogAction::Open | CatalogAction::Abort => {}
+            CatalogAction::Open | CatalogAction::Abort | CatalogAction::Select(_) => {}
             CatalogAction::Provider(provider) => {
                 self.load_instance_catalog(Some(provider), None, false, cx)
             }
@@ -111,7 +111,7 @@ impl Editor {
                     .is_some_and(|current| Arc::ptr_eq(current, &backend))
                     && let Some(catalog) = download.catalog.as_mut()
                 {
-                    catalog.complete(result);
+                    catalog.complete(result, false);
                 }
                 cx.notify();
             });

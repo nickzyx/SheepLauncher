@@ -1,4 +1,7 @@
-use gpui::{AccessibleAction, Context, Div, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+    AccessibleAction, Context, Div, Entity, Role, ScrollHandle, SharedString, Stateful, div,
+    prelude::*, px,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,6 +10,7 @@ use crate::backend::Backend;
 
 use super::{
     editor,
+    input::TextInput,
     preferences::{shell, translate},
     theme::color,
     view::disabled_control,
@@ -26,6 +30,8 @@ struct Download {
     version: String,
     #[serde(rename = "type")]
     package_type: String,
+    #[serde(default, rename = "released")]
+    released: String,
 }
 
 #[derive(Deserialize)]
@@ -41,6 +47,7 @@ pub(super) enum CatalogAction {
     Refresh,
     Recommended,
     Install(String),
+    Select(String),
     Abort,
     Close,
 }
@@ -70,6 +77,357 @@ pub(super) struct CatalogData {
     error: Option<String>,
     #[serde(skip)]
     downloads: Vec<Download>,
+}
+
+pub(super) struct CatalogView {
+    release_search: Entity<TextInput>,
+    providers_scroll: ScrollHandle,
+    majors_scroll: ScrollHandle,
+    selected: Option<String>,
+}
+
+impl CatalogView {
+    pub(super) fn new<T: 'static>(cx: &mut Context<T>) -> Self {
+        let release_search = cx.new(|cx| {
+            TextInput::new("", "Search releases…", cx)
+                .inline()
+                .accessible_label("Search releases")
+                .accessible_id("java-catalog-release-search")
+        });
+        cx.observe(&release_search, |_, _, cx| cx.notify()).detach();
+        Self {
+            release_search,
+            providers_scroll: ScrollHandle::new(),
+            majors_scroll: ScrollHandle::new(),
+            selected: None,
+        }
+    }
+
+    pub(super) fn select(&mut self, release: Option<String>) {
+        self.selected = release;
+    }
+
+    pub(super) fn render<T: 'static>(
+        &self,
+        catalog: &Catalog,
+        ready: bool,
+        activate: fn(&mut T, CatalogAction, &mut Context<T>),
+        cx: &Context<T>,
+    ) -> Stateful<Div> {
+        let ready = ready && !catalog.loading;
+        let usable = ready && catalog.data.error.is_none();
+        let release_query = self.release_search.read(cx).value().trim().to_lowercase();
+        let releases: Vec<_> = catalog
+            .data
+            .downloads
+            .iter()
+            .enumerate()
+            .filter(|(_, release)| {
+                [
+                    &release.version,
+                    &release.name,
+                    &release.released,
+                    &release.package_type,
+                ]
+                .iter()
+                .any(|value| value.to_lowercase().contains(&release_query))
+            })
+            .collect();
+        let selected = releases.iter().find_map(|(_, release)| {
+            (Some(&release.id) == self.selected.as_ref()).then_some(release.id.clone())
+        });
+        let mut majors = catalog.visible_majors().to_vec();
+        if let Some(major) = catalog.major
+            && catalog.data.majors.contains(&major)
+            && !majors.contains(&major)
+        {
+            majors.push(major);
+        }
+        majors.sort_unstable_by_key(|major| std::cmp::Reverse(*major));
+        let recommended = shell::toggle(
+            "java-catalog-recommended",
+            translate("Recommended"),
+            catalog.recommended_only,
+        )
+        .accessibility_id("java-catalog-recommended");
+
+        div()
+            .id("java-download-catalog")
+            .accessibility_id("java-download-catalog")
+            .role(Role::Group)
+            .aria_label(translate("Download Java"))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_3()
+            .child(translate("Provider"))
+            .child(catalog_strip(
+                "java-catalog-providers",
+                "java-catalog-providers-scrollbar",
+                "Providers",
+                &self.providers_scroll,
+                catalog
+                    .data
+                    .providers
+                    .iter()
+                    .map(|Provider { id, name, key }| {
+                        catalog_choice(
+                            format!("java-catalog-provider/{key}"),
+                            name,
+                            ready,
+                            Some(id) == catalog.data.provider.as_ref(),
+                            CatalogAction::Provider(id.clone()),
+                            activate,
+                            cx,
+                        )
+                    }),
+            ))
+            .child(translate("Major Version"))
+            .child(catalog_strip(
+                "java-catalog-majors",
+                "java-catalog-majors-scrollbar",
+                "Major Versions",
+                &self.majors_scroll,
+                majors.into_iter().map(|major| {
+                    catalog_choice(
+                        format!("java-catalog-major/{major}"),
+                        &format!("Java {major}"),
+                        usable,
+                        catalog.major == Some(major),
+                        CatalogAction::Major(major),
+                        activate,
+                        cx,
+                    )
+                }),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        shell::search_field(self.release_search.clone())
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(action_button(
+                        "java-catalog-refresh",
+                        "Refresh",
+                        ready,
+                        CatalogAction::Refresh,
+                        activate,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_2()
+                            .child(bind_action(
+                                recommended,
+                                ready,
+                                CatalogAction::Recommended,
+                                activate,
+                                cx,
+                            ))
+                            .child(translate("Recommended")),
+                    ),
+            )
+            .child(
+                shell::preferences_card()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(release_row(
+                        translate("Version"),
+                        translate("Java Name"),
+                        translate("Released"),
+                        translate("Type"),
+                    ))
+                    .child(
+                        div()
+                            .id("java-catalog-releases")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .when(usable && releases.is_empty(), |list| {
+                                list.child(catalog_notice(
+                                    "java-catalog-empty-builds",
+                                    translate(if catalog.major.is_none() {
+                                        "Select a major version."
+                                    } else if catalog.data.downloads.is_empty() {
+                                        "No builds are available for this Mac."
+                                    } else {
+                                        "No releases match your search."
+                                    }),
+                                    false,
+                                ))
+                            })
+                            .children(releases.into_iter().map(|(index, release)| {
+                                let current = Some(&release.id) == selected.as_ref();
+                                let id: SharedString =
+                                    format!("java-catalog-release/{index}").into();
+                                let label = format!(
+                                    "{} · {} · {} · {}",
+                                    release.version,
+                                    release.name,
+                                    release.released,
+                                    release.package_type
+                                );
+                                bind_action(
+                                    div()
+                                        .id(id.clone())
+                                        .accessibility_id(id)
+                                        .role(Role::Button)
+                                        .aria_label(label)
+                                        .aria_selected(current)
+                                        .focusable()
+                                        .tab_stop(true)
+                                        .cursor_pointer()
+                                        .rounded(px(5.))
+                                        .when(current, |row| row.bg(color("controls.button")))
+                                        .hover(|row| row.bg(color("controls.button")))
+                                        .focus_visible(|row| {
+                                            row.border_color(color("controls.focus"))
+                                        })
+                                        .border_1()
+                                        .border_color(gpui::transparent_black())
+                                        .child(release_row(
+                                            release.version.clone(),
+                                            release.name.clone(),
+                                            release.released.clone(),
+                                            release.package_type.clone(),
+                                        )),
+                                    usable,
+                                    CatalogAction::Select(release.id.clone()),
+                                    activate,
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .when(catalog.loading, |view| {
+                view.child(catalog_notice(
+                    "java-catalog-loading",
+                    translate("Loading Java releases…"),
+                    false,
+                ))
+            })
+            .when_some(catalog.data.error.as_ref(), |view, error| {
+                view.child(catalog_notice(
+                    "java-catalog-error",
+                    error.clone().into(),
+                    true,
+                ))
+            })
+            .when_some(catalog.install_notice, |view, message| {
+                view.child(catalog_notice(
+                    "java-catalog-operation-result",
+                    translate(message),
+                    false,
+                ))
+            })
+            .child(div().flex().justify_end().child(action_button(
+                "java-catalog-download",
+                "Download",
+                usable && selected.is_some(),
+                CatalogAction::Install(selected.unwrap_or_default()),
+                activate,
+                cx,
+            )))
+    }
+}
+
+fn catalog_strip(
+    id: &'static str,
+    track_id: &'static str,
+    label: &'static str,
+    scroll: &ScrollHandle,
+    items: impl IntoIterator<Item = Stateful<Div>>,
+) -> Div {
+    use super::scrollbar;
+    let row = scrollbar::Axis::Horizontal
+        .region(id, scroll)
+        .accessibility_id(id)
+        .role(Role::Group)
+        .aria_label(translate(label))
+        .flex()
+        .min_w_0()
+        .gap_2()
+        .children(items);
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .min_w_0()
+        .gap_1()
+        .child(scrollbar::horizontal_viewport(scroll, row))
+        .child(scrollbar::horizontal_track(track_id, scroll))
+}
+
+fn catalog_choice<T: 'static>(
+    id: String,
+    label: &str,
+    enabled: bool,
+    selected: bool,
+    action: CatalogAction,
+    activate: fn(&mut T, CatalogAction, &mut Context<T>),
+    cx: &Context<T>,
+) -> Stateful<Div> {
+    let icon = id
+        .strip_prefix("java-catalog-provider/")
+        .map(|key| format!("java/{key}.svg"));
+    action_button(id, "", enabled && !selected, action, activate, cx)
+        .aria_label(translate(label))
+        .aria_selected(selected)
+        .justify_start()
+        .gap_2()
+        .px_2()
+        .when_some(icon, |row, icon| {
+            row.child(gpui::img(icon).size(px(18.)).flex_none())
+        })
+        .child(div().min_w_0().truncate().child(translate(label)))
+        .when(selected, |row| {
+            row.border_color(color("controls.focus")).opacity(1.)
+        })
+}
+
+fn release_row(
+    version: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    released: impl Into<SharedString>,
+    package: impl Into<SharedString>,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .min_h(px(29.))
+        .child(
+            div()
+                .w(gpui::relative(0.23))
+                .flex_none()
+                .truncate()
+                .child(version.into()),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(name.into()))
+        .child(
+            div()
+                .w(px(78.))
+                .flex_none()
+                .truncate()
+                .child(released.into()),
+        )
+        .child(
+            div()
+                .w(px(32.))
+                .flex_none()
+                .truncate()
+                .child(package.into()),
+        )
 }
 
 impl Default for Catalog {
@@ -114,12 +472,24 @@ impl Catalog {
         }
     }
 
-    pub(super) fn complete(&mut self, result: Result<CatalogData, String>) {
+    pub(super) fn complete(
+        &mut self,
+        result: Result<CatalogData, String>,
+        preserve_existing_major: bool,
+    ) {
         self.loading = false;
         match result {
             Ok(data) => {
                 self.data = data;
-                self.clear_hidden_major();
+                let available = if preserve_existing_major {
+                    &self.data.majors
+                } else {
+                    self.visible_majors()
+                };
+                if self.major.is_some_and(|major| !available.contains(&major)) {
+                    self.major = None;
+                    self.data.downloads.clear();
+                }
             }
             Err(error) => self.data.error = Some(error),
         }
@@ -380,4 +750,36 @@ fn bind_action<T: 'static>(
         .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
             let _ = view.update(cx, |this, cx| activate(this, action.clone(), cx));
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_switch_keeps_available_major_even_if_not_recommended() {
+        let mut catalog = Catalog::default();
+        catalog.query(Some("first".into()), Some(17), false);
+        catalog.complete(
+            Ok(CatalogData {
+                majors: vec![17, 21],
+                recommended: Some(vec![21]),
+                ..CatalogData::default()
+            }),
+            true,
+        );
+        assert_eq!(catalog.major, Some(17));
+        assert!(catalog.recommended_only);
+
+        catalog.query(Some("second".into()), catalog.major, false);
+        catalog.complete(
+            Ok(CatalogData {
+                majors: vec![21],
+                recommended: Some(vec![21]),
+                ..CatalogData::default()
+            }),
+            true,
+        );
+        assert_eq!(catalog.major, None);
+    }
 }
