@@ -191,13 +191,17 @@ def environment(ui, app):
             ax.get_by_id("launcher-env-value").run("fill", value=value)
             ax.get_by_id("launcher-env-save-new", name="Save Variable").click()
 
-        ax.get_by_id("launcher-env-add").click()
+        empty = ax.get_by_id("launcher-env-edit-empty", name="Edit")
+        empty.click()
+        empty.expect_absent()
         ax.get_by_id("launcher-env-name").fill("QA_DISCARDED")
         ax.get_by_id("launcher-env-remove-new", name="Remove").click()
         env_disk(ui, base, "Env={}", absent=("QA_DISCARDED",))
+        empty.wait_until_actionable()
 
         add("QA_ALPHA", "qa-original")
         env_disk(ui, base, "QA_ALPHA", "qa-original")
+        empty.expect_absent()
         add("QA_BETA", "qa-other")
         env_disk(ui, base, "QA_BETA", "qa-other")
         ax.get_by_id("launcher-env-edit-0", name="Edit").click()
@@ -270,7 +274,9 @@ def instance_environment(ui, app):
             return ax
 
         ax = open_editor()
+        ax.get_by_id("instance-env-edit-empty", name="Edit").wait_until_actionable()
         ax.get_by_id("instance-environment-add").click()
+        ax.get_by_id("instance-env-edit-empty").expect_absent()
         ax.get_by_id("instance-env-name").fill("QA_INSTANCE")
         ax.get_by_id("instance-env-value").run("fill", value="qa-instance-value")
         ui.key("enter")
@@ -299,6 +305,7 @@ def instance_environment(ui, app):
         ax.get_by_id("save-settings").click()
         ax.get_by_id("settings-feedback", name="Instance settings saved.").wait_until_visible()
         env_disk(ui, base, "Env={}", absent=("QA_RENAMED",))
+        ax.get_by_id("instance-env-edit-empty", name="Edit").wait_until_actionable()
         print("Instance environment edits remained drafts until Save and survived restart.", flush=True)
 
 

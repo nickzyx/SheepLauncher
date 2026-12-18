@@ -1290,14 +1290,7 @@ impl Editor {
                 "instance-environment-add",
                 enabled,
                 cx,
-                |editor, window, cx| {
-                    let name = input("Name", "", "Name", Some("instance-env-name"), cx);
-                    let value = input("Value", "", "Value", Some("instance-env-value"), cx);
-                    window.focus(&name.read(cx).focus_handle(), cx);
-                    editor.settings.env_editing = Some(editor.settings.env.len());
-                    editor.settings.env.push((name, value));
-                    cx.notify();
-                },
+                Self::add_environment_variable,
             ))
             .child(preferences_shell::action(
                 button("env-clear", "Clear All", can_clear),
@@ -1306,7 +1299,24 @@ impl Editor {
                 cx,
                 Self::clear_environment,
             ));
-        preferences_shell::environment_table(actions, None, rows).w_full()
+        let empty = self.settings.env.is_empty().then(|| {
+            preferences_shell::empty_environment_row(
+                "instance-env-edit-empty",
+                enabled,
+                cx,
+                Self::add_environment_variable,
+            )
+        });
+        preferences_shell::environment_table("Value", actions, None, rows.chain(empty)).w_full()
+    }
+
+    fn add_environment_variable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = input("Name", "", "Name", Some("instance-env-name"), cx);
+        let value = input("Value", "", "Value", Some("instance-env-value"), cx);
+        window.focus(&name.read(cx).focus_handle(), cx);
+        self.settings.env_editing = Some(self.settings.env.len());
+        self.settings.env.push((name, value));
+        cx.notify();
     }
 
     fn settings_text_input(

@@ -462,6 +462,7 @@ fn input(
                 services::USER_AGENT_KEY
                     | "MSAClientIDOverride"
                     | "TechnicClientID"
+                    | "JProfilerPort"
                     | "NumberOfConcurrentTasks"
                     | "NumberOfConcurrentDownloads"
                     | "NetworkRetryLimit"
@@ -894,6 +895,11 @@ impl Preferences {
                     control.into_any_element()
                 }
             }
+            Field::Number(key @ "JProfilerPort", _, _) => div()
+                .w(gpui::px(60.))
+                .flex_none()
+                .child(self.inputs[key].clone())
+                .into_any_element(),
             Field::Number(key, _, _) if let Some((minimum, maximum)) = numeric_bounds(key) => {
                 self.number_stepper(key, label, minimum, maximum, cx)
             }

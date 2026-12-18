@@ -210,11 +210,6 @@ fn detail(label: &'static str) -> Div {
         .child(translate(label))
 }
 
-fn website(label: &'static str, url: &'static str, cx: &Context<Preferences>) -> impl IntoElement {
-    editor::button(label, translate(label), true)
-        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
-}
-
 impl Preferences {
     pub(super) fn prepare_proxy_type(&mut self, value: &str, cx: &mut Context<Self>) {
         if !manual_proxy(value) && self.get("ProxyPort", cx).parse::<u16>().is_err() {

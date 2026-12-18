@@ -684,12 +684,7 @@ impl Preferences {
                     "launcher-env-add",
                     "Add Variable",
                     actions_ready,
-                    |this, window, cx| {
-                        this.clear_variable_editor(cx);
-                        this.runtime.variable_adding = true;
-                        window.focus(&this.runtime.variable_name.read(cx).focus_handle(), cx);
-                        cx.notify();
-                    },
+                    Self::add_environment_variable,
                     cx,
                 )
                 .flex_none(),
@@ -707,25 +702,42 @@ impl Preferences {
                 )
                 .flex_none(),
             );
+        let empty = (variables.is_empty() && !editing).then(|| {
+            shell::empty_environment_row(
+                "launcher-env-edit-empty",
+                actions_ready,
+                cx,
+                Self::add_environment_variable,
+            )
+        });
         shell::environment_table(
+            "Value",
             actions,
             status,
-            rows.chain(self.runtime.variable_adding.then(|| {
-                let remove_id = SharedString::from("launcher-env-remove-new");
-                let remove = shell::action(
-                    shell::environment_icon(remove_id.clone(), Remove, ready),
-                    remove_id,
-                    ready,
-                    cx,
-                    |this, _, cx| {
-                        this.clear_variable_editor(cx);
-                        this.operation_error = None;
-                    },
-                );
-                row_editor("launcher-env-save-new".into(), remove)
-            })),
+            rows.chain(empty)
+                .chain(self.runtime.variable_adding.then(|| {
+                    let remove_id = SharedString::from("launcher-env-remove-new");
+                    let remove = shell::action(
+                        shell::environment_icon(remove_id.clone(), Remove, ready),
+                        remove_id,
+                        ready,
+                        cx,
+                        |this, _, cx| {
+                            this.clear_variable_editor(cx);
+                            this.operation_error = None;
+                        },
+                    );
+                    row_editor("launcher-env-save-new".into(), remove)
+                })),
         )
         .py_2()
+    }
+
+    fn add_environment_variable(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.clear_variable_editor(cx);
+        self.runtime.variable_adding = true;
+        window.focus(&self.runtime.variable_name.read(cx).focus_handle(), cx);
+        cx.notify();
     }
 
     fn clear_variable_editor(&mut self, cx: &mut Context<Self>) {

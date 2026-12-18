@@ -56,6 +56,7 @@ pub(in crate::workspace) fn environment_row(
 }
 
 pub(in crate::workspace) fn environment_table(
+    value_label: &'static str,
     actions: impl IntoElement,
     status: Option<Stateful<Div>>,
     rows: impl IntoIterator<Item = Div>,
@@ -73,7 +74,7 @@ pub(in crate::workspace) fn environment_table(
                     .min_w_0()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_none().child(super::translate("Value")))
+                    .child(div().flex_none().child(super::translate(value_label)))
                     .children(status.map(|status| status.min_w_0().truncate())),
                 actions,
             )),
@@ -118,6 +119,25 @@ pub(in crate::workspace) fn environment_cell(content: impl IntoElement) -> Div {
         .bg(color("controls.insetInput"))
         .px_2()
         .child(div().min_w_0().truncate().child(content))
+}
+
+pub(in crate::workspace) fn empty_environment_row<T: 'static>(
+    edit_id: &'static str,
+    enabled: bool,
+    cx: &Context<T>,
+    edit: impl Fn(&mut T, &mut Window, &mut Context<T>) + Clone + 'static,
+) -> Div {
+    environment_row(
+        environment_cell(""),
+        environment_cell(""),
+        action(
+            environment_icon(edit_id.into(), EnvironmentAction::Edit, enabled),
+            edit_id,
+            enabled,
+            cx,
+            edit,
+        ),
+    )
 }
 
 pub(in crate::workspace) fn environment_value(id: String, value: String) -> Stateful<Div> {
