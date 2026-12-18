@@ -24,12 +24,7 @@ use gpui::{
 };
 
 use crate::{
-    CloseAuxiliaryWindow,
-    backend::Backend,
-    client::Instance,
-    icons::{glyph, library_icon},
-    launch::console,
-    macos,
+    CloseAuxiliaryWindow, backend::Backend, client::Instance, icons::glyph, launch::console, macos,
 };
 
 use super::{

@@ -40,7 +40,10 @@ use gpui::{
 
 use crate::{
     client::Instance,
-    icons::{glyph, icon, inherited_glyph, library_icon, library_icon_source, rounded_icon},
+    icons::{
+        glyph, icon, inherited_glyph, library_icon, library_icon_source, library_thumbnail,
+        rounded_icon,
+    },
     keybindings::TabCommand,
     macos::{self, GameShortcut},
 };
@@ -849,8 +852,12 @@ impl Workspace {
         ))
     }
 
-    fn instance_artwork(&self, instance: &Instance) -> gpui::Img {
-        library_icon(self.launcher.as_ref(), &instance.icon_key)
+    fn instance_artwork(&self, instance: &Instance) -> Div {
+        library_thumbnail(
+            self.launcher.as_ref(),
+            &instance.icon_key,
+            gpui::rems(0.375),
+        )
     }
 
     pub(super) fn pane_icon(&self, pane: &Tab, size: Pixels) -> Div {
@@ -1086,8 +1093,9 @@ impl Workspace {
                     .rounded(pane_units(INSTANCE_CORNER_RADIUS))
                     .bg(color("window.text").opacity(0.08))
                     .child(
-                        rounded_icon(
-                            library_icon_source(self.launcher.as_ref(), &instance.icon_key),
+                        library_thumbnail(
+                            self.launcher.as_ref(),
+                            &instance.icon_key,
                             pane_units(INSTANCE_CORNER_RADIUS),
                         )
                         .size_full(),

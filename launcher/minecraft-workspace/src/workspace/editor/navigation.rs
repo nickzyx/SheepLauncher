@@ -101,13 +101,13 @@ impl Editor {
         });
     }
 
-    fn instance_artwork(&self, cx: &Context<Self>) -> gpui::Img {
+    fn instance_artwork(&self, cx: &Context<Self>) -> Div {
         let store = self
             .home
             .read(cx)
             .ok()
             .and_then(|workspace| workspace.launcher.as_ref());
-        library_icon(store, &self.instance.icon_key)
+        crate::icons::library_thumbnail(store, &self.instance.icon_key, gpui::rems(0.375))
     }
 
     fn instance_status(&self) -> &'static str {

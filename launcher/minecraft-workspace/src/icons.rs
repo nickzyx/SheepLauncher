@@ -4,6 +4,7 @@ use gpui::{
 };
 use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, path::PathBuf};
 
+mod instance_thumbnail;
 mod kubai;
 mod registry;
 
@@ -274,6 +275,14 @@ pub fn icon(name: &'static str) -> Div {
 
 pub fn library_icon(launcher: Option<&crate::client::WorkspaceStore>, key: &str) -> Img {
     rounded_icon(library_icon_source(launcher, key), gpui::rems(0.375))
+}
+
+pub(crate) fn library_thumbnail(
+    launcher: Option<&crate::client::WorkspaceStore>,
+    key: &str,
+    radius: impl Into<gpui::AbsoluteLength>,
+) -> Div {
+    instance_thumbnail::thumbnail(library_icon_source(launcher, key), radius.into())
 }
 
 pub(crate) fn rounded_icon(source: ImageSource, radius: impl Into<gpui::AbsoluteLength>) -> Img {
