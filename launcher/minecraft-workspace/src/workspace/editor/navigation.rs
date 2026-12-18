@@ -16,16 +16,16 @@ impl Page {
             ),
             Self::Downloads => ("Download content", "download"),
             Self::Notes => ("Notes", "notes"),
-            Self::Logs => ("Console", "log"),
+            Self::Logs => ("Console", "external-tools"),
             Self::Files(section) => section.info(),
         }
     }
 }
 
 const PAGES: &[Page] = &[
+    Page::Overview,
     Page::MINECRAFT,
     Page::JAVA,
-    Page::Overview,
     Page::Version,
     Page::Notes,
     Page::MODS,
@@ -107,60 +107,16 @@ impl Editor {
         library_icon(store, &self.instance.icon_key)
     }
 
-    fn instance_summary(&self, cx: &Context<Self>) -> Div {
-        let (status, ink) = if !self.available {
-            ("Unavailable", "window.danger")
+    fn instance_status(&self) -> &'static str {
+        if !self.available {
+            "Unavailable"
         } else if self.running {
-            ("Running", "window.success")
+            "Running"
         } else if self.instance.locked {
-            ("Locked", "window.mutedText")
+            "Locked"
         } else {
-            ("Stopped", "window.mutedText")
-        };
-        div()
-            .flex_none()
-            .mx_3()
-            .h(px(56.))
-            .border_t_1()
-            .border_color(color("controls.divider"))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(self.instance_artwork(cx).size(px(28.)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.instance.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(div().size(px(6.)).rounded_full().bg(color(ink)))
-                            .child(muted(translate(status)).when(
-                                self.available && self.running,
-                                |label| {
-                                    label
-                                        .px_1()
-                                        .rounded_md()
-                                        .bg(color("controls.successBackground"))
-                                        .text_color(color(ink))
-                                },
-                            ))
-                            .when_some(self.instance.version.clone(), |r, version| {
-                                r.child(muted(format!("· {version}")).min_w_0().truncate())
-                            }),
-                    ),
-            )
+            "Stopped"
+        }
     }
 
     fn active_page(&self) -> Page {
@@ -229,20 +185,32 @@ impl Editor {
                     editor.reveal_setting(tab, &query);
                 }
             };
+            let artwork = if page == Page::Overview {
+                self.instance_artwork(cx).size(px(40.)).into_any_element()
+            } else {
+                crate::icons::settings_icon(icon).into_any_element()
+            };
             rows = rows.child(
                 shell::row(
                     SharedString::from(format!("editor-nav-{label}")),
                     translate(label),
-                    icon,
+                    (page == Page::Overview).then(|| translate(self.instance_status())),
+                    artwork,
                     selected,
                 )
+                .when(page == Page::Overview, |row| row.h(px(48.)))
                 .when(page == Page::MINECRAFT, |row| {
                     row.accessibility_id("editor-nav-Minecraft")
                 })
                 .when(
                     matches!(
                         page,
-                        Page::Version | Page::JAVA | Page::Notes | Page::Logs | Page::Files(_)
+                        Page::Overview
+                            | Page::Version
+                            | Page::JAVA
+                            | Page::Notes
+                            | Page::Logs
+                            | Page::Files(_)
                     ),
                     |row| {
                         let editor = cx.weak_entity();
@@ -274,7 +242,7 @@ impl Editor {
                 })),
             );
         }
-        shell::sidebar(self.search.clone(), &self.navigation, rows).child(self.instance_summary(cx))
+        shell::sidebar(self.search.clone(), &self.navigation, rows)
     }
 
     fn session_button(&self, action: InstanceAction, cx: &Context<Self>) -> Stateful<Div> {

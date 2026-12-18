@@ -421,15 +421,19 @@ fn sidebar_content(
         ))
 }
 
+const NAV_ROW_HEIGHT: f32 = 32.;
+
 pub(in crate::workspace) fn row(
     id: impl Into<ElementId>,
     label: SharedString,
-    icon: &'static str,
+    subtitle: Option<SharedString>,
+    icon: impl IntoElement,
     active: bool,
 ) -> Stateful<Div> {
     nav_row(
         id,
         label,
+        subtitle,
         icon,
         active,
         color(if active {
@@ -453,7 +457,8 @@ pub(super) fn preferences_row(
     nav_row(
         id,
         label,
-        icon,
+        None,
+        settings_icon(icon),
         active,
         if active {
             preset_color("settings.navText", "sidebar.text")
@@ -467,7 +472,8 @@ pub(super) fn preferences_row(
 fn nav_row(
     id: impl Into<ElementId>,
     label: SharedString,
-    icon: &'static str,
+    subtitle: Option<SharedString>,
+    icon: impl IntoElement,
     active: bool,
     text: gpui::Rgba,
     selected_fill: gpui::Rgba,
@@ -481,7 +487,7 @@ fn nav_row(
         .text_color(text)
         .border_1()
         .border_color(gpui::transparent_black())
-        .h(px(32.))
+        .h(px(NAV_ROW_HEIGHT))
         .px_2()
         .rounded(px(theme::number("sidebar.rowRadius")))
         .flex()
@@ -490,8 +496,24 @@ fn nav_row(
         .when(active, |d| {
             d.bg(selected_fill).font_weight(FontWeight::SEMIBOLD)
         })
-        .child(settings_icon(icon))
-        .child(label)
+        .child(icon)
+        .map(|row| match subtitle {
+            Some(subtitle) => row.aria_description(subtitle.clone()).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .line_height(px(16.))
+                    .child(label)
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(color("window.mutedText"))
+                            .child(subtitle),
+                    ),
+            ),
+            None => row.child(label),
+        })
 }
 
 pub(in crate::workspace) fn header(
