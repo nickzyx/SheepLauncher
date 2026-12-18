@@ -297,6 +297,7 @@ pub(super) enum Page {
     Files(Section),
     Downloads,
     Version,
+    InstallLoader(u64),
     Settings(settings::Tab),
     Logs,
 }
@@ -617,6 +618,7 @@ impl Editor {
                 self.back.retain(|p| *p != Page::Downloads);
             }
             self.back.push(self.page);
+            self.versions.discard_loader_pages(&self.forward);
             self.forward.clear();
         }
         self.show_page(page, cx);
@@ -625,10 +627,11 @@ impl Editor {
     fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         let previous = self.page;
         let changed = previous != page;
-        if changed && previous == Page::Version {
+        if changed && previous == Page::Version && !matches!(page, Page::InstallLoader(_)) {
             self.downloads.resume_after_loader = false;
         }
         if changed {
+            self.switch_loader_page(previous, page, cx);
             self.cancel_upload_confirmation(cx);
             self.log.cancel_pending_upload();
         }
@@ -638,7 +641,9 @@ impl Editor {
         }
         match page {
             Page::Notes => self.refresh_details(cx),
-            Page::Version => self.open_version_profile(cx),
+            Page::Version if !matches!(previous, Page::InstallLoader(_)) => {
+                self.open_version_profile(cx)
+            }
             Page::Settings(_) => {
                 if changed {
                     self.reset_settings_scroll();
@@ -655,7 +660,7 @@ impl Editor {
                     self.refresh_details(cx);
                 }
             }
-            Page::Overview | Page::Downloads => {}
+            Page::Overview | Page::Downloads | Page::Version | Page::InstallLoader(_) => {}
         }
         cx.notify();
     }
@@ -712,6 +717,7 @@ impl Render for Editor {
                     Page::Overview => self.overview(cx),
                     Page::Notes => self.notes_panel(cx),
                     Page::Version => self.version_panel(cx),
+                    Page::InstallLoader(_) => self.loader_page(cx),
                     Page::Settings(tab) => self.settings_panel(tab, cx),
                     Page::Downloads => self.download_panel(cx),
                     Page::Files(section) => self.content_panel(

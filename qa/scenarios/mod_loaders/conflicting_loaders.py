@@ -31,11 +31,22 @@ JSON
             if action != "clean":
                 ax.get_by_id(fabric).wait_until_visible(25)
             ax.get_by_id("install-component-loader").click()
-            ui.wait("Forge", exact=True)
-            ui.type("forge")
-            ui.key("enter")
+            ax.get_by_id("instance-loader-choice/net.minecraftforge").click(45)
             ax.get_by_id("instance-version-catalog").wait_until_visible(15)
             install = ax.get_by_id("apply-component-version", name="Install")
+            if action == "clean":
+                install.wait_until_actionable(45)
+                search = ax.get_by_id("instance-version-catalog-search", name="Search versions")
+                search.fill("qa-no-such-loader-version")
+                empty = ax.get_by_id("instance-version-catalog-status", name="No matching versions.")
+                empty.wait_until_visible()
+                ax.get_by_id("history-back", name="Back").click()
+                ax.get_by_id("instance-version-component/net.minecraft").wait_until_visible()
+                ax.get_by_id("history-forward", name="Forward").click()
+                search.run("value", value="qa-no-such-loader-version")
+                empty.wait_until_visible()
+                search.fill("")
+                ax.get_by_id("refresh-component-catalog", name="Refresh").click()
             install.click(45)
             panel = "instance-loader-conflicts"
             if action != "clean":

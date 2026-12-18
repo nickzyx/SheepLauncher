@@ -17,7 +17,7 @@
 | mod_loaders.refresh_creation_loader_catalog | Refresh loader versions during instance creation | `ui/pages/modplatform/CustomPage.cpp` | `gpui/workspace/creation.rs` | Present | Not run |
 | mod_loaders.open_loader_picker | Open Install Loader for an existing instance | `ui/dialogs/InstallLoaderDialog.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |
 | mod_loaders.choose_loader_version | Choose a compatible version in the loader picker | `ui/dialogs/InstallLoaderDialog.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |
-| mod_loaders.refresh_loader_catalog | Refresh the loader picker version list | `ui/dialogs/InstallLoaderDialog.cpp` | `gpui/workspace/editor/versions.rs` The instance version picker loads its catalog when opened. Its manual Refresh action was removed. | Missing | Not run |
+| mod_loaders.refresh_loader_catalog | Refresh the loader picker version list | `ui/dialogs/InstallLoaderDialog.cpp` | `gpui/workspace/editor/versions.rs` The Install Loader page loads its catalog when opened and can refresh it on demand. | Present | Not run |
 | mod_loaders.install_forge | Install Forge on a compatible Minecraft version | `minecraft/ModLoaderType.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.install_neoforge | Install NeoForge on a compatible Minecraft version | `minecraft/ModLoaderType.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.install_fabric | Install Fabric on a compatible Minecraft version | `minecraft/ModLoaderType.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
@@ -28,7 +28,7 @@
 | mod_loaders.install_legacy_fabric | Install Legacy Fabric on a compatible Minecraft version | `minecraft/ModLoaderType.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.install_ornithe | Install Ornithe on a compatible Minecraft version | `minecraft/ModLoaderType.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
 | mod_loaders.install_rift | Install Rift on a compatible Minecraft version | `minecraft/ModLoaderType.cpp` | `sheep/InstanceVersions.cpp` | Present | Not run |
-| mod_loaders.conflicting_loaders | Choose whether to keep, disable or uninstall a conflicting installed loader | `ui/dialogs/InstallLoaderDialog.cpp` | `sheep/InstanceVersions.cpp`, `minecraft/PackProfile.cpp`, `gpui/workspace/editor/versions.rs` Sheep groups stock choices before applying and rejects custom conflicts. | Different | Passed 2026-12-15 |
+| mod_loaders.conflicting_loaders | Choose whether to keep, disable or uninstall a conflicting installed loader | `ui/dialogs/InstallLoaderDialog.cpp` | `sheep/InstanceVersions.cpp`, `minecraft/PackProfile.cpp`, `gpui/workspace/editor/versions.rs` Sheep groups stock choices before applying and rejects custom conflicts. | Different | Not run |
 | mod_loaders.change_minecraft | Change an existing instance’s Minecraft version | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |
 | mod_loaders.change_loader_version | Change an installed loader’s version | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs` | Present | Not run |
 | mod_loaders.recommend_lwjgl | Recommend the LWJGL version required by the selected Minecraft version | `ui/pages/instance/VersionPage.cpp` | `gpui/workspace/editor/versions.rs`, `sheep/InstanceVersions.cpp` | Present | Not run |

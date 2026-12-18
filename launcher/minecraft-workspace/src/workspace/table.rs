@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Div, ElementId, FontWeight, HitboxBehavior, IntoElement, Stateful, canvas, div, fill,
-    prelude::*, px,
+    Div, ElementId, FontWeight, HitboxBehavior, IntoElement, Role, ScrollHandle, Stateful, canvas,
+    div, fill, prelude::*, px,
 };
 
 use super::{preferences::shell, theme::color, view::reveal::Reveal};
@@ -100,4 +100,33 @@ pub(super) fn entry(
             .inset_0(),
         )
         .child(content)
+}
+
+pub(super) fn choice_strip(
+    id: &'static str,
+    track_id: &'static str,
+    label: &'static str,
+    scroll: &ScrollHandle,
+    items: impl IntoIterator<Item = impl IntoElement>,
+) -> Div {
+    use super::scrollbar;
+    let row = scrollbar::Axis::Horizontal
+        .region(id, scroll)
+        .accessibility_id(id)
+        .role(Role::Group)
+        .aria_label(super::preferences::translate(label))
+        .flex()
+        .items_center()
+        .h(px(29.))
+        .min_w_0()
+        .gap_2()
+        .children(items);
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .min_w_0()
+        .gap_1()
+        .child(scrollbar::horizontal_viewport(scroll, row))
+        .child(scrollbar::horizontal_track(track_id, scroll))
 }

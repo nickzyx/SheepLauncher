@@ -166,7 +166,7 @@ impl CatalogView {
             .min_h_0()
             .gap_3()
             .child(translate("Provider"))
-            .child(catalog_strip(
+            .child(table::choice_strip(
                 "java-catalog-providers",
                 "java-catalog-providers-scrollbar",
                 "Providers",
@@ -189,7 +189,7 @@ impl CatalogView {
                     }),
             ))
             .child(translate("Major Version"))
-            .child(catalog_strip(
+            .child(table::choice_strip(
                 "java-catalog-majors",
                 "java-catalog-majors-scrollbar",
                 "Major Versions",
@@ -340,35 +340,6 @@ impl CatalogView {
                 cx,
             )))
     }
-}
-
-fn catalog_strip(
-    id: &'static str,
-    track_id: &'static str,
-    label: &'static str,
-    scroll: &ScrollHandle,
-    items: impl IntoIterator<Item = Stateful<Div>>,
-) -> Div {
-    use super::scrollbar;
-    let row = scrollbar::Axis::Horizontal
-        .region(id, scroll)
-        .accessibility_id(id)
-        .role(Role::Group)
-        .aria_label(translate(label))
-        .flex()
-        .items_center()
-        .h(px(29.))
-        .min_w_0()
-        .gap_2()
-        .children(items);
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .min_w_0()
-        .gap_1()
-        .child(scrollbar::horizontal_viewport(scroll, row))
-        .child(scrollbar::horizontal_track(track_id, scroll))
 }
 
 fn catalog_choice<T: 'static>(
