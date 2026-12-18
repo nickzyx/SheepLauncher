@@ -306,11 +306,19 @@ pub(super) enum Page {
     Downloads,
     Version,
     InstallLoader(u64),
+    ChangeVersion(u64),
     Settings(settings::Tab),
     Logs,
 }
 
 impl Page {
+    fn catalog_id(self) -> Option<u64> {
+        match self {
+            Self::InstallLoader(id) | Self::ChangeVersion(id) => Some(id),
+            _ => None,
+        }
+    }
+
     const MINECRAFT: Self = Self::Settings(settings::Tab::Minecraft);
     const JAVA: Self = Self::Settings(settings::Tab::Java);
     pub(super) const MODS: Self = Self::Files(Section::Mods);
@@ -626,7 +634,7 @@ impl Editor {
                 self.back.retain(|p| *p != Page::Downloads);
             }
             self.back.push(self.page);
-            self.versions.discard_loader_pages(&self.forward);
+            self.versions.discard_catalog_pages(&self.forward);
             self.forward.clear();
         }
         self.show_page(page, cx);
@@ -639,7 +647,7 @@ impl Editor {
             self.downloads.resume_after_loader = false;
         }
         if changed {
-            self.switch_loader_page(previous, page, cx);
+            self.switch_catalog_page(previous, page, cx);
             self.cancel_upload_confirmation(cx);
             self.log.cancel_pending_upload();
         }
@@ -650,9 +658,7 @@ impl Editor {
         match page {
             Page::Overview => self.load_overview_pack(cx),
             Page::Notes => self.refresh_details(cx),
-            Page::Version if !matches!(previous, Page::InstallLoader(_)) => {
-                self.open_version_profile(cx)
-            }
+            Page::Version if previous.catalog_id().is_none() => self.open_version_profile(cx),
             Page::Settings(_) => {
                 if changed {
                     self.reset_settings_scroll();
@@ -669,7 +675,7 @@ impl Editor {
                     self.refresh_details(cx);
                 }
             }
-            Page::Downloads | Page::Version | Page::InstallLoader(_) => {}
+            Page::Downloads | Page::Version | Page::InstallLoader(_) | Page::ChangeVersion(_) => {}
         }
         cx.notify();
     }
@@ -728,7 +734,7 @@ impl Render for Editor {
                         .unwrap_or_else(|| self.overview(cx)),
                     Page::Notes => self.notes_panel(cx),
                     Page::Version => self.version_panel(cx),
-                    Page::InstallLoader(_) => self.loader_page(cx),
+                    Page::InstallLoader(_) | Page::ChangeVersion(_) => self.catalog_page(cx),
                     Page::Settings(tab) => self.settings_panel(tab, cx),
                     Page::Downloads => self.download_panel(cx),
                     Page::Files(section) => self.content_panel(

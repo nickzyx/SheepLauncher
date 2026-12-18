@@ -8,6 +8,7 @@ impl Page {
             Self::Overview => ("Overview", "instances"),
             Self::Version => ("Version", "version"),
             Self::InstallLoader(_) => ("Install Loader", "loadermods"),
+            Self::ChangeVersion(_) => ("Change Version", "version"),
             Self::Settings(tab) => (
                 tab.title(),
                 match tab {
@@ -124,7 +125,7 @@ impl Editor {
         match self.page {
             Page::Files(s) if s.is_mod() => Page::MODS,
             Page::Downloads => Page::Files(self.downloads.section()),
-            Page::InstallLoader(_) => Page::Version,
+            Page::InstallLoader(_) | Page::ChangeVersion(_) => Page::Version,
             page => page,
         }
     }
