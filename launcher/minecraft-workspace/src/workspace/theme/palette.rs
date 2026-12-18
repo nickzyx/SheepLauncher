@@ -12,6 +12,7 @@ pub(in crate::workspace) struct BuiltinPalette {
     pub sidebar_border: u32,
     pub selected: u32,
     pub search: u32,
+    pub text_selection: Option<u32>,
     pub card: u32,
     pub switch_track: u32,
     pub switch_knob: u32,
@@ -157,7 +158,9 @@ impl BuiltinPalette {
             "commandPalette.selection" => self.accent_container,
             "commandPalette.selectedText" => readable_text(self.accent, self.accent_container),
             "controls.logBackground" => self.terminal,
-            "controls.textSelection" => mix(self.canvas, self.text, 1, 5),
+            "controls.textSelection" => self
+                .text_selection
+                .unwrap_or_else(|| mix(self.canvas, self.text, 1, 5)),
             "controls.logSelection" => self.terminal_selection,
             "controls.selectedLogText" => self.terminal_selected_text,
             "controls.successBackground" => self.success_container,

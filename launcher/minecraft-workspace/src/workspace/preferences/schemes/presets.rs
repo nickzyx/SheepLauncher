@@ -2,7 +2,7 @@
 pub(super) const DEFAULT_PRESETS: [Preset; 2] = [
     Preset { id: "dark", name: "Merino Dark", light: false, palette: BuiltinPalette {
         canvas: 0x090d13, pane: 0x0d1117, border: 0x2a2e33, active_tab: 0x2d3034, active_border: 0x3a3d41,
-        sidebar: 0x0d1117, sidebar_border: 0x242d3b, selected: 0x171c22, search: 0x1e2329, card: 0x10141a,
+        sidebar: 0x0d1117, sidebar_border: 0x242d3b, selected: 0x171c22, search: 0x1e2329, text_selection: None, card: 0x10141a,
         switch_track: 0x3085fd, switch_knob: 0xe0edff, raised: 0x1e2023, overlay_control: 0x222427,
         strong_border: 0x424549, scrollbar: 0x4f5357, text: 0xe6edf3, secondary: 0x82878c, tertiary: 0x666a6f,
         control: 21, hover: 42, pressed: 73,
@@ -14,7 +14,7 @@ pub(super) const DEFAULT_PRESETS: [Preset; 2] = [
     } },
     Preset { id: "bright", name: "Merino Light", light: true, palette: BuiltinPalette {
         canvas: 0xf9f9f9, pane: 0xffffff, border: 0xe3e4e6, active_tab: 0xfafbfc, active_border: 0xffffff,
-        sidebar: 0xffffff, sidebar_border: 0xffffff, selected: 0xf4f4f4, search: 0xededee, card: 0xf2f2f2,
+        sidebar: 0xffffff, sidebar_border: 0xffffff, selected: 0xf4f4f4, search: 0xededee, text_selection: None, card: 0xf2f2f2,
         switch_track: 0x005eee, switch_knob: 0xffffff, raised: 0xfafbfc, overlay_control: 0xf6f7f8,
         strong_border: 0xd1d2d5, scrollbar: 0xa4a6aa, text: 0x1f2328, secondary: 0x696d71, tertiary: 0x878a8e,
         control: 19, hover: 41, pressed: 79,
@@ -30,7 +30,7 @@ pub(super) const DEFAULT_PRESETS: [Preset; 2] = [
 pub(super) const PRESETS: &[Preset] = &[
     Preset { id: "builtin/abyssal-trench", name: "Abyssal Trench", light: false, palette: BuiltinPalette {
         canvas: 0x030c16, pane: 0x05101c, border: 0x232d37, active_tab: 0x1e3042, active_border: 0x2b3d4f,
-        sidebar: 0x05101c, sidebar_border: 0x142d48, selected: 0x0e1926, search: 0x131f2b, card: 0x0b131d,
+        sidebar: 0x05101c, sidebar_border: 0x142d48, selected: 0x0e1926, search: 0x131f2b, text_selection: None, card: 0x0b131d,
         switch_track: 0x06e9bf, switch_knob: 0xdafcf6, raised: 0x16202a, overlay_control: 0x1a242e,
         strong_border: 0x384652, scrollbar: 0x45545f, text: 0xb8cdd9, secondary: 0x768894, tertiary: 0x5b6b77,
         control: 23, hover: 48, pressed: 85,
@@ -42,7 +42,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/alpine", name: "Alpine Milk", light: true, palette: BuiltinPalette {
         canvas: 0xf4f4f4, pane: 0xfafafa, border: 0xe2e3e4, active_tab: 0xfbfcfe, active_border: 0xffffff,
-        sidebar: 0xfafafa, sidebar_border: 0xfdfdfd, selected: 0xf0f0f0, search: 0xeaebeb, card: 0xededed,
+        sidebar: 0xfafafa, sidebar_border: 0xfdfdfd, selected: 0xf0f0f0, search: 0xeaebeb, text_selection: None, card: 0xededed,
         switch_track: 0x236bb0, switch_knob: 0xffffff, raised: 0xfbfcfe, overlay_control: 0xf7f8fa,
         strong_border: 0xd3d4d6, scrollbar: 0xa5a8ab, text: 0x333940, secondary: 0x696e74, tertiary: 0x878b90,
         control: 21, hover: 46, pressed: 88,
@@ -54,7 +54,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/basalt-shore", name: "Basalt Shore", light: false, palette: BuiltinPalette {
         canvas: 0x101416, pane: 0x14181a, border: 0x303435, active_tab: 0x363e40, active_border: 0x434b4d,
-        sidebar: 0x14181a, sidebar_border: 0x2d363b, selected: 0x1d2224, search: 0x222729, card: 0x171b1d,
+        sidebar: 0x14181a, sidebar_border: 0x2d363b, selected: 0x1d2224, search: 0x222729, text_selection: None, card: 0x171b1d,
         switch_track: 0x6cdac3, switch_knob: 0xe9faf6, raised: 0x25282a, overlay_control: 0x282c2e,
         strong_border: 0x464c4e, scrollbar: 0x535a5b, text: 0xc8d3d3, secondary: 0x879090, tertiary: 0x6a7273,
         control: 19, hover: 40, pressed: 72,
@@ -66,7 +66,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/buttercream", name: "Buttercream Diner", light: true, palette: BuiltinPalette {
         canvas: 0xf5edd8, pane: 0xfcf3da, border: 0xe6dcc5, active_tab: 0xfdf8e9, active_border: 0xfffff2,
-        sidebar: 0xfcf3da, sidebar_border: 0xfefad9, selected: 0xf3ead2, search: 0xeee5cd, card: 0xeee6d2,
+        sidebar: 0xfcf3da, sidebar_border: 0xfefad9, selected: 0xf3ead2, search: 0xeee5cd, text_selection: None, card: 0xeee6d2,
         switch_track: 0xaf401b, switch_knob: 0xffffff, raised: 0xfdf8eb, overlay_control: 0xf9f4e7,
         strong_border: 0xd7cdb9, scrollbar: 0xaca18f, text: 0x4d3f33, secondary: 0x756759, tertiary: 0x918474,
         control: 22, hover: 49, pressed: 94,
@@ -78,7 +78,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/cathode-amber", name: "Cathode Amber", light: false, palette: BuiltinPalette {
         canvas: 0x100b05, pane: 0x140f07, border: 0x302c25, active_tab: 0x362f22, active_border: 0x433c2f,
-        sidebar: 0x140f07, sidebar_border: 0x352a18, selected: 0x1f180d, search: 0x261e10, card: 0x17120c,
+        sidebar: 0x140f07, sidebar_border: 0x352a18, selected: 0x1f180d, search: 0x261e10, text_selection: None, card: 0x17120c,
         switch_track: 0xfdb106, switch_knob: 0xfff4da, raised: 0x241f18, overlay_control: 0x28231b,
         strong_border: 0x51432c, scrollbar: 0x615035, text: 0xf0c88a, secondary: 0x9d8259, tertiary: 0x7c6645,
         control: 22, hover: 47, pressed: 82,
@@ -90,7 +90,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/catppuccin-latte", name: "Catppuccin Latte", light: true, palette: BuiltinPalette {
         canvas: 0xdce0e8, pane: 0xeff1f5, border: 0xccd0da, active_tab: 0xeff1f5, active_border: 0xf8fafe,
-        sidebar: 0xe6e9ef, sidebar_border: 0xbcc0cc, selected: 0xccd0da, search: 0xccd0da, card: 0xeff1f5,
+        sidebar: 0xe6e9ef, sidebar_border: 0xbcc0cc, selected: 0xccd0da, search: 0xccd0da, text_selection: None, card: 0xeff1f5,
         switch_track: 0x1e66f5, switch_knob: 0xffffff, raised: 0xeff1f5, overlay_control: 0xccd0da,
         strong_border: 0xacb0be, scrollbar: 0x9ca0b0, text: 0x4c4f69, secondary: 0x5c5f77, tertiary: 0x8c8fa1,
         control: 65, hover: 115, pressed: 160,
@@ -102,7 +102,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/catppuccin-frappe", name: "Catppuccin Frappé", light: false, palette: BuiltinPalette {
         canvas: 0x232634, pane: 0x303446, border: 0x414559, active_tab: 0x303446, active_border: 0x3d4153,
-        sidebar: 0x292c3c, sidebar_border: 0x51576d, selected: 0x414559, search: 0x414559, card: 0x303446,
+        sidebar: 0x292c3c, sidebar_border: 0x51576d, selected: 0x414559, search: 0x414559, text_selection: Some(0x465887), card: 0x303446,
         switch_track: 0x8caaee, switch_knob: 0x303446, raised: 0x303446, overlay_control: 0x414559,
         strong_border: 0x626880, scrollbar: 0x737994, text: 0xc6d0f5, secondary: 0xb5bfe2, tertiary: 0x838ba7,
         control: 65, hover: 115, pressed: 160,
@@ -114,7 +114,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/catppuccin-macchiato", name: "Catppuccin Macchiato", light: false, palette: BuiltinPalette {
         canvas: 0x181926, pane: 0x24273a, border: 0x363a4f, active_tab: 0x24273a, active_border: 0x313447,
-        sidebar: 0x1e2030, sidebar_border: 0x494d64, selected: 0x363a4f, search: 0x363a4f, card: 0x24273a,
+        sidebar: 0x1e2030, sidebar_border: 0x494d64, selected: 0x363a4f, search: 0x363a4f, text_selection: Some(0x46598b), card: 0x24273a,
         switch_track: 0x8aadf4, switch_knob: 0x24273a, raised: 0x24273a, overlay_control: 0x363a4f,
         strong_border: 0x5b6078, scrollbar: 0x6e738d, text: 0xcad3f5, secondary: 0xb8c0e0, tertiary: 0x8087a2,
         control: 65, hover: 115, pressed: 160,
@@ -126,7 +126,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/catppuccin-mocha", name: "Catppuccin Mocha", light: false, palette: BuiltinPalette {
         canvas: 0x11111b, pane: 0x1e1e2e, border: 0x313244, active_tab: 0x1e1e2e, active_border: 0x2b2b3b,
-        sidebar: 0x181825, sidebar_border: 0x45475a, selected: 0x313244, search: 0x313244, card: 0x1e1e2e,
+        sidebar: 0x181825, sidebar_border: 0x45475a, selected: 0x313244, search: 0x313244, text_selection: Some(0x425889), card: 0x1e1e2e,
         switch_track: 0x89b4fa, switch_knob: 0x1e1e2e, raised: 0x1e1e2e, overlay_control: 0x313244,
         strong_border: 0x585b70, scrollbar: 0x6c7086, text: 0xcdd6f4, secondary: 0xbac2de, tertiary: 0x7f849c,
         control: 65, hover: 115, pressed: 160,
@@ -138,7 +138,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/tokyo-night", name: "Tokyo Night", light: false, palette: BuiltinPalette {
         canvas: 0x101014, pane: 0x1a1b26, border: 0x101014, active_tab: 0x16161e, active_border: 0x23232b,
-        sidebar: 0x16161e, sidebar_border: 0x353745, selected: 0x202330, search: 0x14141b, card: 0x1a1b26,
+        sidebar: 0x16161e, sidebar_border: 0x353745, selected: 0x202330, search: 0x14141b, text_selection: None, card: 0x1a1b26,
         switch_track: 0x7aa2f7, switch_knob: 0x1a1b26, raised: 0x16161e, overlay_control: 0x14141b,
         strong_border: 0x484b5e, scrollbar: 0x505465, text: 0xa9b1d6, secondary: 0x7c809c, tertiary: 0x787c99,
         control: 50, hover: 100, pressed: 165,
@@ -150,7 +150,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/tokyo-night-storm", name: "Tokyo Night Storm", light: false, palette: BuiltinPalette {
         canvas: 0x1b1e2e, pane: 0x24283b, border: 0x1b1e2e, active_tab: 0x1f2335, active_border: 0x2c3042,
-        sidebar: 0x1f2335, sidebar_border: 0x3c4157, selected: 0x2c324a, search: 0x1b1e2e, card: 0x24283b,
+        sidebar: 0x1f2335, sidebar_border: 0x3c4157, selected: 0x2c324a, search: 0x1b1e2e, text_selection: None, card: 0x24283b,
         switch_track: 0x7aa2f7, switch_knob: 0x24283b, raised: 0x1f2335, overlay_control: 0x1b1e2e,
         strong_border: 0x4f546d, scrollbar: 0x575c75, text: 0xa9b1d6, secondary: 0x818ab4, tertiary: 0x8089b3,
         control: 50, hover: 100, pressed: 165,
@@ -162,7 +162,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/tokyo-night-light", name: "Tokyo Night Light", light: true, palette: BuiltinPalette {
         canvas: 0xd6d8df, pane: 0xe6e7ed, border: 0xc1c2c7, active_tab: 0xdadce3, active_border: 0xe3e5ec,
-        sidebar: 0xd6d8df, sidebar_border: 0xb4b7c3, selected: 0xe6e7ed, search: 0xe6e7ed, card: 0xe6e7ed,
+        sidebar: 0xd6d8df, sidebar_border: 0xb4b7c3, selected: 0xe6e7ed, search: 0xe6e7ed, text_selection: None, card: 0xe6e7ed,
         switch_track: 0x2959aa, switch_knob: 0xffffff, raised: 0xd6d8df, overlay_control: 0xe6e7ed,
         strong_border: 0xadb0be, scrollbar: 0x9296a7, text: 0x343b59, secondary: 0x5b5c68, tertiary: 0x707280,
         control: 50, hover: 100, pressed: 165,
@@ -174,7 +174,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/rose-pine", name: "Rosé Pine", light: false, palette: BuiltinPalette {
         canvas: 0x191724, pane: 0x191724, border: 0x403d52, active_tab: 0x26233a, active_border: 0x333047,
-        sidebar: 0x1f1d2e, sidebar_border: 0x484658, selected: 0x26233a, search: 0x21202e, card: 0x1f1d2e,
+        sidebar: 0x1f1d2e, sidebar_border: 0x484658, selected: 0x26233a, search: 0x21202e, text_selection: None, card: 0x1f1d2e,
         switch_track: 0xebbcba, switch_knob: 0x191724, raised: 0x1f1d2e, overlay_control: 0x21202e,
         strong_border: 0x595767, scrollbar: 0x6d6b7b, text: 0xe0def4, secondary: 0x908caa, tertiary: 0x908caa,
         control: 50, hover: 100, pressed: 165,
@@ -186,7 +186,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/rose-pine-moon", name: "Rosé Pine Moon", light: false, palette: BuiltinPalette {
         canvas: 0x232136, pane: 0x232136, border: 0x44415a, active_tab: 0x393552, active_border: 0x46425f,
-        sidebar: 0x2a273f, sidebar_border: 0x504d65, selected: 0x393552, search: 0x2a283e, card: 0x2a273f,
+        sidebar: 0x2a273f, sidebar_border: 0x504d65, selected: 0x393552, search: 0x2a283e, text_selection: None, card: 0x2a273f,
         switch_track: 0xc4a7e7, switch_knob: 0x232136, raised: 0x2a273f, overlay_control: 0x2a283e,
         strong_border: 0x5f5d73, scrollbar: 0x727086, text: 0xe0def4, secondary: 0x938fad, tertiary: 0x908caa,
         control: 50, hover: 100, pressed: 165,
@@ -198,7 +198,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/rose-pine-dawn", name: "Rosé Pine Dawn", light: true, palette: BuiltinPalette {
         canvas: 0xfaf4ed, pane: 0xfaf4ed, border: 0xdfdad9, active_tab: 0xf2e9e1, active_border: 0xfbf2ea,
-        sidebar: 0xfffaf3, sidebar_border: 0xdcd7d9, selected: 0xf2e9e1, search: 0xf4ede8, card: 0xfffaf3,
+        sidebar: 0xfffaf3, sidebar_border: 0xdcd7d9, selected: 0xf2e9e1, search: 0xf4ede8, text_selection: None, card: 0xfffaf3,
         switch_track: 0x286983, switch_knob: 0xffffff, raised: 0xfffaf3, overlay_control: 0xf4ede8,
         strong_border: 0xc6c0c8, scrollbar: 0xb6b0bc, text: 0x575279, secondary: 0x736f8c, tertiary: 0x797593,
         control: 50, hover: 100, pressed: 165,
@@ -210,7 +210,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/gruvbox-dark", name: "Gruvbox Dark", light: false, palette: BuiltinPalette {
         canvas: 0x1d2021, pane: 0x282828, border: 0x504945, active_tab: 0x3c3836, active_border: 0x494543,
-        sidebar: 0x32302f, sidebar_border: 0x59544b, selected: 0x3c3836, search: 0x3c3836, card: 0x32302f,
+        sidebar: 0x32302f, sidebar_border: 0x59544b, selected: 0x3c3836, search: 0x3c3836, text_selection: None, card: 0x32302f,
         switch_track: 0xfe8019, switch_knob: 0x282828, raised: 0x3c3836, overlay_control: 0x3c3836,
         strong_border: 0x666154, scrollbar: 0x746f5e, text: 0xebdbb2, secondary: 0xa89984, tertiary: 0xa89984,
         control: 50, hover: 100, pressed: 165,
@@ -222,7 +222,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/gruvbox-light", name: "Gruvbox Light", light: true, palette: BuiltinPalette {
         canvas: 0xf9f5d7, pane: 0xfbf1c7, border: 0xd5c4a1, active_tab: 0xebdbb2, active_border: 0xf4e4bb,
-        sidebar: 0xf2e5bc, sidebar_border: 0xccc1a0, selected: 0xebdbb2, search: 0xebdbb2, card: 0xf2e5bc,
+        sidebar: 0xf2e5bc, sidebar_border: 0xccc1a0, selected: 0xebdbb2, search: 0xebdbb2, text_selection: None, card: 0xf2e5bc,
         switch_track: 0xaf3a03, switch_knob: 0xffffff, raised: 0xebdbb2, overlay_control: 0xebdbb2,
         strong_border: 0xbeb699, scrollbar: 0xaaa693, text: 0x3c3836, secondary: 0x6e6359, tertiary: 0x7c6f64,
         control: 50, hover: 100, pressed: 165,
@@ -234,7 +234,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/solarized-dark", name: "Solarized Dark", light: false, palette: BuiltinPalette {
         canvas: 0x073642, pane: 0x002b36, border: 0x22464f, active_tab: 0x002b36, active_border: 0x0d3843,
-        sidebar: 0x073642, sidebar_border: 0x214a54, selected: 0x18434e, search: 0x002b36, card: 0x002b36,
+        sidebar: 0x073642, sidebar_border: 0x214a54, selected: 0x18434e, search: 0x002b36, text_selection: None, card: 0x002b36,
         switch_track: 0x268bd2, switch_knob: 0x002028, raised: 0x002b36, overlay_control: 0x002b36,
         strong_border: 0x2a4d55, scrollbar: 0x3b5d65, text: 0x839496, secondary: 0x8d9da3, tertiary: 0x657b83,
         control: 50, hover: 100, pressed: 165,
@@ -246,7 +246,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/solarized-light", name: "Solarized Light", light: true, palette: BuiltinPalette {
         canvas: 0xeee8d5, pane: 0xfdf6e3, border: 0xd5d6ca, active_tab: 0xfdf6e3, active_border: 0xffffec,
-        sidebar: 0xeee8d5, sidebar_border: 0xd1d1c4, selected: 0xdbd9ca, search: 0xfdf6e3, card: 0xfdf6e3,
+        sidebar: 0xeee8d5, sidebar_border: 0xd1d1c4, selected: 0xdbd9ca, search: 0xfdf6e3, text_selection: None, card: 0xfdf6e3,
         switch_track: 0x268bd2, switch_knob: 0x1c1b19, raised: 0xfdf6e3, overlay_control: 0xfdf6e3,
         strong_border: 0xcccfc4, scrollbar: 0xb4bab3, text: 0x657b83, secondary: 0x606969, tertiary: 0x93a1a1,
         control: 50, hover: 100, pressed: 165,
@@ -258,7 +258,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/nord-polar-night", name: "Nord Polar Night", light: false, palette: BuiltinPalette {
         canvas: 0x2e3440, pane: 0x3b4252, border: 0x4c566a, active_tab: 0x434c5e, active_border: 0x50596b,
-        sidebar: 0x2e3440, sidebar_border: 0x525863, selected: 0x434c5e, search: 0x3b4252, card: 0x3b4252,
+        sidebar: 0x2e3440, sidebar_border: 0x525863, selected: 0x434c5e, search: 0x3b4252, text_selection: None, card: 0x3b4252,
         switch_track: 0x81a1c1, switch_knob: 0x2f3441, raised: 0x3b4252, overlay_control: 0x3b4252,
         strong_border: 0x6d7482, scrollbar: 0x757b87, text: 0xd8dee9, secondary: 0x81a1c1, tertiary: 0x81a1c1,
         control: 50, hover: 100, pressed: 165,
@@ -270,7 +270,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/nord-snow-storm", name: "Nord Snow Storm", light: true, palette: BuiltinPalette {
         canvas: 0xd8dee9, pane: 0xeceff4, border: 0xd8dee9, active_tab: 0xeceff4, active_border: 0xf5f8fd,
-        sidebar: 0xe5e9f0, sidebar_border: 0xbfc3cb, selected: 0xd8dee9, search: 0xeceff4, card: 0xeceff4,
+        sidebar: 0xe5e9f0, sidebar_border: 0xbfc3cb, selected: 0xd8dee9, search: 0xeceff4, text_selection: None, card: 0xeceff4,
         switch_track: 0x5e81ac, switch_knob: 0x131314, raised: 0xeceff4, overlay_control: 0xeceff4,
         strong_border: 0xafb3ba, scrollbar: 0x9197a2, text: 0x2e3440, secondary: 0x4c566a, tertiary: 0x4c566a,
         control: 50, hover: 100, pressed: 165,
@@ -282,7 +282,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/nord-frost", name: "Nord Frost", light: false, palette: BuiltinPalette {
         canvas: 0x3b4252, pane: 0x2e3440, border: 0x4c566a, active_tab: 0x434c5e, active_border: 0x50596b,
-        sidebar: 0x3b4252, sidebar_border: 0x606674, selected: 0x434c5e, search: 0x2e3440, card: 0x2e3440,
+        sidebar: 0x3b4252, sidebar_border: 0x606674, selected: 0x434c5e, search: 0x2e3440, text_selection: None, card: 0x2e3440,
         switch_track: 0x88c0d0, switch_knob: 0x2e3440, raised: 0x3b4252, overlay_control: 0x2e3440,
         strong_border: 0x6b707a, scrollbar: 0x858b96, text: 0xeceff4, secondary: 0x8fbcbb, tertiary: 0x8fbcbb,
         control: 50, hover: 100, pressed: 165,
@@ -294,7 +294,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/nord-aurora", name: "Nord Aurora", light: false, palette: BuiltinPalette {
         canvas: 0x2e3440, pane: 0x2e3440, border: 0x434c5e, active_tab: 0x4c566a, active_border: 0x596377,
-        sidebar: 0x3b4252, sidebar_border: 0x5f6573, selected: 0x434c5e, search: 0x434c5e, card: 0x3b4252,
+        sidebar: 0x3b4252, sidebar_border: 0x5f6573, selected: 0x434c5e, search: 0x434c5e, text_selection: None, card: 0x3b4252,
         switch_track: 0xb48ead, switch_knob: 0x2b313c, raised: 0x3b4252, overlay_control: 0x434c5e,
         strong_border: 0x696e78, scrollbar: 0x7b808a, text: 0xe5e9f0, secondary: 0xc4a7bf, tertiary: 0xb48ead,
         control: 50, hover: 100, pressed: 165,
@@ -306,7 +306,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/charcoal-atelier", name: "Charcoal Atelier", light: false, palette: BuiltinPalette {
         canvas: 0x121212, pane: 0x161616, border: 0x323232, active_tab: 0x393939, active_border: 0x464646,
-        sidebar: 0x161616, sidebar_border: 0x333333, selected: 0x201f1f, search: 0x252525, card: 0x191919,
+        sidebar: 0x161616, sidebar_border: 0x333333, selected: 0x201f1f, search: 0x252525, text_selection: None, card: 0x191919,
         switch_track: 0xec623d, switch_knob: 0xfde8e2, raised: 0x262626, overlay_control: 0x2a2a2a,
         strong_border: 0x4b4a48, scrollbar: 0x595755, text: 0xd6d2cc, secondary: 0x8f8c88, tertiary: 0x716f6c,
         control: 19, hover: 40, pressed: 72,
@@ -318,7 +318,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/cinder-peak", name: "Cinder Peak", light: false, palette: BuiltinPalette {
         canvas: 0x110c0d, pane: 0x151011, border: 0x312d2e, active_tab: 0x383031, active_border: 0x453d3e,
-        sidebar: 0x151011, sidebar_border: 0x362a2d, selected: 0x1f191a, search: 0x251f1f, card: 0x181314,
+        sidebar: 0x151011, sidebar_border: 0x362a2d, selected: 0x1f191a, search: 0x251f1f, text_selection: None, card: 0x181314,
         switch_track: 0xfd5426, switch_knob: 0xffe6df, raised: 0x252021, overlay_control: 0x292424,
         strong_border: 0x4d4443, scrollbar: 0x5b5150, text: 0xddccc6, secondary: 0x928582, tertiary: 0x736866,
         control: 21, hover: 45, pressed: 79,
@@ -330,7 +330,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/coastal", name: "Coastal Linen", light: true, palette: BuiltinPalette {
         canvas: 0xf4f0e9, pane: 0xfaf6ed, border: 0xe2e0da, active_tab: 0xfcfaf4, active_border: 0xfffffd,
-        sidebar: 0xfaf6ed, sidebar_border: 0xfdfbef, selected: 0xf0eee5, search: 0xebe8e1, card: 0xede9e1,
+        sidebar: 0xfaf6ed, sidebar_border: 0xfdfbef, selected: 0xf0eee5, search: 0xebe8e1, text_selection: None, card: 0xede9e1,
         switch_track: 0x00728d, switch_knob: 0xffffff, raised: 0xfcfaf5, overlay_control: 0xf8f5f1,
         strong_border: 0xd2d1cd, scrollbar: 0xa3a5a7, text: 0x3d4652, secondary: 0x656c74, tertiary: 0x84898e,
         control: 23, hover: 50, pressed: 95,
@@ -342,7 +342,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/cobalt", name: "Cobalt Foundry", light: false, palette: BuiltinPalette {
         canvas: 0x0c1118, pane: 0x10151c, border: 0x2d3137, active_tab: 0x303843, active_border: 0x3d4550,
-        sidebar: 0x10151c, sidebar_border: 0x273242, selected: 0x191e26, search: 0x1e242b, card: 0x13181f,
+        sidebar: 0x10151c, sidebar_border: 0x273242, selected: 0x191e26, search: 0x1e242b, text_selection: None, card: 0x13181f,
         switch_track: 0x48a9fd, switch_knob: 0xe4f2ff, raised: 0x20252c, overlay_control: 0x242930,
         strong_border: 0x424a53, scrollbar: 0x4f5761, text: 0xc2cedb, secondary: 0x828c97, tertiary: 0x666f79,
         control: 20, hover: 42, pressed: 76,
@@ -354,7 +354,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/ember", name: "Ember Hollow", light: false, palette: BuiltinPalette {
         canvas: 0x130e0c, pane: 0x171210, border: 0x332e2d, active_tab: 0x3b3330, active_border: 0x48403d,
-        sidebar: 0x171210, sidebar_border: 0x382d29, selected: 0x211b19, search: 0x27211e, card: 0x1a1513,
+        sidebar: 0x171210, sidebar_border: 0x382d29, selected: 0x211b19, search: 0x27211e, text_selection: None, card: 0x1a1513,
         switch_track: 0xfa8f47, switch_knob: 0xffeee4, raised: 0x272220, overlay_control: 0x2b2623,
         strong_border: 0x4e4641, scrollbar: 0x5d534e, text: 0xe0cfc4, secondary: 0x94877f, tertiary: 0x756a64,
         control: 20, hover: 42, pressed: 76,
@@ -366,7 +366,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/glacier", name: "Glacier Mint", light: true, palette: BuiltinPalette {
         canvas: 0xebf3f0, pane: 0xf0f9f6, border: 0xd7e3df, active_tab: 0xf6fcfa, active_border: 0xffffff,
-        sidebar: 0xf0f9f6, sidebar_border: 0xf2fdfa, selected: 0xe6f0ed, search: 0xe0ebe7, card: 0xe4ece9,
+        sidebar: 0xf0f9f6, sidebar_border: 0xf2fdfa, selected: 0xe6f0ed, search: 0xe0ebe7, text_selection: None, card: 0xe4ece9,
         switch_track: 0x007a5b, switch_knob: 0xffffff, raised: 0xf6fbfa, overlay_control: 0xf2f7f6,
         strong_border: 0xc8d4d0, scrollbar: 0x99a9a4, text: 0x2f4640, secondary: 0x5c706a, tertiary: 0x7b8d87,
         control: 22, hover: 49, pressed: 93,
@@ -378,7 +378,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/heliotrope", name: "Heliotrope Haze", light: false, palette: BuiltinPalette {
         canvas: 0x100c1a, pane: 0x14101f, border: 0x302d3a, active_tab: 0x363046, active_border: 0x433d53,
-        sidebar: 0x14101f, sidebar_border: 0x332a4c, selected: 0x1e1929, search: 0x242030, card: 0x171321,
+        sidebar: 0x14101f, sidebar_border: 0x332a4c, selected: 0x1e1929, search: 0x242030, text_selection: None, card: 0x171321,
         switch_track: 0xfd53e2, switch_knob: 0xffe5fb, raised: 0x24202f, overlay_control: 0x282433,
         strong_border: 0x4a4458, scrollbar: 0x575166, text: 0xdcd2ee, secondary: 0x8d859d, tertiary: 0x6f687f,
         control: 20, hover: 42, pressed: 75,
@@ -390,7 +390,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/ink", name: "Ink Meridian", light: false, palette: BuiltinPalette {
         canvas: 0x0d121d, pane: 0x101623, border: 0x2d323d, active_tab: 0x303b4e, active_border: 0x3d485b,
-        sidebar: 0x101623, sidebar_border: 0x263351, selected: 0x19202d, search: 0x1f2533, card: 0x141924,
+        sidebar: 0x101623, sidebar_border: 0x263351, selected: 0x19202d, search: 0x1f2533, text_selection: None, card: 0x141924,
         switch_track: 0x729df5, switch_knob: 0xeaf1fe, raised: 0x202734, overlay_control: 0x242a37,
         strong_border: 0x434a5a, scrollbar: 0x505868, text: 0xccd6ea, secondary: 0x848d9f, tertiary: 0x677081,
         control: 19, hover: 40, pressed: 71,
@@ -402,7 +402,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/iris", name: "Iris Mist", light: true, palette: BuiltinPalette {
         canvas: 0xf4f0ff, pane: 0xfcfaff, border: 0xd9d4e6, active_tab: 0xe7e0f8, active_border: 0xf0e9ff,
-        sidebar: 0xfcfaff, sidebar_border: 0xd0c6ec, selected: 0xe7e1f4, search: 0xedeaf1, card: 0xfcfaff,
+        sidebar: 0xfcfaff, sidebar_border: 0xd0c6ec, selected: 0xe7e1f4, search: 0xedeaf1, text_selection: None, card: 0xfcfaff,
         switch_track: 0x6449b4, switch_knob: 0xffffff, raised: 0xe7e0f8, overlay_control: 0xe7e0f8,
         strong_border: 0xc5c0d3, scrollbar: 0xa8a2b8, text: 0x3f3655, secondary: 0x7d758f, tertiary: 0x948da5,
         control: 19, hover: 41, pressed: 79,
@@ -414,7 +414,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/ivory-gallery", name: "Ivory Gallery", light: true, palette: BuiltinPalette {
         canvas: 0xf9f9f9, pane: 0xffffff, border: 0xe7e8e9, active_tab: 0xfbfcfe, active_border: 0xffffff,
-        sidebar: 0xffffff, sidebar_border: 0xffffff, selected: 0xf4f4f4, search: 0xededee, card: 0xf2f2f2,
+        sidebar: 0xffffff, sidebar_border: 0xffffff, selected: 0xf4f4f4, search: 0xededee, text_selection: None, card: 0xf2f2f2,
         switch_track: 0x0066e4, switch_knob: 0xffffff, raised: 0xfbfcfe, overlay_control: 0xf7f8fa,
         strong_border: 0xd8d9da, scrollbar: 0xaaabae, text: 0x1f2328, secondary: 0x6e7175, tertiary: 0x8c8e91,
         control: 18, hover: 41, pressed: 78,
@@ -426,7 +426,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/juniper", name: "Juniper Smoke", light: false, palette: BuiltinPalette {
         canvas: 0x131714, pane: 0x171b18, border: 0x333634, active_tab: 0x3c423e, active_border: 0x494f4b,
-        sidebar: 0x171b18, sidebar_border: 0x313a33, selected: 0x202521, search: 0x252a26, card: 0x1a1e1b,
+        sidebar: 0x171b18, sidebar_border: 0x313a33, selected: 0x202521, search: 0x252a26, text_selection: None, card: 0x1a1e1b,
         switch_track: 0xa3c3a7, switch_knob: 0xf1f6f2, raised: 0x282c29, overlay_control: 0x2a2f2b,
         strong_border: 0x4a4f4b, scrollbar: 0x575d58, text: 0xccd5cd, secondary: 0x8b938c, tertiary: 0x6e756f,
         control: 17, hover: 38, pressed: 69,
@@ -438,7 +438,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/lavender-postcard", name: "Lavender Postcard", light: true, palette: BuiltinPalette {
         canvas: 0xf1eef5, pane: 0xf7f4fb, border: 0xe1dde7, active_tab: 0xfaf8fd, active_border: 0xffffff,
-        sidebar: 0xf7f4fb, sidebar_border: 0xfcf9fe, selected: 0xedebf2, search: 0xe8e5ed, card: 0xeae7ed,
+        sidebar: 0xf7f4fb, sidebar_border: 0xfcf9fe, selected: 0xedebf2, search: 0xe8e5ed, text_selection: None, card: 0xeae7ed,
         switch_track: 0x7353b7, switch_knob: 0xffffff, raised: 0xfaf8fd, overlay_control: 0xf6f4f9,
         strong_border: 0xd2ced9, scrollbar: 0xa7a1b1, text: 0x40374f, secondary: 0x6f677c, tertiary: 0x8b8597,
         control: 21, hover: 47, pressed: 90,
@@ -450,7 +450,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/midnight-tundra", name: "Midnight Tundra", light: false, palette: BuiltinPalette {
         canvas: 0x0a1017, pane: 0x0e141c, border: 0x2b3037, active_tab: 0x2d3642, active_border: 0x3a434f,
-        sidebar: 0x0e141c, sidebar_border: 0x243143, selected: 0x171e26, search: 0x1d232c, card: 0x11171e,
+        sidebar: 0x0e141c, sidebar_border: 0x243143, selected: 0x171e26, search: 0x1d232c, text_selection: None, card: 0x11171e,
         switch_track: 0x8db8d8, switch_knob: 0xeef5fa, raised: 0x1e242b, overlay_control: 0x22282f,
         strong_border: 0x414951, scrollbar: 0x4e565f, text: 0xc9d4de, secondary: 0x818b94, tertiary: 0x656e77,
         control: 20, hover: 42, pressed: 75,
@@ -462,7 +462,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/misty-forest", name: "Misty Forest", light: false, palette: BuiltinPalette {
         canvas: 0x0f1612, pane: 0x121a16, border: 0x2e3532, active_tab: 0x344039, active_border: 0x414d46,
-        sidebar: 0x121a16, sidebar_border: 0x283a31, selected: 0x1b241f, search: 0x202924, card: 0x161d19,
+        sidebar: 0x121a16, sidebar_border: 0x283a31, selected: 0x1b241f, search: 0x202924, text_selection: None, card: 0x161d19,
         switch_track: 0x9cc29f, switch_knob: 0xf0f6f1, raised: 0x242b27, overlay_control: 0x272e29,
         strong_border: 0x454e48, scrollbar: 0x525c55, text: 0xc4d2c5, secondary: 0x869288, tertiary: 0x69746c,
         control: 18, hover: 39, pressed: 72,
@@ -474,7 +474,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/moss-cathedral", name: "Moss Cathedral", light: false, palette: BuiltinPalette {
         canvas: 0x0b130c, pane: 0x0e170f, border: 0x2b332c, active_tab: 0x2f3c30, active_border: 0x3c493d,
-        sidebar: 0x0e170f, sidebar_border: 0x223725, selected: 0x172118, search: 0x1d261d, card: 0x121a13,
+        sidebar: 0x0e170f, sidebar_border: 0x223725, selected: 0x172118, search: 0x1d261d, text_selection: None, card: 0x121a13,
         switch_track: 0x89d689, switch_knob: 0xeef9ee, raised: 0x1f2720, overlay_control: 0x232b23,
         strong_border: 0x424c41, scrollbar: 0x4f5a4e, text: 0xc6d5c2, secondary: 0x828f80, tertiary: 0x667164,
         control: 19, hover: 41, pressed: 74,
@@ -486,7 +486,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/neon-arcade", name: "Neon Arcade", light: false, palette: BuiltinPalette {
         canvas: 0x090910, pane: 0x0d0d15, border: 0x2a2a31, active_tab: 0x2b2b38, active_border: 0x383845,
-        sidebar: 0x0d0d15, sidebar_border: 0x272739, selected: 0x171720, search: 0x1d1e27, card: 0x101017,
+        sidebar: 0x0d0d15, sidebar_border: 0x272739, selected: 0x171720, search: 0x1d1e27, text_selection: None, card: 0x101017,
         switch_track: 0xfd06e6, switch_knob: 0xffdafc, raised: 0x1d1d25, overlay_control: 0x212129,
         strong_border: 0x41424e, scrollbar: 0x4f505c, text: 0xd8dcf0, secondary: 0x818393, tertiary: 0x656775,
         control: 22, hover: 45, pressed: 79,
@@ -498,7 +498,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/newsprint-fog", name: "Newsprint Fog", light: true, palette: BuiltinPalette {
         canvas: 0xececea, pane: 0xf2f2f0, border: 0xdcdcda, active_tab: 0xf7f7f5, active_border: 0xfffffe,
-        sidebar: 0xf2f2f0, sidebar_border: 0xf9f9f7, selected: 0xe9e9e6, search: 0xe3e3e1, card: 0xe5e5e3,
+        sidebar: 0xf2f2f0, sidebar_border: 0xf9f9f7, selected: 0xe9e9e6, search: 0xe3e3e1, text_selection: None, card: 0xe5e5e3,
         switch_track: 0xb23725, switch_knob: 0xffffff, raised: 0xf7f7f5, overlay_control: 0xf3f3f1,
         strong_border: 0xcdcdcb, scrollbar: 0xa1a19f, text: 0x333331, secondary: 0x696967, tertiary: 0x858583,
         control: 21, hover: 46, pressed: 87,
@@ -510,7 +510,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/nocturne-rose", name: "Nocturne Rose", light: false, palette: BuiltinPalette {
         canvas: 0x150e12, pane: 0x191216, border: 0x352e32, active_tab: 0x3e3339, active_border: 0x4b4046,
-        sidebar: 0x191216, sidebar_border: 0x3c2c35, selected: 0x231b20, search: 0x292125, card: 0x1c1519,
+        sidebar: 0x191216, sidebar_border: 0x3c2c35, selected: 0x231b20, search: 0x292125, text_selection: None, card: 0x1c1519,
         switch_track: 0xfd679d, switch_knob: 0xffe8f1, raised: 0x292226, overlay_control: 0x2d262a,
         strong_border: 0x51454b, scrollbar: 0x5f5258, text: 0xe2cdd6, secondary: 0x96868d, tertiary: 0x786a70,
         control: 20, hover: 42, pressed: 74,
@@ -522,7 +522,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/orchard-breeze", name: "Orchard Breeze", light: true, palette: BuiltinPalette {
         canvas: 0xeef3ea, pane: 0xf4f9ef, border: 0xdce3d7, active_tab: 0xf8fbf5, active_border: 0xfffffe,
-        sidebar: 0xf4f9ef, sidebar_border: 0xf7fdf1, selected: 0xebf0e6, search: 0xe5ebe0, card: 0xe7ece3,
+        sidebar: 0xf4f9ef, sidebar_border: 0xf7fdf1, selected: 0xebf0e6, search: 0xe5ebe0, text_selection: None, card: 0xe7ece3,
         switch_track: 0x317723, switch_knob: 0xffffff, raised: 0xf8fbf5, overlay_control: 0xf4f7f1,
         strong_border: 0xccd4c7, scrollbar: 0x9ea999, text: 0x3a4a35, secondary: 0x62705d, tertiary: 0x808d7b,
         control: 23, hover: 50, pressed: 95,
@@ -534,7 +534,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/oxblood-library", name: "Oxblood Library", light: false, palette: BuiltinPalette {
         canvas: 0x140c0e, pane: 0x191012, border: 0x352d2e, active_tab: 0x3e3033, active_border: 0x4b3d40,
-        sidebar: 0x191012, sidebar_border: 0x3e292e, selected: 0x23191b, search: 0x291f20, card: 0x1b1315,
+        sidebar: 0x191012, sidebar_border: 0x3e292e, selected: 0x23191b, search: 0x291f20, text_selection: None, card: 0x1b1315,
         switch_track: 0xe26157, switch_knob: 0xfbe8e6, raised: 0x292022, overlay_control: 0x2d2425,
         strong_border: 0x514443, scrollbar: 0x5f5150, text: 0xdfcbc2, secondary: 0x968581, tertiary: 0x776966,
         control: 21, hover: 44, pressed: 78,
@@ -546,7 +546,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/peach-veranda", name: "Peach Veranda", light: true, palette: BuiltinPalette {
         canvas: 0xf7ede6, pane: 0xfff3ea, border: 0xe9dcd3, active_tab: 0xfff8f2, active_border: 0xfffffb,
-        sidebar: 0xfff3ea, sidebar_border: 0xfff8ec, selected: 0xf6eae1, search: 0xf1e4db, card: 0xf0e6df,
+        sidebar: 0xfff3ea, sidebar_border: 0xfff8ec, selected: 0xf6eae1, search: 0xf1e4db, text_selection: None, card: 0xf0e6df,
         switch_track: 0xa7491d, switch_knob: 0xffffff, raised: 0xfef8f4, overlay_control: 0xfaf4ef,
         strong_border: 0xd9cdc6, scrollbar: 0xb0a199, text: 0x4d3a33, secondary: 0x796760, tertiary: 0x94847d,
         control: 22, hover: 48, pressed: 92,
@@ -558,7 +558,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/petal", name: "Petal Paper", light: true, palette: BuiltinPalette {
         canvas: 0xfff3f6, pane: 0xfffafa, border: 0xe3d6db, active_tab: 0xf5e1e6, active_border: 0xfeeaef,
-        sidebar: 0xfffafa, sidebar_border: 0xeac6d4, selected: 0xf3e0e6, search: 0xf0eaeb, card: 0xfffafa,
+        sidebar: 0xfffafa, sidebar_border: 0xeac6d4, selected: 0xf3e0e6, search: 0xf0eaeb, text_selection: None, card: 0xfffafa,
         switch_track: 0xac406c, switch_knob: 0xffffff, raised: 0xf5e1e6, overlay_control: 0xf5e1e6,
         strong_border: 0xcfc1c7, scrollbar: 0xb1a2aa, text: 0x463240, secondary: 0x85747e, tertiary: 0x9d8d96,
         control: 19, hover: 41, pressed: 79,
@@ -570,7 +570,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/petrol-lagoon", name: "Petrol Lagoon", light: false, palette: BuiltinPalette {
         canvas: 0x081214, pane: 0x0b1619, border: 0x283235, active_tab: 0x283b3e, active_border: 0x35484b,
-        sidebar: 0x0b1619, sidebar_border: 0x1c353c, selected: 0x142023, search: 0x1a2628, card: 0x0f191b,
+        sidebar: 0x0b1619, sidebar_border: 0x1c353c, selected: 0x142023, search: 0x1a2628, text_selection: None, card: 0x0f191b,
         switch_track: 0x06d6c3, switch_knob: 0xdaf9f6, raised: 0x1d2628, overlay_control: 0x202a2c,
         strong_border: 0x3d4b4d, scrollbar: 0x4a595a, text: 0xc2d8d8, secondary: 0x7c8e8f, tertiary: 0x617172,
         control: 20, hover: 41, pressed: 74,
@@ -582,7 +582,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/phosphor-archive", name: "Phosphor Archive", light: false, palette: BuiltinPalette {
         canvas: 0x070e08, pane: 0x09120b, border: 0x272e28, active_tab: 0x253328, active_border: 0x324035,
-        sidebar: 0x09120b, sidebar_border: 0x1c3121, selected: 0x111d12, search: 0x152317, card: 0x0e150f,
+        sidebar: 0x09120b, sidebar_border: 0x1c3121, selected: 0x111d12, search: 0x152317, text_selection: None, card: 0x0e150f,
         switch_track: 0x20f531, switch_knob: 0xdefee0, raised: 0x1a221c, overlay_control: 0x1d261f,
         strong_border: 0x344a36, scrollbar: 0x3f5941, text: 0xa8e5a8, secondary: 0x689069, tertiary: 0x527253,
         control: 21, hover: 44, pressed: 78,
@@ -594,7 +594,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/plum", name: "Plum Dusk", light: false, palette: BuiltinPalette {
         canvas: 0x1b1320, pane: 0x291c2d, border: 0x392f3e, active_tab: 0x3b2941, active_border: 0x5a4066,
-        sidebar: 0x291c2d, sidebar_border: 0x493454, selected: 0x412d48, search: 0x382a3c, card: 0x291c2d,
+        sidebar: 0x291c2d, sidebar_border: 0x493454, selected: 0x412d48, search: 0x382a3c, text_selection: None, card: 0x291c2d,
         switch_track: 0xd498ee, switch_knob: 0x1b1320, raised: 0x3b2941, overlay_control: 0x3b2941,
         strong_border: 0x4e4453, scrollbar: 0x6e6273, text: 0xe1cfe6, secondary: 0x9e8fa3, tertiary: 0x847789,
         control: 21, hover: 42, pressed: 73,
@@ -606,7 +606,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/polar-aurora", name: "Polar Aurora", light: false, palette: BuiltinPalette {
         canvas: 0x080c12, pane: 0x0b1017, border: 0x282d33, active_tab: 0x283039, active_border: 0x353d46,
-        sidebar: 0x0b1016, sidebar_border: 0x212c3a, selected: 0x141a20, search: 0x1b2026, card: 0x0f1319,
+        sidebar: 0x0b1016, sidebar_border: 0x212c3a, selected: 0x141a20, search: 0x1b2026, text_selection: None, card: 0x0f1319,
         switch_track: 0x43f6b2, switch_knob: 0xe3fef4, raised: 0x1b2026, overlay_control: 0x1f242a,
         strong_border: 0x3e454d, scrollbar: 0x4c535a, text: 0xcfdae2, secondary: 0x7e878f, tertiary: 0x626a72,
         control: 21, hover: 44, pressed: 78,
@@ -618,7 +618,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/porcelain-morning", name: "Porcelain Morning", light: true, palette: BuiltinPalette {
         canvas: 0xf1f3f4, pane: 0xf7f9fa, border: 0xdfe3e5, active_tab: 0xfafcfd, active_border: 0xffffff,
-        sidebar: 0xf7f9fa, sidebar_border: 0xfafdfd, selected: 0xeceff0, search: 0xe7eaeb, card: 0xeaeced,
+        sidebar: 0xf7f9fa, sidebar_border: 0xfafdfd, selected: 0xeceff0, search: 0xe7eaeb, text_selection: None, card: 0xeaeced,
         switch_track: 0x0068ce, switch_knob: 0xffffff, raised: 0xfafcfc, overlay_control: 0xf5f7f9,
         strong_border: 0xcfd4d6, scrollbar: 0xa1a7ac, text: 0x2e3a42, secondary: 0x656e75, tertiary: 0x838b91,
         control: 21, hover: 46, pressed: 88,
@@ -630,7 +630,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/roasted-umber", name: "Roasted Umber", light: false, palette: BuiltinPalette {
         canvas: 0x120d0a, pane: 0x16110d, border: 0x322e2a, active_tab: 0x39312b, active_border: 0x463e38,
-        sidebar: 0x16110d, sidebar_border: 0x372c23, selected: 0x201a15, search: 0x26201b, card: 0x191411,
+        sidebar: 0x16110d, sidebar_border: 0x372c23, selected: 0x201a15, search: 0x26201b, text_selection: None, card: 0x191411,
         switch_track: 0xcd8a43, switch_knob: 0xf8eee3, raised: 0x26211d, overlay_control: 0x2a2521,
         strong_border: 0x4e453d, scrollbar: 0x5c524a, text: 0xd9c8b8, secondary: 0x93867a, tertiary: 0x756960,
         control: 22, hover: 45, pressed: 80,
@@ -642,7 +642,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/saffron-nightfall", name: "Saffron Nightfall", light: false, palette: BuiltinPalette {
         canvas: 0x0f0f1b, pane: 0x131320, border: 0x2f2f3b, active_tab: 0x343448, active_border: 0x414155,
-        sidebar: 0x131320, sidebar_border: 0x2e2e4c, selected: 0x1d1d28, search: 0x23222d, card: 0x161622,
+        sidebar: 0x131320, sidebar_border: 0x2e2e4c, selected: 0x1d1d28, search: 0x23222d, text_selection: None, card: 0x161622,
         switch_track: 0xfdbe06, switch_knob: 0xfff5da, raised: 0x232330, overlay_control: 0x272733,
         strong_border: 0x484850, scrollbar: 0x56555b, text: 0xd9d4c8, secondary: 0x8d8a89, tertiary: 0x6f6d70,
         control: 20, hover: 41, pressed: 74,
@@ -654,7 +654,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/silver-point-dark", name: "Silver Point Dark", light: false, palette: BuiltinPalette {
         canvas: 0x0f0f0f, pane: 0x131313, border: 0x2f2f2f, active_tab: 0x343434, active_border: 0x414141,
-        sidebar: 0x131313, sidebar_border: 0x2f2f2f, selected: 0x1b1b1b, search: 0x202020, card: 0x161616,
+        sidebar: 0x131313, sidebar_border: 0x2f2f2f, selected: 0x1b1b1b, search: 0x202020, text_selection: None, card: 0x161616,
         switch_track: 0x8b8b8b, switch_knob: 0xeeeeee, raised: 0x232323, overlay_control: 0x272727,
         strong_border: 0x474747, scrollbar: 0x555555, text: 0xb4b4b4, secondary: 0x898989, tertiary: 0x6c6c6c,
         control: 24, hover: 50, pressed: 90,
@@ -666,7 +666,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/silver-point-light", name: "Silver Point Light", light: true, palette: BuiltinPalette {
         canvas: 0xeeeeee, pane: 0xf4f4f4, border: 0xdedede, active_tab: 0xf7f9fa, active_border: 0xffffff,
-        sidebar: 0xf4f4f4, sidebar_border: 0xfafafa, selected: 0xe9e9e9, search: 0xe3e3e3, card: 0xe7e7e7,
+        sidebar: 0xf4f4f4, sidebar_border: 0xfafafa, selected: 0xe9e9e9, search: 0xe3e3e3, text_selection: None, card: 0xe7e7e7,
         switch_track: 0x656565, switch_knob: 0xffffff, raised: 0xf7f9fa, overlay_control: 0xf3f5f6,
         strong_border: 0xcfcfcf, scrollbar: 0xa3a3a3, text: 0x1a1a1a, secondary: 0x6a6a6a, tertiary: 0x878787,
         control: 18, hover: 40, pressed: 76,
@@ -678,7 +678,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/sonoran-dusk", name: "Sonoran Dusk", light: false, palette: BuiltinPalette {
         canvas: 0x13100e, pane: 0x171412, border: 0x33302e, active_tab: 0x3b3633, active_border: 0x484340,
-        sidebar: 0x171412, sidebar_border: 0x37302b, selected: 0x211d1a, search: 0x272320, card: 0x1a1715,
+        sidebar: 0x171412, sidebar_border: 0x37302b, selected: 0x211d1a, search: 0x272320, text_selection: None, card: 0x1a1715,
         switch_track: 0xeba858, switch_knob: 0xfcf2e6, raised: 0x272422, overlay_control: 0x2b2825,
         strong_border: 0x4e4842, scrollbar: 0x5c554e, text: 0xddd0bf, secondary: 0x938a7e, tertiary: 0x746d64,
         control: 20, hover: 41, pressed: 74,
@@ -690,7 +690,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/static-noir", name: "Static Noir", light: false, palette: BuiltinPalette {
         canvas: 0x070707, pane: 0x0a0a0a, border: 0x272727, active_tab: 0x252525, active_border: 0x323232,
-        sidebar: 0x0a0a0a, sidebar_border: 0x242424, selected: 0x151515, search: 0x1c1c1c, card: 0x0e0e0e,
+        sidebar: 0x0a0a0a, sidebar_border: 0x242424, selected: 0x151515, search: 0x1c1c1c, text_selection: None, card: 0x0e0e0e,
         switch_track: 0xfd0606, switch_knob: 0xffdada, raised: 0x191919, overlay_control: 0x1e1e1e,
         strong_border: 0x404040, scrollbar: 0x4e4e4e, text: 0xededed, secondary: 0x818181, tertiary: 0x656565,
         control: 23, hover: 47, pressed: 79,
@@ -702,7 +702,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/sunlit-parchment", name: "Sunlit Parchment", light: true, palette: BuiltinPalette {
         canvas: 0xf2ecde, pane: 0xf9f2e1, border: 0xe3dcca, active_tab: 0xfbf7ed, active_border: 0xfffff6,
-        sidebar: 0xf9f2e1, sidebar_border: 0xfdf9e3, selected: 0xf0e9d8, search: 0xebe4d3, card: 0xebe5d7,
+        sidebar: 0xf9f2e1, sidebar_border: 0xfdf9e3, selected: 0xf0e9d8, search: 0xebe4d3, text_selection: None, card: 0xebe5d7,
         switch_track: 0x975300, switch_knob: 0xffffff, raised: 0xfbf7ee, overlay_control: 0xf7f3ea,
         strong_border: 0xd4cdbd, scrollbar: 0xa9a190, text: 0x4a3f2e, secondary: 0x726857, tertiary: 0x8e8474,
         control: 22, hover: 49, pressed: 94,
@@ -714,7 +714,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/terracotta-noon", name: "Terracotta Noon", light: true, palette: BuiltinPalette {
         canvas: 0xf3e9e0, pane: 0xfaefe4, border: 0xe5d8cd, active_tab: 0xfcf5ef, active_border: 0xfffef8,
-        sidebar: 0xfaefe4, sidebar_border: 0xfdf7e8, selected: 0xf1e6da, search: 0xece0d5, card: 0xece2d9,
+        sidebar: 0xfaefe4, sidebar_border: 0xfdf7e8, selected: 0xf1e6da, search: 0xece0d5, text_selection: None, card: 0xece2d9,
         switch_track: 0xa9421a, switch_knob: 0xffffff, raised: 0xfbf5f0, overlay_control: 0xf8f1ec,
         strong_border: 0xd6cac0, scrollbar: 0xac9e93, text: 0x4a382c, secondary: 0x766559, tertiary: 0x918276,
         control: 22, hover: 48, pressed: 91,
@@ -726,7 +726,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/velvet-dusk", name: "Velvet Dusk", light: false, palette: BuiltinPalette {
         canvas: 0x130d1d, pane: 0x171122, border: 0x332e3d, active_tab: 0x3b334c, active_border: 0x484059,
-        sidebar: 0x171122, sidebar_border: 0x382a51, selected: 0x211a2c, search: 0x262032, card: 0x1a1424,
+        sidebar: 0x171122, sidebar_border: 0x382a51, selected: 0x211a2c, search: 0x262032, text_selection: None, card: 0x1a1424,
         switch_track: 0xb478ee, switch_knob: 0xf4ebfd, raised: 0x272232, overlay_control: 0x2b2536,
         strong_border: 0x4c455a, scrollbar: 0x5a5268, text: 0xd6cbe6, secondary: 0x90869f, tertiary: 0x726a81,
         control: 20, hover: 43, pressed: 76,
@@ -738,7 +738,7 @@ pub(super) const PRESETS: &[Preset] = &[
     } },
     Preset { id: "builtin/whitby-bay", name: "Whitby Bay", light: false, palette: BuiltinPalette {
         canvas: 0x232632, pane: 0x272a38, border: 0x414450, active_tab: 0x555a6f, active_border: 0x62677c,
-        sidebar: 0x272a38, sidebar_border: 0x444b6b, selected: 0x313441, search: 0x383a47, card: 0x2a2d38,
+        sidebar: 0x272a38, sidebar_border: 0x444b6b, selected: 0x313441, search: 0x383a47, text_selection: None, card: 0x2a2d38,
         switch_track: 0x9c6bfa, switch_knob: 0xf0e9ff, raised: 0x393c4a, overlay_control: 0x3b3e4c,
         strong_border: 0x5b5e67, scrollbar: 0x6a6c74, text: 0xf7f7ee, secondary: 0xa4a6a7, tertiary: 0x84868b,
         control: 12, hover: 27, pressed: 51,
