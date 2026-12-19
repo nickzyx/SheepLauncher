@@ -85,14 +85,13 @@ async fn load_thumbnail(key: ThumbnailKey) -> Option<Arc<RenderImage>> {
 fn resize_bgra(image: DynamicImage, width: u32, height: u32) -> RgbaImage {
     let source_width = image.width();
     let source_height = image.height();
-    let crop_width = (source_height * width / height).clamp(1, source_width);
-    let crop_height = (source_width * height / width).clamp(1, source_height);
+    let crop_size = source_width.min(source_height);
     let mut pixels = image
         .crop_imm(
-            (source_width - crop_width) / 2,
-            (source_height - crop_height) / 2,
-            crop_width,
-            crop_height,
+            (source_width - crop_size) / 2,
+            (source_height - crop_size) / 2,
+            crop_size,
+            crop_size,
         )
         .into_rgba32f();
     for Rgba([red, green, blue, alpha]) in pixels.pixels_mut() {
@@ -192,6 +191,25 @@ mod tests {
         let resized = resize_bgra(DynamicImage::ImageRgba8(image), 64, 64);
         assert_eq!(resized.dimensions(), (64, 64));
         assert!(resized.pixels().all(|pixel| pixel.0 == [20, 40, 60, 255]));
+    }
+
+    #[test]
+    fn uneven_display_bounds_preserve_square_artwork_edges() {
+        let image = RgbaImage::from_fn(16, 16, |x, y| {
+            Rgba([
+                if x == 15 { 255 } else { 0 },
+                if y == 15 { 255 } else { 0 },
+                0,
+                255,
+            ])
+        });
+
+        for (width, height) in [(201, 200), (200, 201)] {
+            let resized = resize_bgra(DynamicImage::ImageRgba8(image.clone()), width, height);
+            assert_eq!(resized.dimensions(), (width, height));
+            assert!(resized.get_pixel(width - 1, height / 2).0[2] > 200);
+            assert!(resized.get_pixel(width / 2, height - 1).0[1] > 200);
+        }
     }
 
     #[test]
