@@ -1,13 +1,18 @@
-use std::time::Instant;
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Role, Stateful, Toggled, Window, div, img, prelude::*, px,
+    AccessibleAction, AnyElement, Bounds, Context, Div, FontWeight, MouseButton, Pixels, Role,
+    Stateful, Toggled, Window, canvas, div, img, prelude::*, px, relative,
 };
 
 use super::{Preferences, translate};
 use crate::{
     macos::dock_icon,
-    workspace::{preferences::shell, scrollbar, theme::color},
+    workspace::{
+        preferences::shell,
+        scrollbar,
+        theme::{color, glass},
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -57,6 +62,27 @@ impl Preferences {
                 window,
                 cx,
             ))
+            .when(style == "glass", |card| {
+                let label = translate("Apply to panes and sidebar");
+                let key = glass::FULL_WORKSPACE;
+                let enabled = self.get(key, cx) == "true";
+                card.children(glass::CONTROLS.map(|control| self.glass_slider(control, cx)))
+                    .child(
+                        shell::card_row(true).child(
+                            shell::setting_row()
+                                .child(label.clone())
+                                .child(shell::action(
+                                    shell::preferences_toggle(key, label, enabled),
+                                    key,
+                                    true,
+                                    cx,
+                                    move |prefs, _, cx| {
+                                        prefs.set(key, if enabled { "false" } else { "true" }, cx);
+                                    },
+                                )),
+                        ),
+                    )
+            })
             .child(
                 div()
                     .flex()
@@ -77,6 +103,171 @@ impl Preferences {
                     )),
             )
             .into_any_element()
+    }
+
+    fn glass_slider(&self, control: glass::Control, cx: &Context<Self>) -> Div {
+        let key = control.key;
+        let label = translate(control.label);
+        let value = control.value(&self.get(key, cx));
+        let fraction = (value - control.min) as f32 / (control.max - control.min) as f32;
+        let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+        let geometry = bounds.clone();
+        let set_at = move |prefs: &mut Self, x: Pixels, cx: &mut Context<Self>| {
+            let bounds = bounds.get();
+            let width = bounds.size.width - px(14.);
+            if width > px(0.) {
+                let fraction = ((x - bounds.origin.x - px(7.)) / width).clamp(0., 1.);
+                let value =
+                    control.min + (fraction * (control.max - control.min) as f32).round() as i32;
+                prefs.set_glass_slider(control, value, cx);
+            }
+        };
+        let move_to = set_at.clone();
+        let pointer = cx.weak_entity();
+        let set_accessible = cx.weak_entity();
+        let increment = set_accessible.clone();
+        let decrement = set_accessible.clone();
+        let readout = format!("{value}%");
+        let slider = div()
+            .id(key)
+            .accessibility_id(key)
+            .role(Role::Slider)
+            .aria_label(label.clone())
+            .aria_numeric_value(f64::from(value))
+            .aria_min_numeric_value(f64::from(control.min))
+            .aria_max_numeric_value(f64::from(control.max))
+            .aria_numeric_value_step(1.)
+            .focusable()
+            .tab_stop(true)
+            .w(px(170.))
+            .flex_shrink_1()
+            .min_w(px(80.))
+            .h(px(28.))
+            .relative()
+            .rounded_md()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(|slider| slider.border_color(color("controls.focus")))
+            .child(
+                canvas(
+                    move |bounds, _, _| geometry.set(bounds),
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                            if phase.bubble() && event.pressed_button == Some(MouseButton::Left) {
+                                let _ = pointer.update(cx, |prefs, cx| {
+                                    if prefs.glass_slider_drag == Some(key) {
+                                        move_to(prefs, event.position.x, cx);
+                                    }
+                                });
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(7.))
+                    .right(px(7.))
+                    .top(px(11.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(color("controls.divider"))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(fraction))
+                            .rounded_full()
+                            .bg(color("window.accent")),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(relative(fraction))
+                            .ml(px(-7.))
+                            .top(px(-5.))
+                            .size(px(14.))
+                            .rounded_full()
+                            .bg(color("window.text")),
+                    ),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |prefs, event: &gpui::MouseDownEvent, _, cx| {
+                    prefs.glass_slider_drag = Some(key);
+                    set_at(prefs, event.position.x, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|prefs, _, _, _| prefs.glass_slider_drag = None),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|prefs, _, _, _| prefs.glass_slider_drag = None),
+            )
+            .on_key_down(
+                cx.listener(move |prefs, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let value = control.value(&prefs.get(key, cx));
+                    let next = match event.keystroke.key.as_str() {
+                        "left" | "down" => value - 1,
+                        "right" | "up" => value + 1,
+                        "home" => control.min,
+                        "end" => control.max,
+                        _ => return,
+                    };
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    prefs.set_glass_slider(control, next, cx);
+                }),
+            )
+            .on_a11y_action(AccessibleAction::SetValue, move |data, _, cx| {
+                let value = match data {
+                    Some(accesskit::ActionData::NumericValue(value)) => Some(*value),
+                    Some(accesskit::ActionData::Value(value)) => value.parse().ok(),
+                    _ => None,
+                };
+                if let Some(value) = value.filter(|value| value.is_finite()) {
+                    let _ = set_accessible.update(cx, |prefs, cx| {
+                        prefs.set_glass_slider(control, value.round() as i32, cx)
+                    });
+                }
+            })
+            .on_a11y_action(AccessibleAction::Increment, move |_, _, cx| {
+                let _ = increment.update(cx, |prefs, cx| {
+                    let value = control.value(&prefs.get(key, cx));
+                    prefs.set_glass_slider(control, value + 1, cx);
+                });
+            })
+            .on_a11y_action(AccessibleAction::Decrement, move |_, _, cx| {
+                let _ = decrement.update(cx, |prefs, cx| {
+                    let value = control.value(&prefs.get(key, cx));
+                    prefs.set_glass_slider(control, value - 1, cx);
+                });
+            });
+        shell::card_row(true).child(
+            shell::setting_row().child(label).child(
+                div().flex().items_center().gap_3().child(slider).child(
+                    div()
+                        .w(px(48.))
+                        .text_right()
+                        .text_color(color("controls.secondary"))
+                        .child(readout),
+                ),
+            ),
+        )
+    }
+
+    fn set_glass_slider(&mut self, control: glass::Control, value: i32, cx: &mut Context<Self>) {
+        let value = value.clamp(control.min, control.max);
+        if value != control.value(&self.get(control.key, cx)) {
+            self.set(control.key, &value.to_string(), cx);
+        }
     }
 
     pub(in crate::workspace::preferences) fn dock_icon_card(

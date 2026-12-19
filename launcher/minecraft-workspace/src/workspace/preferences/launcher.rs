@@ -388,7 +388,8 @@ pub(super) fn apply_appearance(launcher: &WorkspaceStore, cx: &mut App) {
     crate::workspace::theme::install(
         schemes::resolve_mode(&preferences, &root, false, accent),
         schemes::resolve_mode(&preferences, &root, true, accent),
-        preferences["InterfaceStyle"] == "glass",
+        (preferences["InterfaceStyle"] == "glass")
+            .then(|| crate::workspace::theme::glass::Glass::from_preferences(&preferences)),
         preferences["TintWithTheme"] != "false",
     );
     crate::workspace::theme::sync_appearance(appearance.unwrap_or_else(|| cx.window_appearance()));

@@ -450,8 +450,11 @@ def main():
             if any(case.id == "accounts.skin_reset" for case in cases):
                 textures = Path(__file__).resolve().parents[1] / "launcher/minecraft-workspace/resources/skins/textures"
                 shutil.copytree(textures, payload / "default-skins")
+            if any(case.id == "launcher_settings.glass_controls" for case in cases):
+                sp.run(["clang", "-fobjc-arc", "-framework", "AppKit",
+                        Path(__file__).with_name("glass-backdrop.m"), "-o", payload / "glass-backdrop"], check=True)
             library_bounds = {
-                "launcher_settings.nested_scroll", "launcher_settings.mods_and_modpacks_toggles", "workspace.library_background_menu", "workspace.new_tab", "workspace.library_icon",
+                "launcher_settings.glass_controls", "launcher_settings.nested_scroll", "launcher_settings.mods_and_modpacks_toggles", "workspace.library_background_menu", "workspace.new_tab", "workspace.library_icon",
                 "workspace.quit", "launching.console_auto_close", "launching.console_in_game_crash",
                 "instance_management.restore_selection", "instance_management.total_playtime",
                 "launcher_settings.minecraft_use_system_glfw",

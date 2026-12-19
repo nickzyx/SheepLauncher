@@ -99,6 +99,7 @@ pub(in crate::workspace::preferences) fn theme_preferences(config: &str, root: &
             setting(config, "TintWithTheme").unwrap_or_else(|| "true".into()),
         ),
     ]);
+    values.extend(theme::glass::preferences(config));
     for mode in [false, true] {
         let key = mode_key(mode);
         let id = setting(config, key).unwrap_or_else(|| {

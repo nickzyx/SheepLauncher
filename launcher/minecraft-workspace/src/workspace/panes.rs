@@ -9,7 +9,7 @@ use gpui::{
 use super::{
     Session, TAB_BAR_HEIGHT, Tab, Workspace,
     tabs::{Axis, Direction, Divider, PaneLayout, PaneRect, Tabs},
-    theme::{color, dim_chrome, preset_color},
+    theme::{color, preset_color},
     view::{INSTANCE_PANEL_INSET, INSTANCE_PANEL_TOP_INSET, instance_panel},
 };
 use crate::{
@@ -332,7 +332,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn workspace_panes(&self, dim_headers: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn workspace_panes(&self, cx: &mut Context<Self>) -> Div {
         self.library_keyboard
             .borrow_mut()
             .retain(|pane, _| self.tabs.tab_id(&Tab::Library(*pane)).is_some());
@@ -382,7 +382,9 @@ impl Workspace {
                             (super::theme::number("sidebar.borderRadius") - BORDER).max(0.)
                         ))
                     })
-                    .bg(game_pane_background())
+                    .when(!super::theme::full_workspace_glass(), |body| {
+                        body.bg(game_pane_background())
+                    })
                     .child(self.session_body(leaf, Some(cx))),
             };
             let show_controls =
@@ -394,11 +396,9 @@ impl Workspace {
                     })
                     .id(id)
                     .group("workspace-pane")
-                    .child(dim_chrome(
-                        self.pane_header(leaf, show_controls, cx),
-                        dim_headers,
-                        pane_background(leaf),
-                        0.,
+                    .child(self.pane_header(leaf, show_controls, cx).when(
+                        super::theme::full_workspace_glass() && !transparent,
+                        |header| header.bg(gpui::transparent_black()),
                     ))
                     .child(body),
             );
@@ -559,10 +559,11 @@ fn game_pane_background() -> Rgba {
 }
 
 fn pane_background(leaf: &Tab) -> Rgba {
-    match leaf {
+    let fill = match leaf {
         Tab::Library(_) => preset_color("workspace.library", "sidebar.background").alpha(1.),
         Tab::Game(_) => game_pane_background(),
-    }
+    };
+    super::theme::workspace_panel_color(fill)
 }
 
 pub(super) fn pane_frame(

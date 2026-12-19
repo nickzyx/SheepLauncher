@@ -157,6 +157,7 @@ pub(super) struct Preferences {
     color_themes: launcher::ColorThemeCache,
     icon_gallery: launcher::IconGallery,
     dock_icon_scroll: ScrollHandle,
+    glass_slider_drag: Option<&'static str>,
     appearance_slides: [Option<launcher::appearance::SelectionSlide>; 2],
     open_choice: Option<&'static str>,
     highlighted_choice: Option<usize>,
@@ -418,6 +419,7 @@ impl Workspace {
                         color_themes: Default::default(),
                         icon_gallery: launcher::IconGallery::new(cx),
                         dock_icon_scroll,
+                        glass_slider_drag: None,
                         appearance_slides: [None; 2],
                         open_choice: None,
                         highlighted_choice: None,
@@ -621,10 +623,19 @@ impl Preferences {
             }) {
                 launcher::apply_appearance(&self.launcher, cx);
             }
+            if changes.keys().any(|key| theme::glass::is_key(key)) {
+                theme::set_glass(
+                    (self.initial["InterfaceStyle"] == "glass")
+                        .then(|| theme::glass::Glass::from_preferences(&self.initial)),
+                );
+                cx.refresh_windows();
+            }
             if let Some(icon) = changes.get("DockIcon") {
                 macos::dock_icon::select(icon, &self.initial["ColorScheme"], theme::light_mode());
             }
-            let reload_library = changes.keys().any(|key| *key != "DockIcon");
+            let reload_library = changes
+                .keys()
+                .any(|key| *key != "DockIcon" && !theme::glass::is_key(key));
             let _ = self.owner.update(cx, |workspace, cx| {
                 if reload_library {
                     workspace.load_library(cx);
