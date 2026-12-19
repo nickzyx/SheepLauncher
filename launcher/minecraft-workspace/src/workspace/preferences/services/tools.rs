@@ -393,11 +393,18 @@ impl Preferences {
         let empty = self.world_tools.rows.is_empty().then(|| {
             shell::empty_environment_row("world-tool-edit-empty", true, cx, Self::add_world_tool)
         });
-        shell::environment_table("Command", add, None, rows.chain(empty))
-            .py_2()
-            .when_some(self.world_tools.error(), |panel, problem| {
-                panel.child(detail(problem).text_color(color("controls.link")))
-            })
+        shell::environment_table(
+            "service-commands",
+            cx,
+            "Command",
+            add,
+            None,
+            rows.chain(empty),
+        )
+        .py_2()
+        .when_some(self.world_tools.error(), |panel, problem| {
+            panel.child(detail(problem).text_color(color("controls.link")))
+        })
     }
 
     fn add_world_tool(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {

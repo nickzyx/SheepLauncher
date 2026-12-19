@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Editor, Page, button, color, primary, with_scrollbar};
-use crate::workspace::notification::{self, Notification, Position};
+use crate::workspace::notification::{self, Notification};
 use crate::workspace::{input::TextInput, preferences::shell, scrollbar, table};
 
 #[derive(Clone)]
@@ -76,6 +76,7 @@ fn component_table_row(
     status: Div,
     actions: Div,
     header: bool,
+    cx: &gpui::App,
 ) -> Div {
     let columns = [
         div().flex_1().min_w_0().truncate().child(name.into()),
@@ -88,7 +89,7 @@ fn component_table_row(
     let row = if header {
         table::header(columns)
     } else {
-        table::row(columns)
+        table::row(cx, columns)
     };
     row.child(actions.w(px(24.)).flex_none())
 }
@@ -1832,14 +1833,7 @@ impl Editor {
                     .aria_label(super::translate("Dismiss status")),
                 )
             });
-        let position = self
-            .home
-            .read(cx)
-            .ok()
-            .and_then(|workspace| workspace.launcher.as_ref())
-            .and_then(|launcher| launcher.read_preferences().ok())
-            .and_then(|config| crate::client::setting(&config, notification::POSITION_KEY))
-            .map_or_else(Position::default, |value| Position::from_key(&value));
+        let position = self.notification_position(cx);
         let label = if messages.iter().any(|message| message.error) {
             "Settings error"
         } else {
@@ -1865,11 +1859,11 @@ impl Editor {
                 .child(
                     table::card().child(
                         table::toolbar()
-                            .child(
-                                shell::search_field(self.versions.component_search.clone())
-                                    .flex_1()
-                                    .min_w(px(120.)),
-                            )
+                            .child(table::search(
+                                "instance-components",
+                                self.versions.component_search.clone(),
+                                cx,
+                            ))
                             .child(self.reload_components_button(cx)),
                     ),
                 )
@@ -2470,6 +2464,7 @@ impl Editor {
                             .justify_end()
                             .child(self.component_more(component, editable, cx)),
                         false,
+                        cx,
                     ))
                     .on_click(cx.listener(move |editor, _, window, cx| {
                         select_with_click(editor, window, cx)
@@ -2524,11 +2519,11 @@ impl Editor {
             })
             .children(rows);
         let toolbar = table::toolbar()
-            .child(
-                shell::search_field(self.versions.component_search.clone())
-                    .flex_1()
-                    .min_w(px(120.)),
-            )
+            .child(table::search(
+                "instance-components",
+                self.versions.component_search.clone(),
+                cx,
+            ))
             .child(self.reload_components_button(cx))
             .child(self.import_component_button(editable, cx))
             .when(!profile.loaders.is_empty(), |bar| {
@@ -2558,6 +2553,7 @@ impl Editor {
                         div().child("Status"),
                         div(),
                         true,
+                        cx,
                     ))
                     .child(
                         with_scrollbar("version-components-scrollbar", &self.versions.scroll, list)
@@ -2958,27 +2954,30 @@ impl Editor {
                                     .focus_visible(|row| row.border_color(color("controls.focus")))
                                     .when(selected, |row| row.bg(color("controls.button")))
                                     .child(
-                                        table::row(catalog_columns(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_1()
-                                                .child(div().flex_none().size(px(13.)).when(
-                                                    recommendation.is_some(),
-                                                    |icon| {
-                                                        icon.child(
-                                                            crate::icons::glyph(
-                                                                "star",
-                                                                color("window.warning").into(),
+                                        table::row(
+                                            cx,
+                                            catalog_columns(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(div().flex_none().size(px(13.)).when(
+                                                        recommendation.is_some(),
+                                                        |icon| {
+                                                            icon.child(
+                                                                crate::icons::glyph(
+                                                                    "star",
+                                                                    color("window.warning").into(),
+                                                                )
+                                                                .size_full(),
                                                             )
-                                                            .size_full(),
-                                                        )
-                                                    },
-                                                ))
-                                                .child(div().min_w_0().truncate().child(name)),
-                                            choice.release_date().to_owned().into(),
-                                            choice.kind_label(),
-                                        ))
+                                                        },
+                                                    ))
+                                                    .child(div().min_w_0().truncate().child(name)),
+                                                choice.release_date().to_owned().into(),
+                                                choice.kind_label(),
+                                            ),
+                                        )
                                         .flex_1(),
                                     )
                                     .when(inline_actions, |row| {
@@ -2999,7 +2998,7 @@ impl Editor {
                                         let _ = editor.update(cx, |editor, cx| select(editor, cx));
                                     }),
                             )
-                            .h(px(32.)),
+                            .h(table::row_size(cx, 32., 29.)),
                         )
                     })
                     .collect()
@@ -3022,11 +3021,11 @@ impl Editor {
                 table::card()
                     .child(
                         table::toolbar()
-                            .child(
-                                shell::search_field(self.versions.search.clone())
-                                    .flex_1()
-                                    .min_w(px(120.)),
-                            )
+                            .child(table::search(
+                                "component-catalog",
+                                self.versions.search.clone(),
+                                cx,
+                            ))
                             .when(inline_actions, |bar| {
                                 let id = "refresh-component-catalog";
                                 let available = !self.versions.busy && self.editable();

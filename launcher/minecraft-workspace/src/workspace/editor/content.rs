@@ -874,6 +874,40 @@ impl Editor {
         cx.notify();
     }
 
+    pub(super) fn metadata_reset_notification(&self, cx: &Context<Self>) -> Option<Div> {
+        use super::super::notification::{self, Notification};
+
+        let section = self.content.section;
+        if self.page != Page::Files(section) {
+            return None;
+        }
+        let count = self.content.metadata_removed?;
+        let message = if count == 0 {
+            "No saved update metadata to reset."
+        } else {
+            "Update metadata reset."
+        };
+        Some(notification::popup(
+            "resource-metadata-reset-notification",
+            translate("Settings notification"),
+            self.notification_position(cx),
+            vec![Notification::status(
+                section.resource_accessibility_id("reset-status"),
+                translate(message),
+            )],
+            self.resource_button(
+                "resource-metadata-reset-dismiss".into(),
+                "Close".into(),
+                true,
+                cx,
+                |editor, _, cx| {
+                    editor.content.metadata_removed = None;
+                    cx.notify();
+                },
+            ),
+        ))
+    }
+
     fn reset_update_metadata(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let section = self.content.section;
         if !section.is_resource() || !self.editable() || self.content.loading || self.content.saving
@@ -1680,11 +1714,14 @@ impl Editor {
                 },
             ))
             .child(self.resource_control(
-                mod_row_icon_button(
-                    &trash_id,
-                    format!("Move {} to Trash", item.name),
-                    "delete",
-                    editable,
+                super::super::account_window::hint_below(
+                    mod_row_icon_button(
+                        &trash_id,
+                        format!("Move {} to Trash", item.name),
+                        "delete",
+                        editable,
+                    ),
+                    translate("Remove"),
                 ),
                 trash_id,
                 editable,
@@ -1979,12 +2016,9 @@ impl Editor {
                                     "mod-verify-dependencies-open" => {
                                         editor.begin_dependency_verification(cx)
                                     }
-                                    "check-resource" => editor.confirm_resource_version_lookup(
-                                        section,
-                                        item_id.clone(),
-                                        window,
-                                        cx,
-                                    ),
+                                    "check-resource" => {
+                                        editor.check_download(section.key(), item_id.clone(), cx);
+                                    }
                                     _ => editor.reset_update_metadata(window, cx),
                                 }
                             },
@@ -2182,7 +2216,11 @@ impl Editor {
             .aria_selected(selected)
             .flex()
             .items_center()
-            .h(px(if c.section == Screenshots { 78. } else { 54. }))
+            .h(if c.section.is_resource() {
+                super::super::table::row_size(cx, 54., if c.section.is_mod() { 42. } else { 38. })
+            } else {
+                px(if c.section == Screenshots { 78. } else { 54. })
+            })
             .px_3()
             .gap_3()
             .cursor_pointer()
@@ -2999,24 +3037,6 @@ impl Editor {
                             .aria_label(message.clone())
                     }),
             );
-        } else if section.is_resource()
-            && !c.loading
-            && let Some(count) = c.metadata_removed
-        {
-            let message = if count == 0 {
-                "No saved update metadata to reset."
-            } else {
-                "Update metadata reset."
-            };
-            panel = panel.child(
-                div()
-                    .id("resource-metadata-reset-status")
-                    .accessibility_id(section.resource_accessibility_id("reset-status"))
-                    .role(Role::Status)
-                    .aria_label(message)
-                    .text_color(color("window.mutedText"))
-                    .child(message),
-            );
         }
         panel = panel.children(self.upload_panel(section, cx));
         if let Some(updates) = self.updates_panel(cx) {
@@ -3134,11 +3154,11 @@ impl Editor {
             .flex_none()
             .items_center()
             .gap_2()
-            .child(
-                crate::workspace::preferences::shell::search_field(c.query.clone())
-                    .flex_1()
-                    .min_w_0(),
-            )
+            .child(if section.is_resource() {
+                super::super::table::search("instance-resources", c.query.clone(), cx)
+            } else {
+                shell::search_field(c.query.clone()).flex_1().min_w_0()
+            })
             .when(matches!(section, Worlds | Servers), |r| {
                 let enabled = self.can_refresh_content(section);
                 let editor = cx.weak_entity();

@@ -56,7 +56,9 @@ pub(in crate::workspace) fn environment_row(
         .child(div().flex().flex_none().justify_end().child(actions))
 }
 
-pub(in crate::workspace) fn environment_table(
+pub(in crate::workspace) fn environment_table<T: 'static>(
+    table_id: &'static str,
+    cx: &Context<T>,
     value_label: &'static str,
     actions: impl IntoElement,
     status: Option<Stateful<Div>>,
@@ -86,10 +88,19 @@ pub(in crate::workspace) fn environment_table(
                     .gap_2()
                     .child(div().flex_none().child(super::translate(value_label)))
                     .children(status.map(|status| status.min_w_0().truncate())),
-                actions,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(actions)
+                    .child(crate::workspace::table::padding_button(table_id, cx)),
             )),
         )
-        .children(rows.into_iter().map(|row| card_row(true).child(row)))
+        .children(rows.into_iter().map(|row| {
+            card_row(true)
+                .py(crate::workspace::table::row_size(cx, 5., 1.))
+                .child(row)
+        }))
 }
 
 pub(in crate::workspace) enum EnvironmentAction {

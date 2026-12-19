@@ -609,6 +609,18 @@ fn last_launch_label(timestamp: u64) -> Option<String> {
 }
 
 impl Editor {
+    fn notification_position(&self, cx: &Context<Self>) -> super::notification::Position {
+        use super::notification::{POSITION_KEY, Position};
+
+        self.home
+            .read(cx)
+            .ok()
+            .and_then(|workspace| workspace.launcher.as_ref())
+            .and_then(|launcher| launcher.read_preferences().ok())
+            .and_then(|config| crate::client::setting(&config, POSITION_KEY))
+            .map_or_else(Position::default, |value| Position::from_key(&value))
+    }
+
     fn editable(&self) -> bool {
         self.available && self.backend.is_some() && !self.running && !self.instance.locked
     }
@@ -771,6 +783,7 @@ impl Render for Editor {
                 .map(|menu| gpui::deferred(menu).with_priority(2)),
         )
         .children(self.version_notification_popup(cx).map(gpui::deferred))
+        .children(self.metadata_reset_notification(cx).map(gpui::deferred))
         .children(self.empty_component_popup(cx).map(gpui::deferred))
         .children(loader_conflicts.map(gpui::deferred))
         .children(mod_popup.map(|popup| gpui::deferred(popup).with_priority(2)))

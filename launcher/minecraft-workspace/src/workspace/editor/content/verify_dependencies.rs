@@ -171,6 +171,13 @@ impl Editor {
                                 .role(Role::Table)
                                 .aria_label("Dependency check results")
                                 .child(
+                                    div()
+                                        .flex()
+                                        .justify_end()
+                                        .py_1()
+                                        .child(table::padding_button("mod-dependency-results", cx)),
+                                )
+                                .child(
                                     table::header(dependency_columns("Mod", "Version", "Status"))
                                         .id("mod-verify-dependencies-header")
                                         .role(Role::Row),
@@ -198,11 +205,14 @@ impl Editor {
                                                 table::entry(
                                                     id.clone(),
                                                     true,
-                                                    table::row(dependency_columns(
-                                                        name,
-                                                        &entry.version,
-                                                        "Checked",
-                                                    )),
+                                                    table::row(
+                                                        cx,
+                                                        dependency_columns(
+                                                            name,
+                                                            &entry.version,
+                                                            "Checked",
+                                                        ),
+                                                    ),
                                                 )
                                                 .accessibility_id(id)
                                                 .role(Role::Row)
@@ -225,11 +235,14 @@ impl Editor {
                                                 table::entry(
                                                     id.clone(),
                                                     true,
-                                                    table::row(dependency_columns(
-                                                        name,
-                                                        &entry.version,
-                                                        "Missing",
-                                                    )),
+                                                    table::row(
+                                                        cx,
+                                                        dependency_columns(
+                                                            name,
+                                                            &entry.version,
+                                                            "Missing",
+                                                        ),
+                                                    ),
                                                 )
                                                 .accessibility_id(id)
                                                 .role(Role::Row)
@@ -247,11 +260,10 @@ impl Editor {
                                                 table::entry(
                                                     id.clone(),
                                                     true,
-                                                    table::row(dependency_columns(
-                                                        name,
-                                                        "—",
-                                                        "Unverified",
-                                                    )),
+                                                    table::row(
+                                                        cx,
+                                                        dependency_columns(name, "—", "Unverified"),
+                                                    ),
                                                 )
                                                 .accessibility_id(id)
                                                 .role(Role::Row)

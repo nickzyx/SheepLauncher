@@ -346,18 +346,39 @@ impl Editor {
     pub(super) fn mod_update_dropdown(&self, cx: &Context<Self>) -> Div {
         let state = &self.content.mod_updates;
         let channel = self.mod_update_channel();
-        let label = CHANNELS
+        let options = CHANNELS.map(|(key, label)| {
+            (
+                key,
+                if key == "configured" {
+                    "Use Launcher Settings"
+                } else {
+                    label
+                },
+            )
+        });
+        let label = options
             .iter()
             .find(|(key, _)| *key == channel)
-            .map_or(CHANNELS[0].1, |(_, label)| *label);
+            .map_or(options[0].1, |(_, label)| *label);
+        let width = 216.;
         let enabled =
             self.editable() && !self.content.loading && !self.content.saving && !state.saving;
         let id = "mod-update-channel";
         let trigger = self.resource_control(
-            button(id, label, enabled)
-                .min_w(gpui::px(180.))
-                .gap_2()
-                .child(inherited_glyph("chevron-down").size(px(14.)))
+            button(id, "", enabled)
+                .w(px(width))
+                .justify_start()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().min_w_0().truncate().child(translate(label)))
+                        .child(inherited_glyph("chevron-down").size(px(14.)).flex_none()),
+                )
                 .aria_label(format!("Check for updates: {label}"))
                 .aria_expanded(state.open),
             id.into(),
@@ -375,7 +396,7 @@ impl Editor {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .children(CHANNELS.map(|(key, label)| {
+                    .children(options.map(|(key, label)| {
                         let id = format!("mod-update-channel-{key}");
                         self.resource_control(
                             menu_choice(id.clone(), translate(label), key == channel)
@@ -389,7 +410,7 @@ impl Editor {
                         )
                     }))
             }),
-            216.,
+            width,
             cx,
             |editor, cx| {
                 editor.content.mod_updates.open = false;
@@ -464,10 +485,10 @@ impl Editor {
             })
             .when(!available, |icon| icon.opacity(0.65))
             .child(inherited_glyph("download").size(px(16.)));
-        let tooltip = if available {
-            translate("Update Available!")
-        } else {
-            label.into()
+        let tooltip = match outcome {
+            Some(Ok(Outcome::Available(_))) => translate("Update Available!"),
+            Some(Ok(Outcome::Current)) => translate("Up to date!"),
+            _ => label.into(),
         };
         let button = crate::workspace::account_window::hint_below(button, tooltip);
         let item_id = item.id.clone();

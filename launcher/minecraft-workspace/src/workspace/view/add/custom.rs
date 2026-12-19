@@ -165,6 +165,10 @@ impl Workspace {
                     .min_w_0()
                     .child(creation.version_search.clone()),
             )
+            .child(crate::workspace::table::padding_button(
+                "create-minecraft-versions",
+                cx,
+            ))
             .child(
                 refresh_button("refresh-minecraft-versions", *loading, !self.busy)
                     .on_workspace_action(cx, |this, _, cx| this.load_instance_versions(true, cx)),
@@ -181,6 +185,7 @@ impl Workspace {
                     count,
                     height,
                     Some(&creation.vanilla_scroll),
+                    cx,
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                         let Some(Dialog::Add {
                             versions, version, ..
@@ -248,10 +253,15 @@ impl Workspace {
         let header = div().flex().h(px(30.)).items_center().justify_end().when(
             state.loader.is_some(),
             |bar| {
-                bar.child(
-                    refresh_button("refresh-choices", state.fetching, !self.busy && has_game)
-                        .on_workspace_action(cx, |this, _, cx| this.fetch_choices(true, cx)),
-                )
+                bar.gap_2()
+                    .child(crate::workspace::table::padding_button(
+                        "creation-loader-versions",
+                        cx,
+                    ))
+                    .child(
+                        refresh_button("refresh-choices", state.fetching, !self.busy && has_game)
+                            .on_workspace_action(cx, |this, _, cx| this.fetch_choices(true, cx)),
+                    )
             },
         );
         let status = if state.fetching {
@@ -292,6 +302,7 @@ impl Workspace {
                     count,
                     height,
                     Some(&state.choice_scroll),
+                    cx,
                     cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                         let Some(Dialog::Add { creation, .. }) = this.creation_dialog() else {
                             return Vec::new();
@@ -314,6 +325,7 @@ impl Workspace {
                                     &release,
                                     creation.selected == Some(i),
                                     !this.busy,
+                                    cx,
                                 );
                                 Some(if this.busy {
                                     disabled_control(row)

@@ -1,11 +1,146 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Div, ElementId, FontWeight, HitboxBehavior, IntoElement, Role, ScrollHandle, Stateful, canvas,
-    div, fill, prelude::*, px,
+    App, Context, Div, ElementId, Entity, EntityId, FontWeight, Global, HitboxBehavior,
+    IntoElement, Pixels, Role, ScrollHandle, Stateful, canvas, div, fill, prelude::*, px,
 };
 
 use super::{preferences::shell, theme::color, view::reveal::Reveal};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RowPadding {
+    Compact,
+    #[default]
+    Comfortable,
+}
+
+impl RowPadding {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Comfortable => "Comfortable",
+        }
+    }
+}
+
+#[derive(Default)]
+struct TableDisplay {
+    padding: RowPadding,
+    open: Option<(EntityId, &'static str)>,
+}
+
+impl Global for TableDisplay {}
+
+pub(super) fn row_size(cx: &App, comfortable: f32, compact: f32) -> Pixels {
+    px(
+        if cx
+            .try_global::<TableDisplay>()
+            .is_some_and(|state| state.padding == RowPadding::Compact)
+        {
+            compact
+        } else {
+            comfortable
+        },
+    )
+}
+
+pub(super) fn search<T: 'static>(
+    id: &'static str,
+    input: Entity<super::input::TextInput>,
+    cx: &Context<T>,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .flex_1()
+        .min_w(px(120.))
+        .child(shell::search_field(input).flex_1().min_w_0())
+        .child(padding_button(id, cx))
+}
+
+pub(super) fn padding_button<T: 'static>(id: &'static str, cx: &Context<T>) -> Stateful<Div> {
+    use super::{
+        preferences::translate,
+        view::add::{dropdown_menu, menu_choice},
+    };
+
+    let owner = (cx.entity_id(), id);
+    let state = cx.try_global::<TableDisplay>();
+    let padding = state.map_or_else(RowPadding::default, |state| state.padding);
+    let open = state.is_some_and(|state| state.open == Some(owner));
+    let trigger_id = format!("{id}-row-padding");
+    let trigger = shell::dropdown_action(
+        super::editor::button(trigger_id.clone(), "", true)
+            .size(px(29.))
+            .px_0()
+            .aria_label(format!("Row padding: {}", translate(padding.label())))
+            .aria_expanded(open)
+            .child(crate::icons::inherited_glyph("miscellaneous").size(px(15.))),
+        trigger_id,
+        true,
+        open,
+        cx,
+        move |_, _, cx| {
+            cx.default_global::<TableDisplay>().open = if open { None } else { Some(owner) };
+            cx.refresh_windows();
+        },
+    );
+    let trigger = trigger.when(!open, |trigger| {
+        super::account_window::hint_below(trigger, translate("Row padding"))
+    });
+
+    dropdown_menu(
+        trigger,
+        open.then(|| {
+            div().flex().flex_col().gap(px(3.)).p(px(2.)).children(
+                [RowPadding::Compact, RowPadding::Comfortable].map(|choice| {
+                    let choice_id =
+                        format!("{id}-row-padding/{}", choice.label().to_ascii_lowercase());
+                    shell::dropdown_action(
+                        menu_choice(
+                            choice_id.clone(),
+                            translate(choice.label()),
+                            choice == padding,
+                        )
+                        .px(px(10.))
+                        .py(px(5.)),
+                        choice_id,
+                        true,
+                        false,
+                        cx,
+                        move |_, _, cx| {
+                            let state = cx.default_global::<TableDisplay>();
+                            state.padding = choice;
+                            state.open = None;
+                            cx.refresh_windows();
+                        },
+                    )
+                }),
+            )
+        }),
+        150.,
+        cx,
+        |_, cx| {
+            cx.default_global::<TableDisplay>().open = None;
+            cx.refresh_windows();
+        },
+    )
+    .flex_none()
+    .id(format!("{id}-padding-menu"))
+    .on_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, window, cx| {
+        if event.keystroke.key == "escape"
+            && cx
+                .try_global::<TableDisplay>()
+                .is_some_and(|state| state.open.is_some())
+        {
+            cx.default_global::<TableDisplay>().open = None;
+            window.prevent_default();
+            cx.stop_propagation();
+            cx.refresh_windows();
+        }
+    }))
+}
 
 pub(super) fn card() -> Div {
     shell::preferences_card()
@@ -13,7 +148,6 @@ pub(super) fn card() -> Div {
         .flex_col()
         .flex_1()
         .min_h_0()
-        .overflow_hidden()
 }
 
 pub(super) fn toolbar() -> Div {
@@ -27,18 +161,21 @@ pub(super) fn toolbar() -> Div {
 }
 
 pub(super) fn header(columns: impl IntoIterator<Item = Div>) -> Div {
-    row(columns.into_iter().enumerate().flat_map(|(index, column)| {
-        let separator = (index > 0).then(|| {
-            div()
-                .w_3()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(header_divider())
-        });
-        separator.into_iter().chain(std::iter::once(column))
-    }))
+    row_with_height(
+        px(29.),
+        columns.into_iter().enumerate().flat_map(|(index, column)| {
+            let separator = (index > 0).then(|| {
+                div()
+                    .w_3()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(header_divider())
+            });
+            separator.into_iter().chain(std::iter::once(column))
+        }),
+    )
     .gap_0()
     .border_1()
     .border_color(gpui::transparent_black())
@@ -54,14 +191,18 @@ pub(super) fn header_divider() -> Div {
         .bg(color("controls.divider"))
 }
 
-pub(super) fn row(columns: impl IntoIterator<Item = Div>) -> Div {
+pub(super) fn row(cx: &App, columns: impl IntoIterator<Item = Div>) -> Div {
+    row_with_height(row_size(cx, 29., 24.), columns)
+}
+
+fn row_with_height(height: Pixels, columns: impl IntoIterator<Item = Div>) -> Div {
     div()
         .flex_none()
         .flex()
         .items_center()
         .gap_3()
         .px_2()
-        .min_h(px(29.))
+        .min_h(height)
         .children(columns)
 }
 

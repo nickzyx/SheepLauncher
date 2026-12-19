@@ -64,7 +64,7 @@ def start(ax, *, selected=False, channel="release"):
 
 def mod_channel(ax, key):
     labels = {
-        "configured": "Use Settings",
+        "configured": "Use Launcher Settings",
         "release": "Release Only",
         "beta": "Release and Beta",
         "alpha": "Release, Beta and Alpha",
