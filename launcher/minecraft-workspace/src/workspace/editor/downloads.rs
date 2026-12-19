@@ -1189,7 +1189,7 @@ impl Editor {
             .flex_1()
             .min_h_0()
             .gap_2()
-            .pr_4();
+            .pr(px(super::super::scrollbar::TRACK_WIDTH));
 
         if let Some(project) = &state.selected {
             entries = entries.child(
@@ -1403,35 +1403,38 @@ impl Editor {
             }
         }
 
-        let footer = div().flex().items_center().gap_2().when(
-            state.selected.is_none() && (state.offset > 0 || state.next_offset.is_some()),
-            |footer| {
-                let previous = can_search && state.offset > 0;
-                let next = can_search && state.next_offset.is_some();
-                footer
-                    .child(download_control(
-                        button("download-previous", "Previous", previous),
-                        "download-previous",
-                        previous,
-                        cx,
-                        |editor, _, cx| {
-                            let offset = (editor.downloads.offset - 25).max(0);
+        let pagination =
+            state.selected.is_none() && (state.offset > 0 || state.next_offset.is_some());
+        let footer = || {
+            let previous = can_search && state.offset > 0;
+            let next = can_search && state.next_offset.is_some();
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .child(download_control(
+                    button("download-previous", "Previous", previous),
+                    "download-previous",
+                    previous,
+                    cx,
+                    |editor, _, cx| {
+                        let offset = (editor.downloads.offset - 25).max(0);
+                        editor.search_downloads(editor.downloads.query.clone(), offset, cx);
+                    },
+                ))
+                .child(download_control(
+                    button("download-next", "Next", next),
+                    "download-next",
+                    next,
+                    cx,
+                    |editor, _, cx| {
+                        if let Some(offset) = editor.downloads.next_offset {
                             editor.search_downloads(editor.downloads.query.clone(), offset, cx);
-                        },
-                    ))
-                    .child(download_control(
-                        button("download-next", "Next", next),
-                        "download-next",
-                        next,
-                        cx,
-                        |editor, _, cx| {
-                            if let Some(offset) = editor.downloads.next_offset {
-                                editor.search_downloads(editor.downloads.query.clone(), offset, cx);
-                            }
-                        },
-                    ))
-            },
-        );
+                        }
+                    },
+                ))
+        };
 
         body.when_some(state.world.as_ref(), |body, (_, name, _)| {
             let label = format!("World · {name}");
@@ -1564,7 +1567,7 @@ impl Editor {
                     })),
                 ))
         })
-        .child(footer)
+        .when(pagination, |body| body.child(footer()))
     }
 }
 

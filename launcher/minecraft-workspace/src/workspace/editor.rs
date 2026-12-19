@@ -763,7 +763,16 @@ impl Render for Editor {
                     Page::Version => self.version_panel(cx),
                     Page::InstallLoader(_) | Page::ChangeVersion(_) => self.catalog_page(cx),
                     Page::Settings(tab) => self.settings_panel(tab, cx),
-                    Page::Downloads => self.download_panel(cx),
+                    Page::Downloads => div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .px_5()
+                        .pt(px(11.))
+                        .pb_4()
+                        .child(self.download_panel(cx)),
                     Page::ModExport => self.mod_export_page(cx),
                     Page::Files(section) => self.content_panel(
                         section,
