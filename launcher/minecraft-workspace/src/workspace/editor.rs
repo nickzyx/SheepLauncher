@@ -300,6 +300,7 @@ pub(super) enum Page {
     Notes,
     Files(Section),
     Downloads,
+    ModExport,
     Version,
     InstallLoader(u64),
     ChangeVersion(u64),
@@ -628,8 +629,8 @@ impl Editor {
             return;
         }
         if self.page != page {
-            if page == Page::Downloads {
-                self.back.retain(|p| *p != Page::Downloads);
+            if matches!(page, Page::Downloads | Page::ModExport) {
+                self.back.retain(|p| *p != page);
             }
             self.back.push(self.page);
             self.versions.discard_catalog_pages(&self.forward);
@@ -645,6 +646,7 @@ impl Editor {
             self.downloads.resume_after_loader = false;
         }
         if changed {
+            self.dismiss_mod_row_menu(cx);
             self.switch_catalog_page(previous, page, cx);
             self.cancel_upload_confirmation(cx);
             self.log.cancel_pending_upload();
@@ -673,7 +675,11 @@ impl Editor {
                     self.refresh_details(cx);
                 }
             }
-            Page::Downloads | Page::Version | Page::InstallLoader(_) | Page::ChangeVersion(_) => {}
+            Page::Downloads
+            | Page::ModExport
+            | Page::Version
+            | Page::InstallLoader(_)
+            | Page::ChangeVersion(_) => {}
         }
         cx.notify();
     }
@@ -696,6 +702,11 @@ impl Render for Editor {
         .on_key_down(
             cx.listener(|editor, event: &gpui::KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
+                if key.key == "escape" && editor.dismiss_mod_row_menu(cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if editor.page == Page::Logs && key.modifiers.platform && key.key == "g" {
                     editor.find_log(key.modifiers.shift, cx);
                     window.prevent_default();
@@ -735,6 +746,7 @@ impl Render for Editor {
                     Page::InstallLoader(_) | Page::ChangeVersion(_) => self.catalog_page(cx),
                     Page::Settings(tab) => self.settings_panel(tab, cx),
                     Page::Downloads => self.download_panel(cx),
+                    Page::ModExport => self.mod_export_page(cx),
                     Page::Files(section) => self.content_panel(
                         section,
                         f32::from(window.viewport_size().width) - 276.,
@@ -749,6 +761,10 @@ impl Render for Editor {
                 }
             },
         ))
+        .children(
+            self.mod_row_menu(cx)
+                .map(|menu| gpui::deferred(menu).with_priority(2)),
+        )
         .children(self.version_notification_popup(cx).map(gpui::deferred))
         .children(self.empty_component_popup(cx).map(gpui::deferred))
         .children(loader_conflicts.map(gpui::deferred))

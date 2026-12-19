@@ -64,6 +64,7 @@ struct Catalog {
     QString indexFile;
     bool rootIndex = false;
     bool updating = false;
+    bool updateLocked = false;
     std::function<bool()> updateStillValid;
     QList<ModPlatform::IndexedVersionType> releaseTypes;
     bool automaticDependencies = false;
@@ -1433,6 +1434,7 @@ void findResourceUpdate(const Catalog& catalog,
             reply(
                 {
                     { "status", "available" },
+                    { "updateLocked", catalog.updateLocked },
                     { "projectId", pack->addonId.toString() },
                     { "versionId", match->fileId.toString() },
                     { "name", planName(pack->name) },
@@ -1478,10 +1480,12 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
     const auto confirmedPlan = params.value("confirmedPlan");
     const bool selecting = install || preview;
     const auto updateCheck = params.value("updateCheck");
+    const auto checkLocked = params.value("checkLockedAvailability");
     const auto channel = params.value("updateChannel");
     const bool checkingUpdates = updateCheck.toBool();
     const bool updating = checkingUpdates || !channel.isUndefined();
     if ((!updateCheck.isUndefined() && (!updateCheck.isBool() || !identify)) ||
+        (!checkLocked.isUndefined() && (!checkLocked.isBool() || !checkingUpdates || type != ModPlatform::ResourceType::Mod)) ||
         (updating && (verify || bulk || !channel.isString() || (!checkingUpdates && !replace)))) {
         reply({}, tr("Invalid resource update request."));
         return;
@@ -1648,7 +1652,8 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
                 reply({}, failure.isEmpty() ? tr("The installed resource is unavailable.") : failure);
                 return;
             }
-            if (resource.value("updateLocked").toBool()) {
+            catalog.updateLocked = resource.value("updateLocked").toBool();
+            if (catalog.updateLocked && !checkLocked.toBool()) {
                 if (checkingUpdates) {
                     reply({ { "status", "locked" } }, {});
                     return;

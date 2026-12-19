@@ -756,6 +756,19 @@ bool allowed(const Section& section, const QString& id, const struct stat& info)
     return std::ranges::any_of(section.suffixes, [&](const auto& suffix) { return name.endsWith(suffix, Qt::CaseInsensitive); });
 }
 
+bool hasModFiles(const Folder& game, const QString& key)
+{
+    const auto section = sectionFor(key);
+    QString ignored;
+    const auto folder = childFolder(game, { section->folder }, false, ignored);
+    bool readable = false;
+    const auto names = directoryNames(folder, readable);
+    return readable && std::ranges::any_of(names, [&](const auto& name) {
+        const auto info = fileInfo(folder.fd(), name);
+        return info && isRegular(*info) && allowed(*section, name, *info);
+    });
+}
+
 QJsonObject fileItem(const Folder& folder, const Section& section, const QString& id, const struct stat& info)
 {
     const auto canToggle = section.toggle && isRegular(info);
@@ -852,6 +865,14 @@ struct ResourceMetadata {
     QString filename;
     QString revision;
 };
+
+constexpr auto g_modUpdateLocks = "SheepModUpdateLocks";
+
+QVariantMap modUpdateLocks(MinecraftInstance* instance)
+{
+    const auto value = instance->settings()->getOrRegisterSetting(g_modUpdateLocks, "{}")->get().toString();
+    return Json::toMap(value);
+}
 
 struct ResourceSnapshot {
     std::unique_ptr<ResourceFolderModel> model;
@@ -960,6 +981,13 @@ ResourceSnapshot loadResources(MinecraftInstance* instance,
         }
         if (snapshot.updateInfo.isEmpty()) {
             snapshot.updateInfo.insert("rootIndex", snapshot.model->indexDir() == snapshot.model->dir());
+        }
+        if (section.key == "mods") {
+            const auto locks = modUpdateLocks(instance);
+            const auto lock = locks.constFind(name);
+            if (lock != locks.cend()) {
+                snapshot.updateInfo.insert("updateLocked", lock->toBool());
+            }
         }
         return snapshot;
     }
@@ -1258,17 +1286,33 @@ SettingsObject* resourceVisibilitySettings(const ResourceFolderModel& model)
     return overridesResourceVisibility(model) ? model.instance()->settings() : APPLICATION->settings();
 }
 
+QString defaultResourceVisibility(const ResourceFolderModel& model)
+{
+    if (dynamic_cast<const ModFolderModel*>(&model)) {
+        return Json::fromMap({ { "Version", true } });
+    }
+    return ResourceFolderModel::defaultColumnVisibility();
+}
+
 QVariantMap resourceVisibility(const ResourceFolderModel& model)
 {
-    const auto setting = resourceVisibilitySettings(model)->getOrRegisterSetting(resourceVisibilitySetting(model),
-                                                                                 ResourceFolderModel::defaultColumnVisibility());
+    const auto setting =
+        resourceVisibilitySettings(model)->getOrRegisterSetting(resourceVisibilitySetting(model), defaultResourceVisibility(model));
     return Json::toMap(setting->get().toString());
 }
 
 bool resourceColumnVisible(const ResourceFolderModel& model, const QString& key, const QVariantMap& visibility)
 {
     const auto index = model.columnNames(false).indexOf(key);
+    if (dynamic_cast<const ModFolderModel*>(&model) && (key == "Enable" || key == "Requires" || key == "Required By")) {
+        return false;
+    }
     return index >= 0 && (!model.canHideColumn(static_cast<int>(index)) || visibility.value(key).toBool());
+}
+
+QString resourceOrderSetting(const ResourceFolderModel& model)
+{
+    return QString("UI/%1_Page/ManualOrder").arg(model.id());
 }
 
 QJsonObject resourceSort(const ResourceFolderModel& model, const QVariantMap& visibility)
@@ -1278,6 +1322,12 @@ QJsonObject resourceSort(const ResourceFolderModel& model, const QVariantMap& vi
     const bool descending = column.endsWith(" v");
     if (descending || column.endsWith(" ^")) {
         column.chop(2);
+    }
+    if (column == "Manual" && dynamic_cast<const ModFolderModel*>(&model)) {
+        const auto orderKey = resourceOrderSetting(model);
+        const auto order = model.instance()->settings()->getOrRegisterSetting(orderKey, "[]")->get().toString();
+        const auto names = QJsonDocument::fromJson(order.toUtf8()).array();
+        return { { "column", "Manual" }, { "descending", false }, { "manualOrder", names } };
     }
     if (!resourceColumnVisible(model, column, visibility)) {
         return { { "column", "Name" }, { "descending", false } };
@@ -1305,6 +1355,38 @@ QJsonObject saveResourceSort(const ResourceFolderModel& model, const Folder& fol
     return resourceSort(model, visibility);
 }
 
+QJsonObject saveResourceOrder(const ResourceFolderModel& model, const Folder& folder, const QJsonObject& params, QString& error)
+{
+    const auto order = params.value("ids").toArray();
+    QSet<QString> seen;
+    if (!dynamic_cast<const ModFolderModel*>(&model) || order.size() < 2 || order.size() > 8192) {
+        error = tr("Could not save the mod row order.");
+        return {};
+    }
+    for (const auto& item : order) {
+        const auto name = item.toString();
+        if (!validName(name) || name.size() > 255 || seen.contains(name)) {
+            error = tr("Could not save the mod row order.");
+            return {};
+        }
+        seen.insert(name);
+    }
+    auto* settings = model.instance()->settings();
+    const auto sortKey = resourceSortSetting(model);
+    const auto orderKey = resourceOrderSetting(model);
+    settings->getOrRegisterSetting(sortKey, "Name ^");
+    settings->getOrRegisterSetting(orderKey, "[]");
+    const auto update = [&](INIFile& config) {
+        config.set(sortKey, QStringLiteral("Manual"));
+        config.set(orderKey, QString::fromUtf8(QJsonDocument(order).toJson(QJsonDocument::Compact)));
+    };
+    if (!saveResourcePreference(settings, folder, "instance.cfg", update)) {
+        error = tr("Could not save the mod row order. Check the instance configuration and try again.");
+        return {};
+    }
+    return resourceSort(model, resourceVisibility(model));
+}
+
 QJsonArray resourceColumns(const ResourceFolderModel& model, const QVariantMap& visibility)
 {
     const auto keys = model.columnNames(false);
@@ -1322,6 +1404,59 @@ QJsonArray resourceColumns(const ResourceFolderModel& model, const QVariantMap& 
         });
     }
     return columns;
+}
+
+constexpr auto g_modUpdateChannel = "SheepModUpdateChannel";
+
+QString modUpdateChannel(MinecraftInstance* instance)
+{
+    return instance->settings()->getOrRegisterSetting(g_modUpdateChannel, "configured")->get().toString();
+}
+
+QJsonObject saveModUpdateChannel(MinecraftInstance* instance, const Folder& folder, const QJsonObject& params, QString& error)
+{
+    const auto channel = params.value("channel").toString();
+    if (channel != "configured" && channel != "release" && channel != "beta" && channel != "alpha") {
+        error = tr("Choose a supported update channel.");
+        return {};
+    }
+    auto* settings = instance->settings();
+    settings->getOrRegisterSetting(g_modUpdateChannel, "configured");
+    if (!saveResourcePreference(settings, folder, "instance.cfg", [&](INIFile& config) { config.set(g_modUpdateChannel, channel); })) {
+        error = tr("Could not save the mod update channel.");
+        return {};
+    }
+    return { { "modUpdateChannel", modUpdateChannel(instance) } };
+}
+
+QJsonObject saveModUpdateLock(MinecraftInstance* instance,
+                              const Folder& instanceFolder,
+                              const Folder& modsFolder,
+                              const QJsonObject& params,
+                              QString& error)
+{
+    const auto id = params.value("fileId").toString();
+    const auto locked = params.value("locked");
+    const auto section = sectionFor("mods");
+    const auto info = validName(id) ? fileInfo(modsFolder.fd(), id) : std::nullopt;
+    const auto name = enabledName(id);
+    if (!locked.isBool() || !info || !isRegular(*info) || !allowed(*section, id, *info) || !isCurrentFolder(modsFolder) ||
+        (fileInfo(modsFolder.fd(), name) && fileInfo(modsFolder.fd(), name + g_disabledSuffix))) {
+        error = tr("Choose one installed mod to change its update lock.");
+        return {};
+    }
+    auto* settings = instance->settings();
+    settings->getOrRegisterSetting(g_modUpdateLocks, "{}");
+    const auto update = [&](INIFile& config) {
+        auto locks = Json::toMap(config.get(g_modUpdateLocks, "{}").toString());
+        locks.insert(name, locked.toBool());
+        config.set(g_modUpdateLocks, Json::fromMap(locks));
+    };
+    if (!saveResourcePreference(settings, instanceFolder, "instance.cfg", update)) {
+        error = tr("Could not save the mod update lock.");
+        return {};
+    }
+    return { { "updateLocked", locked } };
 }
 
 QJsonObject resourceColumnPreferences(const ResourceFolderModel& model)
@@ -1344,7 +1479,7 @@ QJsonObject saveResourceVisibility(const ResourceFolderModel& model,
     const auto column = params.value("column").toString();
     const auto visible = params.value("visible");
     const auto visibilityKey = resourceVisibilitySetting(model);
-    const auto defaultVisibility = ResourceFolderModel::defaultColumnVisibility();
+    const auto defaultVisibility = defaultResourceVisibility(model);
 
     bool saved = false;
     if (override.isBool() && !params.contains("column") && visible.isUndefined()) {
@@ -1391,6 +1526,40 @@ QJsonObject saveResourceVisibility(const ResourceFolderModel& model,
     return resourceColumnPreferences(model);
 }
 
+QString modTableIcon(const Folder& folder, const Mod& mod)
+{
+    constexpr qsizetype maxIconBytes = 512 * 1024;
+    if (mod.iconPath().isEmpty() || mod.type() != ResourceType::ZIPFILE) {
+        return {};
+    }
+    const auto descriptor = openRegular(folder.fd(), mod.internalId());
+    if (!descriptor) {
+        return {};
+    }
+    MMCZip::ArchiveReader archive(descriptor.get(), maxIconBytes);
+    auto bytes = archive.readFile(mod.iconPath());
+    if (!bytes) {
+        return {};
+    }
+    QBuffer source(&bytes.value());
+    if (!source.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    QImageReader reader(&source);
+    const auto size = reader.size();
+    if (!size.isValid() || size.isEmpty() || size.width() > 1024 || size.height() > 1024) {
+        return {};
+    }
+    reader.setScaledSize(size.scaled(QSize(32, 32), Qt::KeepAspectRatio));
+    const auto image = reader.read();
+    QByteArray png;
+    QBuffer output(&png);
+    if (image.isNull() || !output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG")) {
+        return {};
+    }
+    return QString::fromLatin1(png.toBase64());
+}
+
 QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapshot)
 {
     auto& model = *snapshot.model;
@@ -1400,6 +1569,7 @@ QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapsh
     });
     QList<QJsonObject> items;
     QList<Resource*> listed;
+    const auto locks = model.id() == "mods" ? modUpdateLocks(model.instance()) : QVariantMap{};
     for (auto* resource : resources) {
         const auto id = resource->internalId();
         const auto info = fileInfo(folder.fd(), id);
@@ -1420,6 +1590,9 @@ QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapsh
             { "modified", resource->dateTimeChanged().toMSecsSinceEpoch() },
             { "resourceDetails", std::move(details) },
         };
+        if (model.id() == "mods") {
+            item.insert("updateLocked", locks.value(enabledName(id), resource->lockUpdate()).toBool());
+        }
         if (resource->hasIssues()) {
             const auto version = model.instance()->getPackProfile()->storedComponentVersion("net.minecraft");
             item.insert("detail", resourceDisplayText(tr("Minecraft %1 · %2").arg(version, resource->issues().join('\n')), 2048));
@@ -1462,7 +1635,6 @@ QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapsh
         }
     }
 
-    QJsonArray result;
     qsizetype remaining = 12LL * 1024 * 1024;
     for (int index = 0; index < items.size(); ++index) {
         auto& item = items[index];
@@ -1471,6 +1643,20 @@ QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapsh
         remaining -= QJsonDocument(item).toJson(QJsonDocument::Compact).size() + 1;
         if (remaining < 0) {
             return {};
+        }
+    }
+
+    QJsonArray result;
+    auto iconBudget = qMin(remaining, qsizetype{ 1024 * 1024 });
+    constexpr qsizetype iconFieldBytes = sizeof(",\"modIcon\":\"\"") - 1;
+    for (int index = 0; index < items.size(); ++index) {
+        auto& item = items[index];
+        if (const auto* mod = dynamic_cast<const Mod*>(listed.at(index)); mod && iconBudget > iconFieldBytes) {
+            const auto icon = modTableIcon(folder, *mod);
+            if (!icon.isEmpty() && icon.size() + iconFieldBytes <= iconBudget) {
+                item.insert("modIcon", icon);
+                iconBudget -= icon.size() + iconFieldBytes;
+            }
         }
         result.append(std::move(item));
     }
@@ -2655,6 +2841,9 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
     }
     const auto action = params.value("action").toString();
     const bool add = action == "add";
+    if (section->key == "mods" && action == "setModUpdateChannel") {
+        return saveModUpdateChannel(instance, instanceFolder, params, error);
+    }
     if (add && params.contains("sourceRevision")) {
         const auto identity = params.value("targetIdentity").toString();
         if (identity.isEmpty() || identity != resourceTargetIdentity(instance, instanceFolder, section->key)) {
@@ -2706,6 +2895,9 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
         if (!error.isEmpty()) {
             return {};
         }
+        if (section->key == "mods" && action == "setModUpdateLock") {
+            return saveModUpdateLock(instance, instanceFolder, folder, params, error);
+        }
         if (add) {
             return addContent(instance, folder, *section, params, error);
         }
@@ -2714,8 +2906,11 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
                 const auto model = instance->createResourceModel(section->key, QDir(folder.path), false);
                 return resourceColumnPreferences(*model);
             }
-            if (action == "sortResources" || action == "showResourceColumns") {
+            if (action == "sortResources" || action == "showResourceColumns" || action == "reorderMods") {
                 const auto model = instance->createResourceModel(section->key, QDir(folder.path), false);
+                if (action == "reorderMods") {
+                    return saveResourceOrder(*model, instanceFolder, params, error);
+                }
                 return action == "sortResources" ? saveResourceSort(*model, instanceFolder, params, error)
                                                  : saveResourceVisibility(*model, instanceFolder, dataRoot, params, error);
             }
@@ -2742,8 +2937,16 @@ QJsonObject instanceContent(MinecraftInstance* instance, const QJsonObject& para
                 error = tr("The installed resource list is too large to display. Reduce the number of files in this folder.");
                 return {};
             }
+            if (section->key == "mods") {
+                result.insert("modUpdateChannel", modUpdateChannel(instance));
+                result.insert("modUpdateChecksEnabled", !APPLICATION->settings()->get("ModMetadataDisabled").toBool());
+            }
             if (section->key == "mods" || section->key == "coremods" || section->key == "nilmods") {
                 QString ignored;
+                result.insert("modFolders", QJsonObject{
+                                                { "coremods", hasModFiles(game, "coremods") },
+                                                { "nilmods", hasModFiles(game, "nilmods") },
+                                            });
                 const auto config = childFolder(game, { "config" }, false, ignored);
                 if (config.descriptor) {
                     result.insert("configDirectory", config.path);

@@ -1,9 +1,12 @@
-use gpui::{Context, Div, Role, Toggled, div, prelude::*, px};
+use gpui::{Context, Div, Role, Stateful, Task, Toggled, div, prelude::*, px};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Editor, Page, button, muted, primary};
+use super::{Editor, Mods, Page, button, color, muted, primary, translate};
+use crate::icons::inherited_glyph;
 use crate::workspace::editor::downloads::{Dependency, InstallPlan, PlannedFile, download_control};
+use crate::workspace::view::add::{dropdown_menu, menu_choice};
 
 const CHANNELS: [(&str, &str); 4] = [
     ("configured", "Use Settings"),
@@ -67,7 +70,7 @@ enum Outcome {
     Available(Box<Update>),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Update {
     project_id: String,
@@ -78,6 +81,64 @@ struct Update {
     release_type: String,
     changelog: String,
     source: Value,
+}
+
+#[derive(Default)]
+pub(super) struct ModUpdates {
+    open: bool,
+    saving: bool,
+    scanning: bool,
+    outcomes: BTreeMap<String, Result<Outcome, String>>,
+    scan: Option<Task<()>>,
+    review_ticket: u64,
+    saving_locks: BTreeSet<String>,
+}
+
+async fn check_file(
+    backend: &crate::backend::Backend,
+    request: &Value,
+    id: &str,
+) -> Result<Outcome, String> {
+    let mut check = request.clone();
+    check["fileId"] = json!(id);
+    check["updateCheck"] = json!(true);
+    let value = backend.request("instances.downloads", check).await?;
+    serde_json::from_value(value).map_err(|error| error.to_string())
+}
+
+async fn prepare_replacement(
+    backend: &crate::backend::Backend,
+    mut request: Value,
+    file: Candidate,
+    update: Update,
+    checked: bool,
+) -> Result<Replacement, String> {
+    request["source"] = update.source.clone();
+    request["projectId"] = json!(update.project_id);
+    request["versionId"] = json!(update.version_id);
+    let plan = backend
+        .request("instances.downloads", request.clone())
+        .await?;
+    let details = serde_json::from_value(plan.clone()).map_err(|error| error.to_string())?;
+    Ok(Replacement {
+        file: file.label(),
+        update,
+        request,
+        plan,
+        details,
+        enabled: file.enabled,
+        checked,
+    })
+}
+
+impl Candidate {
+    fn label(&self) -> String {
+        if self.name == self.id {
+            self.name.clone()
+        } else {
+            format!("{} · {}", self.name, self.id)
+        }
+    }
 }
 
 impl Editor {
@@ -142,45 +203,16 @@ impl Editor {
                 if !active {
                     return;
                 }
-                let file_name = if file.name == file.id {
-                    file.name.clone()
-                } else {
-                    format!("{} · {}", file.name, file.id)
-                };
-                let mut check = request.clone();
-                check["fileId"] = json!(file.id);
-                check["updateCheck"] = json!(true);
-                let result = backend
-                    .request("instances.downloads", check)
-                    .await
-                    .and_then(|value| {
-                        serde_json::from_value::<Outcome>(value).map_err(|error| error.to_string())
-                    });
-                match result {
+                let file_name = file.label();
+                match check_file(&backend, &request, &file.id).await {
                     Ok(Outcome::Current) => {}
                     Ok(Outcome::Locked) => review.locked += 1,
                     Ok(Outcome::Available(update)) => {
-                        let mut request = request.clone();
-                        request["source"] = update.source.clone();
-                        request["projectId"] = json!(update.project_id);
-                        request["versionId"] = json!(update.version_id);
-                        match backend
-                            .request("instances.downloads", request.clone())
+                        let checked = file.enabled;
+                        match prepare_replacement(&backend, request.clone(), file, *update, checked)
                             .await
-                            .and_then(|plan| {
-                                serde_json::from_value::<InstallPlan>(plan.clone())
-                                    .map(|details| (plan, details))
-                                    .map_err(|error| error.to_string())
-                            }) {
-                            Ok((plan, details)) => review.rows.push(Replacement {
-                                file: file_name,
-                                update: *update,
-                                request,
-                                plan,
-                                details,
-                                enabled: file.enabled,
-                                checked: file.enabled,
-                            }),
+                        {
+                            Ok(row) => review.rows.push(row),
                             Err(message) => review.failures.push(FileFailure {
                                 file: file_name,
                                 message,
@@ -206,6 +238,389 @@ impl Editor {
             });
         })
         .detach();
+    }
+
+    fn mod_update_channel(&self) -> &str {
+        self.content
+            .listing
+            .mod_update_channel
+            .as_deref()
+            .unwrap_or(CHANNELS[0].0)
+    }
+
+    pub(super) fn check_mod_updates(&mut self, cx: &mut Context<Self>) {
+        let content = &mut self.content;
+        content.mod_updates.scan = None;
+        content.mod_updates.outcomes.clear();
+        content.mod_updates.scanning = false;
+        if self.page != Page::Files(Mods) || !content.listing.mod_update_checks_enabled {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let ids = content
+            .listing
+            .items
+            .iter()
+            .filter(|item| item.can_toggle)
+            .map(|item| item.id.clone())
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            return;
+        }
+        let mut request = content.params(&self.instance.id);
+        request["provider"] = json!("modrinth");
+        request["checkLockedAvailability"] = json!(true);
+        request["updateChannel"] = json!(
+            content
+                .listing
+                .mod_update_channel
+                .as_deref()
+                .unwrap_or(CHANNELS[0].0)
+        );
+        let generation = content.generation;
+        content.mod_updates.scanning = true;
+        content.mod_updates.scan = Some(cx.spawn(async move |view, cx| {
+            for id in ids {
+                let active = view
+                    .update(cx, |editor, _| {
+                        editor.page == Page::Files(Mods) && editor.content.generation == generation
+                    })
+                    .unwrap_or(false);
+                if !active {
+                    return;
+                }
+                let result = check_file(&backend, &request, &id).await;
+                let _ = view.update(cx, |editor, cx| {
+                    if editor.page == Page::Files(Mods) && editor.content.generation == generation {
+                        editor.content.mod_updates.outcomes.insert(id, result);
+                        cx.notify();
+                    }
+                });
+            }
+            let _ = view.update(cx, |editor, cx| {
+                if editor.content.generation == generation {
+                    editor.content.mod_updates.scanning = false;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn save_mod_update_channel(&mut self, channel: &'static str, cx: &mut Context<Self>) {
+        self.content.mod_updates.open = false;
+        if self.mod_update_channel() == channel || self.content.mod_updates.saving {
+            cx.notify();
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let generation = self.content.generation;
+        let mut request = self.content.params(&self.instance.id);
+        request["action"] = json!("setModUpdateChannel");
+        request["channel"] = json!(channel);
+        self.content.mod_updates.saving = true;
+        cx.spawn(async move |view, cx| {
+            let response = backend.request("instances.content.update", request).await;
+            let _ = view.update(cx, |editor, cx| {
+                if editor.content.generation != generation {
+                    return;
+                }
+                editor.content.mod_updates.saving = false;
+                match response {
+                    Ok(_) => {
+                        editor.content.listing.mod_update_channel = Some(channel.into());
+                        editor.check_mod_updates(cx);
+                    }
+                    Err(error) => editor.content.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn mod_update_dropdown(&self, cx: &Context<Self>) -> Div {
+        let state = &self.content.mod_updates;
+        let channel = self.mod_update_channel();
+        let label = CHANNELS
+            .iter()
+            .find(|(key, _)| *key == channel)
+            .map_or(CHANNELS[0].1, |(_, label)| *label);
+        let enabled =
+            self.editable() && !self.content.loading && !self.content.saving && !state.saving;
+        let id = "mod-update-channel";
+        let trigger = self.resource_control(
+            button(id, label, enabled)
+                .min_w(gpui::px(180.))
+                .gap_2()
+                .child(inherited_glyph("chevron-down").size(px(14.)))
+                .aria_label(format!("Check for updates: {label}"))
+                .aria_expanded(state.open),
+            id.into(),
+            enabled,
+            cx,
+            |editor, _, cx| {
+                editor.content.mod_updates.open = !editor.content.mod_updates.open;
+                cx.notify();
+            },
+        );
+        dropdown_menu(
+            trigger,
+            state.open.then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(CHANNELS.map(|(key, label)| {
+                        let id = format!("mod-update-channel-{key}");
+                        self.resource_control(
+                            menu_choice(id.clone(), translate(label), key == channel)
+                                .focusable()
+                                .tab_stop(true)
+                                .cursor_pointer(),
+                            id,
+                            true,
+                            cx,
+                            move |editor, _, cx| editor.save_mod_update_channel(key, cx),
+                        )
+                    }))
+            }),
+            216.,
+            cx,
+            |editor, cx| {
+                editor.content.mod_updates.open = false;
+                cx.notify();
+            },
+        )
+    }
+
+    pub(super) fn mod_update_icon(&self, index: usize, cx: &Context<Self>) -> Stateful<Div> {
+        let c = &self.content;
+        let item = &c.listing.items[index];
+        let outcome = c.mod_updates.outcomes.get(&item.id);
+        let available = matches!(outcome, Some(Ok(Outcome::Available(_))));
+        let locked = item.update_locked;
+        let enabled = available
+            && !locked
+            && self.editable()
+            && !c.loading
+            && !c.saving
+            && !c.mod_updates.saving
+            && !c.mod_updates.saving_locks.contains(&item.id);
+        let id = format!("mod-update/{index}");
+        let (label, tint) = match outcome {
+            Some(Ok(Outcome::Available(update))) if locked => (
+                format!(
+                    "Update available for {} to {}. Updates locked by the modpack.",
+                    item.name, update.new_version
+                ),
+                "window.accent",
+            ),
+            Some(Ok(Outcome::Available(update))) => (
+                format!("Update {} to {}", item.name, update.new_version),
+                "window.accent",
+            ),
+            Some(Ok(Outcome::Current)) => {
+                (format!("{} is up to date", item.name), "window.mutedText")
+            }
+            Some(Ok(Outcome::Locked)) => (
+                format!("Updates locked for {}", item.name),
+                "window.mutedText",
+            ),
+            Some(Err(_)) => (
+                format!("Could not check updates for {}", item.name),
+                "window.mutedText",
+            ),
+            None if c.mod_updates.scanning && item.can_toggle => (
+                format!("Checking updates for {}", item.name),
+                "window.mutedText",
+            ),
+            None => (
+                format!("No known update for {}", item.name),
+                "window.mutedText",
+            ),
+        };
+        let button = div()
+            .id(id.clone())
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .size(px(25.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .text_color(color(tint))
+            .hover(|style| style.bg(color("window.accent").opacity(0.28)))
+            .when(enabled, |icon| {
+                icon.focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .focus_visible(|style| style.bg(color("window.accent").opacity(0.28)))
+            })
+            .when(!available, |icon| icon.opacity(0.65))
+            .child(inherited_glyph("download").size(px(16.)));
+        let tooltip = if available {
+            translate("Update Available!")
+        } else {
+            label.into()
+        };
+        let button = crate::workspace::account_window::hint_below(button, tooltip);
+        let item_id = item.id.clone();
+        let generation = c.generation;
+        self.resource_control(button, id, enabled, cx, move |editor, _, cx| {
+            if editor.content.generation == generation {
+                editor.review_mod_update(&item_id, cx);
+            }
+        })
+    }
+
+    pub(super) fn mod_update_lock(&self, index: usize, cx: &Context<Self>) -> Stateful<Div> {
+        let c = &self.content;
+        let item = &c.listing.items[index];
+        let locked = item.update_locked;
+        let enabled = self.editable()
+            && item.can_toggle
+            && c.listing.mod_update_checks_enabled
+            && !c.loading
+            && !c.saving
+            && !c.mod_updates.saving_locks.contains(&item.id);
+        let id = format!("mod-update-lock/{index}");
+        let label = if locked {
+            "Unlock updates"
+        } else {
+            "Lock updates"
+        };
+        let control = super::mod_row_icon_button(
+            &id,
+            format!("{label} for {}", item.name),
+            if locked { "lock" } else { "lock-open" },
+            enabled,
+        )
+        .aria_toggled(toggled(locked));
+        let control = crate::workspace::account_window::hint_below(control, translate(label));
+        let item_id = item.id.clone();
+        let generation = c.generation;
+        self.resource_control(control, id, enabled, cx, move |editor, _, cx| {
+            if editor.content.generation == generation {
+                editor.set_mod_update_lock(item_id.clone(), !locked, cx);
+            }
+        })
+    }
+
+    fn set_mod_update_lock(&mut self, id: String, locked: bool, cx: &mut Context<Self>) {
+        if !self.editable() {
+            return;
+        }
+        let c = &mut self.content;
+        if self.page != Page::Files(Mods)
+            || c.loading
+            || c.saving
+            || !c.listing.mod_update_checks_enabled
+        {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if !c.mod_updates.saving_locks.insert(id.clone()) {
+            return;
+        }
+        let generation = c.generation;
+        let mut request = c.params(&self.instance.id);
+        request["action"] = json!("setModUpdateLock");
+        request["fileId"] = json!(id);
+        request["locked"] = json!(locked);
+        cx.spawn(async move |view, cx| {
+            let response = backend.request("instances.content.update", request).await;
+            let _ = view.update(cx, |editor, cx| {
+                let c = &mut editor.content;
+                if c.generation != generation {
+                    return;
+                }
+                c.mod_updates.saving_locks.remove(&id);
+                match response {
+                    Ok(_) => {
+                        if let Some(item) = c.listing.items.iter_mut().find(|item| item.id == id) {
+                            item.update_locked = locked;
+                        }
+                    }
+                    Err(error) => c.notice = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn review_mod_update(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.editable()
+            || self.page != Page::Files(Mods)
+            || self.content.saving
+            || self.content.loading
+            || self.content.mod_updates.saving
+            || !matches!(self.content.updates, Updates::Closed)
+        {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let Some(item) = self.content.listing.items.iter().find(|item| item.id == id) else {
+            return;
+        };
+        let Some(Ok(Outcome::Available(update))) = self.content.mod_updates.outcomes.get(id) else {
+            return;
+        };
+        if item.update_locked || self.content.mod_updates.saving_locks.contains(id) {
+            return;
+        }
+        let update = (**update).clone();
+        let file = Candidate {
+            name: item.name.clone(),
+            id: item.id.clone(),
+            enabled: item.enabled,
+        };
+        let file_name = file.label();
+        let mut request = self.content.params(&self.instance.id);
+        request["provider"] = json!("modrinth");
+        request["updateChannel"] = json!(self.mod_update_channel());
+        let generation = self.content.generation;
+        self.content.mod_updates.review_ticket += 1;
+        let ticket = self.content.mod_updates.review_ticket;
+        self.content.updates = Updates::Checking;
+        cx.spawn(async move |view, cx| {
+            let response = prepare_replacement(&backend, request, file, update, true).await;
+            let _ = view.update(cx, |editor, cx| {
+                if !editor.checking_updates(generation)
+                    || editor.content.mod_updates.review_ticket != ticket
+                {
+                    return;
+                }
+                editor.content.updates = match response {
+                    Ok(row) => Updates::Review(Review {
+                        rows: vec![row],
+                        ..Review::default()
+                    }),
+                    Err(message) => Updates::Finished {
+                        message: "Could not prepare the mod update.".into(),
+                        failures: vec![FileFailure {
+                            file: file_name,
+                            message,
+                        }],
+                        retry: true,
+                    },
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn checking_updates(&self, ticket: u64) -> bool {

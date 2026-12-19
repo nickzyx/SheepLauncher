@@ -28,12 +28,12 @@ impl ComponentDrag {
     }
 }
 
-struct ComponentDragPreview {
-    name: String,
-    offset: Point<Pixels>,
+pub(super) struct RowDragPreview {
+    pub(super) name: String,
+    pub(super) offset: Point<Pixels>,
 }
 
-impl Render for ComponentDragPreview {
+impl Render for RowDragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         gpui::anchored()
             .anchor(gpui::Anchor::BottomRight)
@@ -2590,7 +2590,7 @@ impl Editor {
         row.cursor(CursorStyle::OpenHand)
             .aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown")
             .on_drag(item, |drag, cursor_offset, _, cx| {
-                cx.new(|_| ComponentDragPreview {
+                cx.new(|_| RowDragPreview {
                     name: drag.name.clone(),
                     offset: cursor_offset + point(px(-4.), px(10.)),
                 })

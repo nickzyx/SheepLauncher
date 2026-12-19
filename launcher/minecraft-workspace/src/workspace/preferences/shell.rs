@@ -758,8 +758,8 @@ pub(in crate::workspace) fn toggle(
     launcher_toggle(key, label, on, true)
 }
 
-pub(super) fn launcher_toggle(
-    key: &'static str,
+pub(in crate::workspace) fn launcher_toggle(
+    key: impl Into<gpui::ElementId>,
     label: SharedString,
     on: bool,
     enabled: bool,
@@ -790,7 +790,7 @@ pub(super) fn preferences_toggle(
 }
 
 fn switch(
-    key: &'static str,
+    key: impl Into<gpui::ElementId>,
     label: SharedString,
     on: bool,
     enabled: bool,
