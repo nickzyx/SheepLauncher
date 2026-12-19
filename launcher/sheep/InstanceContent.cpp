@@ -759,6 +759,8 @@ bool allowed(const Section& section, const QString& id, const struct stat& info)
 bool hasModFiles(const Folder& game, const QString& key)
 {
     const auto section = sectionFor(key);
+    if (!section)
+        return false;
     QString ignored;
     const auto folder = childFolder(game, { section->folder }, false, ignored);
     bool readable = false;
@@ -1440,7 +1442,7 @@ QJsonObject saveModUpdateLock(MinecraftInstance* instance,
     const auto section = sectionFor("mods");
     const auto info = validName(id) ? fileInfo(modsFolder.fd(), id) : std::nullopt;
     const auto name = enabledName(id);
-    if (!locked.isBool() || !info || !isRegular(*info) || !allowed(*section, id, *info) || !isCurrentFolder(modsFolder) ||
+    if (!locked.isBool() || !section || !info || !isRegular(*info) || !allowed(*section, id, *info) || !isCurrentFolder(modsFolder) ||
         (fileInfo(modsFolder.fd(), name) && fileInfo(modsFolder.fd(), name + g_disabledSuffix))) {
         error = tr("Choose one installed mod to change its update lock.");
         return {};
@@ -1528,7 +1530,7 @@ QJsonObject saveResourceVisibility(const ResourceFolderModel& model,
 
 QString modTableIcon(const Folder& folder, const Mod& mod)
 {
-    constexpr qsizetype maxIconBytes = 512 * 1024;
+    constexpr qsizetype maxIconBytes = qsizetype{ 512 } * 1024;
     if (mod.iconPath().isEmpty() || mod.type() != ResourceType::ZIPFILE) {
         return {};
     }
@@ -1647,8 +1649,8 @@ QJsonObject resourceListing(const Folder& folder, const ResourceSnapshot& snapsh
     }
 
     QJsonArray result;
-    auto iconBudget = qMin(remaining, qsizetype{ 1024 * 1024 });
-    constexpr qsizetype iconFieldBytes = sizeof(",\"modIcon\":\"\"") - 1;
+    auto iconBudget = qMin(remaining, qsizetype{ 1024 } * 1024);
+    constexpr qsizetype iconFieldBytes = sizeof(R"(,"modIcon":"")") - 1;
     for (int index = 0; index < items.size(); ++index) {
         auto& item = items[index];
         if (const auto* mod = dynamic_cast<const Mod*>(listed.at(index)); mod && iconBudget > iconFieldBytes) {
