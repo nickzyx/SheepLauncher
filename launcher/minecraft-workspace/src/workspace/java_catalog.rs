@@ -213,11 +213,11 @@ impl CatalogView {
                 table::card()
                     .child(
                         table::toolbar()
-                            .child(
-                                shell::search_field(self.release_search.clone())
-                                    .flex_1()
-                                    .min_w(px(120.)),
-                            )
+                            .child(table::search(
+                                "java-catalog",
+                                self.release_search.clone(),
+                                cx,
+                            ))
                             .child(action_button(
                                 "java-catalog-refresh",
                                 "Refresh",
@@ -315,12 +315,15 @@ impl CatalogView {
                                             })
                                             .border_1()
                                             .border_color(gpui::transparent_black())
-                                            .child(table::row(release_columns(
-                                                release.version.clone(),
-                                                release.name.clone(),
-                                                release.released.clone(),
-                                                release.package_type.clone(),
-                                            ))),
+                                            .child(table::row(
+                                                cx,
+                                                release_columns(
+                                                    release.version.clone(),
+                                                    release.name.clone(),
+                                                    release.released.clone(),
+                                                    release.package_type.clone(),
+                                                ),
+                                            )),
                                         usable,
                                         CatalogAction::Select(release.id.clone()),
                                         activate,

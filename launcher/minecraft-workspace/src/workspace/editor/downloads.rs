@@ -204,6 +204,7 @@ pub(super) struct Downloads {
     show_description: bool,
     identified: Option<Identified>,
     versions_requested: bool,
+    pub(super) version_popup: bool,
     versions: Vec<Version>,
     busy: bool,
     installing: bool,
@@ -240,6 +241,7 @@ impl Downloads {
             show_description: false,
             identified: None,
             versions_requested: false,
+            version_popup: false,
             versions: Vec::new(),
             busy: false,
             installing: false,
@@ -282,6 +284,7 @@ impl Editor {
         if self.downloads.section != section || self.downloads.world != world {
             self.downloads.queue.clear();
         }
+        self.downloads.version_popup = false;
         self.downloads.curseforge = false;
         self.downloads.section = section;
         self.downloads.world = world;
@@ -335,7 +338,12 @@ impl Editor {
         self.downloads.scroll = ScrollHandle::new();
         self.downloads.busy = true;
         self.downloads.notice = None;
-        self.select(Page::Downloads, cx);
+        self.downloads.version_popup = section == "mods" && self.page == Page::MODS;
+        if self.downloads.version_popup {
+            cx.notify();
+        } else {
+            self.select(Page::Downloads, cx);
+        }
         cx.spawn(async move |editor, cx| {
             let result = backend
                 .request(
@@ -354,7 +362,7 @@ impl Editor {
                 downloads.busy = false;
                 match result {
                     Ok(identified) => {
-                        downloads.selected = Some(Project {
+                        let project = Project {
                             id: identified.project_id.clone(),
                             name: identified.filename.clone(),
                             description: format!(
@@ -362,8 +370,13 @@ impl Editor {
                                 identified.current_version
                             ),
                             author: String::new(),
-                        });
+                        };
                         downloads.identified = Some(identified);
+                        if downloads.version_popup {
+                            editor.select_download_project(project, cx);
+                            return;
+                        }
+                        downloads.selected = Some(project);
                     }
                     Err(error) => downloads.notice = Some(error),
                 }
@@ -748,8 +761,42 @@ impl Editor {
         .detach();
     }
 
+    pub(super) fn close_mod_version_popup(&mut self) -> bool {
+        if self.downloads.version_popup && self.downloads.installing {
+            return false;
+        }
+        if std::mem::take(&mut self.downloads.version_popup) {
+            self.downloads.generation = self.downloads.generation.wrapping_add(1);
+            self.downloads.busy = false;
+        }
+        true
+    }
+
+    pub(super) fn mod_version_popup_busy(&self) -> bool {
+        self.downloads.version_popup && self.downloads.installing
+    }
+
+    pub(super) fn mod_version_popup_body(&self, cx: &Context<Self>) -> Div {
+        let state = &self.downloads;
+        if state.selected.is_some() {
+            return self.download_panel(cx);
+        }
+        let (label, role) = if let Some(error) = &state.notice {
+            (error.as_str(), Role::Alert)
+        } else {
+            ("Identifying the installed mod on Modrinth…", Role::Status)
+        };
+        div().flex_1().child(
+            download_hint(label.to_owned())
+                .id("download-progress")
+                .accessibility_id("download-progress")
+                .role(role)
+                .aria_label(label.to_owned()),
+        )
+    }
+
     fn current_download_project(&self, project: &str, generation: u64) -> bool {
-        self.page == Page::Downloads
+        (self.page == Page::Downloads || self.downloads.version_popup)
             && self.downloads.generation == generation
             && self
                 .downloads
@@ -1051,84 +1098,87 @@ impl Editor {
                 );
         }
         let can_search = !state.busy && self.available && self.backend.is_some();
-        let toolbar =
-            if let (Some(project), Some(identified)) = (&state.selected, &state.identified) {
-                let project = project.clone();
-                let url = identified.homepage.clone();
-                let enabled = !state.busy;
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(download_control(
+        let toolbar = if let (Some(project), Some(identified)) =
+            (&state.selected, &state.identified)
+        {
+            let project = project.clone();
+            let url = identified.homepage.clone();
+            let enabled = !state.busy;
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .when(!state.version_popup, |bar| {
+                    bar.child(download_control(
                         primary("check-modrinth-versions", "Check Versions", enabled),
                         "check-modrinth-versions",
                         enabled,
                         cx,
                         move |editor, _, cx| editor.select_download_project(project.clone(), cx),
                     ))
-                    .when(state.details.is_none(), |bar| {
-                        let enabled = url.starts_with("https://modrinth.com/");
-                        bar.child(download_control(
-                            button("open-modrinth-project", "Modrinth Homepage", enabled)
-                                .role(Role::Link),
-                            "download-project-link/homepage",
-                            enabled,
-                            cx,
-                            move |_, _, cx| cx.open_url(&url),
-                        ))
-                    })
-            } else if state.selected.is_some() {
-                div().flex().items_center().gap_3().child(download_control(
-                    button("download-projects", "Search Results", !state.busy),
-                    "download-projects",
-                    !state.busy,
+                })
+                .when(state.details.is_none(), |bar| {
+                    let enabled = url.starts_with("https://modrinth.com/");
+                    bar.child(download_control(
+                        button("open-modrinth-project", "Modrinth Homepage", enabled)
+                            .role(Role::Link),
+                        "download-project-link/homepage",
+                        enabled,
+                        cx,
+                        move |_, _, cx| cx.open_url(&url),
+                    ))
+                })
+        } else if state.selected.is_some() {
+            div().flex().items_center().gap_3().child(download_control(
+                button("download-projects", "Search Results", !state.busy),
+                "download-projects",
+                !state.busy,
+                cx,
+                |editor, _, cx| {
+                    editor.downloads.selected = None;
+                    editor.downloads.notice = None;
+                    editor.downloads.scroll = ScrollHandle::new();
+                    cx.notify();
+                },
+            ))
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    crate::workspace::preferences::shell::search_field(state.search.clone())
+                        .flex_1()
+                        .min_w_0(),
+                )
+                .child(download_control(
+                    primary("download-search", "Search", can_search),
+                    "download-search",
+                    can_search,
                     cx,
                     |editor, _, cx| {
-                        editor.downloads.selected = None;
-                        editor.downloads.notice = None;
-                        editor.downloads.scroll = ScrollHandle::new();
+                        let input = editor.downloads.search.read(cx);
+                        if !input.is_composing() {
+                            let query = input.value().trim().to_owned();
+                            editor.search_downloads(query, 0, cx);
+                        }
+                    },
+                ))
+                .child(download_control(
+                    button("download-filters", "Filters", can_search)
+                        .when(state.filters.visible, |button| {
+                            button.aria_label("Filters, expanded")
+                        })
+                        .aria_expanded(state.filters.visible),
+                    "download-filters",
+                    can_search,
+                    cx,
+                    |editor, _, cx| {
+                        editor.downloads.filters.visible = !editor.downloads.filters.visible;
                         cx.notify();
                     },
                 ))
-            } else {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        crate::workspace::preferences::shell::search_field(state.search.clone())
-                            .flex_1()
-                            .min_w_0(),
-                    )
-                    .child(download_control(
-                        primary("download-search", "Search", can_search),
-                        "download-search",
-                        can_search,
-                        cx,
-                        |editor, _, cx| {
-                            let input = editor.downloads.search.read(cx);
-                            if !input.is_composing() {
-                                let query = input.value().trim().to_owned();
-                                editor.search_downloads(query, 0, cx);
-                            }
-                        },
-                    ))
-                    .child(download_control(
-                        button("download-filters", "Filters", can_search)
-                            .when(state.filters.visible, |button| {
-                                button.aria_label("Filters, expanded")
-                            })
-                            .aria_expanded(state.filters.visible),
-                        "download-filters",
-                        can_search,
-                        cx,
-                        |editor, _, cx| {
-                            editor.downloads.filters.visible = !editor.downloads.filters.visible;
-                            cx.notify();
-                        },
-                    ))
-            };
+        };
 
         let mut entries = div()
             .id("download-entries")
@@ -1139,7 +1189,7 @@ impl Editor {
             .flex_1()
             .min_h_0()
             .gap_2()
-            .pr_4();
+            .pr(px(super::super::scrollbar::TRACK_WIDTH));
 
         if let Some(project) = &state.selected {
             entries = entries.child(
@@ -1353,35 +1403,38 @@ impl Editor {
             }
         }
 
-        let footer = div().flex().items_center().gap_2().when(
-            state.selected.is_none() && (state.offset > 0 || state.next_offset.is_some()),
-            |footer| {
-                let previous = can_search && state.offset > 0;
-                let next = can_search && state.next_offset.is_some();
-                footer
-                    .child(download_control(
-                        button("download-previous", "Previous", previous),
-                        "download-previous",
-                        previous,
-                        cx,
-                        |editor, _, cx| {
-                            let offset = (editor.downloads.offset - 25).max(0);
+        let pagination =
+            state.selected.is_none() && (state.offset > 0 || state.next_offset.is_some());
+        let footer = || {
+            let previous = can_search && state.offset > 0;
+            let next = can_search && state.next_offset.is_some();
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .child(download_control(
+                    button("download-previous", "Previous", previous),
+                    "download-previous",
+                    previous,
+                    cx,
+                    |editor, _, cx| {
+                        let offset = (editor.downloads.offset - 25).max(0);
+                        editor.search_downloads(editor.downloads.query.clone(), offset, cx);
+                    },
+                ))
+                .child(download_control(
+                    button("download-next", "Next", next),
+                    "download-next",
+                    next,
+                    cx,
+                    |editor, _, cx| {
+                        if let Some(offset) = editor.downloads.next_offset {
                             editor.search_downloads(editor.downloads.query.clone(), offset, cx);
-                        },
-                    ))
-                    .child(download_control(
-                        button("download-next", "Next", next),
-                        "download-next",
-                        next,
-                        cx,
-                        |editor, _, cx| {
-                            if let Some(offset) = editor.downloads.next_offset {
-                                editor.search_downloads(editor.downloads.query.clone(), offset, cx);
-                            }
-                        },
-                    ))
-            },
-        );
+                        }
+                    },
+                ))
+        };
 
         body.when_some(state.world.as_ref(), |body, (_, name, _)| {
             let label = format!("World · {name}");
@@ -1514,7 +1567,7 @@ impl Editor {
                     })),
                 ))
         })
-        .child(footer)
+        .when(pagination, |body| body.child(footer()))
     }
 }
 

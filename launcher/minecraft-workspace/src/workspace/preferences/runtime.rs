@@ -733,6 +733,8 @@ impl Preferences {
             )
         });
         shell::environment_table(
+            "launcher-env",
+            cx,
             "Value",
             actions,
             status,

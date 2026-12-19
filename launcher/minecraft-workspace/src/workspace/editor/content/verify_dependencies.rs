@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::table;
 
 #[derive(Deserialize)]
 struct MissingDependency {
@@ -8,8 +9,16 @@ struct MissingDependency {
 }
 
 #[derive(Deserialize)]
+struct CheckedMod {
+    filename: String,
+    version: String,
+}
+
+#[derive(Deserialize)]
 struct Report {
     checked: usize,
+    #[serde(default, rename = "checkedMods")]
+    checked_mods: Vec<CheckedMod>,
     unchecked: Vec<String>,
     missing: Vec<MissingDependency>,
 }
@@ -37,6 +46,7 @@ impl Editor {
             active: false,
             report: None,
         });
+        self.verify_mod_dependencies(cx);
         cx.notify();
     }
 
@@ -85,11 +95,6 @@ impl Editor {
         verification: &DependencyVerification,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let scope = match verification.ids.len() {
-            0 => "All installed mods".into(),
-            1 => "1 selected mod".into(),
-            count => format!("{count} selected mods"),
-        };
         let status = match &verification.report {
             None if verification.active => Some(("Checking required dependencies…".into(), false)),
             None => None,
@@ -109,31 +114,17 @@ impl Editor {
                 false,
             )),
         };
-        let actions = div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .child(self.resource_button(
-                "mod-verify-dependencies-check".into(),
-                "Check on Modrinth".into(),
-                !verification.active && self.available,
-                cx,
-                |editor, _, cx| editor.verify_mod_dependencies(cx),
-            ))
-            .child(self.resource_button(
-                "mod-verify-dependencies-close".into(),
-                if !verification.active && verification.report.is_none() {
-                    "Cancel".into()
-                } else {
-                    "Close".into()
-                },
-                true,
-                cx,
-                |editor, _, cx| {
-                    editor.content.dependency_verification = None;
-                    cx.notify();
-                },
-            ));
+        let close = self.resource_button(
+            "mod-verify-dependencies-close".into(),
+            if verification.active {
+                "Cancel".into()
+            } else {
+                "Close".into()
+            },
+            true,
+            cx,
+            |editor, window, cx| editor.close_mod_popup(window, cx),
+        );
         div()
             .id("mod-verify-dependencies")
             .accessibility_id("mod-verify-dependencies")
@@ -144,15 +135,6 @@ impl Editor {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Verify Dependencies"),
-            )
-            .child(muted(format!(
-                "{scope} · Sheep sends file hashes to Modrinth to identify mods, then checks dependencies by project and version ID."
-            )))
-            .child(actions)
             .when_some(status, |panel, (status, error)| {
                 panel.child(
                     muted(status.clone())
@@ -183,44 +165,127 @@ impl Editor {
                                 .aria_label(text),
                         )
                         .child(
-                            div()
+                            table::card()
                                 .id("mod-verify-dependencies-results")
                                 .accessibility_id("mod-verify-dependencies-results")
-                                .role(Role::Group)
+                                .role(Role::Table)
                                 .aria_label("Dependency check results")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .children(report.missing.iter().enumerate().map(
-                                    |(index, entry)| {
-                                        let name = if entry.name.is_empty() {
-                                            &entry.filename
-                                        } else {
-                                            &entry.name
-                                        };
-                                        let label = format!("Missing · {name} · {}", entry.version);
-                                        let id = format!("mod-verify-dependencies-missing/{index}");
-                                        muted(label.clone())
-                                            .id(id.clone())
-                                            .accessibility_id(id)
-                                            .role(Role::Label)
-                                            .aria_label(label)
-                                    },
-                                ))
-                                .children(report.unchecked.iter().enumerate().map(
-                                    |(index, name)| {
-                                        let label = format!("Unverified · {name}");
-                                        let id =
-                                            format!("mod-verify-dependencies-unchecked/{index}");
-                                        muted(label.clone())
-                                            .id(id.clone())
-                                            .accessibility_id(id)
-                                            .role(Role::Label)
-                                            .aria_label(label)
-                                    },
-                                )),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_end()
+                                        .py_1()
+                                        .child(table::padding_button("mod-dependency-results", cx)),
+                                )
+                                .child(
+                                    table::header(dependency_columns("Mod", "Version", "Status"))
+                                        .id("mod-verify-dependencies-header")
+                                        .role(Role::Row),
+                                )
+                                .child(
+                                    div()
+                                        .id("mod-verify-dependencies-scroll")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .children(report.checked_mods.iter().enumerate().map(
+                                            |(index, entry)| {
+                                                let name = self
+                                                    .content
+                                                    .listing
+                                                    .items
+                                                    .iter()
+                                                    .find(|item| item.id == entry.filename)
+                                                    .map_or(entry.filename.as_str(), |item| {
+                                                        item.name.as_str()
+                                                    });
+                                                let id = format!(
+                                                    "mod-verify-dependencies-checked/{index}"
+                                                );
+                                                table::entry(
+                                                    id.clone(),
+                                                    true,
+                                                    table::row(
+                                                        cx,
+                                                        dependency_columns(
+                                                            name,
+                                                            &entry.version,
+                                                            "Checked",
+                                                        ),
+                                                    ),
+                                                )
+                                                .accessibility_id(id)
+                                                .role(Role::Row)
+                                                .aria_label(format!(
+                                                    "Checked · {name} · {}",
+                                                    entry.version
+                                                ))
+                                            },
+                                        ))
+                                        .children(report.missing.iter().enumerate().map(
+                                            |(index, entry)| {
+                                                let name = if entry.name.is_empty() {
+                                                    &entry.filename
+                                                } else {
+                                                    &entry.name
+                                                };
+                                                let id = format!(
+                                                    "mod-verify-dependencies-missing/{index}"
+                                                );
+                                                table::entry(
+                                                    id.clone(),
+                                                    true,
+                                                    table::row(
+                                                        cx,
+                                                        dependency_columns(
+                                                            name,
+                                                            &entry.version,
+                                                            "Missing",
+                                                        ),
+                                                    ),
+                                                )
+                                                .accessibility_id(id)
+                                                .role(Role::Row)
+                                                .aria_label(format!(
+                                                    "Missing · {name} · {}",
+                                                    entry.version
+                                                ))
+                                            },
+                                        ))
+                                        .children(report.unchecked.iter().enumerate().map(
+                                            |(index, name)| {
+                                                let id = format!(
+                                                    "mod-verify-dependencies-unchecked/{index}"
+                                                );
+                                                table::entry(
+                                                    id.clone(),
+                                                    true,
+                                                    table::row(
+                                                        cx,
+                                                        dependency_columns(name, "—", "Unverified"),
+                                                    ),
+                                                )
+                                                .accessibility_id(id)
+                                                .role(Role::Row)
+                                                .aria_label(format!("Unverified · {name}"))
+                                            },
+                                        )),
+                                ),
                         )
                 },
             )
+            .child(div().flex().justify_end().child(close))
     }
+}
+
+fn dependency_columns(name: &str, version: &str, status: &str) -> [Div; 3] {
+    [
+        div().flex_1().min_w_0().truncate().child(name.to_owned()),
+        div()
+            .w(px(120.))
+            .flex_none()
+            .truncate()
+            .child(version.to_owned()),
+        div().w(px(96.)).flex_none().child(translate(status)),
+    ]
 }

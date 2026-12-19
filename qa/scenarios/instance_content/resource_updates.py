@@ -5,7 +5,6 @@ from ax import AXError
 from .online_resource_common import (
     GAME, LEGACY, catalog, content_fixture, exact_file, open_section, public_json,
 )
-from .resource_count import press
 from .world_refresh import guest_check, set_filter
 
 
@@ -63,6 +62,34 @@ def start(ax, *, selected=False, channel="release"):
     print("Update QA checking", flush=True)
 
 
+def mod_channel(ax, key):
+    labels = {
+        "configured": "Use Launcher Settings",
+        "release": "Release Only",
+        "beta": "Release and Beta",
+        "alpha": "Release, Beta and Alpha",
+    }
+    trigger = ax.get_by_id("mod-update-channel")
+    trigger.wait_until_actionable(35)
+    traits(trigger, "AXButton")
+    trigger.click()
+    choice = ax.get_by_id(f"mod-update-channel-{key}", name=labels[key])
+    traits(choice, "AXRadioButton")
+    choice.click()
+    ax.get_by_id("mod-update-channel", name=f"Check for updates: {labels[key]}").wait_until_actionable()
+
+
+def open_mod_update(ax, index=0):
+    icon = ax.get_by_id(f"mod-update/{index}").wait_until_actionable(80)
+    traits(icon, "AXButton")
+    icon.click()
+
+
+def reopen_mods(ax):
+    ax.get_by_id("editor-nav-Overview").click()
+    ax.get_by_id("editor-nav-Mods").click()
+
+
 def traits(control, role):
     if not {"id", role, "AXPress"}.issubset(control.inspect()):
         raise AssertionError("Missing update AX role")
@@ -113,7 +140,11 @@ def type_update(ui, app, kind):
             seed_index(ui, base, folder, old, filename)
         ax = open_section(ui, app, section, browse=False)
         print("Update QA open", flush=True)
-        start(ax)
+        if kind == "mods":
+            mod_channel(ax, "release")
+            open_mod_update(ax)
+        else:
+            start(ax)
         control = review(ax, checked=kind != "texture_packs")
         title = public_json(ui, "project/" + new["project"])["title"]
         state = "Disabled" if kind == "texture_packs" else "Enabled"
@@ -141,9 +172,8 @@ def type_update(ui, app, kind):
         expect_backup(ui, base, old)
         if kind == "mods":
             ax = open_section(ui, app, section, browse=False)
-            start(ax)
-            ax.get_by_id("resource-update-status", name="The checked resources are up to date.").wait_until_visible(60)
-            ax.get_by_id("resource-update-close", name="Done").click()
+            ax.get_by_id("mod-update-channel", name="Check for updates: Release Only").wait_until_actionable()
+            ax.get_by_id("mod-update/0", name=f"{title} is up to date".replace("&", "")).wait_until_visible(80).expect_disabled()
             print("Update QA current", flush=True)
     if kind == "data_packs":
         world_update(ui, app)
@@ -168,53 +198,31 @@ def selection(ui, app):
         seed(ui, base, "mods", first_old, "A-Canopy.jar")
         seed(ui, base, "mods", second_old, "B-Meadow.jar")
         ax = open_section(ui, app, "Mods", browse=False)
-        press(ui, ax.get_by_id("mod-row/0").wait_until_actionable(35), "A-Canopy.jar")
-        start(ax, selected=True, channel="beta")
+        mod_channel(ax, "beta")
+        open_mod_update(ax)
         review(ax)
         ax.get_by_id("resource-update-row-1").expect_absent()
         ax.get_by_id("resource-update-close", name="Cancel").click()
         exact_file(ui, base, "mods", first_old, filename="A-Canopy.jar")
         exact_file(ui, base, "mods", second_old, filename="B-Meadow.jar")
-        import time
-        ax.get_by_id("mod-row/0").click()
-        for text in ("Mod Menu", "B-Meadow.jar"):
-            try:
-                ax.get_by_id("mod-row/1", name=text).run("visible", 0)
-                break
-            except AXError as error:
-                if error.reason != "missing":
-                    raise
-        else:
-            raise AssertionError("Unrecognized second row")
-        print("Update QA second named", text == "Mod Menu", flush=True)
-        ax.get_by_id("mod-row/0").expect_selected()
-        position = ui.wait(text, exact=True)
-        print("Update QA target in list", position[0] > 200, position[1] > 140, flush=True)
-        ui.screen.mouseMove(*position)
-        time.sleep(.25)
-        ui.screen.keyDown("shift")
-        try:
-            time.sleep(.25)
-            ui.screen.mouseDown(1)
-            time.sleep(.15)
-            ui.screen.mouseUp(1)
-            time.sleep(.25)
-        finally:
-            ui.screen.keyUp("shift")
-        print("Update QA visual Shift-click", flush=True)
-        for index in range(2):
-            ax.get_by_id(f"mod-row/{index}").expect_selected()
-            print("Update QA selected", index, flush=True)
-        start(ax, selected=True, channel="configured")
-        review(ax, row=1)
-        ax.get_by_id("resource-update-close", name="Cancel").click()
-        set_filter(ui, ax.get_by_id("instance-content-filter"), "", "Canopy")
-        start(ax)
+
+        mod_channel(ax, "configured")
+        field = ax.get_by_id("instance-content-filter")
+        set_filter(ui, field, "", "Canopy")
+        ax.get_by_id("mod-update/1").expect_absent()
+        ax.get_by_id("mod-update/0").wait_until_actionable(80)
+        set_filter(ui, field, "Canopy", "")
+        ax.get_by_id("mod-update/1").wait_until_actionable(80)
+        open_mod_update(ax, 1)
         review(ax)
-        another = review(ax, row=1)
-        ax.get_by_id("resource-update-selection", name="2 of 2 selected").wait_until_visible()
+        ax.get_by_id("resource-update-row-1").expect_absent()
+        ax.get_by_id("resource-update-close", name="Cancel").click()
+        mod_channel(ax, "release")
+        open_mod_update(ax)
+        another = review(ax)
         another.click()
-        ax.get_by_id("resource-update-selection", name="1 of 2 selected").wait_until_visible()
+        ax.get_by_id("resource-update-apply").expect_disabled()
+        another.click()
         apply(ax, 1)
         ui.stop(app, menu=False)
         exact_file(ui, base, "mods", first_new, filename="A-Canopy.jar")
@@ -229,15 +237,13 @@ def failure_recovery(ui, app):
         guest_check(ui, base + "printf 'synthetic unknown\n' > mods/Unknown.jar",
                     "Could not seed the unrecognized resource fixture")
         ax = open_section(ui, app, "Mods", browse=False)
-        start(ax, channel="alpha")
-        ax.get_by_id("resource-update-failures").wait_until_visible(80)
+        mod_channel(ax, "alpha")
+        ax.get_by_id("mod-update/1", name="Could not check updates for Unknown.jar").wait_until_visible(80).expect_disabled()
+        open_mod_update(ax)
         ax.get_by_id("resource-update-close", name="Cancel").click()
         exact_file(ui, base, "mods", old, filename="Canopy.jar")
-        start(ax)
-        proceed = ax.get_by_id("resource-update-continue", name="Continue Without These Files")
-        proceed.wait_until_actionable(80)
-        traits(proceed, "AXButton")
-        proceed.click()
+        mod_channel(ax, "release")
+        open_mod_update(ax)
         review(ax)
         apply(ax, 1)
         ui.stop(app, menu=False)
@@ -271,7 +277,7 @@ def world_update(ui, app):
 
 def protected(ui, app):
     with content_fixture(ui, app, "continue_update_errors", fabric=True) as base:
-        _, old = two_versions(ui, "sodium", GAME, "fabric")
+        new, old = two_versions(ui, "sodium", GAME, "fabric")
         seed(ui, base, "mods", old, "Canopy.jar")
         guest_check(ui, base + """
             mkdir -p mods/.index
@@ -291,24 +297,24 @@ EOF
             cp mods/.index/sodium.pw.toml ../original-index
         """, "Could not seed locked update")
         ax = open_section(ui, app, "Mods", browse=False)
-        start(ax)
-        ax.get_by_id("resource-update-status", name="No updates found. Skipped 1 locked resource.").wait_until_visible(45)
+        mod_channel(ax, "release")
+        locked_label = f"Update available for Canopy to {new['title']}. Updates locked by the modpack."
+        ax.get_by_id("mod-update/0", name=locked_label).wait_until_visible(80).expect_disabled()
         print("Update QA locked", flush=True)
-        ax.get_by_id("resource-update-close", name="Done").click()
         guest_check(ui, base + """
             mv mods/.index protected-index
             ln -s ../protected-index mods/.index
         """, "Could not seed synthetic linked index")
-        start(ax)
-        ax.get_by_id("resource-update-failures").wait_until_visible(45)
-        ax.get_by_id("resource-update-close", name="Cancel").click()
+        reopen_mods(ax)
+        ax.get_by_id("mod-update/0", name="Could not check updates for Sodium").wait_until_visible(80).expect_disabled()
         guest_check(ui, base + """
             test -L mods/.index
             cmp -s protected-index/sodium.pw.toml ../original-index
             unlink mods/.index
         """, "Linked index changed")
         print("Update QA linked", flush=True)
-        start(ax)
+        reopen_mods(ax)
+        open_mod_update(ax)
         review(ax)
         guest_check(ui, base + "mv mods/Canopy.jar ../held.jar && printf stale > mods/Canopy.jar", "Could not stage stale update")
         apply(ax, 0)

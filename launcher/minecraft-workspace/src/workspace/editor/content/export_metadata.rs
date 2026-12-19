@@ -42,6 +42,8 @@ const FIELDS: [(u8, &str, &str); 4] = [
 ];
 
 pub(super) struct ModExport {
+    section: Section,
+    directory: PathBuf,
     ids: Vec<String>,
     format: Format,
     fields: u8,
@@ -99,6 +101,8 @@ impl Editor {
                 .accessible_id("mod-metadata-export-template")
         });
         c.mod_export = Some(ModExport {
+            section: c.section,
+            directory: c.listing.directory.clone(),
             ids,
             format: Format::Html,
             fields: 0,
@@ -116,6 +120,7 @@ impl Editor {
             cx.notify();
         })
         .detach();
+        self.select(Page::ModExport, cx);
         self.preview_mod_export(cx);
     }
 
@@ -124,7 +129,6 @@ impl Editor {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        let mut params = c.params(&self.instance.id);
         let Some(export) = &mut c.mod_export else {
             return;
         };
@@ -138,9 +142,13 @@ impl Editor {
             cx.notify();
             return;
         }
-        params["export"] = json!({
-            "ids": export.ids, "format": export.format.info().0,
-            "fields": export.fields, "template": template,
+        let params = json!({
+            "instanceId": self.instance.id,
+            "section": export.section.key(),
+            "export": {
+                "ids": export.ids, "format": export.format.info().0,
+                "fields": export.fields, "template": template,
+            },
         });
         export.busy = true;
         export.result = None;
@@ -189,7 +197,7 @@ impl Editor {
             return;
         };
         let file_name = format!("mod-list.{}", export.format.info().2);
-        let reply = cx.prompt_for_new_path(&c.listing.directory, Some(&file_name));
+        let reply = cx.prompt_for_new_path(&export.directory, Some(&file_name));
         export.saving = true;
         export.notice = None;
         let generation = c.export_generation;
@@ -236,7 +244,21 @@ impl Editor {
         cx.notify();
     }
 
-    pub(super) fn mod_export_panel(&self, export: &ModExport, cx: &Context<Self>) -> Stateful<Div> {
+    pub(in crate::workspace::editor) fn mod_export_page(&self, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .px_5()
+            .pt_2()
+            .pb_4()
+            .when_some(self.content.mod_export.as_ref(), |page, export| {
+                page.child(self.mod_export_panel(export, cx))
+            })
+    }
+
+    fn mod_export_panel(&self, export: &ModExport, cx: &Context<Self>) -> Stateful<Div> {
         let enabled = !export.busy && !export.saving;
         let preview = export.preview(cx);
         let can_preview = enabled
@@ -345,16 +367,6 @@ impl Editor {
                 preview.is_some(),
                 cx,
                 |editor, _, cx| editor.save_mod_export(cx),
-            ))
-            .child(self.resource_button(
-                "mod-metadata-export-close".into(),
-                "Close".into(),
-                !export.saving,
-                cx,
-                |editor, _, cx| {
-                    editor.content.mod_export = None;
-                    cx.notify();
-                },
             ));
         div()
             .id("mod-metadata-export")
@@ -366,11 +378,6 @@ impl Editor {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Export Mod Metadata"),
-            )
             .child(formats)
             .child(options)
             .child(actions)

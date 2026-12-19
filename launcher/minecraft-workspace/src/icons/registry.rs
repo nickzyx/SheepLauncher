@@ -90,6 +90,8 @@ registry! {
         "external-tools" => "External tools", "terminal", ["externaltools", "workarounds"];
         "import" => "Import", "upload";
         "download" => "Download", "download", ["export"];
+        "lock" => "Lock", "lock";
+        "lock-open" => "Unlock", "lock-open";
         "export" => "Export", "download", ["download"];
     }
     "Tabs & panes" {

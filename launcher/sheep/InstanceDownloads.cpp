@@ -64,6 +64,7 @@ struct Catalog {
     QString indexFile;
     bool rootIndex = false;
     bool updating = false;
+    bool updateLocked = false;
     std::function<bool()> updateStillValid;
     QList<ModPlatform::IndexedVersionType> releaseTypes;
     bool automaticDependencies = false;
@@ -632,6 +633,7 @@ void verifyInstalledDependencies(const Catalog& catalog, const QJsonArray& selec
             QList<std::shared_ptr<PlannedResource>> roots;
             QSet<QString> projectIds;
             QJsonArray unchecked;
+            QJsonArray checkedMods;
             for (auto file = files.cbegin(); file != files.cend(); ++file) {
                 auto entry = versions.value(file.value()).toObject();
                 const auto artifacts = entry.value("files").toArray();
@@ -654,6 +656,10 @@ void verifyInstalledDependencies(const Catalog& catalog, const QJsonArray& selec
                     return;
                 }
                 projectIds.insert(project);
+                checkedMods.append(QJsonObject{
+                    { "filename", file.key() },
+                    { "version", version->version.left(128) },
+                });
                 auto pack = std::make_shared<ModPlatform::IndexedPack>();
                 pack->addonId = project;
                 pack->name = file.key();
@@ -667,22 +673,25 @@ void verifyInstalledDependencies(const Catalog& catalog, const QJsonArray& selec
                 reply({ { "checked", checked }, { "unchecked", unchecked }, { "missing", QJsonArray{} } }, {});
                 return;
             }
-            resolveDependencies(catalog, std::move(roots), std::move(hashes), context,
-                                [checked, unchecked, reply = std::move(reply)](const InstallPlan& plan, const QString& error) mutable {
-                                    if (!error.isEmpty()) {
-                                        reply({}, error);
-                                        return;
-                                    }
-                                    QJsonArray missing;
-                                    for (const auto& required : plan.dependencies) {
-                                        missing.append(QJsonObject{
-                                            { "name", required.pack->name.left(128) },
-                                            { "filename", required.version.fileName },
-                                            { "version", required.version.version.left(128) },
-                                        });
-                                    }
-                                    reply({ { "checked", checked }, { "unchecked", unchecked }, { "missing", missing } }, {});
-                                });
+            resolveDependencies(
+                catalog, std::move(roots), std::move(hashes), context,
+                [checked, unchecked, checkedMods = std::move(checkedMods), reply = std::move(reply)](const InstallPlan& plan,
+                                                                                                     const QString& error) mutable {
+                    if (!error.isEmpty()) {
+                        reply({}, error);
+                        return;
+                    }
+                    QJsonArray missing;
+                    for (const auto& required : plan.dependencies) {
+                        missing.append(QJsonObject{
+                            { "name", required.pack->name.left(128) },
+                            { "filename", required.version.fileName },
+                            { "version", required.version.version.left(128) },
+                        });
+                    }
+                    reply({ { "checked", checked }, { "checkedMods", checkedMods }, { "unchecked", unchecked }, { "missing", missing } },
+                          {});
+                });
         },
         Qt::SingleShotConnection);
     lookup->start();
@@ -1433,6 +1442,7 @@ void findResourceUpdate(const Catalog& catalog,
             reply(
                 {
                     { "status", "available" },
+                    { "updateLocked", catalog.updateLocked },
                     { "projectId", pack->addonId.toString() },
                     { "versionId", match->fileId.toString() },
                     { "name", planName(pack->name) },
@@ -1478,10 +1488,12 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
     const auto confirmedPlan = params.value("confirmedPlan");
     const bool selecting = install || preview;
     const auto updateCheck = params.value("updateCheck");
+    const auto checkLocked = params.value("checkLockedAvailability");
     const auto channel = params.value("updateChannel");
     const bool checkingUpdates = updateCheck.toBool();
     const bool updating = checkingUpdates || !channel.isUndefined();
     if ((!updateCheck.isUndefined() && (!updateCheck.isBool() || !identify)) ||
+        (!checkLocked.isUndefined() && (!checkLocked.isBool() || !checkingUpdates || type != ModPlatform::ResourceType::Mod)) ||
         (updating && (verify || bulk || !channel.isString() || (!checkingUpdates && !replace)))) {
         reply({}, tr("Invalid resource update request."));
         return;
@@ -1648,7 +1660,8 @@ void instanceDownloads(MinecraftInstance* instance, const QJsonObject& params, Q
                 reply({}, failure.isEmpty() ? tr("The installed resource is unavailable.") : failure);
                 return;
             }
-            if (resource.value("updateLocked").toBool()) {
+            catalog.updateLocked = resource.value("updateLocked").toBool();
+            if (catalog.updateLocked && !checkLocked.toBool()) {
                 if (checkingUpdates) {
                     reply({ { "status", "locked" } }, {});
                     return;

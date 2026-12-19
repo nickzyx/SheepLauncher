@@ -300,6 +300,7 @@ pub(super) enum Page {
     Notes,
     Files(Section),
     Downloads,
+    ModExport,
     Version,
     InstallLoader(u64),
     ChangeVersion(u64),
@@ -608,6 +609,18 @@ fn last_launch_label(timestamp: u64) -> Option<String> {
 }
 
 impl Editor {
+    fn notification_position(&self, cx: &Context<Self>) -> super::notification::Position {
+        use super::notification::{POSITION_KEY, Position};
+
+        self.home
+            .read(cx)
+            .ok()
+            .and_then(|workspace| workspace.launcher.as_ref())
+            .and_then(|launcher| launcher.read_preferences().ok())
+            .and_then(|config| crate::client::setting(&config, POSITION_KEY))
+            .map_or_else(Position::default, |value| Position::from_key(&value))
+    }
+
     fn editable(&self) -> bool {
         self.available && self.backend.is_some() && !self.running && !self.instance.locked
     }
@@ -624,12 +637,15 @@ impl Editor {
     }
 
     fn select(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.applying_resource_updates() || self.resolving_loader_conflicts() {
+        if self.applying_resource_updates()
+            || self.resolving_loader_conflicts()
+            || self.mod_version_popup_busy()
+        {
             return;
         }
         if self.page != page {
-            if page == Page::Downloads {
-                self.back.retain(|p| *p != Page::Downloads);
+            if matches!(page, Page::Downloads | Page::ModExport) {
+                self.back.retain(|p| *p != page);
             }
             self.back.push(self.page);
             self.versions.discard_catalog_pages(&self.forward);
@@ -645,6 +661,9 @@ impl Editor {
             self.downloads.resume_after_loader = false;
         }
         if changed {
+            self.close_mod_version_popup();
+            self.dismiss_mod_edit_prompt();
+            self.dismiss_mod_row_menu(cx);
             self.switch_catalog_page(previous, page, cx);
             self.cancel_upload_confirmation(cx);
             self.log.cancel_pending_upload();
@@ -673,7 +692,11 @@ impl Editor {
                     self.refresh_details(cx);
                 }
             }
-            Page::Downloads | Page::Version | Page::InstallLoader(_) | Page::ChangeVersion(_) => {}
+            Page::Downloads
+            | Page::ModExport
+            | Page::Version
+            | Page::InstallLoader(_)
+            | Page::ChangeVersion(_) => {}
         }
         cx.notify();
     }
@@ -683,6 +706,7 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::sync_background(window, &mut self.background);
         let loader_conflicts = self.loader_conflict_popup(window, cx);
+        let mod_popup = self.mod_content_popup(window, cx);
         shell::shortcuts(
             shell::root(&self.focus).relative(),
             cx,
@@ -696,6 +720,11 @@ impl Render for Editor {
         .on_key_down(
             cx.listener(|editor, event: &gpui::KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
+                if key.key == "escape" && editor.dismiss_mod_row_menu(cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if editor.page == Page::Logs && key.modifiers.platform && key.key == "g" {
                     editor.find_log(key.modifiers.shift, cx);
                     window.prevent_default();
@@ -734,7 +763,17 @@ impl Render for Editor {
                     Page::Version => self.version_panel(cx),
                     Page::InstallLoader(_) | Page::ChangeVersion(_) => self.catalog_page(cx),
                     Page::Settings(tab) => self.settings_panel(tab, cx),
-                    Page::Downloads => self.download_panel(cx),
+                    Page::Downloads => div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .px_5()
+                        .pt(px(11.))
+                        .pb_4()
+                        .child(self.download_panel(cx)),
+                    Page::ModExport => self.mod_export_page(cx),
                     Page::Files(section) => self.content_panel(
                         section,
                         f32::from(window.viewport_size().width) - 276.,
@@ -749,8 +788,14 @@ impl Render for Editor {
                 }
             },
         ))
+        .children(
+            self.mod_row_menu(cx)
+                .map(|menu| gpui::deferred(menu).with_priority(2)),
+        )
         .children(self.version_notification_popup(cx).map(gpui::deferred))
+        .children(self.metadata_reset_notification(cx).map(gpui::deferred))
         .children(self.empty_component_popup(cx).map(gpui::deferred))
         .children(loader_conflicts.map(gpui::deferred))
+        .children(mod_popup.map(|popup| gpui::deferred(popup).with_priority(2)))
     }
 }

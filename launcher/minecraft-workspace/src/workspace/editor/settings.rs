@@ -1307,7 +1307,15 @@ impl Editor {
                 Self::add_environment_variable,
             )
         });
-        preferences_shell::environment_table("Value", actions, None, rows.chain(empty)).w_full()
+        preferences_shell::environment_table(
+            "instance-env",
+            cx,
+            "Value",
+            actions,
+            None,
+            rows.chain(empty),
+        )
+        .w_full()
     }
 
     fn add_environment_variable(&mut self, window: &mut Window, cx: &mut Context<Self>) {

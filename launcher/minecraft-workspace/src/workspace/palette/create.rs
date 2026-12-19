@@ -140,6 +140,7 @@ impl Workspace {
             count,
             height,
             Some(scroll),
+            cx,
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 range
                     .filter_map(|index| {
@@ -187,11 +188,23 @@ impl Workspace {
             .flex_col()
             .gap_1()
             .p_1()
-            .child(self.palette_form_header(
-                "New Instance",
-                div().flex_1().min_w_0().child(search.input.clone()),
-                cx,
-            ))
+            .child(
+                self.palette_form_header(
+                    "New Instance",
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().flex_1().min_w_0().child(search.input.clone()))
+                        .child(crate::workspace::table::padding_button(
+                            "palette-minecraft-versions",
+                            cx,
+                        )),
+                    cx,
+                ),
+            )
             .when(count > 0, |list| list.child(table))
             .when(count == 0, |list| {
                 list.child(

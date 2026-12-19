@@ -202,6 +202,7 @@ impl Editor {
 
     pub(super) fn try_close(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.applying_resource_updates()
+            || self.mod_version_popup_busy()
             || self.downloading_version_files()
             || self.installing_instance_java()
         {

@@ -597,7 +597,10 @@ impl Editor {
                             .border_color(gpui::transparent_black())
                             .focus_visible(|row| row.border_color(color("controls.focus")))
                             .when(selected, |row| row.bg(color("controls.button")))
-                            .child(table::row(pack_columns(columns.map(SharedString::from))));
+                            .child(table::row(
+                                cx,
+                                pack_columns(columns.map(SharedString::from)),
+                            ));
                         Some(
                             table::entry(
                                 id,
@@ -609,7 +612,7 @@ impl Editor {
                                     move |editor, cx| editor.select_pack_release(index, cx),
                                 ),
                             )
-                            .h(px(32.)),
+                            .h(table::row_size(cx, 32., 27.)),
                         )
                     })
                     .collect()
@@ -620,11 +623,11 @@ impl Editor {
         let table = table::card()
             .child(
                 table::toolbar()
-                    .child(
-                        shell::search_field(picker.search.clone())
-                            .flex_1()
-                            .min_w(px(120.)),
-                    )
+                    .child(table::search(
+                        "managed-pack-versions",
+                        picker.search.clone(),
+                        cx,
+                    ))
                     .child(self.pack_submit(
                         "managed-pack-apply",
                         can_apply && !picker.confirming,

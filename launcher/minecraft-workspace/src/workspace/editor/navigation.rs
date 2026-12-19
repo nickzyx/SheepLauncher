@@ -18,6 +18,7 @@ impl Page {
                 },
             ),
             Self::Downloads => ("Download content", "download"),
+            Self::ModExport => ("Export Mod Metadata", "export"),
             Self::Notes => ("Notes", "notes"),
             Self::Logs => ("Console", "external-tools"),
             Self::Files(section) => section.info(),
@@ -125,6 +126,7 @@ impl Editor {
     fn active_page(&self) -> Page {
         match self.page {
             Page::Files(s) if s.is_mod() => Page::MODS,
+            Page::ModExport => Page::MODS,
             Page::Downloads => Page::Files(self.downloads.section()),
             Page::InstallLoader(_) | Page::ChangeVersion(_) => Page::Version,
             Page::PackVersions => Page::Overview,
@@ -145,7 +147,10 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.applying_resource_updates() || self.resolving_loader_conflicts() {
+        if self.applying_resource_updates()
+            || self.resolving_loader_conflicts()
+            || self.mod_version_popup_busy()
+        {
             return;
         }
         let (from, to) = if forward {
@@ -309,7 +314,7 @@ impl Editor {
         let applying = self.applying_resource_updates();
         let launch = (self.editable() || (self.running && self.available))
             && !self.settings.saving
-            && !self.content.saving
+            && !self.content.show_saving()
             && !applying;
         shell::header(
             translate(title),
@@ -339,12 +344,15 @@ impl Editor {
         .when(page == Page::MINECRAFT, |bar| {
             bar.child(self.section_menu(Tab::Minecraft, cx))
         })
-        .when(matches!(page, Page::Files(_)), |row| {
-            row.child(
-                button("editor-refresh", "Refresh", self.available && !applying)
-                    .on_click(cx.listener(move |editor, _, _, cx| editor.select(page, cx))),
-            )
-        })
+        .when(
+            matches!(page, Page::Files(section) if !section.is_mod()),
+            |row| {
+                row.child(
+                    button("editor-refresh", "Refresh", self.available && !applying)
+                        .on_click(cx.listener(move |editor, _, _, cx| editor.select(page, cx))),
+                )
+            },
+        )
         .when(self.running, |bar| {
             bar.child(self.session_button(InstanceAction::Restart, cx))
                 .child(self.session_button(InstanceAction::Stop, cx))

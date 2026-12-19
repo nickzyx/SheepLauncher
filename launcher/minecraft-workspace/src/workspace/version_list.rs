@@ -16,6 +16,7 @@ pub(super) fn table(
     count: usize,
     height: Pixels,
     scroll: Option<&UniformListScrollHandle>,
+    cx: &App,
     rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<Stateful<Div>> + 'static,
 ) -> Div {
     table_with_ids(
@@ -24,6 +25,7 @@ pub(super) fn table(
         count,
         height,
         scroll,
+        cx,
         rows,
     )
 }
@@ -34,11 +36,13 @@ pub(super) fn table_with_ids(
     count: usize,
     height: Pixels,
     scroll: Option<&UniformListScrollHandle>,
+    cx: &App,
     rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<Stateful<Div>> + 'static,
 ) -> Div {
+    let row_height = super::table::row_size(cx, ROW_HEIGHT, 23.);
     let list = uniform_list(rows_id, count, rows)
         .w_full()
-        .h(height.min(px(ROW_HEIGHT * count as f32)));
+        .h(height.min(row_height * count as f32));
     let list = match scroll {
         Some(scroll) => with_scrollbar(
             scrollbar_id,
@@ -81,7 +85,7 @@ pub(super) fn row<T: 'static>(
     choose: impl Fn(&mut T, &mut Window, &mut Context<T>, &str) + Clone + 'static,
 ) -> Stateful<Div> {
     let id = format!("minecraft-version/{}", release.version).into();
-    let row = table_row(id, release, selected, enabled);
+    let row = table_row(id, release, selected, enabled, cx);
     if !enabled {
         return row;
     }
@@ -109,6 +113,7 @@ pub(super) fn table_row(
     release: &Release,
     selected: bool,
     enabled: bool,
+    cx: &App,
 ) -> Stateful<Div> {
     let label = release.version.clone();
     let date = release
@@ -132,6 +137,7 @@ pub(super) fn table_row(
         format!("{label}, {date}, {kind}")
     };
     columns(version_column(label, release.recommended), date, kind)
+        .h(super::table::row_size(cx, ROW_HEIGHT, 23.))
         .id(id.clone())
         .accessibility_id(id)
         .role(Role::RadioButton)
