@@ -214,6 +214,36 @@ struct ModRowMenu {
     position: gpui::Point<Pixels>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModToggleResult {
+    mod_changes: Vec<ModToggleChange>,
+    filename_order: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ModToggleChange {
+    from: String,
+    to: String,
+    enabled: bool,
+}
+
+enum ModEditConfirmation {
+    Trash(String),
+    Related { enable: bool, details: String },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModEditChoice {
+    Apply,
+    ApplyRelated,
+}
+
+struct ModEditPrompt {
+    confirmation: ModEditConfirmation,
+    response: async_channel::Sender<ModEditChoice>,
+}
+
 struct Draft {
     section: Section,
     action: &'static str,
@@ -241,6 +271,7 @@ pub(super) struct Content {
     listing: Listing,
     mod_folders: ModFolders,
     mod_row_menu: Option<ModRowMenu>,
+    mod_edit_prompt: Option<ModEditPrompt>,
     query: Entity<TextInput>,
     selected: BTreeSet<usize>,
     anchor: Option<usize>,
@@ -264,12 +295,17 @@ pub(super) struct Content {
     mod_popup_return_focus: Option<gpui::FocusHandle>,
     verification_generation: u64,
     pub(super) saving: bool,
+    in_place_mod_edit: bool,
     generation: u64,
     scroll: UniformListScrollHandle,
     resource_scroll: gpui::ScrollHandle,
 }
 
 impl Content {
+    pub(super) fn show_saving(&self) -> bool {
+        self.saving && !self.in_place_mod_edit
+    }
+
     fn current_world(&self, id: &str, generation: u64) -> bool {
         self.section == Worlds
             && generation == self.generation
@@ -299,6 +335,7 @@ impl Content {
             listing: Listing::default(),
             mod_folders: ModFolders::default(),
             mod_row_menu: None,
+            mod_edit_prompt: None,
             query,
             selected: BTreeSet::new(),
             anchor: None,
@@ -322,6 +359,7 @@ impl Content {
             mod_popup_return_focus: None,
             verification_generation: 0,
             saving: false,
+            in_place_mod_edit: false,
             generation: 0,
             scroll: Default::default(),
             resource_scroll: gpui::ScrollHandle::new(),
@@ -635,6 +673,7 @@ impl Editor {
         }
         c.section = section;
         c.mod_row_menu = None;
+        c.mod_edit_prompt = None;
         c.dependency_verification = None;
         c.notice = None;
         c.metadata_removed = None;
@@ -734,6 +773,133 @@ impl Editor {
         cx.notify();
     }
 
+    fn finish_mod_toggle(&mut self, result: ModToggleResult, cx: &mut Context<Self>) {
+        let c = &mut self.content;
+        let changed: BTreeMap<_, _> = result
+            .mod_changes
+            .into_iter()
+            .map(|change| (change.from.clone(), change))
+            .collect();
+        let filename_column = c
+            .listing
+            .column_preferences
+            .resource_columns
+            .iter()
+            .position(|column| column.key == "File Name");
+        let filenames: BTreeMap<_, _> = result
+            .filename_order
+            .iter()
+            .enumerate()
+            .map(|(rank, name)| (name.as_str(), rank as i32))
+            .collect();
+        for item in &mut c.listing.items {
+            if let Some(change) = changed.get(&item.id) {
+                item.id.clone_from(&change.to);
+                item.enabled = change.enabled;
+                if let Some(path) = &mut item.path {
+                    path.set_file_name(&change.to);
+                }
+                if let Some(cell) =
+                    filename_column.and_then(|column| item.resource_cells.get_mut(column))
+                {
+                    cell.clone_from(&change.to);
+                }
+            }
+            if let Some((rank, value)) = filename_column
+                .and_then(|column| item.resource_ranks.get_mut(column))
+                .zip(filenames.get(item.id.as_str()))
+            {
+                *rank = *value;
+            }
+        }
+        if c.section == Mods && !changed.is_empty() {
+            c.mod_updates
+                .forget_checks(changed.keys().map(String::as_str));
+            self.resume_mod_update_checks(cx);
+        }
+    }
+
+    fn refresh_mods_in_place(&mut self, reset_ids: Vec<String>, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let c = &mut self.content;
+        let generation = c.generation;
+        let params = c.params(&self.instance.id);
+        c.saving = true;
+        c.in_place_mod_edit = true;
+        cx.spawn(async move |view, cx| {
+            let result = backend
+                .request("instances.content", params)
+                .await
+                .and_then(|value| {
+                    serde_json::from_value::<Listing>(value).map_err(|error| error.to_string())
+                });
+            let _ = view.update(cx, |editor, cx| {
+                let c = &mut editor.content;
+                c.saving = false;
+                c.in_place_mod_edit = false;
+                if c.generation != generation {
+                    cx.notify();
+                    return;
+                }
+                match result {
+                    Ok(mut listing) => {
+                        if let Some(folders) = listing.mod_folders {
+                            c.mod_folders = folders;
+                            if !folders.shows(c.section) {
+                                editor.show_page(Page::MODS, cx);
+                                return;
+                            }
+                        }
+                        let selected: BTreeSet<_> =
+                            c.selection().map(|item| item.id.clone()).collect();
+                        let anchor = c
+                            .anchor
+                            .and_then(|index| c.listing.items.get(index))
+                            .map(|item| &item.id);
+                        let icons: BTreeMap<_, _> = c
+                            .listing
+                            .items
+                            .iter()
+                            .filter_map(|item| Some((&item.id, item.mod_icon.as_ref()?)))
+                            .collect();
+                        for item in &mut listing.items {
+                            if item.mod_icon.is_some()
+                                && let Some(icon) = icons.get(&item.id)
+                            {
+                                item.mod_icon = Some((*icon).clone());
+                            }
+                        }
+                        c.anchor = anchor
+                            .and_then(|id| listing.items.iter().position(|item| &item.id == id));
+                        c.selected = listing
+                            .items
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, item)| {
+                                selected.contains(&item.id).then_some(index)
+                            })
+                            .collect();
+                        c.listing = listing;
+                        if c.section == Mods && !reset_ids.is_empty() {
+                            c.mod_updates
+                                .forget_checks(reset_ids.iter().map(String::as_str));
+                            editor.resume_mod_update_checks(cx);
+                        }
+                    }
+                    Err(error) => {
+                        if c.notice.is_none() {
+                            c.notice = Some(error);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn change_resources(&mut self, patch: Value, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editable() || self.content.saving || self.content.loading {
             return;
@@ -748,7 +914,10 @@ impl Editor {
             .extend(patch.as_object().unwrap().clone());
         let section = self.content.section;
         let generation = self.content.generation;
-        let initial_prompt = if patch["action"] == "trash" {
+        let trash = patch["action"] == "trash";
+        let update_mod_rows = section.is_mod() && !trash;
+        let mut mod_trash_prompt = None;
+        let initial_prompt = if trash {
             let Some(ids) = patch["ids"].as_array().filter(|ids| !ids.is_empty()) else {
                 return;
             };
@@ -762,35 +931,52 @@ impl Editor {
                 else {
                     return;
                 };
-                format!("“{}”", item.name)
+                if section.is_mod() {
+                    format!("'{}'", item.name)
+                } else {
+                    format!("“{}”", item.name)
+                }
             } else {
                 format!("{} items", ids.len())
             };
-            Some(window.prompt(
-                PromptLevel::Warning,
-                &format!("Move {title} to the Trash?"),
-                None,
-                &["Cancel", "Move to Trash"],
-                cx,
-            ))
+            if section.is_mod() {
+                let heading = format!("Remove {title} from mod list?");
+                mod_trash_prompt =
+                    Some(self.open_mod_edit_prompt(ModEditConfirmation::Trash(heading), cx));
+                None
+            } else {
+                Some(window.prompt(
+                    PromptLevel::Warning,
+                    &format!("Move {title} to the Trash?"),
+                    None,
+                    &["Cancel", "Move to Trash"],
+                    cx,
+                ))
+            }
         } else {
             None
         };
         self.content.saving = true;
+        self.content.in_place_mod_edit = section.is_mod();
         self.content.notice = None;
         cx.spawn_in(window, async move |view, cx| {
             let result = async {
+                if let Some(prompt) = mod_trash_prompt
+                    && prompt.recv().await != Ok(ModEditChoice::Apply)
+                {
+                    return Ok(None);
+                }
                 if let Some(prompt) = initial_prompt
                     && prompt.await != Ok(1)
                 {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 loop {
                     let result = backend
                         .request("instances.content.update", params.clone())
                         .await?;
                     let Some(confirmation) = result.get("confirmation") else {
-                        return Ok(true);
+                        return Ok(Some(result));
                     };
                     let token = confirmation["token"].as_str().ok_or_else(|| {
                         "The launcher returned an invalid confirmation.".to_string()
@@ -811,58 +997,54 @@ impl Editor {
                     } else {
                         names
                     };
-                    let prompt = cx
-                        .update(|window, app| {
-                            view.update(app, |editor, cx| {
-                                if editor.content.generation != generation || !editor.editable() {
-                                    return None;
-                                }
-                                Some(window.prompt(
-                                    PromptLevel::Warning,
-                                    if enable {
-                                        "Enable the required mods too?"
-                                    } else {
-                                        "Disable the mods that depend on your selection?"
-                                    },
-                                    Some(&details),
-                                    &[
-                                        "Cancel",
-                                        "Only Selected",
-                                        if enable {
-                                            "Enable Required Mods"
-                                        } else {
-                                            "Disable Dependent Mods"
-                                        },
-                                    ],
-                                    cx,
-                                ))
-                            })
-                            .ok()
-                            .flatten()
+                    let prompt = view
+                        .update(cx, |editor, cx| {
+                            if editor.content.generation != generation
+                                || editor.page != Page::Files(section)
+                                || !editor.editable()
+                            {
+                                return None;
+                            }
+                            Some(editor.open_mod_edit_prompt(
+                                ModEditConfirmation::Related { enable, details },
+                                cx,
+                            ))
                         })
                         .ok()
                         .flatten();
                     let Some(prompt) = prompt else {
-                        return Ok(false);
+                        return Ok(None);
                     };
-                    match prompt.await {
-                        Ok(choice @ (1 | 2)) => {
-                            params["confirmationToken"] = json!(token);
-                            params["applyRelated"] = json!(choice == 2);
-                        }
-                        _ => return Ok(false),
-                    }
+                    let Ok(choice) = prompt.recv().await else {
+                        return Ok(None);
+                    };
+                    params["confirmationToken"] = json!(token);
+                    params["applyRelated"] = json!(choice == ModEditChoice::ApplyRelated);
                 }
             }
             .await;
             let _ = view.update(cx, |editor, cx| {
                 editor.content.saving = false;
+                editor.content.in_place_mod_edit = false;
                 if editor.content.generation == generation {
                     match result {
-                        Ok(true) => editor.load_content(section, false, cx),
-                        Ok(false) => {}
+                        Ok(Some(value)) if update_mod_rows => {
+                            match serde_json::from_value::<ModToggleResult>(value) {
+                                Ok(result) => editor.finish_mod_toggle(result, cx),
+                                Err(_) => editor.refresh_mods_in_place(Vec::new(), cx),
+                            }
+                        }
+                        Ok(Some(_)) if section.is_mod() => {
+                            editor.refresh_mods_in_place(Vec::new(), cx)
+                        }
+                        Ok(Some(_)) => editor.load_content(section, false, cx),
+                        Ok(None) => {}
                         Err(error) => {
-                            editor.load_content(section, false, cx);
+                            if section.is_mod() {
+                                editor.refresh_mods_in_place(Vec::new(), cx);
+                            } else {
+                                editor.load_content(section, false, cx);
+                            }
                             editor.content.notice = Some(error);
                         }
                     }
@@ -920,7 +1102,7 @@ impl Editor {
         let ids = self
             .content
             .selection()
-            .map(|item| item.id.as_str())
+            .map(|item| item.id.clone())
             .collect::<Vec<_>>();
         if ids.is_empty() {
             return;
@@ -931,6 +1113,7 @@ impl Editor {
         params["action"] = json!("resetMetadata");
         params["ids"] = json!(ids);
         self.content.saving = true;
+        self.content.in_place_mod_edit = section.is_mod();
         self.content.notice = None;
         self.content.metadata_removed = None;
         cx.spawn_in(window, async move |view, cx| {
@@ -979,15 +1162,26 @@ impl Editor {
             .await;
             let _ = view.update(cx, |editor, cx| {
                 editor.content.saving = false;
+                editor.content.in_place_mod_edit = false;
                 if editor.content.generation == generation {
                     match result {
                         Ok(Some(count)) => {
-                            editor.load_content(section, false, cx);
+                            if section.is_mod() {
+                                if count > 0 {
+                                    editor.refresh_mods_in_place(ids, cx);
+                                }
+                            } else {
+                                editor.load_content(section, false, cx);
+                            }
                             editor.content.metadata_removed = Some(count);
                         }
                         Ok(None) => {}
                         Err(error) => {
-                            editor.load_content(section, false, cx);
+                            if section.is_mod() {
+                                editor.refresh_mods_in_place(ids, cx);
+                            } else {
+                                editor.load_content(section, false, cx);
+                            }
                             editor.content.notice = Some(error);
                         }
                     }
@@ -1632,7 +1826,7 @@ impl Editor {
                 !visible.is_empty(),
             )
         };
-        let enabled = has_rows && !c.loading && !c.saving;
+        let enabled = has_rows && !c.loading && !c.show_saving();
         let generation = c.generation;
         let control = resource_checkbox(&id, state, enabled)
             .aria_label(label)
@@ -1669,7 +1863,7 @@ impl Editor {
     fn mod_row_actions(&self, index: usize, cx: &Context<Self>) -> Div {
         let c = &self.content;
         let item = &c.listing.items[index];
-        let editable = self.editable() && !c.saving && !c.loading;
+        let editable = self.editable() && !c.show_saving() && !c.loading;
         let can_toggle = editable && item.can_toggle;
         let generation = c.generation;
         let status_id = c
@@ -1740,7 +1934,7 @@ impl Editor {
 
     fn resource_header(&self, cx: &Context<Self>) -> Div {
         let c = &self.content;
-        let enabled = self.editable() && !c.saving && !c.loading && !c.resource_view_saving;
+        let enabled = self.editable() && !c.show_saving() && !c.loading && !c.resource_view_saving;
         div()
             .flex()
             .flex_none()
@@ -1836,13 +2030,12 @@ impl Editor {
             && c.section.is_mod()
             && !c.loading
             && !c.saving
-            && !c.resource_view_saving
             && (2..=8192).contains(&c.listing.items.len())
             && c.query.read(cx).value().trim().is_empty()
     }
 
     fn move_mod_row(&mut self, source: usize, target: usize, cx: &mut Context<Self>) {
-        if !self.can_reorder_mods(cx) {
+        if !self.can_reorder_mods(cx) || self.content.resource_view_saving {
             return;
         }
         let mut order = self.content.visible(cx);
@@ -2041,11 +2234,120 @@ impl Editor {
         dismissed
     }
 
+    fn open_mod_edit_prompt(
+        &mut self,
+        confirmation: ModEditConfirmation,
+        cx: &mut Context<Self>,
+    ) -> async_channel::Receiver<ModEditChoice> {
+        let (response, receiver) = async_channel::bounded(1);
+        self.content.mod_edit_prompt = Some(ModEditPrompt {
+            confirmation,
+            response,
+        });
+        cx.notify();
+        receiver
+    }
+
+    pub(super) fn dismiss_mod_edit_prompt(&mut self) {
+        self.content.mod_edit_prompt = None;
+    }
+
+    fn answer_mod_edit_prompt(
+        &mut self,
+        choice: ModEditChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(prompt) = self.content.mod_edit_prompt.take() {
+            let _ = prompt.response.try_send(choice);
+        }
+        self.close_mod_popup(window, cx);
+    }
+
+    fn mod_edit_prompt_body(&self, prompt: &ModEditPrompt, cx: &Context<Self>) -> Div {
+        let (details, related_action) = match &prompt.confirmation {
+            ModEditConfirmation::Trash(_) => (None, None),
+            ModEditConfirmation::Related { enable, details } => (
+                Some(details),
+                Some(if *enable {
+                    "Enable Required Mods"
+                } else {
+                    "Disable Dependent Mods"
+                }),
+            ),
+        };
+        let primary_label = related_action.unwrap_or("Remove");
+        let primary_choice = if related_action.is_some() {
+            ModEditChoice::ApplyRelated
+        } else {
+            ModEditChoice::Apply
+        };
+        let id = "mod-edit-confirm";
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .min_h_0()
+            .when(matches!(prompt.confirmation, ModEditConfirmation::Related { enable: false, .. }), |body| {
+                body.child(muted(translate(
+                    "One or more mods are dependent on your selection. Are you sure you want to disable these mods?",
+                )))
+            })
+            .when_some(details, |body, details| {
+                body.child(
+                    div()
+                        .id("mod-edit-related-mods")
+                        .accessibility_id("mod-edit-related-mods")
+                        .role(Role::Label)
+                        .aria_label(details.clone())
+                        .overflow_y_scroll()
+                        .max_h(px(174.))
+                        .text_color(color("window.mutedText"))
+                        .child(details.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .child(self.resource_button(
+                        "mod-edit-cancel".into(),
+                        "Cancel".into(),
+                        true,
+                        cx,
+                        |editor, window, cx| editor.close_mod_popup(window, cx),
+                    ))
+                    .when(related_action.is_some(), |actions| {
+                        actions.child(self.resource_button(
+                            "mod-edit-only-selected".into(),
+                            "Only Selected".into(),
+                            true,
+                            cx,
+                            |editor, window, cx| {
+                                editor.answer_mod_edit_prompt(ModEditChoice::Apply, window, cx)
+                            },
+                        ))
+                    })
+                    .child(self.resource_control(
+                        primary(id, primary_label, true),
+                        id.into(),
+                        true,
+                        cx,
+                        move |editor, window, cx| {
+                            editor.answer_mod_edit_prompt(primary_choice, window, cx)
+                        },
+                    )),
+            )
+    }
+
     pub(super) fn close_mod_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.close_mod_version_popup() {
             return;
         }
         self.content.dependency_verification = None;
+        self.dismiss_mod_edit_prompt();
         if let Some(focus) = self.content.mod_popup_return_focus.take() {
             window.focus(&focus, cx);
         }
@@ -2058,8 +2360,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let checking_version = self.downloads.version_popup;
-        let visible = self.page == Page::MODS
-            && (checking_version || self.content.dependency_verification.is_some());
+        let confirming_edit = self.content.mod_edit_prompt.is_some()
+            && self.page == Page::Files(self.content.section);
+        let visible = confirming_edit
+            || (self.page == Page::MODS
+                && (checking_version || self.content.dependency_verification.is_some()));
         if !visible {
             if let Some(focus) = self.content.mod_popup_return_focus.take() {
                 window.focus(&focus, cx);
@@ -2072,7 +2377,23 @@ impl Editor {
                 Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
             window.focus(&focus, cx);
         }
-        let (id, title, width, body) = if checking_version {
+        let (id, title, width, body) = if let Some(prompt) = &self.content.mod_edit_prompt {
+            let title = match &prompt.confirmation {
+                ModEditConfirmation::Trash(heading) => heading.as_str(),
+                ModEditConfirmation::Related { enable: true, .. } => {
+                    "Enable the required mods too?"
+                }
+                ModEditConfirmation::Related { enable: false, .. } => {
+                    "Disabling these mods may break the game."
+                }
+            };
+            (
+                "mod-edit-confirmation",
+                title,
+                490.,
+                self.mod_edit_prompt_body(prompt, cx),
+            )
+        } else if checking_version {
             (
                 "mod-check-version-popup",
                 "Check Version",
@@ -2126,8 +2447,11 @@ impl Editor {
             )
             .w(px(width))
             .max_w(gpui::relative(0.90))
-            .h(gpui::relative(if checking_version { 0.78 } else { 0.64 }))
-            .max_h(px(if checking_version { 680. } else { 480. }))
+            .when(!confirming_edit, |dialog| {
+                dialog
+                    .h(gpui::relative(if checking_version { 0.78 } else { 0.64 }))
+                    .max_h(px(if checking_version { 680. } else { 480. }))
+            })
             .min_h_0()
             .flex()
             .flex_col()
@@ -2149,7 +2473,18 @@ impl Editor {
                     |editor, window, cx| editor.close_mod_popup(window, cx),
                 )))
             });
-        Some(super::versions::version_modal(dialog))
+        Some(if confirming_edit {
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(dialog)
+        } else {
+            super::versions::version_modal(dialog)
+        })
     }
 
     fn confirm_resource_version_lookup(
@@ -2981,7 +3316,7 @@ impl Editor {
                                         "Export".into(),
                                         self.available
                                             && !self.content.loading
-                                            && !self.content.saving
+                                            && !self.content.show_saving()
                                             && !self.content.listing.items.is_empty(),
                                         cx,
                                         |editor, _, cx| editor.begin_mod_export(cx),
@@ -2995,7 +3330,7 @@ impl Editor {
 
     pub(super) fn content_panel(&self, section: Section, width: f32, cx: &Context<Self>) -> Div {
         let c = &self.content;
-        let change = self.editable() && !c.loading && !c.saving;
+        let change = self.editable() && !c.loading && !c.show_saving();
         let mut panel = div()
             .flex()
             .flex_col()
@@ -3104,7 +3439,7 @@ impl Editor {
         let mut column_control = section.is_resource().then(|| {
             let enabled = !c.listing.column_preferences.resource_columns.is_empty()
                 && !c.loading
-                && !c.saving;
+                && !c.show_saving();
             let id = "installed-resource-columns";
             let trigger = if section.is_mod() {
                 button(id, "", enabled)
@@ -3344,8 +3679,9 @@ impl Editor {
                     },
                 ))
             });
-        let body = if visible.is_empty() || c.loading || c.saving {
-            let text = if c.saving {
+        let replacing_rows = c.loading || (c.saving && !c.in_place_mod_edit);
+        let body = if visible.is_empty() || replacing_rows {
+            let text = if c.saving && !c.in_place_mod_edit {
                 "Saving changes…".into()
             } else if c.loading {
                 "Loading…".into()
@@ -3361,7 +3697,7 @@ impl Editor {
                 .justify_center()
                 .gap_3()
                 .child(glyph(section.info().1, color("window.mutedText").into()).size(px(29.)));
-            if section.is_resource() && (c.loading || c.saving) {
+            if section.is_resource() && replacing_rows {
                 body.child(resource_count_status(text))
             } else if section == Worlds {
                 body.child(
@@ -3411,7 +3747,7 @@ impl Editor {
                 section.is_resource() && !section.is_mod() && c.resource_columns_open,
                 |panel| panel.child(self.resource_column_picker(cx)),
             )
-            .when(c.resource_view_saving, |panel| {
+            .when(c.resource_view_saving && !section.is_mod(), |panel| {
                 panel.child(
                     muted("Saving table preferences…")
                         .id("installed-resource-view-status")
@@ -3472,9 +3808,7 @@ impl Editor {
                             .gap_2()
                             .child(super::section_title(section.info().0))
                             .when(
-                                !c.loading
-                                    && !c.saving
-                                    && !c.listing.directory.as_os_str().is_empty(),
+                                !replacing_rows && !c.listing.directory.as_os_str().is_empty(),
                                 |row| row.child(resource_count_status(c.installed_count())),
                             ),
                     )

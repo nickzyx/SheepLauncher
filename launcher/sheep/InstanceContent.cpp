@@ -1885,6 +1885,23 @@ QJsonObject editResources(const Folder& folder, ResourceSnapshot& snapshot, cons
         error = tr("Could not change whether the selected content is enabled.");
         return {};
     }
+    if (!trash && dynamic_cast<const ModFolderModel*>(&model)) {
+        QJsonArray changes;
+        for (const auto& [from, to] : moved) {
+            changes.append(QJsonObject{ { "from", from }, { "to", to }, { "enabled", enable } });
+        }
+        QJsonArray filenameOrder;
+        if (!moved.isEmpty()) {
+            std::unique_ptr<QSortFilterProxyModel> proxy(ResourceFolderModel::createFilterProxyModel(nullptr));
+            proxy->setSourceModel(&model);
+            proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
+            proxy->sort(static_cast<int>(model.columnNames(false).indexOf("File Name")), Qt::AscendingOrder);
+            for (int row = 0; row < proxy->rowCount(); ++row) {
+                filenameOrder.append(model.at(proxy->mapToSource(proxy->index(row, 0)).row()).internalId());
+            }
+        }
+        return { { "modChanges", changes }, { "filenameOrder", filenameOrder } };
+    }
     if (trash) {
         bool trashed = false;
         if (!model.deleteResources(selected, [&](const Resource& resource) {

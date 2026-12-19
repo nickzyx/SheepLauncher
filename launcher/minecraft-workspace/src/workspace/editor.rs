@@ -662,6 +662,7 @@ impl Editor {
         }
         if changed {
             self.close_mod_version_popup();
+            self.dismiss_mod_edit_prompt();
             self.dismiss_mod_row_menu(cx);
             self.switch_catalog_page(previous, page, cx);
             self.cancel_upload_confirmation(cx);

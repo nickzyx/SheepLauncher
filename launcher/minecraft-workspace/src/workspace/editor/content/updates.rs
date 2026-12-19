@@ -94,6 +94,14 @@ pub(super) struct ModUpdates {
     saving_locks: BTreeSet<String>,
 }
 
+impl ModUpdates {
+    pub(super) fn forget_checks<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
+        for id in ids {
+            self.outcomes.remove(id);
+        }
+    }
+}
+
 async fn check_file(
     backend: &crate::backend::Backend,
     request: &Value,
@@ -249,9 +257,13 @@ impl Editor {
     }
 
     pub(super) fn check_mod_updates(&mut self, cx: &mut Context<Self>) {
+        self.content.mod_updates.outcomes.clear();
+        self.resume_mod_update_checks(cx);
+    }
+
+    pub(super) fn resume_mod_update_checks(&mut self, cx: &mut Context<Self>) {
         let content = &mut self.content;
         content.mod_updates.scan = None;
-        content.mod_updates.outcomes.clear();
         content.mod_updates.scanning = false;
         if self.page != Page::Files(Mods) || !content.listing.mod_update_checks_enabled {
             return;
@@ -263,7 +275,7 @@ impl Editor {
             .listing
             .items
             .iter()
-            .filter(|item| item.can_toggle)
+            .filter(|item| item.can_toggle && !content.mod_updates.outcomes.contains_key(&item.id))
             .map(|item| item.id.clone())
             .collect::<Vec<_>>();
         if ids.is_empty() {
@@ -310,7 +322,10 @@ impl Editor {
 
     fn save_mod_update_channel(&mut self, channel: &'static str, cx: &mut Context<Self>) {
         self.content.mod_updates.open = false;
-        if self.mod_update_channel() == channel || self.content.mod_updates.saving {
+        if self.mod_update_channel() == channel
+            || self.content.mod_updates.saving
+            || self.content.saving
+        {
             cx.notify();
             return;
         }
@@ -361,8 +376,10 @@ impl Editor {
             .find(|(key, _)| *key == channel)
             .map_or(options[0].1, |(_, label)| *label);
         let width = 216.;
-        let enabled =
-            self.editable() && !self.content.loading && !self.content.saving && !state.saving;
+        let enabled = self.editable()
+            && !self.content.loading
+            && !self.content.show_saving()
+            && !state.saving;
         let id = "mod-update-channel";
         let trigger = self.resource_control(
             button(id, "", enabled)
@@ -429,7 +446,7 @@ impl Editor {
             && !locked
             && self.editable()
             && !c.loading
-            && !c.saving
+            && !c.show_saving()
             && !c.mod_updates.saving
             && !c.mod_updates.saving_locks.contains(&item.id);
         let id = format!("mod-update/{index}");
@@ -508,7 +525,7 @@ impl Editor {
             && item.can_toggle
             && c.listing.mod_update_checks_enabled
             && !c.loading
-            && !c.saving
+            && !c.show_saving()
             && !c.mod_updates.saving_locks.contains(&item.id);
         let id = format!("mod-update-lock/{index}");
         let label = if locked {

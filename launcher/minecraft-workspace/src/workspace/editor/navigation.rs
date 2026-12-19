@@ -314,7 +314,7 @@ impl Editor {
         let applying = self.applying_resource_updates();
         let launch = (self.editable() || (self.running && self.available))
             && !self.settings.saving
-            && !self.content.saving
+            && !self.content.show_saving()
             && !applying;
         shell::header(
             translate(title),
