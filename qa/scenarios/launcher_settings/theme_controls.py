@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Verify the editor, conflict handling and real pack rendering in the guest."""
+from contextlib import contextmanager
 from io import BytesIO
 import time
 from . import open_settings, sort_label
@@ -384,3 +385,222 @@ def compact_editor(ui, app):
         ax.get_by_id("cancel-theme").click()
         ax.get_by_id("edit-theme").wait_until_actionable()
         ui.stop(app, menu=False)
+
+
+@contextmanager
+def glass_backdrop(ui):
+    import subprocess
+    from PIL import Image
+
+    reduced = ui.shell("""osascript -l JavaScript -e 'ObjC.import("AppKit");
+        $.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency'""")
+    if reduced not in ("true", "false"):
+        raise RuntimeError("Could not read guest Reduce Transparency status")
+    print("Guest Reduce Transparency", reduced, flush=True)
+    command = 'cd "$HOME/SheepQA/runtime" && touch glass-running && exec ./glass-backdrop'
+    process = subprocess.Popen([*ui.remote, command], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(1)
+        if process.poll() is not None:
+            raise RuntimeError("Could not start the synthetic backdrop")
+        ui.words()
+        image = Image.open(BytesIO(ui.frame)).convert("RGB")
+        colors = image.getcolors(image.width * image.height)
+        orange = sum(n for n, (r, g, b) in colors if r > 210 and g > 80 and b < 70)
+        blue = sum(n for n, (r, g, b) in colors if b > 210 and g > 60 and r < 85)
+        if min(orange, blue) < image.width * image.height // 5:
+            raise AssertionError("Synthetic blue and orange stripes not visible behind Sheep")
+        yield
+    finally:
+        ui.shell('rm -f "$HOME/SheepQA/runtime/glass-running"')
+        process.wait(timeout=10)
+
+
+def glass_controls(ui, app):
+    """Exercise Glass on disposable preferences, including restored slider values."""
+    from PIL import Image, ImageChops
+
+    controls = (
+        ("Transparency", 0, 100),
+        ("Blur", 0, 200),
+        ("Saturation", 0, 200),
+        ("Brightness", -50, 50),
+    )
+
+    def frame():
+        ui.words()
+        return Image.open(BytesIO(ui.frame)).convert("RGB")
+
+    def appearance():
+        ui.launch(app)
+        ax.get_by_id("instance/Seed").wait_until_visible(45)
+        open_settings(ui, ax)
+        settings_page(ax, "Appearance")
+
+    def endpoint(code):
+        # VNC Home and End do not reliably produce macOS function keys.
+        ui.shell(f"""osascript -l JavaScript -e 'ObjC.import("CoreGraphics");
+            for (const down of [true,false])
+                $.CGEventPost(0,$.CGEventCreateKeyboardEvent(null,{code},down))' >/dev/null""")
+        time.sleep(.25)
+
+    def saved(key, value):
+        print("Checking persisted", key, value, flush=True)
+        time.sleep(1)
+        guest(ui, base + f'grep -qx "{key}={value}" "$localcfg" || exit 78')
+
+    def library(*, locate_tab=False):
+        from ..workspace import library_tab_center, window_controls
+
+        ui.stop(app, menu=False)
+        ui.launch(app)
+        ax.get_by_id("instance/Seed").wait_until_actionable(45).click()
+        ax.get_by_id("instance-sidebar").wait_until_visible()
+        time.sleep(1)
+        # Drain queued VNC frames from the previous process before sampling.
+        ui.words()
+        ui.words()
+        center = library_tab_center(ui) if locate_tab else None
+        left, top = window_controls(ui)
+        width, height = map(int, ui.shell('"$HOME/SheepQA/runtime/window-bounds" sheep').split())
+        left -= 54
+        top -= 15
+        return frame(), (left, top, width, height), center
+
+    def check_focus(active, center, bounds):
+        x, y = center
+        front = """osascript -l JavaScript -e 'ObjC.import("AppKit");
+            ObjC.unwrap($.NSWorkspace.sharedWorkspace.frontmostApplication.executableURL.lastPathComponent)'"""
+        if ui.shell(front) != "SheepLauncher":
+            raise AssertionError("Sheep was not active before focus check")
+        ui.shell("""osascript -l JavaScript -e 'ObjC.import("AppKit");
+            $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.finder")
+            .firstObject.activateWithOptions(2)' >/dev/null""")
+        time.sleep(1)
+        if ui.shell(front) != "Finder":
+            raise AssertionError("Finder did not take focus")
+        ui.words()
+        inactive = frame()
+        left, top, _, _ = bounds
+        tab_box = (x-35, y-7, x+35, y+9)
+        strip_box = (x+165, y+9, x+245, y+12)
+        header_box = (left+18, top+44, left+145, top+67)
+        if sum(active.crop(header_box).convert("L").histogram()[120:]) < 50:
+            raise AssertionError("Pane header sample lacks visible foreground")
+        tab_delta = ImageChops.difference(active.crop(tab_box), inactive.crop(tab_box))
+        if max(high for _, high in tab_delta.getextrema()) <= 3:
+            raise AssertionError("Tab bar did not dim after deactivation")
+        for label, box in (("Tab bar background", strip_box), ("Pane header", header_box)):
+            delta = ImageChops.difference(active.crop(box), inactive.crop(box))
+            if max(high for _, high in delta.getextrema()) > 3:
+                raise AssertionError(f"{label} changed after deactivation")
+        print("Tabs dimmed while the bar background and pane header stayed steady", flush=True)
+        ui.screen.mouseMove(x, y)
+        ui.screen.mousePress(1)
+        time.sleep(.6)
+        if ui.shell(front) != "SheepLauncher":
+            raise AssertionError("Sheep did not regain focus")
+
+    with glass_backdrop(ui), packs(ui, app) as base:
+        guest(ui, base + r"""
+            sed -Ei '' '/^(InterfaceStyle|GlassFullWorkspace|GlassTransparency|GlassBlur|GlassSaturation|GlassBrightness)=/d' "$localcfg"
+            printf '\nInterfaceStyle=classic\n' >> "$localcfg"
+        """)
+        ax = ui.ax(app)
+        appearance()
+        glass = ax.get_by_id("preferences-appearance/InterfaceStyle/glass", name="Glass")
+        for label, _, _ in controls:
+            ax.get_by_id("Glass" + label).expect_absent()
+        ax.get_by_id("GlassFullWorkspace").expect_absent()
+        glass.click()
+        glass.expect_checked()
+        saved("InterfaceStyle", "glass")
+        from ax import AXError
+        switch = ax.get_by_id("GlassFullWorkspace", name="Apply to panes and sidebar")
+        switch.wait_until_actionable()
+        try:
+            switch.run("checked", 0)
+        except AXError as error:
+            if error.reason != "unchecked":
+                raise
+        else:
+            raise AssertionError("Glass scope must default to off")
+        transparency = ax.get_by_id("GlassTransparency", name="Transparency")
+        transparency.run("fill", value="100")
+        saved("GlassTransparency", 100)
+        before, bounds, center = library(locate_tab=True)
+        check_focus(before, center, bounds)
+        open_settings(ui, ax)
+        settings_page(ax, "Appearance")
+        switch.click()
+        switch.expect_checked()
+        saved("GlassFullWorkspace", "true")
+        after, new_bounds, _ = library()
+        if bounds != new_bounds:
+            raise AssertionError("Library geometry changed across restarts")
+        x, y, w, h = bounds
+        missed = []
+        # Use Merino Dark's known pane fill to exclude opaque instance artwork,
+        # labels and buttons. Also sample the same blank strips as merino_launcher.
+        for area, box in (
+            ("header", (x+164, y+52, x+224, y+62)),
+            ("padding", (x+164, y+77, x+224, y+81)),
+            ("pane", (x+30, y+h//3, x+w//2, y+h-50)),
+            ("sidebar", (x+w-125, y+h//3, x+w-35, y+h-50)),
+        ):
+            original = before.crop(box)
+            delta = ImageChops.difference(original, after.crop(box)).convert("L")
+            samples = [d for color, d in zip(original.getdata(), delta.getdata())
+                       if color == (13, 17, 23)]
+            changed = sum(d >= 4 for d in samples)
+            print(area, changed, "of", len(samples), "background pixels changed", flush=True)
+            minimum = 150 if area in ("header", "padding") else 5000
+            if len(samples) < minimum or changed < len(samples) // 2:
+                missed.append(area)
+        if missed:
+            raise AssertionError("Glass scope did not change " + ", ".join(missed))
+        open_settings(ui, ax)
+        settings_page(ax, "Appearance")
+        toggle_appearance(ui, ax, base, "GlassFullWorkspace", "Apply to panes and sidebar")
+        transparency.run("fill", value="40")
+        saved("GlassTransparency", 40)
+        unchanged = []
+        for label, low, high in controls:
+            key = "Glass" + label
+            print("Checking Glass slider", label, flush=True)
+            slider = ax.get_by_id(key, name=label)
+            slider.run("visible", role="AXSlider")
+            slider.run("fill", value=str(low + 5))
+            saved(key, low + 5)
+            slider.focus()
+            endpoint(115)
+            ui.key("left")
+            saved(key, low)
+            before = frame()
+            endpoint(119)
+            ui.key("right")
+            saved(key, high)
+            # A slider thumb and readout alone cannot account for this area.
+            delta = ImageChops.difference(before, frame()).convert("L")
+            changed = sum(delta.histogram()[4:])
+            print(label, "changed pixels", changed, flush=True)
+            if changed < 5000:
+                unchanged.append(label)
+            ui.key("left")
+            saved(key, high - 1)
+        ui.stop(app, menu=False)
+        appearance()
+        glass.expect_checked()
+        for label, _, high in controls:
+            key = "Glass" + label
+            slider = ax.get_by_id(key, name=label)
+            slider.run("visible", role="AXSlider")
+            slider.focus()
+            ui.key("left")
+            saved(key, high - 2)
+        ax.get_by_id("preferences-appearance/InterfaceStyle/classic", name="Default").click()
+        for label, _, _ in controls:
+            ax.get_by_id("Glass" + label).expect_absent()
+        switch.expect_absent()
+        if unchanged:
+            raise AssertionError("No broad live change for " + ", ".join(unchanged))

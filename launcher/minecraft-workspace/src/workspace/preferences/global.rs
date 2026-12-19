@@ -26,23 +26,24 @@ struct Snapshot {
 }
 
 pub(super) fn local_only(key: &str) -> bool {
-    matches!(
-        key,
-        "AccentSource"
-            | "AccentColor"
-            | "Theme"
-            | "LightTheme"
-            | "DarkTheme"
-            | "ColorScheme"
-            | "InterfaceStyle"
-            | "TintWithTheme"
-            | "IconTheme"
-            | "DockIcon"
-            | "Language"
-            | "ConsoleFont"
-            | "ConsoleFontSize"
-            | super::notifications::POSITION_KEY
-    )
+    crate::workspace::theme::glass::is_key(key)
+        || matches!(
+            key,
+            "AccentSource"
+                | "AccentColor"
+                | "Theme"
+                | "LightTheme"
+                | "DarkTheme"
+                | "ColorScheme"
+                | "InterfaceStyle"
+                | "TintWithTheme"
+                | "IconTheme"
+                | "DockIcon"
+                | "Language"
+                | "ConsoleFont"
+                | "ConsoleFontSize"
+                | super::notifications::POSITION_KEY
+        )
 }
 
 fn mirror(key: &str) -> bool {

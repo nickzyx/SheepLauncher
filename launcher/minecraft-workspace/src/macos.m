@@ -383,6 +383,109 @@ static NSWindow *overviewWindow(void) {
     return NSApp.keyWindow ?: NSApp.mainWindow ?: NSApp.windows.firstObject;
 }
 
+@interface NSObject (SheepGlassFilter)
++ (id)filterWithType:(NSString *)type;
+@end
+
+static char glassBaseRadius;
+
+typedef struct CAColorMatrix {
+    float m11, m12, m13, m14, m15;
+    float m21, m22, m23, m24, m25;
+    float m31, m32, m33, m34, m35;
+    float m41, m42, m43, m44, m45;
+} CAColorMatrix;
+
+static BOOL updateGlassColor(NSMutableArray *filters, float saturation, float brightness) {
+    NSUInteger index = NSNotFound;
+    for (NSUInteger i = 0; i < filters.count; ++i) {
+        if ([[filters[i] valueForKey:@"name"] isEqual:@"SheepGlassColor"]) {
+            index = i;
+            break;
+        }
+    }
+    if (saturation == 1.0f && brightness == 0.0f) {
+        if (index == NSNotFound) return NO;
+        [filters removeObjectAtIndex:index];
+        return YES;
+    }
+    float red = 0.2126f * (1.0f - saturation);
+    float green = 0.7152f * (1.0f - saturation);
+    float blue = 0.0722f * (1.0f - saturation);
+    CAColorMatrix matrix = {
+        red + saturation, green, blue, 0, brightness,
+        red, green + saturation, blue, 0, brightness,
+        red, green, blue + saturation, 0, brightness,
+        0, 0, 0, 1, 0,
+    };
+    NSValue *value = [NSValue valueWithBytes:&matrix objCType:@encode(CAColorMatrix)];
+    if (index != NSNotFound && [[filters[index] valueForKey:@"inputColorMatrix"] isEqual:value]) return NO;
+    id filter = [NSClassFromString(@"CAFilter") filterWithType:@"colorMatrix"];
+    if (!filter) return NO;
+    [filter setValue:@"SheepGlassColor" forKey:@"name"];
+    [filter setValue:value forKey:@"inputColorMatrix"];
+    if (index == NSNotFound) {
+        [filters addObject:filter];
+    } else {
+        filters[index] = filter;
+    }
+    return YES;
+}
+
+static void adjustGlassLayer(CALayer *layer, float blur, float saturation, float brightness) {
+    if ([layer isKindOfClass:NSClassFromString(@"CABackdropLayer")]) {
+        @try {
+            NSMutableArray *filters = [NSMutableArray arrayWithArray:layer.filters ?: @[]];
+            BOOL changed = NO;
+            for (NSUInteger index = 0; index < filters.count; ++index) {
+                id filter = filters[index];
+                if (![[filter description] localizedCaseInsensitiveContainsString:@"gaussianBlur"]) continue;
+                NSNumber *radius = [filter valueForKey:@"inputRadius"];
+                if (![radius isKindOfClass:NSNumber.class]) continue;
+                NSNumber *base = objc_getAssociatedObject(layer, &glassBaseRadius);
+                if (!base) {
+                    base = radius;
+                    objc_setAssociatedObject(layer, &glassBaseRadius, base, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
+                float target = base.floatValue * blur;
+                if (radius.floatValue != target) {
+                    id adjusted = [filter copy];
+                    [adjusted setValue:@(target) forKey:@"inputRadius"];
+                    filters[index] = adjusted;
+                    changed = YES;
+                }
+                break;
+            }
+            changed |= updateGlassColor(filters, saturation, brightness);
+            if (changed) layer.filters = filters;
+        } @catch (NSException *exception) {
+        }
+    }
+    for (CALayer *child in layer.sublayers) adjustGlassLayer(child, blur, saturation, brightness);
+}
+
+void mw_adjust_glass(float blur, float saturation, float brightness) {
+    static float pendingBlur, pendingSaturation, pendingBrightness;
+    static BOOL queued;
+    pendingBlur = blur;
+    pendingSaturation = saturation;
+    pendingBrightness = brightness;
+    if (queued) return;
+    queued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        queued = NO;
+        NSView *content = boundOverview.contentView;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        for (NSView *view in content.subviews) {
+            if ([view isKindOfClass:NSVisualEffectView.class]) {
+                adjustGlassLayer(view.layer, pendingBlur, pendingSaturation, pendingBrightness);
+            }
+        }
+        [CATransaction commit];
+    });
+}
+
 void mw_mask_game_blur(const float (*rects)[4], size_t count, float top, float radius) {
     static CAShapeLayer *mask;
     NSView *content = boundOverview.contentView;

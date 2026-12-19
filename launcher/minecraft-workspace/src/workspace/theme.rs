@@ -1,3 +1,4 @@
+pub(super) mod glass;
 mod palette;
 mod registry;
 pub(super) use palette::{BuiltinPalette, button_state, contrasting_text, readable_text};
@@ -99,7 +100,7 @@ thread_local! {
 struct Current {
     modes: [Option<Resolved>; 2],
     light: bool,
-    glass: bool,
+    glass: Option<glass::Glass>,
     neutral: bool,
     preview: Option<Resolved>,
 }
@@ -630,7 +631,7 @@ pub(super) fn sync_appearance(appearance: WindowAppearance) {
     CURRENT.with_borrow_mut(|state| state.light = light);
 }
 
-pub(super) fn install(dark: Resolved, light: Resolved, glass: bool, tint: bool) {
+pub(super) fn install(dark: Resolved, light: Resolved, glass: Option<glass::Glass>, tint: bool) {
     CURRENT.with_borrow_mut(|state| {
         state.modes = [Some(dark), Some(light)];
         state.glass = glass;
@@ -639,11 +640,30 @@ pub(super) fn install(dark: Resolved, light: Resolved, glass: bool, tint: bool) 
 }
 
 pub(super) fn launcher_background() -> WindowBackgroundAppearance {
-    if CURRENT.with_borrow(|state| state.glass) {
+    if CURRENT.with_borrow(|state| state.glass.is_some()) {
         WindowBackgroundAppearance::Blurred
     } else {
         window_background()
     }
+}
+
+pub(super) fn set_glass(glass: Option<glass::Glass>) {
+    CURRENT.with_borrow_mut(|state| state.glass = glass);
+}
+
+pub(super) fn glass_effect() -> Option<glass::Glass> {
+    CURRENT.with_borrow(|state| state.glass)
+}
+
+pub(super) fn full_workspace_glass() -> bool {
+    glass_effect().is_some_and(|glass| glass.full_workspace)
+}
+
+pub(super) fn workspace_panel_color(mut fill: Rgba) -> Rgba {
+    if let Some(glass) = glass_effect().filter(|glass| glass.full_workspace) {
+        fill.a *= 1. - glass.transparency;
+    }
+    fill
 }
 
 pub(super) fn launcher_color() -> Rgba {
@@ -656,8 +676,8 @@ pub(super) fn launcher_color() -> Rgba {
             fill.g = gray;
             fill.b = gray;
         }
-        if glass {
-            fill.a *= if theme.light { 0.52 } else { 0.62 };
+        if let Some(glass) = glass {
+            fill.a *= 1. - glass.transparency;
         }
         fill
     })

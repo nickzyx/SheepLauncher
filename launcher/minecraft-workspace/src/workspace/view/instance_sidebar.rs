@@ -4,7 +4,9 @@ use InstanceAction::*;
 
 fn library_sidebar_panel() -> Div {
     instance_panel()
-        .bg(theme::preset_color("workspace.sidebar", "sidebar.background").alpha(1.))
+        .bg(theme::workspace_panel_color(
+            theme::preset_color("workspace.sidebar", "sidebar.background").alpha(1.),
+        ))
         .border_color(theme::preset_color(
             "workspace.sidebarBorder",
             "sidebar.border",

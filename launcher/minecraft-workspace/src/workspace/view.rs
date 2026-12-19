@@ -169,11 +169,16 @@ impl Render for Workspace {
         {
             window.set_background_appearance(background);
         }
+        if let Some(glass) = theme::glass_effect() {
+            macos::adjust_glass(glass.blur, glass.saturation, glass.brightness);
+        } else if background == WindowBackgroundAppearance::Blurred {
+            macos::adjust_glass(1., 1., 0.);
+        }
         let was_showing_games = !self.presented_backdrops.is_empty();
         self.presented_backdrops = backdrops;
         let openings = self.game_openings();
         let game_only = self.game_only.is_some();
-        let dim_pane_chrome = !window.is_window_active() && {
+        let dim_tab_bar = !window.is_window_active() && {
             let frontmost = macos::frontmost_pid();
             !self
                 .visible_games()
@@ -337,17 +342,16 @@ impl Render for Workspace {
             .when(game_only, |root| {
                 root.child(theme::dim_chrome(
                     self.game_only_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx),
-                    dim_pane_chrome,
+                    dim_tab_bar,
                     theme::launcher_color(),
                     0.,
                 ))
             })
             .when(!game_only, |root| {
-                root.child(theme::dim_chrome(
-                    self.tab_bar(fullscreen.is_some_and(|(reveal, _)| reveal), cx),
-                    dim_pane_chrome,
-                    theme::launcher_color(),
-                    0.,
+                root.child(self.tab_bar(
+                    fullscreen.is_some_and(|(reveal, _)| reveal),
+                    dim_tab_bar,
+                    cx,
                 ))
             })
             .child(
@@ -367,7 +371,7 @@ impl Render for Workspace {
                         }
                     })
                     .when(!game_only, |row| {
-                        row.child(self.workspace_panes(dim_pane_chrome, cx))
+                        row.child(self.workspace_panes(cx))
                             .children(self.instance_sidebar(window, cx))
                     }),
             )
@@ -479,7 +483,7 @@ impl FullscreenControl {
     }
 }
 
-fn fullscreen_window_controls() -> impl IntoElement {
+fn fullscreen_window_controls() -> Stateful<Div> {
     div()
         .id(WINDOW_CONTROLS_GROUP)
         .group(WINDOW_CONTROLS_GROUP)
@@ -523,7 +527,8 @@ impl Workspace {
             )
     }
 
-    fn tab_bar(&self, show_window_controls: bool, cx: &Context<Self>) -> Div {
+    fn tab_bar(&self, show_window_controls: bool, dim: bool, cx: &Context<Self>) -> Div {
+        let controls_opacity = if dim { 0.64 } else { 1. };
         let can_cycle = self.tabs.iter().nth(1).is_some();
         let action = |id, label: &'static str, icon, shortcut| {
             let button = icon_button(
@@ -568,12 +573,13 @@ impl Workspace {
             .pr_3()
             .bg(theme::launcher_color())
             .when(show_window_controls, |bar| {
-                bar.child(fullscreen_window_controls())
+                bar.child(fullscreen_window_controls().opacity(controls_opacity))
             })
             .child(
                 div()
                     .flex()
                     .flex_none()
+                    .opacity(controls_opacity)
                     .child(action(
                         "previous-tab",
                         "Previous Tab",
@@ -594,6 +600,7 @@ impl Workspace {
                     .min_w_0()
                     .h_full()
                     .items_center()
+                    .opacity(controls_opacity)
                     .child(
                         super::scrollbar::horizontal_viewport(
                             &self.tab_scroll_handle,
@@ -668,6 +675,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .flex_none()
+                    .opacity(controls_opacity)
                     .child(action(
                         "open-command-palette",
                         "Open Command Palette",

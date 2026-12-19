@@ -143,6 +143,7 @@ CASES = (
     Scenario("launching.stop_confirmation", "Cancel then confirm Force Stop against a single live client", stop.exercise, manages_app=True, game=True),
     Scenario("launcher_settings.nested_scroll", "Scroll the theme carousel, icon list and preview independently", settings_scroll.launcher, manages_app=True),
     Scenario("instance_settings.nested_scroll", "Scroll saved Quick Play destinations independently", settings_scroll.instance, manages_app=True),
+    Scenario("launcher_settings.glass_controls", "Check Glass scope, inactive tab colors, slider visibility, bounds, live transparency and restart", theme_controls.glass_controls, manages_app=True),
     Scenario("launcher_settings.rex_presets", "Check Merino Dark Settings, Rex preset persistence, tab colors and pane headers", theme_controls.rex_presets, manages_app=True),
     Scenario("launcher_settings.compact_editor", "Edit, reset, save and reopen a four-color Sheep theme", theme_controls.compact_editor, manages_app=True),
     Scenario("launching.restart_running", "Cancel then confirm a restart and verify the replacement Java owner",

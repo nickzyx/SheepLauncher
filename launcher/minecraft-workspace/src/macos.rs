@@ -35,6 +35,7 @@ unsafe extern "C" {
     fn mw_copy_screenshots(paths: *const *const libc::c_char, count: usize, image: bool) -> bool;
     fn mw_set_backend_pid(pid: libc::pid_t);
     fn mw_set_tab_preview_bounds(x: f64, y: f64, width: f64, height: f64, radius: f64);
+    fn mw_adjust_glass(blur: f32, saturation: f32, brightness: f32);
     fn mw_mask_game_blur(rects: *const [f32; 4], count: usize, top: f32, radius: f32);
     fn mw_pane_hint(
         text: *const libc::c_char,
@@ -183,6 +184,10 @@ pub(crate) fn set_tab_preview_bounds(bounds: gpui::Bounds<Pixels>, radius: Pixel
 
 pub(crate) fn clear_tab_preview() {
     unsafe { mw_set_tab_preview_bounds(0., 0., 0., 0., 0.) }
+}
+
+pub(crate) fn adjust_glass(blur: f32, saturation: f32, brightness: f32) {
+    unsafe { mw_adjust_glass(blur, saturation, brightness) }
 }
 
 pub(crate) fn mask_game_blur(openings: &[[f32; 4]], top: f32, radius: f32) {
