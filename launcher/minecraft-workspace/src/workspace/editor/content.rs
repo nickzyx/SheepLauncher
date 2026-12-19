@@ -296,6 +296,7 @@ pub(super) struct Content {
     verification_generation: u64,
     pub(super) saving: bool,
     in_place_mod_edit: bool,
+    pending_mod_toggles: BTreeMap<String, bool>,
     generation: u64,
     scroll: UniformListScrollHandle,
     resource_scroll: gpui::ScrollHandle,
@@ -360,6 +361,7 @@ impl Content {
             verification_generation: 0,
             saving: false,
             in_place_mod_edit: false,
+            pending_mod_toggles: BTreeMap::new(),
             generation: 0,
             scroll: Default::default(),
             resource_scroll: gpui::ScrollHandle::new(),
@@ -409,13 +411,20 @@ impl Content {
         self.installed_count()
     }
 
+    fn displayed_mod_enabled(&self, item: &Item) -> bool {
+        self.pending_mod_toggles
+            .get(&item.id)
+            .copied()
+            .unwrap_or(item.enabled)
+    }
+
     fn installed_count(&self) -> String {
         let installed_count = self.listing.items.len();
         let enabled_count = self
             .listing
             .items
             .iter()
-            .filter(|item| item.enabled)
+            .filter(|item| self.displayed_mod_enabled(item))
             .count();
         if installed_count == enabled_count {
             format!("{installed_count} installed and enabled")
@@ -674,6 +683,7 @@ impl Editor {
         c.section = section;
         c.mod_row_menu = None;
         c.mod_edit_prompt = None;
+        c.pending_mod_toggles.clear();
         c.dependency_verification = None;
         c.notice = None;
         c.metadata_removed = None;
@@ -813,8 +823,9 @@ impl Editor {
             }
         }
         if c.section == Mods && !changed.is_empty() {
-            c.mod_updates
-                .forget_checks(changed.keys().map(String::as_str));
+            for change in changed.values() {
+                c.mod_updates.rename_check(&change.from, &change.to);
+            }
             self.resume_mod_update_checks(cx);
         }
     }
@@ -956,6 +967,16 @@ impl Editor {
         } else {
             None
         };
+        if update_mod_rows
+            && let (Some(ids), Some(enabled)) =
+                (patch["ids"].as_array(), patch["enabled"].as_bool())
+        {
+            self.content.pending_mod_toggles.extend(
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .map(|id| (id.to_owned(), enabled)),
+            );
+        }
         self.content.saving = true;
         self.content.in_place_mod_edit = section.is_mod();
         self.content.notice = None;
@@ -1026,6 +1047,7 @@ impl Editor {
             let _ = view.update(cx, |editor, cx| {
                 editor.content.saving = false;
                 editor.content.in_place_mod_edit = false;
+                editor.content.pending_mod_toggles.clear();
                 if editor.content.generation == generation {
                     match result {
                         Ok(Some(value)) if update_mod_rows => {
@@ -1864,7 +1886,8 @@ impl Editor {
         let c = &self.content;
         let item = &c.listing.items[index];
         let editable = self.editable() && !c.show_saving() && !c.loading;
-        let can_toggle = editable && item.can_toggle;
+        let toggle_available = editable && item.can_toggle;
+        let can_toggle = toggle_available && !c.saving;
         let generation = c.generation;
         let status_id = c
             .section
@@ -1872,9 +1895,10 @@ impl Editor {
         let status = shell::launcher_toggle(
             status_id.clone(),
             format!("Enabled: {}", item.name).into(),
-            item.enabled,
-            can_toggle,
-        );
+            c.displayed_mod_enabled(item),
+            toggle_available,
+        )
+        .when(!can_toggle, |control| control.tab_stop(false));
         let item_id = item.id.clone();
         let turn_on = !item.enabled;
         let trash_id = c
@@ -1942,7 +1966,8 @@ impl Editor {
             .items_center()
             .px_3()
             .when(c.section.is_mod(), |row| {
-                row.pr(px(12. + super::super::scrollbar::TRACK_WIDTH))
+                row.px(px(super::super::table::CONTENT_INSET))
+                    .mr(px(super::super::scrollbar::TRACK_WIDTH))
             })
             .border_b_1()
             .border_color(color("controls.divider"))
@@ -2557,6 +2582,9 @@ impl Editor {
                 px(if c.section == Screenshots { 78. } else { 54. })
             })
             .px_3()
+            .when(c.section.is_mod(), |row| {
+                row.px(px(super::super::table::CONTENT_INSET))
+            })
             .gap_3()
             .cursor_pointer()
             .border_b_1()
@@ -3726,7 +3754,7 @@ impl Editor {
             .size_full();
             if section.is_mod() {
                 body.child(
-                    with_scrollbar(
+                    super::super::scrollbar::with_inset_scrollbar(
                         "instance-mod-scrollbar",
                         &c.scroll.0.borrow().base_handle,
                         rows,
@@ -3764,11 +3792,15 @@ impl Editor {
             } else {
                 0.
             };
-            let width = c
-                .shown_columns()
-                .fold(px(24. + side_controls), |total, (_, column)| {
-                    total + column.width()
-                });
+            let horizontal_padding = if section.is_mod() {
+                2. * super::super::table::CONTENT_INSET
+            } else {
+                24.
+            };
+            let width = c.shown_columns().fold(
+                px(horizontal_padding + side_controls),
+                |total, (_, column)| total + column.width(),
+            );
             let scroll = &c.resource_scroll;
             let table = super::super::scrollbar::horizontal_viewport(
                 scroll,
@@ -3818,7 +3850,12 @@ impl Editor {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .children(bar.take().map(|bar| bar.p_2().flex_wrap()))
+                            .children(bar.take().map(|bar| {
+                                bar.py_2()
+                                    .pl(px(super::super::table::CONTENT_INSET))
+                                    .pr(px(super::super::scrollbar::TRACK_WIDTH))
+                                    .flex_wrap()
+                            }))
                             .child(table),
                     )
             } else {

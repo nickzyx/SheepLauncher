@@ -142,6 +142,8 @@ pub(super) fn padding_button<T: 'static>(id: &'static str, cx: &Context<T>) -> S
     }))
 }
 
+pub(super) const CONTENT_INSET: f32 = 8.;
+
 pub(super) fn card() -> Div {
     shell::preferences_card()
         .flex()
@@ -153,6 +155,7 @@ pub(super) fn card() -> Div {
 pub(super) fn toolbar() -> Div {
     div()
         .py_2()
+        .px(px(CONTENT_INSET))
         .flex_none()
         .flex()
         .flex_wrap()
@@ -201,7 +204,7 @@ fn row_with_height(height: Pixels, columns: impl IntoIterator<Item = Div>) -> Di
         .flex()
         .items_center()
         .gap_3()
-        .px_2()
+        .px(px(CONTENT_INSET))
         .min_h(height)
         .children(columns)
 }

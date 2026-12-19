@@ -95,6 +95,17 @@ pub(super) struct ModUpdates {
 }
 
 impl ModUpdates {
+    pub(super) fn rename_check(&mut self, from: &str, to: &str) {
+        let outcome = self.outcomes.remove(from);
+        self.outcomes.remove(to);
+        if let Some(Ok(mut outcome)) = outcome {
+            if let Outcome::Available(update) = &mut outcome {
+                update.source["filename"] = json!(to);
+            }
+            self.outcomes.insert(to.to_owned(), Ok(outcome));
+        }
+    }
+
     pub(super) fn forget_checks<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
         for id in ids {
             self.outcomes.remove(id);

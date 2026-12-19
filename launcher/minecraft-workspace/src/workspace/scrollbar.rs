@@ -20,7 +20,15 @@ pub(super) fn with_scrollbar(
     handle: &ScrollHandle,
     content: impl IntoElement,
 ) -> Div {
-    with_track(id, handle, content, None)
+    with_track(id, handle, content, None, 0.)
+}
+
+pub(super) fn with_inset_scrollbar(
+    id: &'static str,
+    handle: &ScrollHandle,
+    content: impl IntoElement,
+) -> Div {
+    with_track(id, handle, content, None, TRACK_WIDTH - 2. * TRACK_INSET)
 }
 
 pub(super) fn with_preview_scrollbar(
@@ -28,7 +36,13 @@ pub(super) fn with_preview_scrollbar(
     scale: f32,
     content: impl IntoElement,
 ) -> Div {
-    with_track("preview-library-scrollbar", handle, content, Some(scale))
+    with_track(
+        "preview-library-scrollbar",
+        handle,
+        content,
+        Some(scale),
+        0.,
+    )
 }
 
 pub(super) fn horizontal_track(id: &'static str, handle: &ScrollHandle) -> Div {
@@ -85,6 +99,7 @@ fn with_track(
     handle: &ScrollHandle,
     content: impl IntoElement,
     preview_scale: Option<f32>,
+    right_inset: f32,
 ) -> Div {
     div()
         .relative()
@@ -98,7 +113,7 @@ fn with_track(
         .child(
             div()
                 .absolute()
-                .right_0()
+                .right(px(right_inset))
                 .top_0()
                 .bottom_0()
                 .w(px(TRACK_WIDTH * preview_scale.unwrap_or(1.)))
