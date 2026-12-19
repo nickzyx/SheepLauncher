@@ -625,7 +625,10 @@ impl Editor {
     }
 
     fn select(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.applying_resource_updates() || self.resolving_loader_conflicts() {
+        if self.applying_resource_updates()
+            || self.resolving_loader_conflicts()
+            || self.mod_version_popup_busy()
+        {
             return;
         }
         if self.page != page {
@@ -646,6 +649,7 @@ impl Editor {
             self.downloads.resume_after_loader = false;
         }
         if changed {
+            self.close_mod_version_popup();
             self.dismiss_mod_row_menu(cx);
             self.switch_catalog_page(previous, page, cx);
             self.cancel_upload_confirmation(cx);
@@ -689,6 +693,7 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::sync_background(window, &mut self.background);
         let loader_conflicts = self.loader_conflict_popup(window, cx);
+        let mod_popup = self.mod_content_popup(window, cx);
         shell::shortcuts(
             shell::root(&self.focus).relative(),
             cx,
@@ -768,5 +773,6 @@ impl Render for Editor {
         .children(self.version_notification_popup(cx).map(gpui::deferred))
         .children(self.empty_component_popup(cx).map(gpui::deferred))
         .children(loader_conflicts.map(gpui::deferred))
+        .children(mod_popup.map(|popup| gpui::deferred(popup).with_priority(2)))
     }
 }

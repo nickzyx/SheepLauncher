@@ -633,6 +633,7 @@ void verifyInstalledDependencies(const Catalog& catalog, const QJsonArray& selec
             QList<std::shared_ptr<PlannedResource>> roots;
             QSet<QString> projectIds;
             QJsonArray unchecked;
+            QJsonArray checkedMods;
             for (auto file = files.cbegin(); file != files.cend(); ++file) {
                 auto entry = versions.value(file.value()).toObject();
                 const auto artifacts = entry.value("files").toArray();
@@ -655,6 +656,10 @@ void verifyInstalledDependencies(const Catalog& catalog, const QJsonArray& selec
                     return;
                 }
                 projectIds.insert(project);
+                checkedMods.append(QJsonObject{
+                    { "filename", file.key() },
+                    { "version", version->version.left(128) },
+                });
                 auto pack = std::make_shared<ModPlatform::IndexedPack>();
                 pack->addonId = project;
                 pack->name = file.key();
@@ -668,22 +673,25 @@ void verifyInstalledDependencies(const Catalog& catalog, const QJsonArray& selec
                 reply({ { "checked", checked }, { "unchecked", unchecked }, { "missing", QJsonArray{} } }, {});
                 return;
             }
-            resolveDependencies(catalog, std::move(roots), std::move(hashes), context,
-                                [checked, unchecked, reply = std::move(reply)](const InstallPlan& plan, const QString& error) mutable {
-                                    if (!error.isEmpty()) {
-                                        reply({}, error);
-                                        return;
-                                    }
-                                    QJsonArray missing;
-                                    for (const auto& required : plan.dependencies) {
-                                        missing.append(QJsonObject{
-                                            { "name", required.pack->name.left(128) },
-                                            { "filename", required.version.fileName },
-                                            { "version", required.version.version.left(128) },
-                                        });
-                                    }
-                                    reply({ { "checked", checked }, { "unchecked", unchecked }, { "missing", missing } }, {});
-                                });
+            resolveDependencies(
+                catalog, std::move(roots), std::move(hashes), context,
+                [checked, unchecked, checkedMods = std::move(checkedMods), reply = std::move(reply)](const InstallPlan& plan,
+                                                                                                     const QString& error) mutable {
+                    if (!error.isEmpty()) {
+                        reply({}, error);
+                        return;
+                    }
+                    QJsonArray missing;
+                    for (const auto& required : plan.dependencies) {
+                        missing.append(QJsonObject{
+                            { "name", required.pack->name.left(128) },
+                            { "filename", required.version.fileName },
+                            { "version", required.version.version.left(128) },
+                        });
+                    }
+                    reply({ { "checked", checked }, { "checkedMods", checkedMods }, { "unchecked", unchecked }, { "missing", missing } },
+                          {});
+                });
         },
         Qt::SingleShotConnection);
     lookup->start();

@@ -147,7 +147,10 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.applying_resource_updates() || self.resolving_loader_conflicts() {
+        if self.applying_resource_updates()
+            || self.resolving_loader_conflicts()
+            || self.mod_version_popup_busy()
+        {
             return;
         }
         let (from, to) = if forward {

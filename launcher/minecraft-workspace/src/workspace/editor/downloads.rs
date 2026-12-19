@@ -204,6 +204,7 @@ pub(super) struct Downloads {
     show_description: bool,
     identified: Option<Identified>,
     versions_requested: bool,
+    pub(super) version_popup: bool,
     versions: Vec<Version>,
     busy: bool,
     installing: bool,
@@ -240,6 +241,7 @@ impl Downloads {
             show_description: false,
             identified: None,
             versions_requested: false,
+            version_popup: false,
             versions: Vec::new(),
             busy: false,
             installing: false,
@@ -282,6 +284,7 @@ impl Editor {
         if self.downloads.section != section || self.downloads.world != world {
             self.downloads.queue.clear();
         }
+        self.downloads.version_popup = false;
         self.downloads.curseforge = false;
         self.downloads.section = section;
         self.downloads.world = world;
@@ -335,7 +338,12 @@ impl Editor {
         self.downloads.scroll = ScrollHandle::new();
         self.downloads.busy = true;
         self.downloads.notice = None;
-        self.select(Page::Downloads, cx);
+        self.downloads.version_popup = section == "mods" && self.page == Page::MODS;
+        if self.downloads.version_popup {
+            cx.notify();
+        } else {
+            self.select(Page::Downloads, cx);
+        }
         cx.spawn(async move |editor, cx| {
             let result = backend
                 .request(
@@ -748,8 +756,42 @@ impl Editor {
         .detach();
     }
 
+    pub(super) fn close_mod_version_popup(&mut self) -> bool {
+        if self.downloads.version_popup && self.downloads.installing {
+            return false;
+        }
+        if std::mem::take(&mut self.downloads.version_popup) {
+            self.downloads.generation = self.downloads.generation.wrapping_add(1);
+            self.downloads.busy = false;
+        }
+        true
+    }
+
+    pub(super) fn mod_version_popup_busy(&self) -> bool {
+        self.downloads.version_popup && self.downloads.installing
+    }
+
+    pub(super) fn mod_version_popup_body(&self, cx: &Context<Self>) -> Div {
+        let state = &self.downloads;
+        if state.selected.is_some() {
+            return self.download_panel(cx);
+        }
+        let (label, role) = if let Some(error) = &state.notice {
+            (error.as_str(), Role::Alert)
+        } else {
+            ("Identifying the installed mod on Modrinth…", Role::Status)
+        };
+        div().flex_1().child(
+            download_hint(label.to_owned())
+                .id("download-progress")
+                .accessibility_id("download-progress")
+                .role(role)
+                .aria_label(label.to_owned()),
+        )
+    }
+
     fn current_download_project(&self, project: &str, generation: u64) -> bool {
-        self.page == Page::Downloads
+        (self.page == Page::Downloads || self.downloads.version_popup)
             && self.downloads.generation == generation
             && self
                 .downloads

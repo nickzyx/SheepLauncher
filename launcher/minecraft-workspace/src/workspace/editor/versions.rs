@@ -57,7 +57,7 @@ impl Render for RowDragPreview {
     }
 }
 
-fn version_modal(dialog: impl IntoElement) -> Div {
+pub(super) fn version_modal(dialog: impl IntoElement) -> Div {
     div()
         .absolute()
         .inset_0()

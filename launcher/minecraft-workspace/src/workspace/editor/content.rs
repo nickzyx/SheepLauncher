@@ -260,6 +260,8 @@ pub(super) struct Content {
     mod_export: Option<ModExport>,
     export_generation: u64,
     dependency_verification: Option<DependencyVerification>,
+    mod_popup_focus: gpui::FocusHandle,
+    mod_popup_return_focus: Option<gpui::FocusHandle>,
     verification_generation: u64,
     pub(super) saving: bool,
     generation: u64,
@@ -316,6 +318,8 @@ impl Content {
             mod_export: None,
             export_generation: 0,
             dependency_verification: None,
+            mod_popup_focus: cx.focus_handle(),
+            mod_popup_return_focus: None,
             verification_generation: 0,
             saving: false,
             generation: 0,
@@ -471,6 +475,8 @@ fn mod_order_key(id: &str) -> &str {
 }
 
 const MOD_SELECTION_WIDTH: f32 = 32.;
+const MOD_ARTWORK_SIZE: f32 = 28.;
+const MOD_NAME_GAP: f32 = 8.;
 const MOD_ACTIONS_WIDTH: f32 = 92.;
 const MOD_UPDATE_WIDTH: f32 = 66.;
 
@@ -1738,7 +1744,7 @@ impl Editor {
                         .flex()
                         .items_center()
                         .h(px(28.))
-                        .px_2()
+                        .when(column.key == "Name", |header| header.pl_2())
                         .rounded_md()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(color("controls.secondary"))
@@ -1760,7 +1766,7 @@ impl Editor {
                         cell.child(
                             super::super::table::header_divider()
                                 .absolute()
-                                .left(px(-4.))
+                                .left(px(if c.section.is_mod() { -10. } else { -4. }))
                                 .top(px(8.)),
                         )
                     })
@@ -2001,6 +2007,117 @@ impl Editor {
         dismissed
     }
 
+    pub(super) fn close_mod_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.close_mod_version_popup() {
+            return;
+        }
+        self.content.dependency_verification = None;
+        if let Some(focus) = self.content.mod_popup_return_focus.take() {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn mod_content_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let checking_version = self.downloads.version_popup;
+        let visible = self.page == Page::MODS
+            && (checking_version || self.content.dependency_verification.is_some());
+        if !visible {
+            if let Some(focus) = self.content.mod_popup_return_focus.take() {
+                window.focus(&focus, cx);
+            }
+            return None;
+        }
+        let focus = self.content.mod_popup_focus.clone();
+        if self.content.mod_popup_return_focus.is_none() {
+            self.content.mod_popup_return_focus =
+                Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
+            window.focus(&focus, cx);
+        }
+        let (id, title, width, body) = if checking_version {
+            (
+                "mod-check-version-popup",
+                "Check Version",
+                720.,
+                self.mod_version_popup_body(cx),
+            )
+        } else {
+            (
+                "mod-verify-dependencies-popup",
+                "Verify Dependencies",
+                580.,
+                div().flex().flex_col().flex_1().min_h_0().child(
+                    self.dependency_verification_panel(
+                        self.content.dependency_verification.as_ref()?,
+                        cx,
+                    ),
+                ),
+            )
+        };
+        let close = !self.mod_version_popup_busy();
+        let dialog = div()
+            .id(id)
+            .accessibility_id(id)
+            .role(Role::Dialog)
+            .aria_label(translate(title))
+            .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
+            .track_focus(&focus)
+            .tab_group()
+            .on_key_down(
+                cx.listener(|editor, event: &gpui::KeyDownEvent, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "escape" => editor.close_mod_popup(window, cx),
+                        "tab"
+                            if !event.keystroke.modifiers.modified()
+                                || event.keystroke.modifiers.shift =>
+                        {
+                            if event.keystroke.modifiers.shift {
+                                window.focus_prev(cx);
+                            } else {
+                                window.focus_next(cx);
+                            }
+                            if !editor.content.mod_popup_focus.contains_focused(window, cx) {
+                                window.focus(&editor.content.mod_popup_focus, cx);
+                            }
+                        }
+                        _ => return,
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }),
+            )
+            .w(px(width))
+            .max_w(gpui::relative(0.90))
+            .h(gpui::relative(if checking_version { 0.78 } else { 0.64 }))
+            .max_h(px(if checking_version { 680. } else { 480. }))
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(color("window.border"))
+            .bg(color("window.surface"))
+            .when(theme::shadows(), |dialog| dialog.shadow_lg())
+            .child(super::section_title(title))
+            .child(body)
+            .when(checking_version, |dialog| {
+                dialog.child(div().flex().justify_end().child(self.resource_button(
+                    "mod-check-version-close".into(),
+                    "Close".into(),
+                    close,
+                    cx,
+                    |editor, window, cx| editor.close_mod_popup(window, cx),
+                )))
+            });
+        Some(super::versions::version_modal(dialog))
+    }
+
     fn confirm_resource_version_lookup(
         &mut self,
         section: Section,
@@ -2194,7 +2311,7 @@ impl Editor {
                     let cell = if c.section.is_mod() && column.key == "Name" {
                         let image = if let Some(icon) = &item.mod_icon {
                             gpui::img(gpui::ImageSource::Image(icon.clone()))
-                                .size(px(28.))
+                                .size(px(MOD_ARTWORK_SIZE))
                                 .rounded_md()
                                 .object_fit(gpui::ObjectFit::Contain)
                                 .into_any_element()
@@ -2203,9 +2320,9 @@ impl Editor {
                                 .size(px(17.))
                                 .into_any_element()
                         };
-                        cell.flex().items_center().gap_2().child(
+                        cell.flex().items_center().gap(px(MOD_NAME_GAP)).child(
                             div()
-                                .size(px(28.))
+                                .size(px(MOD_ARTWORK_SIZE))
                                 .flex_none()
                                 .flex()
                                 .items_center()
@@ -2456,9 +2573,10 @@ impl Editor {
         }
         if ids.is_empty() {
             if resource {
-                return row.when(visible_count > 1 && !c.loading && !c.saving, |row| {
-                    row.child(muted("Use ⌘ or ⇧ to select multiple items"))
-                });
+                return row.when(
+                    !section.is_mod() && visible_count > 1 && !c.loading && !c.saving,
+                    |row| row.child(muted("Use ⌘ or ⇧ to select multiple items")),
+                );
             }
             return row.child(muted(if c.listing.items.is_empty() {
                 String::new()
@@ -2904,11 +3022,6 @@ impl Editor {
         if let Some(updates) = self.updates_panel(cx) {
             return panel.child(updates);
         }
-        if section == Mods
-            && let Some(verification) = &c.dependency_verification
-        {
-            return panel.child(self.dependency_verification_panel(verification, cx));
-        }
         if let Some(d) = &c.draft
             && d.section == section
         {
@@ -3335,7 +3448,7 @@ impl Editor {
                         div()
                             .flex()
                             .flex_none()
-                            .items_center()
+                            .items_baseline()
                             .gap_2()
                             .child(super::section_title(section.info().0))
                             .when(
