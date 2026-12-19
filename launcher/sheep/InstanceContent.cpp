@@ -764,9 +764,9 @@ bool hasModFiles(const Folder& game, const QString& key)
     bool readable = false;
     const auto names = directoryNames(folder, readable);
     return readable && std::ranges::any_of(names, [&](const auto& name) {
-        const auto info = fileInfo(folder.fd(), name);
-        return info && isRegular(*info) && allowed(*section, name, *info);
-    });
+               const auto info = fileInfo(folder.fd(), name);
+               return info && isRegular(*info) && allowed(*section, name, *info);
+           });
 }
 
 QJsonObject fileItem(const Folder& folder, const Section& section, const QString& id, const struct stat& info)
