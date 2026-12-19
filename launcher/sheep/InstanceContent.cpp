@@ -759,8 +759,9 @@ bool allowed(const Section& section, const QString& id, const struct stat& info)
 bool hasModFiles(const Folder& game, const QString& key)
 {
     const auto section = sectionFor(key);
-    if (!section)
+    if (!section) {
         return false;
+    }
     QString ignored;
     const auto folder = childFolder(game, { section->folder }, false, ignored);
     bool readable = false;
